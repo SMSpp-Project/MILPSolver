@@ -254,14 +254,6 @@ class MILPSolver : public CDASolver
    * many passes to converge; reduce to limit the time spent in the
    * separation loop when fast (possibly weaker) bounds are acceptable. */
   intMaxCutPasses ,
-  /// no longer of any effect, the multipliers of a dual direction are - A' y
-  /**< get_dual_direction() writes as the multipliers of the columns those
-   * of the ray of the homogeneous system, \f$ - A' y \f$, and not the
-   * reduced costs \f$ c - A' y \f$ of a dual point, in which the Objective
-   * has a part that a certificate does not have. The parameter is accepted,
-   * whatever its value, and has no effect: its name stays only so that the
-   * configurations that set it are not refused. */
-  intHomogeneousDirection ,
   /// simplex iterations after which a continuous problem goes to the barrier
   /**< If positive, a continuous problem (an LP, or a MILP with
    * intRelaxIntVars != 0) that the simplex method has not solved within

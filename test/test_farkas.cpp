@@ -69,6 +69,10 @@
  * unchanged up to the positive factor each solver is free to scale it by.
  * The multipliers of the columns are those of the ray, \f$ - A' y \f$, and
  * not the reduced costs of an optimal dual point, \f$ c - A' y \f$.
+ * This being so with no parameter, each :MILPSolver is also checked to have
+ * no int parameter named intHomogeneousDirection, and its int parameters to
+ * have names and indices in one-to-one correspondence, so that a parameter
+ * set by name in a configuration is the one read by index in the code.
  *
  * Finally, the unbounded side of the same interface is checked on a convex
  * QP whose Hessian is singular,
@@ -332,6 +336,33 @@ static AbstractBlock * build_unbounded( std::vector< ColVariable > * & x )
 
 /*--------------------------------------------------------------------------*/
 
+/// checks the names of the int parameters of the Solver
+/** Returns true if each index in [ 0 , get_num_int_par() ) has a name that
+ * int_par_str2idx() maps back to it, and intHomogeneousDirection is not one
+ * of the names. */
+
+static bool check_names( Solver * solver , const std::string & name )
+{
+ bool passed = true;
+ for( Solver::idx_type i = 0 ; i < solver->get_num_int_par() ; ++i ) {
+  const auto & pname = solver->int_par_idx2str( i );
+  if( solver->int_par_str2idx( pname ) != i ) {
+   std::cout << name << ": the int parameter " << i << " is named \""
+             << pname << "\", whose index is not " << i << std::endl;
+   passed = false;
+   }
+  }
+ if( solver->int_par_str2idx( "intHomogeneousDirection" ) !=
+     Inf< Solver::idx_type >() ) {
+  std::cout << name << ": intHomogeneousDirection is a parameter"
+            << std::endl;
+  passed = false;
+  }
+ return( passed );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 /// checks the ray the Solver gives on the unbounded QP of the file comment
 /** Returns false only if the Solver gives a ray that is not one. */
 
@@ -500,6 +531,7 @@ int main( void )
    continue;                 // this one is not in the build, nothing to say
   auto solver = Solver::new_Solver( sname );
   any_solver = true;
+  all_passed &= check_names( solver , sname );
   if( auto cfg = lp->get_SolverConfig( i ) )
    solver->set_ComputeConfig( cfg );
 
@@ -738,6 +770,7 @@ int main( void )
    continue;
   auto solver = Solver::new_Solver( name );
   any_solver = true;
+  all_passed &= check_names( solver , name );
   if( auto cfg = qp->get_SolverConfig( j ) )
    solver->set_ComputeConfig( cfg );
   all_passed &= check_ray( solver , name );

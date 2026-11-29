@@ -128,6 +128,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- the parameter `intHomogeneousDirection`, of no effect since 0.12.0: a
+  configuration that sets it is refused unless it is relaxed
+
 - `cmake/FindCPLEX.cmake` and `cmake/FindGUROBI.cmake`, the ones of the core
   being used
 

@@ -4289,9 +4289,6 @@ void MILPSolver::set_par( idx_type par , int value )
   free_ws = ( value != 0 );
   return;
   }
- if( par == intHomogeneousDirection )  // accepted, and of no effect
-  return;
-
  CDASolver::set_par( par, value );
  }
 
@@ -4411,9 +4408,6 @@ int MILPSolver::get_dflt_int_par( idx_type par ) const
  if( par == intFreeWorkspace )
   return( 0 );
 
- if( par == intHomogeneousDirection )
-  return( 1 );
-
  return( CDASolver::get_dflt_int_par( par ) );
  }
 
@@ -4493,9 +4487,6 @@ int MILPSolver::get_int_par( idx_type par ) const
  if( par == intFreeWorkspace )
   return( free_ws );
 
- if( par == intHomogeneousDirection )
-  return( 1 );
-
  return( CDASolver::get_int_par( par ) );
  }
 
@@ -4568,9 +4559,6 @@ Solver::idx_type MILPSolver::int_par_str2idx( const std::string & name ) const
  if( name == "intMaxCutPasses" )
   return( intMaxCutPasses );
 
- if( name == "intHomogeneousDirection" )
-  return( intHomogeneousDirection );
-
  if( name == "intIPMFallback" )
   return( intIPMFallback );
 
@@ -4592,7 +4580,6 @@ const std::string & MILPSolver::int_par_idx2str( idx_type idx ) const
   "intConsModification" ,
   "intCutSepPar" ,
   "intMaxCutPasses" ,
-  "intHomogeneousDirection" ,
   "intIPMFallback" ,
   "intFreeWorkspace" };
  if( idx == intThrowReducedCostException )
@@ -4616,14 +4603,11 @@ const std::string & MILPSolver::int_par_idx2str( idx_type idx ) const
  if( idx == intMaxCutPasses )
   return( pars[ 6 ] );
 
- if( idx == intHomogeneousDirection )
+ if( idx == intIPMFallback )
   return( pars[ 7 ] );
 
- if( idx == intIPMFallback )
-  return( pars[ 8 ] );
-
  if( idx == intFreeWorkspace )
-  return( pars[ 9 ] );
+  return( pars[ 8 ] );
 
  return( CDASolver::int_par_idx2str( idx ) );
  }
