@@ -605,6 +605,16 @@ class CPXMILPSolver : public MILPSolver {
                       const GroupModification * gmod ) override;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// what is read: what MILPSolver reads, and the deleted columns whole
+ /** remove_columns() deletes the columns, and the coefficients with them,
+  * hence the removal of the coefficients row by row is of no use here [see
+  * Modification::eColumnOp]. */
+
+ [[nodiscard]] Modification::ModConcern concerned_by( void ) const override {
+  return( MILPSolver::concerned_by() | Modification::eColumnOp );
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// changes the linear coefficients of a whole group in one operation
  /** The entries of the rows go out with one CPXchgcoeflist() and the costs
   * with one CPXchgobj(), with the old costs read together [see

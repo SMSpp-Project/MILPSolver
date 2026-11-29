@@ -695,6 +695,16 @@ void add_mip_starts(
                       const GroupModification * gmod ) override;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// what is read: what MILPSolver reads, and the deleted columns whole
+ /** remove_columns() deletes the columns, and the coefficients with them,
+  * hence the removal of the coefficients row by row is of no use here [see
+  * Modification::eColumnOp]. */
+
+ [[nodiscard]] Modification::ModConcern concerned_by( void ) const override {
+  return( MILPSolver::concerned_by() | Modification::eColumnOp );
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  bool change_coefficients(
                const std::vector< const FunctionMod * > & mods ) override;
 

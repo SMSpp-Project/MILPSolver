@@ -653,6 +653,16 @@ void add_mip_starts(
  bool remove_columns( const std::vector< Variable * > & vars ,
                       const GroupModification * gmod ) override;
 
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// what is read: what MILPSolver reads, and the deleted columns whole
+ /** remove_columns() deletes the columns, and the coefficients with them,
+  * hence the removal of the coefficients row by row is of no use here [see
+  * Modification::eColumnOp]. */
+
+ [[nodiscard]] Modification::ModConcern concerned_by( void ) const override {
+  return( MILPSolver::concerned_by() | Modification::eColumnOp );
+  }
+
  /// changes the linear coefficients of a whole group in one operation
  /** The entries of the rows go out with one GRBchgcoeffs() and those of the
   * Objective with one GRBsetdblattrlist(); for the Objective the old value

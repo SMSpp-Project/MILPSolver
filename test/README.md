@@ -112,6 +112,13 @@ Three testers for the `MILPSolver` module, each registered as a separate
   the search (`grb-suboptimal.lp` with `MILPCfg-grb-suboptimal.txt`); both
   are the SOCP formulation of a delay-constrained routing problem.
 
+- `test_column_op` verifies that the `:MILPSolver` declaring
+  `Modification::eColumnOp` are those that delete columns at once, and that
+  the dual representation of a `PolyhedralFunctionBlock` whose rows are
+  added and deleted, i.e., whose columns are, gives each of them the value
+  found from scratch, whether the removal of the coefficients row by row is
+  left out (the `:MILPSolver` alone) or issued (with a `FakeSolver` too).
+
 - `test_qp` verifies what each `:MILPSolver` of the build does with small
   quadratic models whose optimum is known: a convex QP with a separable and
   a non-separable objective, minimized and (its opposite) maximized, with

@@ -88,6 +88,13 @@ add_test(NAME test_groups
          COMMAND test_groups
          WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
+# ----- test_column_op ------------------------------------------------------ #
+
+add_milp_test(test_column_op test_column_op.cpp)
+add_test(NAME test_column_op
+         COMMAND test_column_op
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
 # ----- test_reduced_costs -------------------------------------------------- #
 
 add_milp_test(test_reduced_costs test_reduced_costs.cpp)

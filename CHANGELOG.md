@@ -33,6 +33,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   far slower than a solve from scratch: `CPXMILPSolver` and `GRBMILPSolver`
   use it, `HiGHSMILPSolver` and `MOSEKMILPSolver` on an LP only
 
+- `CPXMILPSolver`, `GRBMILPSolver`, `HiGHSMILPSolver` and `MOSEKMILPSolver`
+  declare `Modification::eColumnOp` in `concerned_by()`, since they delete
+  the columns of a `VariableGroupMod` of deleted `Variable` whole: a `Block`
+  listened to only by them leaves out the removal of the coefficients row by
+  row [see `Block::columns_taken_whole()`], which `test_column_op` checks
+
 ### Changed
 
 - with the shared libraries each backend is a plugin of its own, linked to
