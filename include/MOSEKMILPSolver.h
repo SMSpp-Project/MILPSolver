@@ -542,6 +542,16 @@ class MOSEKMILPSolver : public MILPRelaxationSolver {
  bool remove_columns( const std::vector< Variable * > & vars ,
                       const GroupModification * gmod ) override;
 
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// what is read: what MILPSolver reads, and a VariableGroupMod whole
+ /** remove_columns() deletes the columns, and the coefficients with them,
+  * hence the removal of the coefficients from the Constraint and the
+  * Objective is of no use here [see Modification::eVariableOp]. */
+
+ [[nodiscard]] Modification::ModConcern concerned_by( void ) const override {
+  return( MILPSolver::concerned_by() | Modification::eVariableOp );
+  }
+
  /// changes the linear coefficients of a whole group in one operation
  /** One MSK_putaijlist() for the entries of the rows and one MSK_putclist()
   * for the costs, the old value of each cost being read once for the whole

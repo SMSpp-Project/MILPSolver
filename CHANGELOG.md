@@ -262,6 +262,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   back-end wraps its calls with `MILPSolver::timed()`, and with
   `intLogVerb` >= 2 `compute()` writes a line with those of each solve
 
+- `CPXMILPSolver`, `GRBMILPSolver`, `HiGHSMILPSolver` and `MOSEKMILPSolver`
+  declare `Modification::eVariableOp` in `concerned_by()`, since they take a
+  `VariableGroupMod` of removed `Variable` whole, deleting the columns: a
+  `Block` listened to only by them leaves out the removal of the
+  coefficients from the `Constraint` and the `Objective` [see
+  `Block::variable_ops_taken_whole()`], which `test_variable_op` checks
+
 ### Changed
 
 - `tools/install_milp_backends.sh` and `.ps1` take `--toolchain`
