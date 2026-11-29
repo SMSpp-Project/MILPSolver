@@ -6,7 +6,7 @@
  *
  * GRBMILPSolver implements a general purpose solver that is able to tackle a
  * MI-QCQP problem expressed by a Block using Gurobi Optimizer. Only supports
- * Gurobi versions >= 10.0.1.
+ * Gurobi versions >= 10.0.0.
  *
  * \author Enrico Calandrini \n
  *         Dipartimento di Informatica \n

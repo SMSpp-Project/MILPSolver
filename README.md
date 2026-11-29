@@ -159,6 +159,7 @@ SMS++ lists. What follows is about building it yourself.
 
 - for `GRBMILPSolver` you will need
   [GUROBI Optimizer](https://www.gurobi.com/solutions/gurobi-optimizer)
+  10.0.0 or later
 
 - for `HiGHSMILPSolver` you will need [HiGHS](https://highs.dev) 1.8.0 or
   later
@@ -343,12 +344,12 @@ All the available `:MILPSolver`s support the parameter names of the
 corresponding solver in the `Configuration` files. To do so, they need
 header files *\_defs.h and *\_maps.h that depend on the versions of the
 solver currently installed on the system. Such headers can be generated
-with the `cpx_pars` , `scip_pars` , `grb_pars` , `highs_pars` and
-`pips_pars` executables in the [tools](tools) folder. This is done
-automatically by cmake / make, so you should not bother about it. However,
-if you change the version of the underlying solver you may want to delete
-the corresponding *\_defs.h and *\_maps.h header files so that they are
-rebuilt for the new one.
+with the `cpx_pars` , `scip_pars` , `grb_pars` , `highs_pars` ,
+`mosek_pars` and `pips_pars` executables in the [tools](tools) folder. This
+is done automatically by cmake / make, so you should not bother about it.
+However, if you change the version of the underlying solver you may want
+to delete the corresponding *\_defs.h and *\_maps.h header files so that
+they are rebuilt for the new one.
 
 
 ## Testers
@@ -373,13 +374,13 @@ non-convex a convex QP, depending on the order of its columns, or stall on
 it ([ERGO-Code/HiGHS#3322](https://github.com/ERGO-Code/HiGHS/issues/3322),
 fixed by [#3325](https://github.com/ERGO-Code/HiGHS/pull/3325), which no
 release of HiGHS contains yet). `HiGHSMILPSolver` works around it for
-continuous QPs: the Hessian is regularized by 1e-5 instead of the 1e-7 of
-HiGHS, the active set is stopped after an iteration limit, and a QP that it
-has not solved is solved again from scratch and, if needed, once more with
-the Hessian regularized by 1e-4. The QPs that HiGHS solves at the first
-attempt are not affected; all the details are in the documentation of
-`HiGHSMILPSolver`, and the workaround will be removed once a release of HiGHS
-with the fix has been checked.
+continuous QPs: the active set is stopped after an iteration limit, and a
+QP that it has not solved, or that it calls unbounded while all its columns
+are bounded, is solved again from scratch and, if needed, with the Hessian
+regularized by 1e-5 and then by 1e-4 instead of the 1e-7 of HiGHS. The QPs
+that HiGHS solves at the first attempt are not affected; all the details
+are in the documentation of `HiGHSMILPSolver`, and the workaround will be
+removed once a release of HiGHS with the fix has been checked.
 
 
 ## Getting help

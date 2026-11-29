@@ -1042,8 +1042,10 @@ class MILPSolver : public CDASolver
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// the value of the dual direction produced by the last get_dual_direction()
  /** What the back-end reports for its own certificate, which is CPLEX's
-  * dualfarkas proof and Gurobi's FarkasProof; the other two back-ends do not
-  * have it [see has_dual_direction_value()].
+  * dualfarkas proof and Gurobi's FarkasProof; MOSEK, Clarabel, PIQP and
+  * OSQP compute it out of the certificate, as the sum of the finite sides
+  * of the rows and bounds times their multipliers, and the other back-ends
+  * do not have it [see has_dual_direction_value()].
   *
   * THIS IS NOT THE CONSTANT OF THE CUT THE CERTIFICATE GIVES, and the two are
   * different numbers on any but the smallest models. What gives that constant
