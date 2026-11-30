@@ -593,7 +593,13 @@ void add_mip_starts(
  /// HiGHS back-end solve, called by MILPSolver::compute()
  /** Performs the actual HiGHS optimisation. Locking, Modification
   * processing and the LP cut-separation loop (intRelaxIntVars == 2) are
-  * all handled by MILPSolver::compute(). */
+  * all handled by MILPSolver::compute(). An LP that HiGHS leaves Unknown
+  * is solved again from scratch, one found unbounded again without the
+  * presolve, one still Unknown or with a solve error again by the other
+  * algorithm (the interior point after the simplex, and vice versa), and
+  * one still so by the primal simplex from scratch without the presolve
+  * [see run_primal_simplex()]; only then is it reported as kError. A limit
+  * set by the configuration gives kStopTime or kStopIter as it is. */
 
  int guts_of_compute( void ) override;
 
@@ -977,6 +983,16 @@ void add_mip_starts(
 
  /// calls Highs_run(), sizing again the scheduler of HiGHS if needed
  int run_highs( void );
+
+ /// solves the LP again by the primal simplex, from scratch, no presolve
+ /** Solves the LP once more by the primal simplex, without the basis of
+  * the previous runs and without the presolve, then gives the options
+  * solver, simplex_strategy and presolve back the values they had; returns
+  * the model status of HiGHS. It is the last attempt of guts_of_compute()
+  * at an LP that the dual simplex and the interior point have left with no
+  * answer (Unknown or SolveError): the phase 1 of the primal simplex is
+  * what proves an LP infeasible when the dual simplex fails to. */
+ int run_primal_simplex( void );
 
  /// whether HiGHS solves the current model with its interior point
  /** True on an LP (no integer columns, no Hessian) when solver is ipm, ipx
