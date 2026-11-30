@@ -141,6 +141,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `HiGHSMILPSolver` solves an LP that the dual simplex and the interior point
+  have left with an unknown status or a solve error once more by the primal
+  simplex, from scratch and without the presolve, before it answers
+  `kError`: on a badly scaled infeasible LP the dual simplex of HiGHS 1.16.0
+  can end so, from the previous basis and from scratch alike, the interior
+  point gives no certificate, and the phase 1 of the primal simplex proves
+  the infeasibility; `test_infeasible_lp` checks it, and that a simplex
+  iteration limit of the configuration still gives `kStopIter`
+
 - the generators of the parameters (`cpx_pars`, `grb_pars`, `scip_pars`,
   `highs_pars`, `mosek_pars`, `pips_pars`) run with OpenBLAS on one thread,
   in the CMake and in the makefile build: a back-end linked to OpenBLAS, as
