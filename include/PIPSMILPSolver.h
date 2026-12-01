@@ -3,8 +3,8 @@
 /*--------------------------------------------------------------------------*/
 /** @file
  * Header file for the PIPSMILPSolver class, implementing the MILPSolver
- * interface for LP problems using the PIPS-IPM++ parallel interior-point
- * solver.
+ * interface for LP and convex QP problems using the PIPS-IPM++ parallel
+ * interior-point solver.
  *
  * \author Enrico Calandrini \n
  *         Dipartimento di Informatica \n
@@ -58,11 +58,12 @@ namespace SMSpp_di_unipi_it
 /*--------------------------------------------------------------------------*/
 /*--------------------------- GENERAL NOTES --------------------------------*/
 /*--------------------------------------------------------------------------*/
-/// class for solving LP Blocks via the PIPS-IPM++ parallel IP solver
+/// class for solving LP and QP Blocks via the PIPS-IPM++ parallel IP solver
 /** The PIPSMILPSolver implements the MILPSolver interface using PIPS-IPM++,
  * an open-source, MPI-parallel interior-point solver for block-structured
- * linear programs. It is registered in the Solver factory, hence it can be
- * selected by name ("PIPSMILPSolver") in a BlockSolverConfig.
+ * linear and convex quadratic programs. It is registered in the Solver
+ * factory, hence it can be selected by name ("PIPSMILPSolver") in a
+ * BlockSolverConfig.
  *
  * PIPS-IPM++ solves problems with a dual block-angular structure. The Block
  * hierarchy is mapped onto a two-level PIPS tree as follows: the root node
@@ -75,9 +76,13 @@ namespace SMSpp_di_unipi_it
  *
  * The following restrictions apply:
  *
- * - only LP models are supported: models with a quadratic objective or
- *   quadratic constraints cause load_problem() to throw, and integer
- *   variables are only accepted if relaxed via intRelaxIntVars;
+ * - only LP and convex QP models are supported: the Hessian of a quadratic
+ *   objective is given to PIPS node by node, so a term x_i x_j whose
+ *   Variable are in different nodes causes load_problem() to throw, as do
+ *   quadratic constraints, and integer variables are only accepted if
+ *   relaxed via intRelaxIntVars; a model with a Hessian is solved with the
+ *   presolve of PIPS-IPM++ off and its outer BiCGStab given no iteration,
+ *   neither of them handling one right [see guts_of_compute()];
  *
  * - the Block needs at least one nested Block (i.e., the PIPS tree needs
  *   at least one leaf);
@@ -187,11 +192,12 @@ class PIPSMILPSolver : public MILPSolver
 
 /*--------------------------------------------------------------------------*/
  /// loads the problem from the Block and builds the PIPS input tree
- /** Loads the LP problem from the Block into the standard MILPSolver
+ /** Loads the LP or QP problem from the Block into the standard MILPSolver
   * representation, then builds the PIPS DistributedInputTree out of it (see
-  * the general notes for the mapping). It throws if the model has a
-  * quadratic objective or quadratic constraints, if (non-relaxed) integer
-  * variables are present, or if the Block has no nested Block. */
+  * the general notes for the mapping). It throws if the model has quadratic
+  * constraints, or a term x_i x_j of the objective whose Variable are in
+  * different nodes, if (non-relaxed) integer variables are present, or if
+  * the Block has no nested Block. */
  void load_problem( void ) override;
 
  // note: the public compute() entry point is inherited from MILPSolver;
@@ -254,16 +260,18 @@ class PIPSMILPSolver : public MILPSolver
   *   PIPS option has the opposite meaning).
   *
   * intMaxThread is stored locally as a total OpenMP thread budget across
-  * MPI_COMM_WORLD. A positive value sets OMP_NUM_THREADS and the OpenMP
-  * runtime to floor(intMaxThread / number_of_MPI_processes) before loading
-  * the PIPS model and before each solve. The default, 0, and positive
-  * budgets smaller than the process count leave the current environment
-  * and runtime settings unchanged (they do not undo an earlier positive
-  * setting). Negative values are rejected. All ranks must use the same budget. This sets the
-  * requested OpenMP team size; runtime limits can reduce the actual size.
+  * MPI_COMM_WORLD. A positive value sets the number of threads of the
+  * OpenMP runtime [see omp_set_num_threads()] to floor(intMaxThread /
+  * number_of_MPI_processes) before loading the PIPS model and before each
+  * solve, in the thread that calls them, from which PIPS-IPM++ takes it;
+  * the environment (OMP_NUM_THREADS) is not changed. The default, 0, and
+  * positive budgets smaller than the process count leave the current
+  * runtime settings unchanged (they do not undo an earlier positive
+  * setting). Negative values are rejected. All ranks must use the same
+  * budget. This sets the requested OpenMP team size; runtime limits can
+  * reduce the actual size.
   * It does not change the number of MPI processes or control non-OpenMP
-  * thread pools. The environment is process-global and must not be changed
-  * concurrently by different Solver instances.
+  * thread pools.
   *
   * Any other parameter is handled by the base class; in particular,
   * parameters that have no PIPS counterpart (say, dblUpCutOff and
@@ -397,40 +405,14 @@ class PIPSMILPSolver : public MILPSolver
 /*------------------- METHODS FOR MODIFYING THE PROBLEM --------------------*/
 /*--------------------------------------------------------------------------*/
 /** @name Methods for modifying the problem
- *
- * PIPS-IPM++ does not support changing the loaded model, hence every
- * Modification marks the model for a full rebuild: the base MILPSolver
- * representation and the PIPS tree are reconstructed from scratch (by
- * load_problem()) before the next solve, and all the other Modification
- * in the queue are discarded.
  * @{ */
 
- /// handles a Variable Modification by marking the model for a rebuild
- void var_modification( const VariableMod * mod ) override;
+ /// PIPS-IPM++ is not given the changes of a problem: it is loaded again
+ /** PIPS-IPM++ does not support changing the loaded model, hence a pending
+  * Modification has the base MILPSolver representation and the PIPS tree
+  * reconstructed from scratch by load_problem() before the next solve. */
 
- /// handles an Objective Modification by marking the model for a rebuild
- void objective_modification( const ObjectiveMod * mod ) override;
-
- /// handles a Constraint Modification by marking the model for a rebuild
- void const_modification( const ConstraintMod * mod ) override;
-
- /// handles a bound Modification by marking the model for a rebuild
- void bound_modification( const OneVarConstraintMod * mod ) override;
-
- /// handles an Objective Function Modification by marking a rebuild
- void objective_function_modification( const FunctionMod * mod ) override;
-
- /// handles a Constraint Function Modification by marking a rebuild
- void constraint_function_modification( const FunctionMod * mod ) override;
-
- /// handles an Objective FunctionModVars by marking the model for a rebuild
- void objective_fvars_modification( const FunctionModVars * mod ) override;
-
- /// handles a Constraint FunctionModVars by marking the model for a rebuild
- void constraint_fvars_modification( const FunctionModVars * mod ) override;
-
- /// handles a dynamic Modification by marking the model for a rebuild
- void dynamic_modification( const BlockModAD * mod ) override;
+ bool reload_on_modification( void ) override { return( true ); }
 
 /** @} ---------------------------------------------------------------------*/
 /*------------------- HANDLING OF THE PIPS PARAMETERS ----------------------*/
@@ -514,6 +496,9 @@ class PIPSMILPSolver : public MILPSolver
  int evaluate_nnz( int id , int * nnz ,
 		   const std::vector< const FRowConstraint * > & node_cons ,
 		   const std::vector< const ColVariable * > & vars ) const;
+
+ /// builds the Hessian blocks of the objective of each node [see hess_val]
+ void build_hessian( void );
 
  /// computes the global MILPSolver row indices of a set of constraints
  std::vector< int > compute_cons_global_idxs(
@@ -641,8 +626,8 @@ class PIPSMILPSolver : public MILPSolver
  /// nonzeros of the linking inequality contribution of node id
  static int nnz_link_ineq_cons( void * user_data , int id , int * nnz );
 
- /// identically zero count, used for the (absent) quadratic objective
- static int nnz_all_zero( void * user_data , int id , int * nnz );
+ /// nonzeros of the lower triangle of the Hessian block of node id
+ static int nnz_hessian( void * user_data , int id , int * nnz );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  // matrix callbacks; all matrices are in CSR row-major format
@@ -671,9 +656,9 @@ class PIPSMILPSolver : public MILPSolver
  static int mat_link_ineq_cons( void * user_data , int id , int * krowM ,
 				int * jcolM , double * M );
 
- /// identically empty matrix, used for the (absent) quadratic objective
- static int mat_all_zero( void * user_data , int id , int * krowM ,
-			  int * jcolM , double * M );
+ /// lower triangle of the Hessian block of the objective of node id
+ static int mat_hessian( void * user_data , int id , int * krowM ,
+			 int * jcolM , double * M );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  // vector callbacks: objective coefficients, rhs / row bounds, variable
@@ -787,6 +772,12 @@ class PIPSMILPSolver : public MILPSolver
 
  /// map from each variable to the PIPS node it is assigned to
  std::unordered_map< const ColVariable * , int > var_to_node;
+
+ /// the lower triangle of the Hessian block of each node, in CSR format
+ /// [see build_hessian()]: row starts, columns and values
+ std::vector< std::vector< int > > hess_krow;
+ std::vector< std::vector< int > > hess_jcol;
+ std::vector< std::vector< double > > hess_val;
 
 /*--------------------------------------------------------------------------*/
 /*---------------------- PRIVATE PART OF THE CLASS -------------------------*/

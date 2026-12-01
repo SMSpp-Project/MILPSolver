@@ -25,9 +25,18 @@
  * convention of MILPSolver::write_dual_solution(), which is why their absolute
  * value is compared).
  *
- * Every registered :MILPSolver among CPXMILPSolver, GRBMILPSolver and
- * HiGHSMILPSolver solves the program, and the optimal value and the duals are
- * checked. SCIPMILPSolver is left out because it gives the duals only when
+ * A second program checks which bound the reduced cost goes to when a column
+ * has two one-sided bounds, the LBConstraint x >= 0 and the UBConstraint
+ * x <= 1: with min x the optimum is x = 0, the reduced cost is 1 and it goes
+ * to the lower bound, with min -x the optimum is x = 1, the reduced cost is
+ * -1 and it goes to the upper one, the other bound getting 0 each time; the
+ * dual is minus the reduced cost, so -1 and 1 respectively.
+ *
+ * Every registered :MILPSolver among CPXMILPSolver, GRBMILPSolver,
+ * HiGHSMILPSolver, DAQPMILPSolver, QPOASESMILPSolver, ClarabelMILPSolver,
+ * ProxQPMILPSolver, PIQPMILPSolver, OSQPMILPSolver and HPIPMMILPSolver
+ * solves the program, and the optimal value and the duals are checked.
+ * SCIPMILPSolver is left out because it gives the duals only when
  * intComputeDuals is set, its presolve otherwise solving this program
  * without an LP; the reduced costs are handed to the bounds by
  * MILPSolver::write_dual_solution(), which is the same for all of them.
@@ -74,7 +83,10 @@ using namespace SMSpp_di_unipi_it;
 /// the :MILPSolver to try, each skipped if it is not in the Solver factory
 
 static const std::vector< std::string > SolverNames =
- { "CPXMILPSolver" , "GRBMILPSolver" , "HiGHSMILPSolver" };
+ { "CPXMILPSolver" , "GRBMILPSolver" , "MOSEKMILPSolver" , "HiGHSMILPSolver" ,
+   "DAQPMILPSolver" , "QPOASESMILPSolver" , "ClarabelMILPSolver" ,
+   "ProxQPMILPSolver" , "PIQPMILPSolver" , "OSQPMILPSolver" ,
+   "HPIPMMILPSolver" };
 
 /// the tolerance of every comparison
 
@@ -186,6 +198,78 @@ static bool solve( const std::string & solver_name )
  }
 
 /*--------------------------------------------------------------------------*/
+/// solves min c x s.t. x >= 0 , x <= 1, with two one-sided bounds
+/** Returns true if the reduced cost is on the bound its sign points to. */
+
+static bool solve_one_sided( const std::string & solver_name , double c )
+{
+ auto ab = new AbstractBlock();
+
+ auto x = new std::vector< ColVariable >( 1 );
+ ab->add_static_variable( *x , "x" );
+
+ auto lb = new std::vector< LBConstraint >( 1 );
+ (*lb)[ 0 ].set_variable( & (*x)[ 0 ] , eNoMod );
+ (*lb)[ 0 ].set_lhs( 0 , eNoMod );
+ ab->add_static_constraint( *lb , "x_lb" );
+
+ auto ub = new std::vector< UBConstraint >( 1 );
+ (*ub)[ 0 ].set_variable( & (*x)[ 0 ] , eNoMod );
+ (*ub)[ 0 ].set_rhs( 1 , eNoMod );
+ ab->add_static_constraint( *ub , "x_ub" );
+
+ auto obj = new FRealObjective( ab , new LinearFunction(
+                                    { std::make_pair( & (*x)[ 0 ] , c ) } ) );
+ obj->set_sense( Objective::eMin , eNoMod );
+ ab->set_objective( obj , eNoMod );
+
+ auto bsc = new BlockSolverConfig( 1 );
+ bsc->add_ComputeConfig( std::string( solver_name ) , nullptr );
+ bsc->apply( ab );
+ auto solver = static_cast< CDASolver * >(
+                                    ab->get_registered_solvers().front() );
+ solver->set_par( MILPSolver::intLogVerb , 0 );
+
+ const auto status = solver->compute( false );
+ bool ok = true;
+
+ std::cout << solver_name << " min " << c << " x: ";
+ if( status != Solver::kOK ) {
+  std::cout << "status " << status << " -> Error" << std::endl;
+  ok = false;
+  }
+ else {
+  solver->get_var_solution();
+  solver->get_dual_solution();
+
+  // the reduced cost is c, the dual of its bound - c; DAQP gives it to
+  // about 1e-6, hence the looser tolerance
+  const double lb_dual = c > 0 ? - c : 0;
+  const double ub_dual = c > 0 ? 0 : - c;
+  const double tol = 1e-5;
+  if( std::abs( (*lb)[ 0 ].get_dual() - lb_dual ) > tol ) {
+   std::cout << "dual of the lower bound " << (*lb)[ 0 ].get_dual()
+             << " != " << lb_dual << " ";
+   ok = false;
+   }
+  if( std::abs( (*ub)[ 0 ].get_dual() - ub_dual ) > tol ) {
+   std::cout << "dual of the upper bound " << (*ub)[ 0 ].get_dual()
+             << " != " << ub_dual << " ";
+   ok = false;
+   }
+
+  std::cout << ( ok ? "-> OK" : "-> Error" ) << std::endl;
+  }
+
+ bsc->clear();
+ bsc->apply( ab );
+ delete bsc;
+ delete ab;
+
+ return( ok );
+ }
+
+/*--------------------------------------------------------------------------*/
 /*-------------------------------- main() ----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
@@ -202,6 +286,10 @@ int main( void )
 
   if( ! solve( name ) )
    all_passed = false;
+
+  for( const double c : { 1.0 , -1.0 } )
+   if( ! solve_one_sided( name , c ) )
+    all_passed = false;
   }
 
  if( ! any_solver ) {

@@ -51,6 +51,38 @@ find_package(BLAS QUIET)
 find_package(LAPACK QUIET)
 find_package(Threads QUIET)
 
+# Drop the cached paths if one of them does not exist any more, so that
+# they are all searched again, together with the cached directories that do
+# not exist any more, so that they are derived again from the source tree
+set(_PIPS_cached PIPS_SOURCE_ROOT PIPS_LIBRARY PIPS_MUMPS_SOLVER_LIBRARY
+        PIPS_PARDISO_SOLVER_LIBRARY PIPS_PARDISO_ABSTRACT_LIBRARY
+        PIPS_MA57_LIBRARY PIPS_METIS_ADAPTER_LIBRARY PIPS_MUMPS_D_LIBRARY
+        PIPS_MUMPS_COMMON_LIBRARY PIPS_PORD_LIBRARY PIPS_PARDISO_LIBRARY
+        PIPS_METIS_LIBRARY PIPS_MPI_MPIFH_LIBRARY PIPS_GFORTRAN_LIBRARY)
+foreach (_var ${_PIPS_cached})
+    foreach (_path ${${_var}})
+        if (IS_ABSOLUTE "${_path}" AND NOT EXISTS "${_path}")
+            set(_PIPS_stale TRUE)
+        endif ()
+    endforeach ()
+endforeach ()
+if (_PIPS_stale)
+    message(STATUS "Cached PIPS-IPM++ paths not found, searching again")
+    foreach (_var ${_PIPS_cached})
+        unset(${_var} CACHE)
+    endforeach ()
+    foreach (_var PIPS_BUILD_DIR PIPS_CORE_LIB_DIR
+            PIPS_LINEAR_SOLVERS_LIB_DIR PIPS_PARDISO_DIR)
+        if (IS_ABSOLUTE "${${_var}}" AND NOT EXISTS "${${_var}}")
+            unset(${_var} CACHE)
+        endif ()
+    endforeach ()
+endif ()
+unset(_PIPS_cached)
+unset(_PIPS_stale)
+unset(_var)
+unset(_path)
+
 # Check if already in cache
 if (PIPS_SOURCE_ROOT AND PIPS_LIBRARY)
     set(PIPS_FOUND TRUE)
@@ -189,7 +221,8 @@ if (NOT PIPS_FOUND)
     # find_package(). It also sets <PackageName>_FOUND if REQUIRED_VARS
     # are set.
     # REQUIRED_VARS should be cache entries and not output variables. See:
-    # https://cmake.org/cmake/help/latest/module/FindPackageHandleStandardArgs.html
+    # https://cmake.org/cmake/help/latest/module/
+    # FindPackageHandleStandardArgs.html
     set(_PIPS_REQUIRED_VARS
             PIPS_SOURCE_ROOT
             PIPS_LIBRARY
@@ -258,6 +291,10 @@ if (PIPS_FOUND)
                 "${PIPS_METIS_ADAPTER_LIBRARY}")
     endif ()
 
+    # the adapters call into the core library, which --as-needed has already
+    # dropped if nothing before them did: it comes again after them
+    list(APPEND _PIPS_LINK_LIBRARIES "${PIPS_LIBRARY}")
+
     if (PIPS_WITH_MUMPS)
         list(APPEND _PIPS_LINK_LIBRARIES
                 "${PIPS_MUMPS_D_LIBRARY}"
@@ -273,14 +310,24 @@ if (PIPS_FOUND)
         list(APPEND _PIPS_LINK_LIBRARIES "${PIPS_METIS_LIBRARY}")
     endif ()
 
-    if (PIPS_MPI_MPIFH_LIBRARY AND UNIX AND NOT APPLE)
-        # This is the CMake equivalent of the --no-as-needed section in
-        # makefile-libPIPS, needed by some shared MUMPS/OpenMPI combinations.
+    # This is the CMake equivalent of the --no-as-needed section in
+    # makefile-libPIPS, needed by some shared MUMPS/OpenMPI combinations,
+    # where the linker has such sections; the section restores the state it
+    # found rather than turning --as-needed on, which would drop from the
+    # link the libraries that follow and that a module keeps with
+    # --no-as-needed so that its classes register themselves in the
+    # factories
+    if (PIPS_MPI_MPIFH_LIBRARY)
+        include(CheckLinkerFlag)
+        check_linker_flag(CXX "LINKER:--push-state,--no-as-needed,--pop-state"
+                PIPS_LINKER_PUSH_STATE)
+    endif ()
+    if (PIPS_MPI_MPIFH_LIBRARY AND PIPS_LINKER_PUSH_STATE)
         list(APPEND _PIPS_LINK_LIBRARIES
-                -Wl,--no-as-needed
+                -Wl,--push-state,--no-as-needed
                 "${PIPS_MPI_MPIFH_LIBRARY}"
                 MPI::MPI_CXX
-                -Wl,--as-needed)
+                -Wl,--pop-state)
     else ()
         if (PIPS_MPI_MPIFH_LIBRARY)
             list(APPEND _PIPS_LINK_LIBRARIES "${PIPS_MPI_MPIFH_LIBRARY}")

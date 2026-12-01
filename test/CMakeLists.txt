@@ -12,19 +12,9 @@
 
 # The classes of the modules register themselves in the factories from
 # static objects, which nothing here names: a shared library is kept by
-# what its module asks of the linker [see the CMakeLists.txt of the
-# module], while an archive has to be taken whole.
-if (NOT BUILD_SHARED_LIBS)
-    if (MSVC)
-        add_link_options("/WHOLEARCHIVE" "/FORCE:MULTIPLE")
-    else () # Unix
-        if (APPLE)
-            add_link_options("-Wl,-all_load")
-        else ()
-            add_link_options("-Wl,--whole-archive,--allow-multiple-definition")
-        endif ()
-    endif ()
-endif ()
+# what its module asks of the linker, while an archive has to be taken
+# whole [see SMSppModule.cmake of SMS++].
+smspp_keep_modules()
 
 # Utility: build a test executable linked against MILPSolver, copying the
 # runtime DLLs next to it on Windows.
@@ -32,34 +22,16 @@ function(add_milp_test target_name source)
     add_executable(${target_name} ${source})
     target_link_libraries(${target_name} PRIVATE SMS++::MILPSolver)
 
-    if (WIN32 AND BUILD_SHARED_LIBS AND NOT DEFINED ENV{CONDA_BUILD})
-        # On Windows with shared libraries enabled copies all runtime DLL
-        # dependencies next to the executable in the build directory
-        # (POST_BUILD), using CMake's TARGET_RUNTIME_DLLS generator expression
-        add_custom_command(TARGET ${target_name} POST_BUILD
-                COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                $<TARGET_RUNTIME_DLLS:${target_name}>
-                $<TARGET_FILE_DIR:${target_name}>
-                COMMAND_EXPAND_LISTS
-                COMMENT "Copying runtime DLLs next to ${target_name}.exe")
-    endif ()
+    smspp_copy_runtime(${target_name})
 endfunction()
 
 # Utility: register a batch file as a ctest driving the given executable.
 function(add_batch_test exe batch)
-    if (UNIX)
-        add_test(NAME ${exe}/${batch}
-                 COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/${batch}
-                         ${CMAKE_CURRENT_BINARY_DIR}/${exe}
-                 WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
-    elseif (WIN32)
-        add_test(NAME ${exe}/${batch}
-                 # using Git for Windows that includes Git Bash
-                 COMMAND "C:/Program Files/Git/bin/bash.exe"
-                         "${CMAKE_CURRENT_SOURCE_DIR}/${batch}"
-                         "$<TARGET_FILE:${exe}>"
-                 WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
-    endif ()
+    add_test(NAME ${exe}/${batch}
+             COMMAND ${SMSpp_BASH}
+                     "${CMAKE_CURRENT_SOURCE_DIR}/${batch}"
+                     "$<TARGET_FILE:${exe}>"
+             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 endfunction()
 
 # ----- test_cuts ----------------------------------------------------------- #
@@ -86,6 +58,20 @@ add_test(NAME test_dual
 add_milp_test(test_quad_modify test_quad_modify.cpp)
 add_test(NAME test_quad_modify
          COMMAND test_quad_modify
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
+# ----- test_quad_row_modify ------------------------------------------------ #
+
+add_milp_test(test_quad_row_modify test_quad_row_modify.cpp)
+add_test(NAME test_quad_row_modify
+         COMMAND test_quad_row_modify
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
+# ----- test_qp ------------------------------------------------------------- #
+
+add_milp_test(test_qp test_qp.cpp)
+add_test(NAME test_qp
+         COMMAND test_qp
          WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
 # ----- test_farkas --------------------------------------------------------- #
@@ -121,6 +107,62 @@ add_test(NAME test_stopped_bounds
 add_milp_test(test_free_rows test_free_rows.cpp)
 add_test(NAME test_free_rows
          COMMAND test_free_rows
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
+# ----- test_ipm_free_rows -------------------------------------------------- #
+
+add_milp_test(test_ipm_free_rows test_ipm_free_rows.cpp)
+add_test(NAME test_ipm_free_rows
+         COMMAND test_ipm_free_rows
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
+# ----- test_ipm_fallback --------------------------------------------------- #
+
+add_milp_test(test_ipm_fallback test_ipm_fallback.cpp)
+add_test(NAME test_ipm_fallback
+         COMMAND test_ipm_fallback
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
+# ----- test_cutoff_status -------------------------------------------------- #
+
+add_milp_test(test_cutoff_status test_cutoff_status.cpp)
+add_test(NAME test_cutoff_status
+         COMMAND test_cutoff_status
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
+# ----- test_free_workspace ------------------------------------------------- #
+
+add_milp_test(test_free_workspace test_free_workspace.cpp)
+add_test(NAME test_free_workspace
+         COMMAND test_free_workspace
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
+# ----- test_partial_solution ----------------------------------------------- #
+
+add_milp_test(test_partial_solution test_partial_solution.cpp)
+add_test(NAME test_partial_solution
+         COMMAND test_partial_solution
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
+# ----- test_qcp_dual ------------------------------------------------------- #
+
+add_milp_test(test_qcp_dual test_qcp_dual.cpp)
+add_test(NAME test_qcp_dual
+         COMMAND test_qcp_dual
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
+# ----- test_fail_feas ------------------------------------------------------ #
+
+add_milp_test(test_fail_feas test_fail_feas.cpp)
+add_test(NAME test_fail_feas
+         COMMAND test_fail_feas
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
+# ----- test_infeasible_lp -------------------------------------------------- #
+
+add_milp_test(test_infeasible_lp test_infeasible_lp.cpp)
+add_test(NAME test_infeasible_lp
+         COMMAND test_infeasible_lp
          WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
 # ----- test_dynamic -------------------------------------------------------- #

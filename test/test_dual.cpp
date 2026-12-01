@@ -7,11 +7,11 @@
  * that the convention established by RowConstraint regarding dual solutions
  * is respected by the Solver.
  *
- * \author Rafael Durbano Lobato \n
+ * \author Enrico Calandrini \n
  *         Dipartimento di Informatica \n
  *         Universita' di Pisa \n
  * 
- * \author Enrico Calandrini \n
+ * \author Rafael Durbano Lobato \n
  *         Dipartimento di Informatica \n
  *         Universita' di Pisa \n
  *
@@ -63,7 +63,8 @@ using namespace SMSpp_di_unipi_it;
 BlockSolverConfig * get_lpbsc( void )
 {
  static const std::vector< std::string > SolverNames =
-  { "CPXMILPSolver" , "GRBMILPSolver" , "HiGHSMILPSolver" , "SCIPMILPSolver" };
+  { "CPXMILPSolver" , "GRBMILPSolver" , "MOSEKMILPSolver" , "HiGHSMILPSolver" ,
+    "SCIPMILPSolver" };
 
  auto lpbsc = dynamic_cast< BlockSolverConfig * >(
 		     Configuration::deserialize( "LPPar-dual.txt" ) );
@@ -362,7 +363,10 @@ int test_dynamic_in_wrapper( void ) {
  int failures = 0;
 
  for( const std::string name :
-       { "CPXMILPSolver" , "GRBMILPSolver" , "HiGHSMILPSolver" } ) {
+       { "CPXMILPSolver" , "GRBMILPSolver" , "MOSEKMILPSolver" ,
+         "HiGHSMILPSolver" , "DAQPMILPSolver" , "QPOASESMILPSolver" ,
+         "ClarabelMILPSolver" , "ProxQPMILPSolver" , "PIQPMILPSolver" ,
+         "OSQPMILPSolver" , "HPIPMMILPSolver" } ) {
   Solver * solver;
   try {
    solver = Solver::new_Solver( name );

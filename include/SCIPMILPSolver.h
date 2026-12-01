@@ -20,8 +20,7 @@
  *         Dipartimento di Informatica \n
  *         Universita' di Pisa \n
  *
- * \copyright &copy; by Enrico Calandrini, Antonio Frangioni,
- *                   Niccolo' Iardella
+ * \copyright &copy; by Enrico Calandrini, Antonio Frangioni, Niccolo' Iardella
  */
 /*--------------------------------------------------------------------------*/
 /*----------------------------- DEFINITIONS --------------------------------*/
@@ -37,13 +36,17 @@
 
 #include "MILPSolver.h"
 
+#include <unordered_map>
+
 #include <scip/scip.h>
 #include <objscip/objscip.h>
 
 // Include the proper SCIP parameter mapping
 #include <boost/preprocessor/cat.hpp>
 #include <boost/preprocessor/stringize.hpp>
-#include BOOST_PP_STRINGIZE( BOOST_PP_CAT( BOOST_PP_CAT( BOOST_PP_CAT( BOOST_PP_CAT( SCIP , SCIP_VERSION_MAJOR ) , SCIP_VERSION_MINOR ) , SCIP_VERSION_PATCH ) , _defs.h ) )
+#include BOOST_PP_STRINGIZE( BOOST_PP_CAT( BOOST_PP_CAT( BOOST_PP_CAT( \
+         BOOST_PP_CAT( SCIP , SCIP_VERSION_MAJOR ) , SCIP_VERSION_MINOR ) , \
+         SCIP_VERSION_PATCH ) , _defs.h ) )
 
 /*--------------------------------------------------------------------------*/
 /*----------------------------- NAMESPACE ----------------------------------*/
@@ -52,6 +55,8 @@
 /// namespace for the Structured Modeling System++ (SMS++)
 namespace SMSpp_di_unipi_it
 {
+class SCIPMILPSolver_CutOff;  // the event handler of the cutoffs
+
 /*--------------------------------------------------------------------------*/
 /*----------------------- CLASS SCIPMILPSolver -----------------------------*/
 /*--------------------------------------------------------------------------*/
@@ -158,9 +163,6 @@ class SCIPMILPSolver : public MILPSolver
 /** @name Public Methods derived from base classes
  *  @{ */
 
- /// sets the Block that the Solver has to solve and initializes CPLEX.
- void set_Block( Block * block ) override;
-
  // note: the public compute() entry point is inherited from MILPSolver;
  // SCIPMILPSolver implements only the SCIP-specific solve in
  // guts_of_compute() below (protected)
@@ -252,20 +254,22 @@ class SCIPMILPSolver : public MILPSolver
 			  std::vector< double > & lhs );
 
  /* From within the class SCIPMILPSolver_Conhdlr it is not possible to set
-  * some protected field of the class useful to avoid collision between threads 
-  * when performing separation. Thus, the two following public functions allows 
+  * some protected field of the class useful to avoid collision between threads
+  * when performing separation. Thus, the two following public functions allows
   * us to obtain this results from external class. */
   
  void set_f_cb_mutex( void );
 
  void unset_f_cb_mutex( void );
 
- /// get the actual SCIP var used
- std::vector< SCIP_VAR * > get_SCIP_var( void );
+ /// the SCIP variables of the columns, in their order
+ const std::vector< SCIP_VAR * > & get_SCIP_var( void ) const {
+  return( vars );
+  }
 
   /** 
  * Adds multiple MIP starts to a MIP problem. This function allows the solver 
- * to receive multiple sets of starting values by providing vectors of variable 
+ * to receive multiple sets of starting values by providing vectors of variable
  * indices and corresponding values for each start.
  * 
  * NOTE: Partial solutions are allowed. In such cases, the solver will attempt 
@@ -503,6 +507,35 @@ class SCIPMILPSolver : public MILPSolver
    *  should be disabled.  */
  int ComputeDuals;
 
+ /// the solution of the last solve, kept by free_workspace()
+ /**< Valid from the end of the solve that free_workspace() follows to the
+  * start of the next one: the problem has no transformed form, hence no
+  * solution, after it, and it only changes within compute(), before the
+  * solve [see MILPSolver::process_modifications()]. */
+ struct KeptSolution {
+  bool valid = false;
+  SCIP_STATUS status = SCIP_STATUS_UNKNOWN;  ///< SCIPgetStatus()
+  double primalbound = 0;          ///< SCIPgetPrimalbound()
+  double dualbound = 0;            ///< SCIPgetDualbound()
+  long long nodes = 0;             ///< SCIPgetNTotalNodes()
+  bool has_sol = false;            ///< whether there was a best solution
+  std::vector< double > x;         ///< its values
+  bool dual_available = false;     ///< SCIPisDualSolAvailable()
+  bool has_duals = false;          ///< whether the two below were read
+  std::vector< double > pi;        ///< SCIPgetDualSolVal() of each row
+  std::vector< double > dj;        ///< SCIPgetVarRedcost() of each column
+  };
+ KeptSolution f_kept;
+
+ /// keeps the solution, and frees the transformed problem
+ /** Called after each solve of an LP ending optimal: the solution, and the
+  * duals if they are available, are kept, and the transformed problem is
+  * freed, with the LP and the rest of what SCIP keeps after a solve (as
+  * much as the problem itself). The next solve, which in SCIP starts from
+  * scratch after any change to the problem, does not need it. */
+
+ void free_workspace( void );
+
  /** vector containing the indices of the Configuration for the various
   * user cuts / lazy constraints separations in the "Configuration DB" */
  std::vector< int > CutSepCfgInd;
@@ -524,26 +557,64 @@ class SCIPMILPSolver : public MILPSolver
  std::vector< SCIP_CONS * > cons;  ///< SCIP constraints
 
  /* Nonlinear objective functions are not supported by SCIP and must be 
-  * modeled as constraint function. Thus, a problem like min xQx is reformulated
-  * into min z  s.t. z >= xQx.
+  * modeled as constraint function. Thus, a problem like min xQx is
+  * reformulated into min z  s.t. z >= xQx.
   * To map these new structures with the original model, we keep track 
   * of the generated auxiliary constraint and variable. 
   *
-  * NOTE: to modify a quadratic coefficient, in SCIP it is sufficient to 
-  * access the vector of coefficients returned by SCIPgetCoefsExprSum() 
-  * and change the element in the right position. Thus, we also keep track
-  * of the order in which the coefficients have been inserted using 
-  * vectors obj_idx1 and obj_idx2. */
+  * NOTE: to modify a quadratic coefficient, in SCIP it is sufficient to
+  * access the vector of coefficients returned by SCIPgetCoefsExprSum()
+  * and change the element in the right position, which qobj_pos gives for
+  * each term x_i x_j by the pair of the SCIP variables. A term stays in
+  * the expression, with coefficient 0 if need be, and the expression
+  * keeps its variables captured, so that the positions and the pointers
+  * stay valid while columns come and go. */
 
  /// SCIP auxiliary variables for QPs
  SCIP_VAR * obj_aux_var;
  /// SCIP auxiliary constraints for QPs
  SCIP_CONS * obj_aux_con;
- std::vector< int > qobj_idx1;
- std::vector< int > qobj_idx2;
+
+ /// hash of a pair of SCIP variables
+ struct QTermHash {
+  std::size_t operator()( const std::pair< SCIP_VAR * , SCIP_VAR * > & p )
+   const {
+   const auto h = std::hash< SCIP_VAR * >()( p.first );
+   return( h ^ ( std::hash< SCIP_VAR * >()( p.second ) +
+                 0x9e3779b97f4a7c15ULL + ( h << 6 ) + ( h >> 2 ) ) );
+   }
+  };
+
+ /// position of the term x_i x_j in the sum of obj_aux_con
+ std::unordered_map< std::pair< SCIP_VAR * , SCIP_VAR * > , int ,
+                     QTermHash > qobj_pos;
+
+ /// true if the objective has changed since SCIP was told whether the
+ /// problem is convex, which is then done before the next solve
+ bool f_check_convex{};
 
  double UpCutOff;  ///< externally set upper cutoff to terminate
  double LwCutOff;  ///< externally set lower cutoff to terminate
+
+ /// whether the cutoffs stop the current solve, i.e., that of a MIP
+ bool f_cutoff_on;
+
+ /// whether the bounds of SCIP have reached a cutoff
+ /** True if the cutoffs stop the current solve [see f_cutoff_on] and either
+  * the lower bound on the optimal value is at least dblUpCutOff or the
+  * upper bound is at most dblLwCutOff, both with the constant of the
+  * objective [see dblUpCutOff and dblLwCutOff in Solver.h]; the event
+  * handler SCIPMILPSolver_CutOff then interrupts SCIP. The incumbent is
+  * sol if it is given, the new one that SCIP has not yet taken for its
+  * primal bound, and the best solution of SCIP otherwise. */
+ bool cutoff_reached( SCIP_SOL * sol = nullptr );
+
+ /// gives the bounds of SCIP to the handlers of eProgress
+ /** The incumbent is \p sol as in cutoff_reached(), the nodes those of
+  * SCIP so far [see MILPSolver::progress()]. */
+ void scip_progress( SCIP_SOL * sol = nullptr );
+
+ friend class SCIPMILPSolver_CutOff;
 
 /*--------------------------------------------------------------------------*/
 /*------------------- PROTECTED METHODS OF THE CLASS -----------------------*/
@@ -599,8 +670,25 @@ class SCIPMILPSolver : public MILPSolver
  // no point in defining it, just calls the base class method
  // void dynamic_modification( const BlockModAD * mod ) override;
 
+ /// changes the linear coefficients of the Objective in place
+ void set_linear_objective( const std::vector< double > & obj ) override;
+
+ /// changes the diagonal of the quadratic Objective in place
+ void set_quadratic_objective( const std::vector< int > & cols ,
+                               const std::vector< double > & vals ) override;
+
+ /// changes coefficients of the linear rows in place
+ void set_matrix_coefficients(
+	    const std::vector< const FRowConstraint * > & rows ,
+	    const std::vector< int > & cols ,
+	    const std::vector< double > & vals ) override;
+
  /// adds a single new dynamic constraint
  void add_dynamic_constraint( const FRowConstraint * con ) override;
+
+ /// adds several dynamic constraints, registered at once
+ void add_dynamic_constraints(
+               const std::vector< const FRowConstraint * > & rows ) override;
 
  /// adds a single new dynamic bound
  void add_dynamic_bound( const OneVarConstraint * con ) override;
@@ -608,11 +696,23 @@ class SCIPMILPSolver : public MILPSolver
  /// adds a single new dynamic variable
  void add_dynamic_variable( const ColVariable * var ) override;
 
+ /// adds several dynamic variables, registered at once
+ void add_dynamic_variables(
+                  const std::vector< const ColVariable * > & cols ) override;
+
  /// removes a single dynamic constraint
  void remove_dynamic_constraint( const FRowConstraint * con ) override;
 
+ /// removes several dynamic constraints, compacting cons once
+ void remove_dynamic_constraints(
+               const std::vector< const FRowConstraint * > & rows ) override;
+
  /// removes a single dynamic variable
  void remove_dynamic_variable( const ColVariable * var ) override;
+
+ /// removes several dynamic variables, compacting vars once
+ void remove_dynamic_variables(
+                  const std::vector< const ColVariable * > & cols ) override;
 
  /// removes a single dynamic bound
  void remove_dynamic_bound( const OneVarConstraint * con ) override;
@@ -677,12 +777,26 @@ void generate_qcon_lincoeff( std::vector< SCIP_VAR * > & lidx ,
 			  std::vector< double > & qcoeff );
 
 /** Create the structures used to provide the quadratic objective matrix
- *  to SCIP (following some modifications). */
- void create_new_qobj( std::vector< int > & qidx1 ,
-			  std::vector< int > & qidx2 ,
+ *  to SCIP (following some modifications): the term qidx1[ k ] qidx2[ k ]
+ *  with coefficient qcoeff[ k ] in the sum of obj_aux_con. */
+ void create_new_qobj( std::vector< SCIP_VAR * > & qidx1 ,
+			  std::vector< SCIP_VAR * > & qidx2 ,
 			  std::vector< double > & qcoeff );
 
-/** @} ---------------------------------------------------------------------*/
+/** Changes the coefficient of the term v1 v2 in the sum of obj_aux_con,
+ *  adding c to it if delta, setting it to c otherwise; a missing term is
+ *  appended, and obj_aux_con created, only if c is not 0. f_check_convex
+ *  is set if the coefficient changes. */
+ void chg_qobj_coef( SCIP_VAR * v1 , SCIP_VAR * v2 , double c ,
+                     bool delta );
+
+/** Tells SCIP whether the problem is convex (constraints/nonlinear/
+ *  assumeconvex), i.e., whether the only nonlinear constraint is the
+ *  auxiliary one of a quadratic objective and it is convex [see
+ *  f_check_convex]. */
+ void set_assume_convex( void );
+
+/*--------------------------------------------------------------------------*/
 /*---------------------- METHODS FOR ADDING A CALLBACK ---------------------*/
 /*--------------------------------------------------------------------------*/
 /** @name Methods for add a new constraint which will eventually be 
@@ -713,7 +827,8 @@ void generate_qcon_lincoeff( std::vector< SCIP_VAR * > & lidx ,
                                          to column generation)? */
    SCIP_Bool    dynamic,            /**< is constraint dynamic? */
    SCIP_Bool    removable           /**< should the constraint be removed 
-                                         from the LP due to aging or cleanup? */
+                                         from the LP due to aging or
+                                         cleanup? */
    );
 
 /** Creates and captures a constraint which will be used as a separator. This
@@ -726,7 +841,8 @@ void generate_qcon_lincoeff( std::vector< SCIP_VAR * > & lidx ,
  */
  SCIP_RETCODE SCIPcreateSCIPMILPSolver_basiccb(
    SCIP*        scip,               /**< SCIP data structure */
-   SCIP_CONS**  cons,               /**< pointer to hold the created constraint */
+   SCIP_CONS**  cons,               /**< pointer to hold the created
+                                         constraint */
    const char*  name,               /**< name of constraint */
    const char*  Conhdlr_name,       /**< name of constraint handler */
    std::vector< SCIP_VAR * > vars,  /**< SCIP vars */
@@ -820,7 +936,7 @@ class SCIPMILPSolver_CBK : public scip::ObjConshdlr
 
 /** separation method of constraint handler for LP solution
 *
-*  Separates all constraints of the constraint handler. The method is called in 
+*  Separates all constraints of the constraint handler. The method is called in
 *  the LP solution loop, which means that a valid LP candidate exists.
 *
 *  Possible return values for *result (if more than one applies, the first in 
@@ -885,14 +1001,14 @@ class SCIPMILPSolver_CBK : public scip::ObjConshdlr
 *    nlocksneg, nlockspos), saying that rounding up is potentially rendering 
 *    the constraint's negation infeasible and rounding up is potentially 
 *    rendering the constraint itself infeasible.
-*  - If the constraint may get violated by changing the variable in any direction,
-*    it should call SCIPaddVarLocksType(scip, var, SCIP_LOCKTYPE_MODEL, 
-*    nlockspos + nlocksneg, nlockspos + nlocksneg).
+*  - If the constraint may get violated by changing the variable in any
+*    direction, it should call SCIPaddVarLocksType(scip, var,
+*    SCIP_LOCKTYPE_MODEL, nlockspos + nlocksneg, nlockspos + nlocksneg).
 *
 *    NOTE: when creating the caallback method, we don't know which variables 
-*    may get involved in future cuts or lazy constraints and in which direction.
-*    Thus, the last method will be always called on all the problem variables,
-*    in order to avoid SCIP from fixing them. 
+*    may get involved in future cuts or lazy constraints and in which
+*    direction. Thus, the last method will be always called on all the
+*    problem variables, in order to avoid SCIP from fixing them. 
 */
  virtual SCIP_DECL_CONSLOCK(scip_lock) override;
 
@@ -902,7 +1018,8 @@ class SCIPMILPSolver_CBK : public scip::ObjConshdlr
 /** @name Additional Callback Methods
  *  @{ */
 
-/** transforms constraint data into data belonging to the transformed problem */
+/** transforms constraint data into data belonging to the transformed
+ *  problem */
    virtual SCIP_DECL_CONSTRANS(scip_trans) override;
 
 /** frees specific constraint data */
@@ -910,7 +1027,7 @@ class SCIPMILPSolver_CBK : public scip::ObjConshdlr
 
  protected:
 
-/*--------------------------------------------------------------------------*/
+/** @} ---------------------------------------------------------------------*/
 /*-------------------- PROTECTED METHODS OF THE CLASS ----------------------*/
 /*--------------------------------------------------------------------------*/
 

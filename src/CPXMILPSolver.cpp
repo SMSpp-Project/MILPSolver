@@ -16,17 +16,16 @@
  *         Dipartimento di Informatica \n
  *         Universita' di Pisa \n
  *
- * \author Kostas Tavlaridis-Gyparakis \n
- *         Dipartimento di Informatica \n
- *         Universita' di Pisa \n
- *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
  *         Universita' di Pisa \n
  *
+ * \author Kostas Tavlaridis-Gyparakis \n
+ *         Dipartimento di Informatica \n
+ *         Universita' di Pisa \n
+ *
  * \copyright &copy; by Enrico Calandrini, Antonio Frangioni,
- *                      Niccolo' Iardella,
- *                      Donato Meoli
+ *                      Niccolo' Iardella, Donato Meoli
  */
 /*--------------------------------------------------------------------------*/
 /*---------------------------- IMPLEMENTATION ------------------------------*/
@@ -56,6 +55,8 @@
 #include <cstring>
 #include <cmath>
 #include <map>
+#include <mutex>
+#include <numeric>
 #include <algorithm>
 #include <queue>
 
@@ -78,7 +79,8 @@
 // include the proper CPLEX parameter mapping
 #include <boost/preprocessor/cat.hpp>
 #include <boost/preprocessor/stringize.hpp>
-#include BOOST_PP_STRINGIZE( BOOST_PP_CAT( BOOST_PP_CAT( CPX , CPX_VERSION ) , _maps.h ) )
+#include BOOST_PP_STRINGIZE( BOOST_PP_CAT( BOOST_PP_CAT( CPX , \
+         CPX_VERSION ) , _maps.h ) )
 
 /*--------------------------------------------------------------------------*/
 /*------------------------- NAMESPACE AND USING ----------------------------*/
@@ -160,18 +162,6 @@ CPXMILPSolver::~CPXMILPSolver()
 /*--------------------- DERIVED METHODS OF BASE CLASS ----------------------*/
 /*--------------------------------------------------------------------------*/
 
-void CPXMILPSolver::set_Block( Block * block )
-{
- if( block == f_Block )
-  return;
-
- MILPSolver::set_Block( block );
- UpCutOff = Inf< double >();
- LwCutOff = -Inf< double >();
- }
-
-/*--------------------------------------------------------------------------*/
-
 void CPXMILPSolver::clear_problem( unsigned int what )
 {
  MILPSolver::clear_problem( 0 );
@@ -182,6 +172,10 @@ void CPXMILPSolver::clear_problem( unsigned int what )
   }
 
  f_inverted_rows.clear();
+ f_kept = KeptSolution();
+ f_cstat.clear();
+ f_rstat.clear();
+ f_farkas_status = -1;
  }
 
 /*--------------------------------------------------------------------------*/
@@ -195,11 +189,16 @@ void CPXMILPSolver::load_problem( void )
  cpx_quad_var_aux.clear();
  cpx_quad_con_aux.clear();
  cpx_idx_aux_qvar.clear();
+ cpx_qrows_nolin.clear();
  f_inverted_rows.clear();
+ f_farkas_status = -1;
 
  if( lp )
   CPXfreeprob( env , & lp );
  lp = CPXcreateprob( env , & status , prob_name.c_str() );
+ f_kept = KeptSolution();
+ f_cstat.clear();
+ f_rstat.clear();
 
  std::vector< double > cpx_lb = lb;
  std::vector< double > cpx_ub = ub;
@@ -233,7 +232,8 @@ void CPXMILPSolver::load_problem( void )
  bool is_qcp = ( numquadrows > 0 );
 
  if( ! is_qcp ) {
-  // In the LP configuration we can simply add all the linear constraints together.
+  // In the LP configuration we can simply add all the linear constraints
+  // together.
   #if CPXMILPSOLVER_CHECK
     status = CPXcheckcopylp( env , lp , numcols , numrows , objsense ,
 			   objective.data() , cpx_rhs.data() , sense.data() ,
@@ -265,8 +265,9 @@ void CPXMILPSolver::load_problem( void )
  else {
   // In QCP models we add one constraint at time.
 
-  // Initialize vector mapping quadratic rows into auxiliary variables and constraints 
-  // with length equal to the number of rows (used when cons_modification = true).
+  // Initialize vector mapping quadratic rows into auxiliary variables and
+  // constraints with length equal to the number of rows (used when
+  // cons_modification = true).
   cpx_quad_var_aux.resize( numrows , -1 );
   cpx_quad_con_aux.resize( numrows , -1 );
 
@@ -299,7 +300,8 @@ void CPXMILPSolver::load_problem( void )
   int count_quad = 0; // Counter of already inserted quadratic constraint
   int num_qauxvar = 0; // Counter of already inserted auxiliary variables
   for( int i = 0 ; i < numrows ; i++ ) {
-    char * name = use_custom_names ? rowname[ i ] : NULL; // retrieve constraint name
+    // retrieve constraint name
+    char * name = use_custom_names ? rowname[ i ] : NULL;
     
     //if( q_part[ i ].nonZeros() == 0 ) {
     if( q_part[ i ].empty() ) {
@@ -362,6 +364,9 @@ void CPXMILPSolver::load_problem( void )
           cpx_rhs[ i ] , sense[ i ] , NULL , NULL , 
           qidx1.data() , qidx2.data() , qcoeff.data() , 
           name );
+
+        // a row that has no linear row in CPLEX
+        cpx_qrows_nolin.push_back( i );
       }
       else{
         // Case where q is not null
@@ -466,7 +471,8 @@ void CPXMILPSolver::load_problem( void )
     * order. For each k, qmatind[ k ] specifies the row number of the
     * corresponding coefficient, qmatval[ k ]. 
     * NOTE: Q must be symmetric when copied to CPLEX. */
-    std::vector< int > qmatbeg;     ///< Beginnings of q objective matrix columns
+    std::vector< int > qmatbeg;     ///< Beginnings of q objective matrix
+                                    ///< columns
     std::vector< int > qmatcnt;     ///< Sizes of q objective matrix columns
     std::vector< int > qmatind;     ///< Indices of rows for each coefficient
     std::vector< double > qmatval;  ///< All nonzero coefficients
@@ -483,9 +489,6 @@ void CPXMILPSolver::load_problem( void )
 
  // the base representation isn't needed anymore
  MILPSolver::clear_problem( 15 );
-
- UpCutOff = Inf< double >();
- LwCutOff = -Inf< double >();
 
  }  // end( CPXMILPSolver::load_problem )
 
@@ -531,6 +534,11 @@ int CPXMILPSolver::guts_of_compute( void )
  // Note: locking, process_modifications() and the LP cut separation loop
  // (when intRelaxIntVars == 2) are all handled by MILPSolver::compute().
  // This method is only responsible for the actual CPLEX call.
+
+ // what free_workspace() kept is the solution of the previous solve, and
+ // so is the Farkas certificate read last
+ f_kept.valid = false;
+ f_farkas_status = -1;
 
  // short-circuit: any FRowConstraint with lhs > rhs makes the problem
  // structurally infeasible (see f_inverted_rows documentation)
@@ -594,10 +602,10 @@ int CPXMILPSolver::guts_of_compute( void )
  if( ( int_vars > 0 ) && ( relax_int_vars != 2 ) ) {  // the MIP case- - - - -
 
   if( ( CutSepPar & 7 ) ||
-      ( UpCutOff < Inf< double >() ) || ( LwCutOff > Inf< double >() ) ) {
+      ( UpCutOff < Inf< double >() ) || ( LwCutOff > - Inf< double >() ) ) {
    // the callback has to be set
    CPXLONG cntxt = 0;
-   if( ( UpCutOff < Inf< double >() ) || ( LwCutOff > Inf< double >() ) )
+   if( ( UpCutOff < Inf< double >() ) || ( LwCutOff > - Inf< double >() ) )
     cntxt = CPX_CALLBACKCONTEXT_LOCAL_PROGRESS
           | CPX_CALLBACKCONTEXT_GLOBAL_PROGRESS;
    if( CutSepPar & 3 )
@@ -625,7 +633,7 @@ int CPXMILPSolver::guts_of_compute( void )
    return( sol_status );
    }
 
-  sol_status = decode_mip_status( CPXgetstat( env , lp ) );
+  sol_status = decode_mip_status( sol_stat() );
   return( sol_status );
   }
 
@@ -641,45 +649,362 @@ int CPXMILPSolver::guts_of_compute( void )
   current_Cntx_id = 0;
   }
 
- if( int status = is_qp ? CPXqpopt( env , lp ) : CPXlpopt( env , lp ) ) {
+ restore_basis();
+ const bool lp_cutoff = set_lp_cutoff();
+ const int status = optimize_ipm_fallback( is_qp );
+ if( lp_cutoff )
+  reset_lp_cutoff();
+
+ if( status ) {
   sol_status = decode_cpx_error( status );  // error
   return( sol_status );
   }
 
- int cpx_status = CPXgetstat( env , lp );
- // Ill-conditioned convex QPs can receive an infeasible status from
- // simplex even when their homogeneous constraints admit the zero point.
- // This occurs in scaled level masters with large multipliers. Verify the
- // status with one barrier solve before exposing it to callers as a proof
- // of infeasibility. Preserve all tolerances and restore the selected QP
- // method for subsequent solves; a low-precision retry remains low precision.
- if( is_qp && cpx_status == CPX_STAT_INFEASIBLE ) {
-  int method;
-  if( const int error = CPXgetintparam( env , CPXPARAM_QPMethod , & method ) ) {
-   sol_status = decode_cpx_error( error );
-   return( sol_status );
-   }
-  if( method != CPX_ALG_BARRIER ) {
-   if( const int error = CPXsetintparam( env , CPXPARAM_QPMethod ,
-                                       CPX_ALG_BARRIER ) ) {
-    sol_status = decode_cpx_error( error );
-    return( sol_status );
-    }
-   DEBUG_LOG( "Retrying an infeasible QP with barrier" << std::endl );
-   const int retry_error = CPXqpopt( env , lp );
-   const int restore_error = CPXsetintparam( env , CPXPARAM_QPMethod , method );
-   if( restore_error || retry_error ) {
-    sol_status = decode_cpx_error( restore_error ? restore_error : retry_error );
-    return( sol_status );
-    }
-   cpx_status = CPXgetstat( env , lp );
-   }
-  }
+ // Respect the selected algorithm and propagate its status directly.
+ // An infeasible primal level projection is an ordinary empty-level result.
+ // The dual simplex stopped by the limit on its objective that
+ // set_lp_cutoff() gives it has stopped at the cutoff of this Solver
+ const int stat = sol_stat();
+ if( lp_cutoff && ( ( stat == CPX_STAT_ABORT_OBJ_LIM ) ||
+                    ( stat == CPX_STAT_ABORT_DUAL_OBJ_LIM ) ) )
+  sol_status = kCutOff;
+ else
+  sol_status = decode_lqp_status( stat );
 
- sol_status = decode_lqp_status( cpx_status );
+ // with intFreeWorkspace, an LP optimal or stopped by the cutoff, whose
+ // solution is all in x, pi and dj, does without the memory CPLEX keeps
+ // after a solve until the next one
+ if( free_ws &&
+     ( ( stat == CPX_STAT_OPTIMAL ) || ( sol_status == kCutOff ) ) &&
+     ( CPXgetprobtype( env , lp ) == CPXPROB_LP ) )
+  free_workspace();
+
  return( sol_status );
 
  }  // end( CPXMILPSolver::guts_of_compute )
+
+/*--------------------------------------------------------------------------*/
+
+int CPXMILPSolver::optimize_ipm_fallback( bool is_qp )
+{
+ const int mpar = is_qp ? CPXPARAM_QPMethod : CPXPARAM_LPMethod;
+ int method = CPX_ALG_AUTOMATIC;
+ CPXgetintparam( env , mpar , & method );
+ if( ( ipm_fallback <= 0 ) || ( method == CPX_ALG_BARRIER ) )
+  return( is_qp ? CPXqpopt( env , lp ) : CPXlpopt( env , lp ) );
+
+ // the simplex stops at the smaller of the two limits, and only if it is
+ // that of intIPMFallback the barrier takes over
+ CPXLONG limit = 0;
+ CPXgetlongparam( env , CPXPARAM_Simplex_Limits_Iterations , & limit );
+ const bool own = ( ipm_fallback < limit );
+ if( own )
+  CPXsetlongparam( env , CPXPARAM_Simplex_Limits_Iterations , ipm_fallback );
+
+ int status = is_qp ? CPXqpopt( env , lp ) : CPXlpopt( env , lp );
+
+ if( own )
+  CPXsetlongparam( env , CPXPARAM_Simplex_Limits_Iterations , limit );
+
+ if( status || ( ! own ) ||
+     ( CPXgetstat( env , lp ) != CPX_STAT_ABORT_IT_LIM ) )
+  return( status );
+
+ return( CPXbaropt( env , lp ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void CPXMILPSolver::free_workspace( void )
+{
+ const int n = CPXgetnumcols( env , lp );
+ const int r = CPXgetnumrows( env , lp );
+
+ KeptSolution kept;
+ kept.x.resize( n );
+ kept.dj.resize( n );
+ kept.pi.resize( r );
+ kept.stat = CPXgetstat( env , lp );
+ if( CPXsolninfo( env , lp , & kept.method , & kept.type , & kept.pfeas ,
+                  & kept.dfeas ) ||
+     CPXgetobjval( env , lp , & kept.objval ) ||
+     ( n && ( CPXgetx( env , lp , kept.x.data() , 0 , n - 1 ) ||
+              CPXgetdj( env , lp , kept.dj.data() , 0 , n - 1 ) ) ) ||
+     ( r && CPXgetpi( env , lp , kept.pi.data() , 0 , r - 1 ) ) )
+  return;  // a solution that cannot be read whole is left in the problem
+
+ kept.bestobj_err = CPXgetbestobjval( env , lp , & kept.bestobjval );
+
+ // the basis, which a solve that ends without one (say, a barrier without
+ // crossover) does not have: the next solve then starts cold
+ std::vector< int > cstat( n ) , rstat( r );
+ if( CPXgetbase( env , lp , n ? cstat.data() : nullptr ,
+                 r ? rstat.data() : nullptr ) ) {
+  cstat.clear();
+  rstat.clear();
+  }
+
+ int status = 0;
+ auto copy = CPXcloneprob( env , lp , & status );
+ if( status || ( ! copy ) )
+  return;
+
+ CPXfreeprob( env , & lp );
+ lp = copy;
+
+ f_kept = std::move( kept );
+ f_kept.valid = true;
+ f_cstat = std::move( cstat );
+ f_rstat = std::move( rstat );
+
+ }  // end( CPXMILPSolver::free_workspace )
+
+/*--------------------------------------------------------------------------*/
+
+void CPXMILPSolver::restore_basis( void )
+{
+ if( f_cstat.empty() && f_rstat.empty() )
+  return;
+
+ auto cstat = std::move( f_cstat );
+ auto rstat = std::move( f_rstat );
+ f_cstat.clear();
+ f_rstat.clear();
+
+ const int n = CPXgetnumcols( env , lp );
+ const int r = CPXgetnumrows( env , lp );
+ if( ( std::size_t( n ) != cstat.size() ) ||
+     ( std::size_t( r ) != rstat.size() ) )
+  return;
+
+ // a deleted row whose slack was nonbasic, or a deleted column that was
+ // basic, leaves a number of basic statuses other than that of the rows:
+ // the slacks of the last rows make it up, and CPLEX repairs the basis if
+ // it comes out singular; if it cannot be made up, the solve starts cold
+ int nb = int( std::count( cstat.begin() , cstat.end() , CPX_BASIC ) +
+               std::count( rstat.begin() , rstat.end() , CPX_BASIC ) );
+ for( int i = r ; ( nb != r ) && ( i-- > 0 ) ; )
+  if( ( nb > r ) == ( rstat[ i ] == CPX_BASIC ) ) {
+   if( nb > r ) {
+    rstat[ i ] = CPX_AT_LOWER;
+    --nb;
+    }
+   else {
+    rstat[ i ] = CPX_BASIC;
+    ++nb;
+    }
+   }
+ if( nb != r )
+  return;
+
+ // a basis CPLEX refuses leaves the problem with none, i.e., the solve
+ // starts cold, which is all there is to do about it
+ CPXcopybase( env , lp , n ? cstat.data() : nullptr ,
+              r ? rstat.data() : nullptr );
+
+ }  // end( CPXMILPSolver::restore_basis )
+
+/*--------------------------------------------------------------------------*/
+
+void CPXMILPSolver::basis_add( int k , const std::vector< double > & lb ,
+                               const std::vector< double > & ub )
+{
+ if( f_cstat.empty() && f_rstat.empty() )  // no basis is kept
+  return;
+
+ f_rstat.insert( f_rstat.end() , k , CPX_BASIC );
+
+ for( std::size_t i = 0 ; i < lb.size() ; ++i )
+  if( lb[ i ] > -CPX_INFBOUND )
+   f_cstat.push_back( CPX_AT_LOWER );
+  else
+   f_cstat.push_back( ub[ i ] < CPX_INFBOUND ? CPX_AT_UPPER
+                                             : CPX_FREE_SUPER );
+
+ }  // end( CPXMILPSolver::basis_add )
+
+/*--------------------------------------------------------------------------*/
+
+void CPXMILPSolver::basis_del( const std::vector< int > & del , bool rows )
+{
+ if( f_cstat.empty() && f_rstat.empty() )  // no basis is kept
+  return;
+
+ // one pass, del being sorted
+ auto & stat = rows ? f_rstat : f_cstat;
+ std::size_t w = 0;
+ for( std::size_t i = 0 , d = 0 ; i < stat.size() ; ++i )
+  if( ( d < del.size() ) && ( int( i ) == del[ d ] ) )
+   ++d;
+  else
+   stat[ w++ ] = stat[ i ];
+ stat.resize( w );
+
+ }  // end( CPXMILPSolver::basis_del )
+
+/*--------------------------------------------------------------------------*/
+
+int CPXMILPSolver::dual_farkas( void )
+{
+ if( f_farkas_status < 0 ) {
+  f_farkas_y.assign( numrows , 0 );
+  f_farkas_proof = 0;
+  f_farkas_status = CPXdualfarkas( env , lp , f_farkas_y.data() ,
+                                   & f_farkas_proof );
+  }
+
+ return( f_farkas_status );
+
+ }  // end( CPXMILPSolver::dual_farkas )
+
+/*--------------------------------------------------------------------------*/
+
+std::vector< double > CPXMILPSolver::get_obj_coefficients(
+                                        const std::vector< int > & idx ) const
+{
+ std::vector< double > val( idx.size() );
+ if( idx.empty() )
+  return( val );
+
+ // a call costs much more than a coefficient, so the whole range is read
+ // unless it is far larger than the columns asked for
+ const auto [ mn , mx ] = std::minmax_element( idx.begin() , idx.end() );
+ const int lo = *mn;
+ const int hi = *mx;
+ if( std::size_t( hi - lo ) < 32 * idx.size() ) {
+  std::vector< double > range( hi - lo + 1 );
+  if( CPXgetobj( env , lp , range.data() , lo , hi ) )
+   throw( std::runtime_error(
+              "CPXMILPSolver::get_obj_coefficients: "
+              "an error occurred in CPXgetobj()" ) );
+  for( std::size_t i = 0 ; i < idx.size() ; ++i )
+   val[ i ] = range[ idx[ i ] - lo ];
+  }
+ else
+  for( std::size_t i = 0 ; i < idx.size() ; ++i )
+   if( CPXgetobj( env , lp , & val[ i ] , idx[ i ] , idx[ i ] ) )
+    throw( std::runtime_error(
+               "CPXMILPSolver::get_obj_coefficients: "
+               "an error occurred in CPXgetobj()" ) );
+
+ return( val );
+
+ }  // end( CPXMILPSolver::get_obj_coefficients )
+
+/*--------------------------------------------------------------------------*/
+
+int CPXMILPSolver::sol_stat( void ) const
+{
+ return( f_kept.valid ? f_kept.stat : CPXgetstat( env , lp ) );
+ }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+
+int CPXMILPSolver::sol_info( int * method , int * type , int * pfeas ,
+                             int * dfeas ) const
+{
+ if( ! f_kept.valid )
+  return( CPXsolninfo( env , lp , method , type , pfeas , dfeas ) );
+
+ if( method ) *method = f_kept.method;
+ if( type ) *type = f_kept.type;
+ if( pfeas ) *pfeas = f_kept.pfeas;
+ if( dfeas ) *dfeas = f_kept.dfeas;
+ return( 0 );
+ }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+
+int CPXMILPSolver::sol_objval( double * value ) const
+{
+ if( ! f_kept.valid )
+  return( CPXgetobjval( env , lp , value ) );
+
+ *value = f_kept.objval;
+ return( 0 );
+ }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+
+int CPXMILPSolver::sol_bestobjval( double * value ) const
+{
+ if( ! f_kept.valid )
+  return( CPXgetbestobjval( env , lp , value ) );
+
+ if( f_kept.bestobj_err )
+  return( f_kept.bestobj_err );
+ *value = f_kept.bestobjval;
+ return( 0 );
+ }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+
+// a range of what free_workspace() has kept, with the error CPLEX gives for
+// one outside the problem
+static int kept_range( const std::vector< double > & v , double * out ,
+                       int begin , int end )
+{
+ if( ( begin < 0 ) || ( end < begin - 1 ) ||
+     ( std::size_t( end + 1 ) > v.size() ) )
+  return( CPXERR_INDEX_RANGE );
+
+ std::copy( v.begin() + begin , v.begin() + end + 1 , out );
+ return( 0 );
+ }
+
+int CPXMILPSolver::sol_x( double * x , int begin , int end ) const
+{
+ if( ! f_kept.valid )
+  return( CPXgetx( env , lp , x , begin , end ) );
+ return( kept_range( f_kept.x , x , begin , end ) );
+ }
+
+int CPXMILPSolver::sol_pi( double * pi , int begin , int end ) const
+{
+ if( ! f_kept.valid )
+  return( CPXgetpi( env , lp , pi , begin , end ) );
+ return( kept_range( f_kept.pi , pi , begin , end ) );
+ }
+
+int CPXMILPSolver::sol_dj( double * dj , int begin , int end ) const
+{
+ if( ! f_kept.valid )
+  return( CPXgetdj( env , lp , dj , begin , end ) );
+ return( kept_range( f_kept.dj , dj , begin , end ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+bool CPXMILPSolver::set_lp_cutoff( void )
+{
+ // the cutoff on the bound that the dual simplex certifies: the lower one
+ // of a minimization, the upper one of a maximization [see dblUpCutOff and
+ // dblLwCutOff in Solver.h]; CPLEX lacks the constant of the objective
+ if( CPXgetprobtype( env , lp ) != CPXPROB_LP )
+  return( false );
+ const bool min = ( CPXgetobjsen( env , lp ) == CPX_MIN );
+ const double cut = min ? UpCutOff : LwCutOff;
+ if( ! std::isfinite( cut ) )
+  return( false );
+
+ f_lp_cutoff_par = min ? CPXPARAM_Simplex_Limits_UpperObj
+                       : CPXPARAM_Simplex_Limits_LowerObj;
+ CPXgetdblparam( env , f_lp_cutoff_par , & f_saved_cutoff );
+ CPXgetintparam( env , CPXPARAM_LPMethod , & f_saved_method );
+ CPXsetdblparam( env , f_lp_cutoff_par , cut - constant_value );
+ CPXsetintparam( env , CPXPARAM_LPMethod , CPX_ALG_DUAL );
+ return( true );
+
+ }  // end( CPXMILPSolver::set_lp_cutoff )
+
+/*--------------------------------------------------------------------------*/
+
+void CPXMILPSolver::reset_lp_cutoff( void )
+{
+ CPXsetdblparam( env , f_lp_cutoff_par , f_saved_cutoff );
+ CPXsetintparam( env , CPXPARAM_LPMethod , f_saved_method );
+
+ }  // end( CPXMILPSolver::reset_lp_cutoff )
 
 /*--------------------------------------------------------------------------*/
 
@@ -707,7 +1032,9 @@ int CPXMILPSolver::decode_mip_status( int status )
    // Deterministic time limit exceeded; no integer solution.
    return( kStopTime );
   case( CPXMIP_FAIL_FEAS ):
-   // Terminated because of an error, but integer solution exists.
+   // Terminated because of an error, but integer solution exists: it is
+   // given with no accuracy promise attached, as that of CPX_STAT_NUM_BEST
+   return( kLowPrecision );
   case( CPXMIP_FAIL_FEAS_NO_TREE ):
    // Out of memory, no tree available, integer solution exists.
   case( CPXMIP_FAIL_INFEAS ):
@@ -1170,10 +1497,10 @@ Solver::OFValue CPXMILPSolver::get_lb( void )
     case( kLowPrecision ): {
      int solnmethod , solntype , pfeasind , dfeasind;
      if( ( probtype == CPXPROB_LP ) &&
-         ( ! CPXsolninfo( env , lp , & solnmethod , & solntype ,
+         ( ! sol_info( & solnmethod , & solntype ,
                           & pfeasind , & dfeasind ) ) &&
          ( solntype == CPX_BASIC_SOLN ) && pfeasind && dfeasind ) {
-      CPXgetobjval( env , lp , & lower_bound );
+      sol_objval( & lower_bound );
       lower_bound += constant_value;
       }
      else
@@ -1182,6 +1509,7 @@ Solver::OFValue CPXMILPSolver::get_lb( void )
      }
     case( kOK ):
     case( kStopIter ):
+    case( kCutOff ):
     case( kStopTime ):
      switch( probtype ) {
       case( CPXPROB_MILP ):
@@ -1190,7 +1518,7 @@ Solver::OFValue CPXMILPSolver::get_lb( void )
       case( CPXPROB_FIXEDMIQP ):
       case( CPXPROB_MIQCP ):
        // a search stopped before it has any bound has CPLEX's infinity
-       if( CPXgetbestobjval( env , lp , & lower_bound ) ||
+       if( sol_bestobjval( & lower_bound ) ||
            ( std::abs( lower_bound ) >= CPX_INFBOUND ) ) {
         lower_bound = -Inf< OFValue >();
         break;
@@ -1205,14 +1533,14 @@ Solver::OFValue CPXMILPSolver::get_lb( void )
        // dual solution
        if( sol_status != kOK ) {
         int solnmethod , solntype , pfeasind , dfeasind;
-        if( CPXsolninfo( env , lp , & solnmethod , & solntype , & pfeasind ,
+        if( sol_info( & solnmethod , & solntype , & pfeasind ,
                          & dfeasind ) || ( solntype != CPX_BASIC_SOLN ) ||
             ( ! dfeasind ) ) {
          lower_bound = -Inf< OFValue >();
          break;
          }
         }
-       CPXgetobjval( env , lp , & lower_bound );
+       sol_objval( & lower_bound );
        lower_bound += constant_value;
       }
      break;
@@ -1223,7 +1551,8 @@ Solver::OFValue CPXMILPSolver::get_lb( void )
      if( f_callback_set ) {
       // The callback is set
       if( current_Cntx != nullptr ) {
-        CPXcallbackgetinfodbl( current_Cntx , CPXCALLBACKINFO_BEST_BND , & lower_bound );
+        CPXcallbackgetinfodbl( current_Cntx , CPXCALLBACKINFO_BEST_BND ,
+                               & lower_bound );
 
         lower_bound += constant_value;
         break;
@@ -1262,14 +1591,18 @@ Solver::OFValue CPXMILPSolver::get_lb( void )
       break;
       }
     case( kStopIter ):
+    case( kCutOff ):
     case( kStopTime ):
-     if( ! has_var_solution() ) {
+     // a solve stopped with a solution bounds its side only if the solution
+     // is feasible: that of an LP stopped by a limit of the dual simplex, as
+     // the cutoff, is dual feasible and not primal feasible
+     if( ( ! has_var_solution() ) || ( ! is_var_feasible() ) ) {
       lower_bound = -Inf< OFValue >();
       break;
       }
 
     case( kOK ):
-     CPXgetobjval( env , lp , & lower_bound );
+     sol_objval( & lower_bound );
      lower_bound += constant_value;
      break;
 
@@ -1279,7 +1612,8 @@ Solver::OFValue CPXMILPSolver::get_lb( void )
      if( f_callback_set ) {
       // The callback is set
       if( current_Cntx != nullptr ) {
-        CPXcallbackgetinfodbl( current_Cntx , CPXCALLBACKINFO_BEST_SOL , & lower_bound );
+        CPXcallbackgetinfodbl( current_Cntx , CPXCALLBACKINFO_BEST_SOL ,
+                               & lower_bound );
 
         lower_bound += constant_value;
         break;
@@ -1332,14 +1666,18 @@ Solver::OFValue CPXMILPSolver::get_ub( void )
       break;
       }
     case( kStopIter ):
+    case( kCutOff ):
     case( kStopTime ):
-     if( ! has_var_solution() ) {
+     // a solve stopped with a solution bounds its side only if the solution
+     // is feasible: that of an LP stopped by a limit of the dual simplex, as
+     // the cutoff, is dual feasible and not primal feasible
+     if( ( ! has_var_solution() ) || ( ! is_var_feasible() ) ) {
       upper_bound = Inf< OFValue >();
       break;
       }
 
     case( kOK ):
-     CPXgetobjval( env , lp , & upper_bound );
+     sol_objval( & upper_bound );
      upper_bound += constant_value;
      break;
 
@@ -1349,7 +1687,8 @@ Solver::OFValue CPXMILPSolver::get_ub( void )
      if( f_callback_set ) {
       // The callback is set
       if( current_Cntx != nullptr ) {
-        CPXcallbackgetinfodbl( current_Cntx , CPXCALLBACKINFO_BEST_SOL , & upper_bound );
+        CPXcallbackgetinfodbl( current_Cntx , CPXCALLBACKINFO_BEST_SOL ,
+                               & upper_bound );
 
         upper_bound += constant_value;
         break;
@@ -1385,10 +1724,10 @@ Solver::OFValue CPXMILPSolver::get_ub( void )
     case( kLowPrecision ): {
      int solnmethod , solntype , pfeasind , dfeasind;
      if( ( probtype == CPXPROB_LP ) &&
-         ( ! CPXsolninfo( env , lp , & solnmethod , & solntype ,
+         ( ! sol_info( & solnmethod , & solntype ,
                           & pfeasind , & dfeasind ) ) &&
          ( solntype == CPX_BASIC_SOLN ) && pfeasind && dfeasind ) {
-      CPXgetobjval( env , lp , & upper_bound );
+      sol_objval( & upper_bound );
       upper_bound += constant_value;
       }
      else
@@ -1397,6 +1736,7 @@ Solver::OFValue CPXMILPSolver::get_ub( void )
      }
     case( kOK ):
     case( kStopIter ):
+    case( kCutOff ):
     case( kStopTime ):
      switch( probtype ) {
       case( CPXPROB_MILP ):
@@ -1405,7 +1745,7 @@ Solver::OFValue CPXMILPSolver::get_ub( void )
       case( CPXPROB_FIXEDMIQP ):
       case( CPXPROB_MIQCP ):
        // a search stopped before it has any bound has CPLEX's infinity
-       if( CPXgetbestobjval( env , lp , & upper_bound ) ||
+       if( sol_bestobjval( & upper_bound ) ||
            ( std::abs( upper_bound ) >= CPX_INFBOUND ) ) {
         upper_bound = Inf< OFValue >();
         break;
@@ -1420,14 +1760,14 @@ Solver::OFValue CPXMILPSolver::get_ub( void )
        // dual solution
        if( sol_status != kOK ) {
         int solnmethod , solntype , pfeasind , dfeasind;
-        if( CPXsolninfo( env , lp , & solnmethod , & solntype , & pfeasind ,
+        if( sol_info( & solnmethod , & solntype , & pfeasind ,
                          & dfeasind ) || ( solntype != CPX_BASIC_SOLN ) ||
             ( ! dfeasind ) ) {
          upper_bound = Inf< OFValue >();
          break;
          }
         }
-       CPXgetobjval( env , lp , & upper_bound );
+       sol_objval( & upper_bound );
        upper_bound += constant_value;
       }
      break;
@@ -1438,7 +1778,8 @@ Solver::OFValue CPXMILPSolver::get_ub( void )
      if( f_callback_set ) {
       // The callback is set
       if( current_Cntx != nullptr ) {
-        CPXcallbackgetinfodbl( current_Cntx , CPXCALLBACKINFO_BEST_BND , & upper_bound );
+        CPXcallbackgetinfodbl( current_Cntx , CPXCALLBACKINFO_BEST_BND ,
+                               & upper_bound );
 
         upper_bound += constant_value;
         break;
@@ -1474,7 +1815,7 @@ Solver::OFValue CPXMILPSolver::get_ub( void )
 bool CPXMILPSolver::has_var_solution( void )
 {
  int solnmethod, solntype, pfeasind, dfeasind;
- int status = CPXsolninfo( env , lp , & solnmethod , & solntype ,
+ int status = sol_info( & solnmethod , & solntype ,
                            & pfeasind , & dfeasind );
  if( status )
   throw( std::runtime_error(
@@ -1497,7 +1838,7 @@ bool CPXMILPSolver::has_var_solution( void )
 bool CPXMILPSolver::is_var_feasible( void )
 {
  int solnmethod , solntype , pfeasind , dfeasind;
- if( CPXsolninfo( env , lp , & solnmethod , & solntype ,
+ if( sol_info( & solnmethod , & solntype ,
                   & pfeasind , & dfeasind ) )
   throw( std::runtime_error(
              "CPXMILPSolver::is_var_feasible: "
@@ -1530,7 +1871,7 @@ void CPXMILPSolver::get_var_solution( Configuration * solc )
   // auxiliary variables
   auto naux = int( cpx_idx_aux_qvar.size() );
   std::vector< double > x_q( numcols + naux , 0 );
-  if( CPXgetx( env , lp , x_q.data() , 0 , numcols + naux - 1 ) )
+  if( sol_x( x_q.data() , 0 , numcols + naux - 1 ) )
     throw( std::runtime_error(
                "CPXMILPSolver: unable to get the solution with "
                "CPXgetx() in QCP" ) );
@@ -1548,20 +1889,20 @@ void CPXMILPSolver::get_var_solution( Configuration * solc )
   }
  }
  else {
-  if( CPXgetx( env , lp , x.data() , 0 , numcols - 1 ) )
+  if( sol_x( x.data() , 0 , numcols - 1 ) )
     throw( std::runtime_error(
                "CPXMILPSolver::get_var_solution: "
                "unable to get the solution with CPXgetx()" ) );
  }
 
- MILPSolver::write_var_solution( x );
+ MILPSolver::write_var_solution( x , solc );
  }
 
 /*--------------------------------------------------------------------------*/
 
 bool CPXMILPSolver::has_var_direction( void )
 {
-  int sol_status = CPXgetstat( env , lp );
+  int sol_status = sol_stat();
   
   if( sol_status != CPX_STAT_UNBOUNDED )
     return( false );
@@ -1586,7 +1927,7 @@ void CPXMILPSolver::get_var_direction( Configuration * dirc )
                "unable to get the dual ray with CPXgetray()" ) );
  }
 
- MILPSolver::write_var_solution( x );
+ MILPSolver::write_var_solution( x , dirc );
 }
 
 /*--------------------------------------------------------------------------*/
@@ -1594,7 +1935,7 @@ void CPXMILPSolver::get_var_direction( Configuration * dirc )
 bool CPXMILPSolver::has_dual_solution( void )
 {
  int solnmethod , solntype , pfeasind , dfeasind;
- if( CPXsolninfo( env , lp , & solnmethod , & solntype ,
+ if( sol_info( & solnmethod , & solntype ,
 		  & pfeasind , & dfeasind ) )
   throw( std::runtime_error(
              "CPXMILPSolver::has_dual_solution: "
@@ -1616,7 +1957,7 @@ bool CPXMILPSolver::has_dual_solution( void )
 bool CPXMILPSolver::is_dual_feasible( void )
 {
  int solnmethod , solntype , pfeasind , dfeasind;
- if( CPXsolninfo( env , lp , & solnmethod , & solntype ,
+ if( sol_info( & solnmethod , & solntype ,
 		  & pfeasind , & dfeasind ) )
   throw( std::runtime_error(
              "CPXMILPSolver::is_dual_feasible: "
@@ -1641,7 +1982,7 @@ void CPXMILPSolver::get_dual_solution( Configuration * solc )
 
  /* Dual values for constraints */
  if( numrows > 0 )
-  if( CPXgetpi( env , lp , pi_cpx.data() , 0 , numrows - nq_linnull - 1 ) )
+  if( sol_pi( pi_cpx.data() , 0 , numrows - nq_linnull - 1 ) )
    throw( std::runtime_error(
               "CPXMILPSolver::get_dual_solution: "
               "unable to get dual values with CPXgetpi()" ) );
@@ -1651,8 +1992,9 @@ void CPXMILPSolver::get_dual_solution( Configuration * solc )
  // Note that for a quadratic constraint we expect to don't have a dual value
  // with CPXgetpi(). However, this is true only for a quadratic constraint
  // with linear part empty. Otherwise (see CPXMILPSolver.h:631) we also
- // build a linear constraint (for which a dual value is available). In the same
- // case we also create an auxiliary variable that has to be removed from dj.
+ // build a linear constraint (for which a dual value is available). In the
+ // same case we also create an auxiliary variable that has to be removed
+ // from dj.
  int count_pi = 0;
  if( numquadrows == 0 ) {
   // Simple linear model
@@ -1662,44 +2004,51 @@ void CPXMILPSolver::get_dual_solution( Configuration * solc )
   // We need to evaluate dual values for quadratic constraint as explained in
   //https://www.ibm.com/docs/en/icos/20.1.0?topic=qcp-accessing-dual-values-reduced-costs-solutions
   std::vector< double > x_q( numcols + cpx_idx_aux_qvar.size() , 0 );
-  if( CPXgetx( env , lp , x_q.data() , 0 , numcols + cpx_idx_aux_qvar.size() - 1 ) )
+  if( sol_x( x_q.data() , 0 , numcols + cpx_idx_aux_qvar.size() - 1 ) )
     throw( std::runtime_error(
                "CPXMILPSolver: unable to get the solution with "
                "CPXgetx() in QCP" ) );
   
   for( int i = 0 ; i < numrows ; ++i ) {
-    if( q_part[ i ].empty() ) {
+    if( ! is_quad_row( i ) ) {
       // Simple Linear Constraint
       pi[ i ] = pi_cpx[ count_pi ];
       count_pi++;
     }
-    else{
-      // Quadratic Constraint: dual is not directly exposed by CPXgetpi,
-      // recover it from the KKT residual via evaluate_dual_qcon().
+    else if( cpx_quad_var_aux[ i ] != -1 ) {
+      // Quadratic Constraint with a linear part: it is q x + v <= q_0 with
+      // v >= x^T Q x, and the dual of the linear row is that of the row
+      pi[ i ] = pi_cpx[ count_pi ];
+      count_pi++;
+    }
+    else {
+      // Quadratic Constraint with no linear part: CPXgetpi() has no row
+      // for it, the dual is recovered from its dual slack
       pi[ i ] = evaluate_dual_qcon( i , x_q );
-
-      if( cpx_quad_con_aux[ i ] != -1 ) {
-        // Linear part available, simply skip the retrieved dual value
-        count_pi++;
-      }
     }   
   }
  }
  
  /* Dual values for variables */
- if( CPXgetdj( env , lp , dj.data() , 0 , 
+ if( sol_dj( dj.data() , 0 , 
       numcols + cpx_idx_aux_qvar.size() - 1 ) )
   throw( std::runtime_error(
              "CPXMILPSolver::get_dual_solution: "
              "unable to get reduced costs with CPXgetdj()"
 			     ) );
 
- // Now remove all dual values for auxiliary variables (supposed sorted).
- int count = 0;
- for( auto idx : cpx_idx_aux_qvar ) {
-  dj.erase( dj.begin() + idx - count );
-  ++count;
- }
+ // the reduced costs of the auxiliary columns go, in one pass over dj,
+ // their indices being sorted
+ {
+  std::size_t w = 0;
+  for( std::size_t j = 0 , a = 0 ; j < dj.size() ; ++j )
+   if( ( a < cpx_idx_aux_qvar.size() ) &&
+       ( int( j ) == cpx_idx_aux_qvar[ a ] ) )
+    ++a;
+   else
+    dj[ w++ ] = dj[ j ];
+  dj.resize( w );
+  }
 
  if( dj.size() != numcols )
    throw( std::runtime_error(
@@ -1707,23 +2056,25 @@ void CPXMILPSolver::get_dual_solution( Configuration * solc )
               "error retrieving reduced costs with CPXgetdj()" ) );
 
  // Call the method of the base class
- MILPSolver::write_dual_solution( pi , dj );
+ MILPSolver::write_dual_solution( pi , dj , solc );
 }
 
 /*--------------------------------------------------------------------------*/
 
 bool CPXMILPSolver::has_dual_direction( void )
 {
- std::vector< double > y( numrows , 0 );
- double proof = 0;
- return( ! bool( CPXdualfarkas( env , lp , y.data() , & proof ) ) );
+ // CPLEX gives no Farkas certificate of a problem with quadratic rows, and
+ // asking for one writes an error in its log
+ if( numquadrows > 0 )
+  return( false );
+
+ return( ! dual_farkas() );
  }
 
 /*--------------------------------------------------------------------------*/
 
 void CPXMILPSolver::get_dual_direction( Configuration * dirc )
 {
- std::vector< double > y( numrows , 0 );
  std::vector< double > dj( numcols , 0 );
 
  // CPXdualfarkas gives a Farkas certificate y so that:
@@ -1731,11 +2082,12 @@ void CPXMILPSolver::get_dual_direction( Configuration * dirc )
  //   If it is a <= constraint then y[ i ] <= 0 holds;
  //   If it is a >= constraint then y[ i ] >= 0 holds.
 
- double proof = 0;
- if( CPXdualfarkas( env , lp , y.data() , & proof ) )
+ // read once for has_dual_direction() too [see dual_farkas()]
+ if( dual_farkas() )
   throw( std::runtime_error(
              "CPXMILPSolver::get_dual_direction: "
              "an error occurred in CPXdualfarkas()" ) );
+ const auto & y = f_farkas_y;
 
  // the second output of CPXdualfarkas is the value the dual objective takes
  // along the certificate, in the sign convention of y, which here is the one
@@ -1743,15 +2095,7 @@ void CPXMILPSolver::get_dual_direction( Configuration * dirc )
  // with x free, y is ( 1 , -1 ) and the value is 5 = y' b, the same number
  // Gurobi reports once its own y is flipped
  // [see MILPSolver::f_dual_direction_value]
- f_dual_direction_value = proof;
-
- // the second output of CPXdualfarkas is the value the dual objective takes
- // along the certificate, in the sign convention of y, which here is the one
- // of CPXgetpi and is therefore left alone: for min 0 s.t. x >= 2 , x <= -3
- // with x free, y is ( 1 , -1 ) and the value is 5 = y' b, the same number
- // Gurobi reports once its own y is flipped
- // [see MILPSolver::f_dual_direction_value]
- f_dual_direction_value = proof;
+ f_dual_direction_value = f_farkas_proof;
 
  // CPXdjfrompi computes reduced costs from dual values
  // dj = c - A'y
@@ -1761,11 +2105,10 @@ void CPXMILPSolver::get_dual_direction( Configuration * dirc )
              "CPXMILPSolver::get_dual_direction: "
              "an error occurred in CPXdjfrompi()" ) );
 
- // with intHomogeneousDirection the multipliers of the columns are - A' y,
- // the ray of the homogeneous system, and what CPXdjfrompi() gives is
- // c - A' y, so the objective is taken back out
- // [see MILPSolver::intHomogeneousDirection]
- if( homogeneous_direction ) {
+ // the multipliers of the columns are - A' y, the ray of the homogeneous
+ // system, and what CPXdjfrompi() gives is c - A' y, so the objective is
+ // taken back out
+ {
   std::vector< double > cobj( numcols , 0 );
   if( CPXgetobj( env , lp , cobj.data() , 0 , numcols - 1 ) )
    throw( std::runtime_error(
@@ -1776,7 +2119,7 @@ void CPXMILPSolver::get_dual_direction( Configuration * dirc )
   }
 
  // Call the method of the base class
- MILPSolver::write_dual_solution( y , dj );
+ MILPSolver::write_dual_solution( y , dj , dirc );
 }
 
 /*--------------------------------------------------------------------------*/
@@ -1788,59 +2131,52 @@ void CPXMILPSolver::write_lp( const std::string & filename )
 
 /*--------------------------------------------------------------------------*/
 
+int CPXMILPSolver::cpx_skip_aux( int idx ) const
+{
+ // the auxiliary columns of the quadratic rows, sorted, come before the
+ // column of index idx as long as cpx_idx_aux_qvar[ k ] < idx + k, i.e.,
+ // cpx_idx_aux_qvar[ k ] - k < idx, which holds for a prefix of them, the
+ // left side being nondecreasing: the column moves past as many as that
+ int lo = 0;
+ int hi = int( cpx_idx_aux_qvar.size() );
+ while( lo < hi ) {
+  const int mid = ( lo + hi ) / 2;
+  if( cpx_idx_aux_qvar[ mid ] - mid < idx )
+   lo = mid + 1;
+  else
+   hi = mid;
+  }
+
+ return( idx + lo );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 int CPXMILPSolver::cpx_index_of_variable( const ColVariable * var ) const
 {
  auto idx = index_of_variable( var );
  if( idx == Inf< int >() )
   return( idx );
 
- bool is_qcp = ( numquadrows > 0 );
- 
- if( is_qcp ) {
-  // Simply "jump" quadratic constraints auxiliary variables
-  // We can use the cpx_idx_aux_qvar vector, containing all the indices
-  // of auxiliary variables already sorted.
-  int count = 0;
-  while( ( count < int( cpx_idx_aux_qvar.size() ) ) &&
-          ( cpx_idx_aux_qvar[ count ] < idx ) ) {
-    ++idx;
-    ++count;
-  }
+ return( cpx_skip_aux( idx ) );
  }
 
-  return( idx );
- }
+/*--------------------------------------------------------------------------*/
 
- /*--------------------------------------------------------------------------*/
-
-int CPXMILPSolver::cpx_index_of_dynamic_variable( const ColVariable * var ) const
+int CPXMILPSolver::cpx_index_of_dynamic_variable( const ColVariable * var )
+ const
 {
  auto idx = index_of_dynamic_variable( var );
  if( idx == Inf< int >() )
   return( idx );
 
- bool is_qcp = ( numquadrows > 0 );
- 
- if( is_qcp ) {
-  // Simply "jump" quadratic constraints auxiliary variables
-  // We can use the cpx_idx_aux_qvar vector, containing all the indices
-  // of auxiliary variables already sorted.
-  // note that the check that there still is one has to come first, or the
-  // vector is read past its end
-  int count = 0;
-  while( ( count < int( cpx_idx_aux_qvar.size() ) ) &&
-         ( cpx_idx_aux_qvar[ count ] < idx ) ) {
-    ++idx;
-    ++count;
-  }
- }
-
-  return( idx );
+ return( cpx_skip_aux( idx ) );
  }
 
 /*--------------------------------------------------------------------------*/
 
-int CPXMILPSolver::cpx_index_of_linear_constraint( const FRowConstraint * con ) const
+int CPXMILPSolver::cpx_index_of_linear_constraint(
+                                         const FRowConstraint * con ) const
 {
  auto idx = index_of_constraint( con );
  if( idx == Inf< int >() )
@@ -1854,25 +2190,17 @@ int CPXMILPSolver::cpx_index_of_linear_constraint( const FRowConstraint * con ) 
  }
  else{
   // Check if we are actually asking the index of a linear constraint
-  if( ! q_part[ idx].empty() )
+  if( is_quad_row( idx ) )
     throw( std::runtime_error(
                "CPXMILPSolver::cpx_index_of_linear_constraint: "
                "tried to retrieve index of quadratic constraint "
       "with cpx_index_of_linear_constraint() method." ) );
 
-  // Simply "jump" quadratic constraints 
-  // NOTE: if the quadratic constraint has a linear part (see CPXMILPSolver.h:631)
-  // we are building also linear constraint. Thus, we will need to "jump"
-  // only quadratic constraint without a linear part, i.e. for which an 
-  // auxiliary variable has not been built.
-  auto new_idx = idx;
-  for( int j = 0 ; j < idx ; j++ ) {
-    if( ( ! q_part[ j ].empty() )  && ( cpx_quad_var_aux[ j ] == -1 ) ) {
-      // Quadratic constraint without linear part
-      new_idx--;
-    }
-   }
-  return( new_idx );
+  // a quadratic row with a linear part has a linear row in CPLEX too [see
+  // load_problem()], so only those with none are skipped
+  return( idx - int( std::lower_bound( cpx_qrows_nolin.begin() ,
+                                       cpx_qrows_nolin.end() , idx ) -
+                     cpx_qrows_nolin.begin() ) );
   }
  }
 
@@ -1996,7 +2324,7 @@ void CPXMILPSolver::const_modification( const ConstraintMod * mod )
 
  /* To change the coefficents, a FunctionMod must be used. */
 
- auto * con = dynamic_cast< FRowConstraint * >( mod->constraint() );
+ auto * con = memo_cast< FRowConstraint * >( mod->constraint() );
  if( ! con )  // this should not happen
   return;     // but in case, nothing to do
 
@@ -2161,32 +2489,15 @@ bool CPXMILPSolver::add_columns( const std::vector< Variable * > & vars ,
  if( ! read_column_group( vars , gmod , econs , evars , evals , cost ) )
   return( false );
 
- // The shared reader filters costs using current Function membership.
- // Rebuild them from the addition payloads so a later queued removal does
- // not suppress an earlier objective contribution in this CPLEX batch.
- std::fill( cost.begin() , cost.end() , 0.0 );
- for( const auto & submod : gmod->sub_Modifications() ) {
-  auto modl = dynamic_cast< const LinearFunctionModVarsAddd * >( submod.get() );
-  if( ( ! modl ) ||
-      ( ! dynamic_cast< const Objective * >( modl->function()->get_Observer() ) ) )
-   continue;
-
-  for( Index i = 0 ; i < modl->vars().size() ; ++i ) {
-   auto it = std::find( vars.begin() , vars.end() , modl->vars()[ i ] );
-   if( it == vars.end() )  // this group is not just adding the listed columns
-    return( false );       // nothing has been written yet
-   cost[ std::distance( vars.begin() , it ) ] += modl->coeff()[ i ];
-   }
-  }
-
- // the columns themselves, each born empty with its bounds and its type,
- // exactly as it is when the Modification arrive one by one
+ // the columns themselves, each born empty with its bounds, its type and
+ // its cost, all in one call
+ std::vector< const ColVariable * > cvars( vars.size() );
+ for( Index i = 0 ; i < vars.size() ; ++i )
+  cvars[ i ] = static_cast< const ColVariable * >( vars[ i ] );
+ add_dynamic_variables( cvars , cost );
  std::vector< int > vidx( vars.size() );
- for( Index i = 0 ; i < vars.size() ; ++i ) {
-  auto var = static_cast< const ColVariable * >( vars[ i ] );
-  add_dynamic_variable( var );
-  vidx[ i ] = cpx_index_of_variable( var );
-  }
+ for( Index i = 0 ; i < vars.size() ; ++i )
+  vidx[ i ] = cpx_index_of_variable( cvars[ i ] );
 
  // the entries of all the columns together, in one call
  std::vector< int > rows , cols;
@@ -2209,17 +2520,6 @@ bool CPXMILPSolver::add_columns( const std::vector< Variable * > & vars ,
   CPXchgcoeflist( env , lp , rows.size() , rows.data() , cols.data() ,
                   vals.data() );
 
- std::vector< int > oidx;
- std::vector< double > oval;
- for( Index i = 0 ; i < vars.size() ; ++i )
-  if( cost[ i ] != 0 ) {  // the column is born with a zero cost
-   oidx.push_back( vidx[ i ] );
-   oval.push_back( cost[ i ] );
-   }
-
- if( ! oidx.empty() )
-  CPXchgobj( env , lp , oidx.size() , oidx.data() , oval.data() );
-
  return( true );
 
  }  // end( CPXMILPSolver::add_columns )
@@ -2231,8 +2531,10 @@ bool CPXMILPSolver::remove_columns( const std::vector< Variable * > & vars ,
 {
  // deleting the column takes its coefficients away with it, so not one of
  // the rows it appears in is touched
- for( auto v : vars )
-  remove_dynamic_variable( static_cast< const ColVariable * >( v ) );
+ std::vector< const ColVariable * > cvars( vars.size() );
+ for( Index i = 0 ; i < vars.size() ; ++i )
+  cvars[ i ] = static_cast< const ColVariable * >( vars[ i ] );
+ remove_dynamic_variables( cvars );
 
  return( true );
 
@@ -2254,22 +2556,22 @@ bool CPXMILPSolver::change_coefficients(
  std::vector< double > odeltas;
 
  for( auto mod : mods ) {
-  auto modl = dynamic_cast< const C05FunctionModLin * >( mod );
+  auto modl = memo_cast< const C05FunctionModLin * >( mod );
   if( ! modl )
    return( false );
 
-  auto lf = dynamic_cast< const LinearFunction * >( mod->function() );
+  auto lf = memo_cast< const LinearFunction * >( mod->function() );
   if( ! lf )
    return( false );
 
-  auto modlr = dynamic_cast< const C05FunctionModLinRngd * >( modl );
-  auto modls = dynamic_cast< const C05FunctionModLinSbst * >( modl );
+  auto modlr = memo_cast< const C05FunctionModLinRngd * >( modl );
+  auto modls = memo_cast< const C05FunctionModLinSbst * >( modl );
   if( ( ! modlr ) && ( ! modls ) )
    return( false );
 
   auto obs = lf->get_Observer();
 
-  if( auto con = dynamic_cast< const FRowConstraint * >( obs ) ) {
+  if( auto con = memo_cast< const FRowConstraint * >( obs ) ) {
    auto row = cpx_index_of_linear_constraint( con );
    if( row == Inf< int >() )  // the Constraint is not (yet?) there, which is
     continue;                 // what the handler does with it one by one
@@ -2282,20 +2584,22 @@ bool CPXMILPSolver::change_coefficients(
      auto var = static_cast< const ColVariable * >( modl->vars()[ i ] );
      rows.push_back( row );
      cols.push_back( cpx_index_of_variable( var ) );
-     vals.push_back( cp[ idx ].second );
+     vals.push_back( cp[ idx ].second *
+                     variable_weight( cp[ idx ].first , con ) );
      }
 
    continue;
    }
 
-  if( dynamic_cast< const Objective * >( obs ) ) {
+  if( memo_cast< const Objective * >( obs ) ) {
    // Objective deltas describe the state at issuance, even if a later
    // queued modification has already removed the Variable from the Function.
+   const double w = objective_weight( lf );  // as one by one
    for( Block::Index i = 0 ; i < modl->vars().size() ; ++i ) {
     auto var = static_cast< const ColVariable * >( modl->vars()[ i ] );
     if( auto idx = cpx_index_of_variable( var ) ; idx < Inf< int >() ) {
      ocols.push_back( idx );
-     odeltas.push_back( modl->delta()[ i ] );
+     odeltas.push_back( w * modl->delta()[ i ] );
      }
     }
 
@@ -2305,34 +2609,54 @@ bool CPXMILPSolver::change_coefficients(
   return( false );  // a Function of something this Solver does not have
   }
 
- if( ! rows.empty() )
-  CPXchgcoeflist( env , lp , rows.size() , rows.data() , cols.data() ,
-                  vals.data() );
+ if( ! rows.empty() ) {
+  // CPLEX wants each ( row , column ) once, and an entry the group changes
+  // more than once keeps the value written last, as one by one
+  std::vector< int > ord( rows.size() );
+  std::iota( ord.begin() , ord.end() , 0 );
+  std::stable_sort( ord.begin() , ord.end() , [ & ]( int a , int b ) {
+   return( ( rows[ a ] < rows[ b ] ) ||
+           ( ( rows[ a ] == rows[ b ] ) && ( cols[ a ] < cols[ b ] ) ) );
+   } );
+  std::vector< int > r , c;
+  std::vector< double > v;
+  r.reserve( ord.size() );
+  c.reserve( ord.size() );
+  v.reserve( ord.size() );
+  for( auto i : ord )
+   if( ( ! r.empty() ) && ( r.back() == rows[ i ] ) &&
+       ( c.back() == cols[ i ] ) )
+    v.back() = vals[ i ];  // a later one in the group
+   else {
+    r.push_back( rows[ i ] );
+    c.push_back( cols[ i ] );
+    v.push_back( vals[ i ] );
+    }
+  CPXchgcoeflist( env , lp , r.size() , r.data() , c.data() , v.data() );
+  }
 
  if( ! ocols.empty() ) {
-  // the old cost of a column is read once for the whole group, and the
-  // deltas of a column the group touches more than once are summed: the
-  // result is the one the Modification give one at a time, where each of
-  // them reads back what the previous one has written
-  std::map< int , double > newval;
-  for( Block::Index i = 0 ; i < ocols.size() ; ++i ) {
-   auto it = newval.find( ocols[ i ] );
-   if( it == newval.end() ) {
-    double oldval;
-    CPXgetobj( env , lp , & oldval , ocols[ i ] , ocols[ i ] );
-    newval[ ocols[ i ] ] = oldval + odeltas[ i ];
-    }
-   else
-    it->second += odeltas[ i ];
-   }
+  // the old costs are read together, once for each column, and the deltas
+  // of a column the group touches more than once are summed in the order of
+  // the group: the result is the one the Modification give one at a time,
+  // where each of them reads back what the previous one has written
+  std::vector< int > ord( ocols.size() );
+  std::iota( ord.begin() , ord.end() , 0 );
+  std::stable_sort( ord.begin() , ord.end() , [ & ocols ]( int a , int b ) {
+   return( ocols[ a ] < ocols[ b ] );
+   } );
 
   std::vector< int > oidx;
-  std::vector< double > oval;
-  oidx.reserve( newval.size() );
-  oval.reserve( newval.size() );
-  for( const auto & el : newval ) {
-   oidx.push_back( el.first );
-   oval.push_back( el.second );
+  oidx.reserve( ord.size() );
+  for( auto i : ord )
+   if( oidx.empty() || ( oidx.back() != ocols[ i ] ) )
+    oidx.push_back( ocols[ i ] );
+
+  auto oval = get_obj_coefficients( oidx );
+  for( std::size_t p = 0 , j = 0 ; p < ord.size() ; ++p ) {
+   if( ocols[ ord[ p ] ] != oidx[ j ] )
+    ++j;
+   oval[ j ] += odeltas[ ord[ p ] ];
    }
 
   CPXchgobj( env , lp , oidx.size() , oidx.data() , oval.data() );
@@ -2483,7 +2807,7 @@ bool CPXMILPSolver::change_sides(
     return( false );  // nothing has been written yet
    }
 
-  auto con = dynamic_cast< FRowConstraint * >( mod->constraint() );
+  auto con = memo_cast< FRowConstraint * >( mod->constraint() );
   if( ! con )  // this should not happen
    return( false );
 
@@ -2551,16 +2875,17 @@ void CPXMILPSolver::objective_function_modification( const FunctionMod * mod )
  // MILPSolver::objective_function_modification( mod );
 
  auto f = mod->function();
+ const double w = objective_weight( f );
 
  // C05FunctionModLin - - - - - - - - - - - - - - - - - - - - - - - - - - - -
  // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
- if( auto modl = dynamic_cast< const C05FunctionModLin * >( mod ) ) {
+ if( auto modl = memo_cast< const C05FunctionModLin * >( mod ) ) {
 
-  if( dynamic_cast< const LinearFunction * >( f ) ) {
+  if( memo_cast< const LinearFunction * >( f ) ) {
    // Linear objective function
 
-   if( ( ! dynamic_cast< const C05FunctionModLinRngd * >( modl ) ) &&
-       ( ! dynamic_cast< const C05FunctionModLinSbst * >( modl ) ) )
+   if( ( ! memo_cast< const C05FunctionModLinRngd * >( modl ) ) &&
+       ( ! memo_cast< const C05FunctionModLinSbst * >( modl ) ) )
     throw( std::logic_error(
                 "CPXMILPSolver: unknown type of C05FunctionModLinRngd" ) );
 
@@ -2576,26 +2901,31 @@ void CPXMILPSolver::objective_function_modification( const FunctionMod * mod )
     auto var = static_cast< const ColVariable * >( modl->vars()[ i ] );
 
     if( auto vidx = cpx_index_of_variable( var ) ; vidx < Inf< int >() ) {
-     double oldval;
-     CPXgetobj( env , lp , &oldval , vidx , vidx );
      cidx.push_back( vidx );
-     nval.push_back( oldval + modl->delta()[ i ] );
+     nval.push_back( w * modl->delta()[ i ] );
      }
     }
 
-   if( ! cidx.empty() )
-    CPXchgobj( env , lp , cidx.size() , cidx.data() , nval.data() );
+   if( cidx.empty() )
+    return;
+
+   // the old coefficients, all read before any is written
+   auto oldval = get_obj_coefficients( cidx );
+   for( std::size_t j = 0 ; j < cidx.size() ; ++j )
+    nval[ j ] += oldval[ j ];
+
+   CPXchgobj( env , lp , cidx.size() , cidx.data() , nval.data() );
    return;
    }
 
-  if( auto qf = dynamic_cast< const DQuadFunction * >( f ) ) {
+  if( auto qf = memo_cast< const DQuadFunction * >( f ) ) {
    // quadratic objective function
 
    Subset idxs;
-   if( auto modlr = dynamic_cast< const C05FunctionModLinRngd * >( modl ) )
+   if( auto modlr = memo_cast< const C05FunctionModLinRngd * >( modl ) )
     idxs = qf->map_index( modl->vars() , modlr->range() );
    else
-    if( auto modls = dynamic_cast< const C05FunctionModLinSbst * >( modl ) )
+    if( auto modls = memo_cast< const C05FunctionModLinSbst * >( modl ) )
      idxs = qf->map_index( modl->vars() , modls->subset() );
     else
      throw( std::logic_error(
@@ -2616,17 +2946,19 @@ void CPXMILPSolver::objective_function_modification( const FunctionMod * mod )
     auto var = static_cast< const ColVariable * >( modl->vars()[ i ] );
 
     if( auto idx = *(idxit++) ; idx < Inf< Index >() ) {
-     int vidx = cpx_index_of_variable( var );
-     *(cidxit++) = vidx;
-      
-     // Retrieve old coefficient
-     double oldval;
-     CPXgetobj( env , lp , &oldval , vidx , vidx );
-
-     // Update new coefficient
-     *(nvit++) = oldval + modl->delta()[ i ];
+     *(cidxit++) = cpx_index_of_variable( var );
+     *(nvit++) = w * modl->delta()[ i ];
      }
    }
+
+   // a Variable no longer in the Function has no entry
+   cidx.resize( std::distance( cidx.begin() , cidxit ) );
+   nval.resize( cidx.size() );
+
+   // the old coefficients, all read before any is written
+   auto oldval = get_obj_coefficients( cidx );
+   for( std::size_t j = 0 ; j < cidx.size() ; ++j )
+    nval[ j ] += oldval[ j ];
 
    CPXchgobj( env , lp , cidx.size() , cidx.data() , nval.data() );
    return;
@@ -2640,7 +2972,7 @@ void CPXMILPSolver::objective_function_modification( const FunctionMod * mod )
 
  // C05FunctionMod- - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
  // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
- if( auto modl = dynamic_cast< const C05FunctionMod * >( mod ) ) {
+ if( auto modl = memo_cast< const C05FunctionMod * >( mod ) ) {
 
   if( modl->type() == C05FunctionMod::NothingChanged ) {
 
@@ -2653,12 +2985,12 @@ void CPXMILPSolver::objective_function_modification( const FunctionMod * mod )
                "CPXMILPSolver::objective_function_modification: "
                "unexpected *C05FunctionMod* from Objective Function" ) );
 
-   constant_value += shift;
+   constant_value += w * shift;
    return;
    }
 
-  auto qf = dynamic_cast< const QuadFunction * >( f );
-  auto dqf = dynamic_cast< const DQuadFunction * >( f );
+  auto qf = memo_cast< const QuadFunction * >( f );
+  auto dqf = memo_cast< const DQuadFunction * >( f );
   if( ( ! qf ) && ( ! dqf ) )
     throw( std::logic_error(
                "CPXMILPSolver::objective_function_modification: "
@@ -2667,12 +2999,13 @@ void CPXMILPSolver::objective_function_modification( const FunctionMod * mod )
   // Select correct quadratic function
   auto fqf = ( qf ) ? qf : dqf;
 
-  if( auto modlr = dynamic_cast< const DQuadFunctionModRngd * >( modl ) ) {
-   // we exploit the delta() vector of DQuadFunctionModRngd, giving the difference
-   // between the new and the old value of both linear and quadratic coefficient,
-   // to update the objective values without having to recompute them: since they are
-   // (potentially) a sum of terms, recomputing them would require fetching
-   // back all the terms, while the delta() can just be applied to the sum
+  if( auto modlr = memo_cast< const DQuadFunctionModRngd * >( modl ) ) {
+   // we exploit the delta() vector of DQuadFunctionModRngd, giving the
+   // difference between the new and the old value of both linear and
+   // quadratic coefficient, to update the objective values without having
+   // to recompute them: since they are (potentially) a sum of terms,
+   // recomputing them would require fetching back all the terms, while the
+   // delta() can just be applied to the sum
    Subset idxs = fqf->map_index( modlr->vars() , modlr->range() );
    c_Vec_p_Var * vars = & modlr->vars();
    c_v_coeff_pair * delta_coeff = & modlr->delta();
@@ -2684,16 +3017,17 @@ void CPXMILPSolver::objective_function_modification( const FunctionMod * mod )
    auto cidxit = cidx.begin();
    auto dcoeffit = delta_coeff->begin();
 
-   for( auto v : *vars )
+   // the delta of a Variable that is no longer in the Function (removed
+   // after the change, by a Modification still in the queue) is skipped
+   // along with it, so that the next Variable gets its own
+   for( auto v : *vars ) {
+    const auto & dc = *(dcoeffit++);
     if( auto idx = *(idxit++) ; idx < Inf< Index >() ) {
-     int cidx = cpx_index_of_variable( dynamic_cast< ColVariable * >( v ) );
+     int cidx = cpx_index_of_variable( memo_cast< ColVariable * >( v ) );
      *(cidxit++) = cidx;
       
-     // Retrieve old linear coefficient
-     double oldlinval;
-     CPXgetobj( env , lp , &oldlinval , cidx , cidx );
-     // Update new linear coefficient
-     *(nvit++) = oldlinval + std::get< 0 >( *dcoeffit );
+     // the delta of the linear coefficient, the old one being read later
+     *(nvit++) = w * std::get< 0 >( dc );
 
      // Retrieve old quadratic coefficient
      double oldqval;
@@ -2706,28 +3040,34 @@ void CPXMILPSolver::objective_function_modification( const FunctionMod * mod )
      // convexity. If the sign is ambiguous due to its small value, we 
      // should assign it a value of 0.
      double eps = 1e-12;
-     double newval = oldqval + 2 * std::get< 1 >( *dcoeffit );
-     if( abs( newval ) <= eps * std::max( std::abs( newval ) , 1.0 ) )
+     double newval = oldqval + 2 * w * std::get< 1 >( dc );
+     if( std::abs( newval ) <= eps * std::max( std::abs( newval ) , 1.0 ) )
       CPXchgqpcoef( env , lp , cidx , cidx , 0 );
      else
       CPXchgqpcoef( env , lp , cidx , cidx , newval );
-
-     dcoeffit++;
+     }
     }
 
    auto nsz = std::distance( nval.begin() , nvit );
    cidx.resize( nsz );
    nval.resize( nsz );
 
-   CPXchgobj( env , lp , idxs.size() , cidx.data() , nval.data() );
+   // the old linear coefficients, all read before any is written
+   auto oldval = get_obj_coefficients( cidx );
+   for( std::size_t j = 0 ; j < cidx.size() ; ++j )
+    nval[ j ] += oldval[ j ];
+
+   CPXchgobj( env , lp , nsz , cidx.data() , nval.data() );
    return;
    }
-  else if( auto modls = dynamic_cast< const DQuadFunctionModSbst * >( modl ) ) {
-   // we exploit the delta() vector of DQuadFunctionModSbst, giving the difference
-   // between the new and the old value of both linear and quadratic coefficient,
-   // to update the objective values without having to recompute them: since they are
-   // (potentially) a sum of terms, recomputing them would require fetching
-   // back all the terms, while the delta() can just be applied to the sum
+  else if( auto modls =
+            memo_cast< const DQuadFunctionModSbst * >( modl ) ) {
+   // we exploit the delta() vector of DQuadFunctionModSbst, giving the
+   // difference between the new and the old value of both linear and
+   // quadratic coefficient, to update the objective values without having
+   // to recompute them: since they are (potentially) a sum of terms,
+   // recomputing them would require fetching back all the terms, while the
+   // delta() can just be applied to the sum
    Subset idxs = fqf->map_index( modls->vars() , modls->subset() );
    c_Vec_p_Var * vars = & modls->vars();
    c_v_coeff_pair * delta_coeff = & modls->delta();
@@ -2739,16 +3079,17 @@ void CPXMILPSolver::objective_function_modification( const FunctionMod * mod )
    auto cidxit = cidx.begin();
    auto dcoeffit = delta_coeff->begin();
 
-   for( auto v : *vars )
+   // the delta of a Variable that is no longer in the Function (removed
+   // after the change, by a Modification still in the queue) is skipped
+   // along with it, so that the next Variable gets its own
+   for( auto v : *vars ) {
+    const auto & dc = *(dcoeffit++);
     if( auto idx = *(idxit++) ; idx < Inf< Index >() ) {
-     int cidx = cpx_index_of_variable( dynamic_cast< ColVariable * >( v ) );
+     int cidx = cpx_index_of_variable( memo_cast< ColVariable * >( v ) );
      *(cidxit++) = cidx;
       
-     // Retrieve old linear coefficient
-     double oldlinval;
-     CPXgetobj( env , lp , &oldlinval , cidx , cidx );
-     // Update new linear coefficient
-     *(nvit++) = oldlinval + std::get< 0 >( *dcoeffit );
+     // the delta of the linear coefficient, the old one being read later
+     *(nvit++) = w * std::get< 0 >( dc );
 
      // Retrieve old quadratic coefficient
      double oldqval;
@@ -2761,33 +3102,38 @@ void CPXMILPSolver::objective_function_modification( const FunctionMod * mod )
      // convexity. If the sign is ambiguous due to its small value, we 
      // should assign it a value of 0.
      double eps = 1e-12;
-     double newval = oldqval + 2 * std::get< 1 >( *dcoeffit );
-     if( abs( newval ) <= eps * std::max( std::abs( newval ) , 1.0 ) )
+     double newval = oldqval + 2 * w * std::get< 1 >( dc );
+     if( std::abs( newval ) <= eps * std::max( std::abs( newval ) , 1.0 ) )
       CPXchgqpcoef( env , lp , cidx , cidx , 0 );
      else
       CPXchgqpcoef( env , lp , cidx , cidx , newval );
-
-     dcoeffit++;
+     }
     }
 
    auto nsz = std::distance( nval.begin() , nvit );
    cidx.resize( nsz );
    nval.resize( nsz );
 
-   CPXchgobj( env , lp , idxs.size() , cidx.data() , nval.data() );
+   // the old linear coefficients, all read before any is written
+   auto oldval = get_obj_coefficients( cidx );
+   for( std::size_t j = 0 ; j < cidx.size() ; ++j )
+    nval[ j ] += oldval[ j ];
+
+   CPXchgobj( env , lp , nsz , cidx.data() , nval.data() );
    return;
    }
-  else if( auto modlq = dynamic_cast< const QuadFunctionModSbst * >( modl ) ) {
-   // we exploit the delta() vector of QuadFunctionModSbst, giving the difference
-   // between the new and the old value of both linear and quadratic coefficient,
-   // to update the objective values without having to recompute them: since they are
-   // (potentially) a sum of terms, recomputing them would require fetching
-   // back all the terms, while the delta() can just be applied to the sum.
+  else if( auto modlq = memo_cast< const QuadFunctionModSbst * >( modl ) ) {
+   // we exploit the delta() vector of QuadFunctionModSbst, giving the
+   // difference between the new and the old value of both linear and
+   // quadratic coefficient, to update the objective values without having
+   // to recompute them: since they are (potentially) a sum of terms,
+   // recomputing them would require fetching back all the terms, while the
+   // delta() can just be applied to the sum.
    // NOTE: in the actual version of QuadFunction, we expect to recieve one 
    // coefficient at time for each Modification.
    Subset idxs = fqf->map_index( modlq->vars() , modlq->subset() );
    c_Vec_p_Var vars = modlq->vars();
-   Coefficient delta_coeff = modlq->delta();
+   Coefficient delta_coeff = w * modlq->delta();
 
    if( idxs.size() != 2 )
     throw( std::logic_error(
@@ -2795,8 +3141,10 @@ void CPXMILPSolver::objective_function_modification( const FunctionMod * mod )
                "expected single coefficient Modification in "
                "QuadFunctionModSbst" ) );
 
-   int idx1 = cpx_index_of_variable( dynamic_cast< ColVariable * >( vars[ 0 ] ) );
-   int idx2 = cpx_index_of_variable( dynamic_cast< ColVariable * >( vars[ 1 ] ) );
+   int idx1 =
+    cpx_index_of_variable( memo_cast< ColVariable * >( vars[ 0 ] ) );
+   int idx2 =
+    cpx_index_of_variable( memo_cast< ColVariable * >( vars[ 1 ] ) );
 
    // Retrieve old quadratic coefficient
    double oldqval;
@@ -2810,7 +3158,7 @@ void CPXMILPSolver::objective_function_modification( const FunctionMod * mod )
    // should assign it a value of 0.
    double eps = 1e-12;
    double newval = oldqval + delta_coeff;
-   if( abs( newval ) <= eps * std::max( std::abs( newval ) , 1.0 ) )
+   if( std::abs( newval ) <= eps * std::max( std::abs( newval ) , 1.0 ) )
     CPXchgqpcoef( env , lp , idx1 , idx2 , 0 );
    else
     CPXchgqpcoef( env , lp , idx1 , idx2 , newval );
@@ -2830,16 +3178,86 @@ void CPXMILPSolver::objective_function_modification( const FunctionMod * mod )
 
 /*--------------------------------------------------------------------------*/
 
+void CPXMILPSolver::set_linear_objective( const std::vector< double > & obj )
+{
+ if( obj.empty() )
+  return;
+ std::vector< int > idx( obj.size() );
+ std::iota( idx.begin() , idx.end() , 0 );
+ if( int status = CPXchgobj( env , lp , int( obj.size() ) , idx.data() ,
+			     obj.data() ) )
+  throw( std::runtime_error( "CPXMILPSolver::set_linear_objective: "
+			     "CPXchgobj returned with status " +
+			     std::to_string( status ) ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void CPXMILPSolver::set_quadratic_objective( const std::vector< int > & cols ,
+                                    const std::vector< double > & vals )
+{
+ // CPLEX has a factor 1/2 in front of the quadratic part, and changes it
+ // only in a quadratic problem: a linear one that gets a quadratic term is
+ // loaded again; so is one whose quadratic part is not separable, where the
+ // diagonal coefficient that CPXchgqpcoef() leaves is not the one it is
+ // given
+ const int type = CPXgetprobtype( env , lp );
+ if( ( type != CPXPROB_QP ) && ( type != CPXPROB_MIQP ) ) {
+  if( std::any_of( vals.begin() , vals.end() ,
+                   []( double v ) { return( v != 0 ); } ) )
+   f_reset = true;
+  return;
+  }
+ if( CPXgetnumqpnz( env , lp ) > CPXgetnumquad( env , lp ) ) {
+  f_reset = true;
+  return;
+  }
+ for( std::size_t i = 0 ; i < cols.size() ; ++i )
+  if( int status = CPXchgqpcoef( env , lp , cols[ i ] , cols[ i ] ,
+                                 2 * vals[ i ] ) )
+   throw( std::runtime_error( "CPXMILPSolver::set_quadratic_objective: "
+                              "CPXchgqpcoef returned with status " +
+                              std::to_string( status ) ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void CPXMILPSolver::set_matrix_coefficients(
+		       const std::vector< const FRowConstraint * > & rows ,
+		       const std::vector< int > & cols ,
+		       const std::vector< double > & vals )
+{
+ std::vector< int > r , c;
+ std::vector< double > v;
+ for( std::size_t i = 0 ; i < rows.size() ; ++i ) {
+  const auto row = cpx_index_of_linear_constraint( rows[ i ] );
+  if( row == Inf< int >() )  // the Constraint is not (yet?) there
+   continue;
+  r.push_back( row );
+  c.push_back( cols[ i ] );
+  v.push_back( vals[ i ] );
+  }
+ if( r.empty() )
+  return;
+ if( int status = CPXchgcoeflist( env , lp , int( r.size() ) , r.data() ,
+				  c.data() , v.data() ) )
+  throw( std::runtime_error( "CPXMILPSolver::set_matrix_coefficients: "
+			     "CPXchgcoeflist returned with status " +
+			     std::to_string( status ) ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 void CPXMILPSolver::constraint_function_modification( const FunctionMod *mod )
 {
  // no point in calling the method of MILPSolver, as it does nothing
  // MILPSolver::constraint_function_modification( mod );
 
- auto lf = dynamic_cast< const LinearFunction * >( mod->function() );
+ auto lf = memo_cast< const LinearFunction * >( mod->function() );
  if( ! lf )
   return;
 
- auto con = dynamic_cast< const FRowConstraint * >( lf->get_Observer() );
+ auto con = memo_cast< const FRowConstraint * >( lf->get_Observer() );
  if( ! con )
   return;
 
@@ -2847,17 +3265,17 @@ void CPXMILPSolver::constraint_function_modification( const FunctionMod *mod )
  if( row == Inf< int >() )  // the constraint is not (yet?) there
   return;
 
- auto modl = dynamic_cast< const C05FunctionModLin * >( mod );
+ auto modl = memo_cast< const C05FunctionModLin * >( mod );
  if( ! modl )
   throw( std::logic_error(
              "CPXMILPSolver::constraint_function_modification: "
              "unexpected *C05FunctionModLin* from FRowConstraint" ) );
 
  Subset idxs;
- if( auto modlr = dynamic_cast< const C05FunctionModLinRngd * >( modl ) )
+ if( auto modlr = memo_cast< const C05FunctionModLinRngd * >( modl ) )
   idxs = lf->map_index( modl->vars() , modlr->range() );
  else
-  if( auto modls = dynamic_cast< const C05FunctionModLinSbst * >( modl ) )
+  if( auto modls = memo_cast< const C05FunctionModLinSbst * >( modl ) )
    idxs = lf->map_index( modl->vars() , modls->subset() );
   else
    throw( std::logic_error(
@@ -2873,8 +3291,9 @@ void CPXMILPSolver::constraint_function_modification( const FunctionMod *mod )
 
  for( auto v :  modl->vars() )
   if( auto idx = *(idxit++) ; idx < Inf< Index >() ) {
-   *(nvit++) = cp[ idx ].second;
-   *(cidxit++) = cpx_index_of_variable( static_cast< const ColVariable * >( v ) );
+   *(nvit++) = cp[ idx ].second * variable_weight( cp[ idx ].first , con );
+   *(cidxit++) =
+    cpx_index_of_variable( static_cast< const ColVariable * >( v ) );
    }
 
  auto nsz = std::distance( nval.begin() , nvit );
@@ -2906,11 +3325,11 @@ void CPXMILPSolver::objective_fvars_modification( const FunctionModVars *mod )
   return;
 
  // check the modification type
- if( ( ! dynamic_cast< const LinearFunctionModVarsAddd * >( mod ) ) &&
-     ( ! dynamic_cast< const DQuadFunctionModVarsAddd * >( mod ) ) &&
-     ( ! dynamic_cast< const QuadFunctionModVarsAddd * >( mod ) ) &&
-     ( ! dynamic_cast< const C05FunctionModVarsRngd * >( mod ) ) &&
-     ( ! dynamic_cast< const C05FunctionModVarsSbst * >( mod ) ) )
+ if( ( ! memo_cast< const LinearFunctionModVarsAddd * >( mod ) ) &&
+     ( ! memo_cast< const DQuadFunctionModVarsAddd * >( mod ) ) &&
+     ( ! memo_cast< const QuadFunctionModVarsAddd * >( mod ) ) &&
+     ( ! memo_cast< const C05FunctionModVarsRngd * >( mod ) ) &&
+     ( ! memo_cast< const C05FunctionModVarsSbst * >( mod ) ) )
   throw( std::invalid_argument(
              "CPXMILPSolver: this type of FunctionModVars is not handled"
 				) );
@@ -2920,6 +3339,7 @@ void CPXMILPSolver::objective_fvars_modification( const FunctionModVars *mod )
  values.reserve( nv );
 
  auto f = mod->function();
+ const double w = objective_weight( f );
  auto nav = f->get_num_active_var();
 
  // while changing the coefficients, we have to be careful about the fact
@@ -2929,7 +3349,7 @@ void CPXMILPSolver::objective_fvars_modification( const FunctionModVars *mod )
  // strictly in arrival order, they may no longer exist in the model;
  // more to the point, they may no longer be active in the LinearFunction
 
- if( dynamic_cast< const LinearFunction * >( f ) ) {
+ if( memo_cast< const LinearFunction * >( f ) ) {
   // Linear objective function modification
 
   // Additions carry their initial coefficients; removals may carry the
@@ -2937,17 +3357,19 @@ void CPXMILPSolver::objective_fvars_modification( const FunctionModVars *mod )
   // objective coefficient, including contributions from other Functions.
   const Function::Vec_FunctionValue * delta = nullptr;
   if( mod->added() ) {
-   auto modl = dynamic_cast< const LinearFunctionModVarsAddd * >( mod );
+   auto modl = memo_cast< const LinearFunctionModVarsAddd * >( mod );
    if( ! modl )
     throw( std::invalid_argument(
                "CPXMILPSolver: unexpected linear objective addition" ) );
    delta = & modl->coeff();
    }
-  else if( auto modr = dynamic_cast< const C05FunctionModVarsRngd * >( mod ) ) {
+  else if( auto modr =
+            memo_cast< const C05FunctionModVarsRngd * >( mod ) ) {
    if( modr->has_linear_delta() )
     delta = & modr->linear_delta();
    }
-  else if( auto mods = dynamic_cast< const C05FunctionModVarsSbst * >( mod ) ) {
+  else if( auto mods =
+            memo_cast< const C05FunctionModVarsSbst * >( mod ) ) {
    if( mods->has_linear_delta() )
     delta = & mods->linear_delta();
    }
@@ -2956,34 +3378,35 @@ void CPXMILPSolver::objective_fvars_modification( const FunctionModVars *mod )
   // tolerance with an absolute floor, not a test of Function membership;
   // genuine contributions below this threshold are also rounded to zero.
 
+  // Do not inspect current Function membership: additions and removals
+  // must be applied in their queued order, even after later model changes.
+  // Without a delta (a removal with no coefficient information) the whole
+  // objective coefficient is zeroed.
   for( Block::Index i = 0 ; i < nv ; ++i ) {
    auto var = static_cast< const ColVariable * >( mod->vars()[ i ] );
 
    if( auto idx = cpx_index_of_variable( var ) ; idx < Inf< int >() ) {
     indices.push_back( idx );
-    if( ! delta ) {
-     // Legacy removal: no coefficient information is available. Preserve
-     // the previous policy of zeroing the whole objective coefficient.
-     values.push_back( 0.0 );
-     continue;
-     }
+    values.push_back( delta ? w * ( *delta )[ i ] : 0.0 );
+    }
+   }
 
-    double oldval;
-    CPXgetobj( env , lp , &oldval , idx , idx );
-    const double change = ( *delta )[ i ];
-    double newval = oldval + change;
+  if( delta && ( ! indices.empty() ) ) {
+   // the old coefficients, all read before any is written
+   auto oldval = get_obj_coefficients( indices );
+   for( std::size_t j = 0 ; j < indices.size() ; ++j ) {
+    const double change = values[ j ];
+    double newval = oldval[ j ] + change;
 
     if( ! mod->added() ) {
-     const double scale = std::max( { 1.0 , std::abs( oldval ) ,
+     const double scale = std::max( { 1.0 , std::abs( oldval[ j ] ) ,
                                            std::abs( change ) } );
      if( std::isfinite( newval ) &&
          ( std::abs( newval ) <= obj_removal_tol * scale ) )
       newval = 0.0;
      }
 
-    // Do not inspect current Function membership: additions and removals
-    // must be applied in their queued order, even after later model changes.
-    values.push_back( newval );
+    values[ j ] = newval;
     }
    }
 
@@ -2992,13 +3415,13 @@ void CPXMILPSolver::objective_fvars_modification( const FunctionModVars *mod )
   return;
  }
 
- if( auto qf = dynamic_cast< const QuadFunction * >( f ) ) {
+ if( auto qf = memo_cast< const QuadFunction * >( f ) ) {
   // Quadratic objective function modification
   
   // Firstly check if we are simply removing variables
   if( ! mod->added() ) {
     for( Block::Index i = 0 ; i < mod->vars().size() ; ++i ) {
-      auto var = dynamic_cast< const ColVariable * >( mod->vars()[ i ] );
+      auto var = memo_cast< const ColVariable * >( mod->vars()[ i ] );
 
       if( auto idx = cpx_index_of_variable( var ) ; idx < Inf< int >() ) {
         // Set diagonal coefficient to 0
@@ -3014,18 +3437,20 @@ void CPXMILPSolver::objective_fvars_modification( const FunctionModVars *mod )
     return;
   }
 
-  auto modq = dynamic_cast< const SMSpp_di_unipi_it::QuadFunctionModVarsAddd * >( mod );
+  auto modq =
+   memo_cast< const SMSpp_di_unipi_it::QuadFunctionModVarsAddd * >( mod );
   if( ! modq )
     // This should never happen
     throw( std::invalid_argument(
                "CPXMILPSolver: unexpected type of Objective Function "
                "Modification" ) );
 
-  // we exploit the od_terms() vector of QuadFunctionModVarsAddd, giving the sum
-  // between the new and the old value of the quadratic coefficient, to update 
-  // the objective values without having to recompute them: since they are 
-  // (potentially) a sum of terms, recomputing them would require fetching back 
-  // all the terms, while the coeff() can just be applied to the sum.
+  // we exploit the od_terms() vector of QuadFunctionModVarsAddd, giving the
+  // sum between the new and the old value of the quadratic coefficient, to
+  // update the objective values without having to recompute them: since
+  // they are (potentially) a sum of terms, recomputing them would require
+  // fetching back all the terms, while the coeff() can just be applied to
+  // the sum.
   
   for( auto t : modq->od_terms() ) {
     int loc_idx1 = std::get<0>( t );
@@ -3034,8 +3459,10 @@ void CPXMILPSolver::objective_fvars_modification( const FunctionModVars *mod )
     auto var1 = qf->get_active_var( loc_idx1 );
     auto var2 = qf->get_active_var( loc_idx2 );
 
-    int glob_idx1 = cpx_index_of_variable( dynamic_cast< ColVariable * >( var1 ) );
-    int glob_idx2 = cpx_index_of_variable( dynamic_cast< ColVariable * >( var2 ) );
+    int glob_idx1 =
+     cpx_index_of_variable( memo_cast< ColVariable * >( var1 ) );
+    int glob_idx2 =
+     cpx_index_of_variable( memo_cast< ColVariable * >( var2 ) );
 
     // Retrieve old quadratic coefficient
     double oldqval;
@@ -3043,13 +3470,13 @@ void CPXMILPSolver::objective_fvars_modification( const FunctionModVars *mod )
 
     // quadratic coefficients need be changed one at a time
     CPXchgqpcoef( env , lp , glob_idx1 , glob_idx2 ,
-                  oldqval + std::get< 2 >( t ) );
+                  oldqval + ( w * std::get< 2 >( t ) ) );
   }
   // Here we don't need any return, as we know that any QuadFunction
   // derives from a DQuadFunction
  }
 
- if( auto dqf = dynamic_cast< const DQuadFunction * >( f ) ) {
+ if( auto dqf = memo_cast< const DQuadFunction * >( f ) ) {
   // Separable quadratic objective function modification
 
   // Firstly check if we are simply removing variables
@@ -3069,7 +3496,8 @@ void CPXMILPSolver::objective_fvars_modification( const FunctionModVars *mod )
     return;
   }
 
-  auto modq = dynamic_cast< const SMSpp_di_unipi_it::DQuadFunctionModVarsAddd * >( mod );
+  auto modq =
+   memo_cast< const SMSpp_di_unipi_it::DQuadFunctionModVarsAddd * >( mod );
   if( ! modq )
     // This should never happen
     throw( std::invalid_argument(
@@ -3087,22 +3515,25 @@ void CPXMILPSolver::objective_fvars_modification( const FunctionModVars *mod )
     auto var = static_cast< const ColVariable * >( mod->vars()[ i ] );
 
     if( auto idx = cpx_index_of_variable( var ) ; idx < Inf< int >() ) {
-      // Retrieve old coefficients
-      double oldval;
-      double oldqval;
-      CPXgetobj( env , lp , &oldval , idx , idx );
-      CPXgetqpcoef( env , lp , idx , idx , &oldqval );
-
-      indices.push_back( idx );
-      double nqval;
+      // a Variable that is not (any longer) in the Function changes nothing,
+      // and the two vectors stay of the same length
       if( auto cidx = dqf->is_active( var ) ; cidx < nav ) {
-        values.push_back( oldval + modq->coeff()[ i ].first );
-        nqval = oldqval + 2 * modq->coeff()[ i ].second;
-      }
+        double oldqval;
+        CPXgetqpcoef( env , lp , idx , idx , &oldqval );
 
-    CPXchgqpcoef( env , lp , idx , idx , nqval ); 
+        // the delta of the linear coefficient, the old one being read later
+        indices.push_back( idx );
+        values.push_back( w * modq->coeff()[ i ].first );
+        CPXchgqpcoef( env , lp , idx , idx ,
+                      oldqval + w * 2 * modq->coeff()[ i ].second );
+      }
     }
   }
+
+  // the old linear coefficients, all read before any is written
+  auto oldval = get_obj_coefficients( indices );
+  for( std::size_t j = 0 ; j < indices.size() ; ++j )
+   values[ j ] += oldval[ j ];
 
   CPXchgobj( env , lp , indices.size() , indices.data() , values.data() );
   return;
@@ -3127,7 +3558,7 @@ void CPXMILPSolver::constraint_fvars_modification(
  // no point in calling the method of MILPSolver, as it does nothing
  // MILPSolver::constraint_fvars_modification( mod );
 
- auto lf = dynamic_cast< const LinearFunction * >( mod->function() );
+ auto lf = memo_cast< const LinearFunction * >( mod->function() );
  if( ! lf )
   return;
 
@@ -3136,14 +3567,14 @@ void CPXMILPSolver::constraint_fvars_modification(
   return;
 
  // check the modification type
- if( ( ! dynamic_cast< const C05FunctionModVarsAddd * >( mod ) ) &&
-     ( ! dynamic_cast< const C05FunctionModVarsRngd * >( mod ) ) &&
-     ( ! dynamic_cast< const C05FunctionModVarsSbst * >( mod ) ) )
+ if( ( ! memo_cast< const C05FunctionModVarsAddd * >( mod ) ) &&
+     ( ! memo_cast< const C05FunctionModVarsRngd * >( mod ) ) &&
+     ( ! memo_cast< const C05FunctionModVarsSbst * >( mod ) ) )
   throw( std::invalid_argument(
              "CPXMILPSolver: this type of FunctionModVars is not handled"
 				) );
 
- auto con = dynamic_cast< const FRowConstraint * >( lf->get_Observer() );
+ auto con = memo_cast< const FRowConstraint * >( lf->get_Observer() );
  if( ! con )  // non-FRowConstraint Mods are silently ignored
   return;
 
@@ -3173,7 +3604,8 @@ void CPXMILPSolver::constraint_fvars_modification(
    indices.push_back( vidx );
    if( mod->added() ) {
     auto idx = lf->is_active( var );
-    values.push_back( idx < nav ? lf->get_coefficient( idx ) : 0 );
+    values.push_back( idx < nav ? lf->get_coefficient( idx ) *
+                      variable_weight( var , con ) : 0 );
     }
    else
     values.push_back( 0 );
@@ -3197,91 +3629,8 @@ void CPXMILPSolver::dynamic_modification( const BlockModAD * mod )
 
 void CPXMILPSolver::add_dynamic_constraint( const FRowConstraint * con )
 {
- // call the method of MILPSolver to update the dictionaries (only)
- MILPSolver::add_dynamic_constraint( con );
-
- auto f = con->get_function();
- if( ! f )
-  return;
- auto lf = dynamic_cast< const LinearFunction * >( f );
- if( ! lf )
-  throw( std::invalid_argument(
-            "CPXMILPSolver::add_dynamic_constraint: "
-            "the FRowConstraint is not linear" ) );
-
- const int nzcnt = lf->get_num_active_var();
- std::array< int , 2 > rmatbeg = { 0 , nzcnt };
- std::vector< int > rmatind;
- rmatind.reserve( nzcnt );
- std::vector< double > rmatval;
- rmatval.reserve( nzcnt );
-
- // gather the row in CSR form via the shared base-class helper
- scatter_lf_to_csr( lf ,
-                    [ this ]( const ColVariable * v ) {
-                     return( cpx_index_of_variable( v ) );
-                     } ,
-                    rmatind , rmatval );
-
- // decode the (lhs, rhs) pair into the CPLEX sense-and-rhs format.
- // Inverted rows (lhs > rhs) get encoded as a feasible equality at
- // con_rhs and recorded in f_inverted_rows; compute() short-circuits
- // to kInfeasible while the row stays in this state. See the
- // f_inverted_rows documentation for the rationale
- auto con_lhs = con->get_lhs();
- auto con_rhs = con->get_rhs();
- double rhs , rngval;
- char sense;
- bool inverted = false;
-
- if( con_lhs > con_rhs ) {
-  inverted = true;
-  sense = 'E';
-  rhs = con_rhs;
-  }
- else
-  if( con_lhs == con_rhs ) {
-   sense = 'E';
-   rhs = con_rhs;
-   }
-  else
-   if( con_lhs == -Inf< double >() ) {
-    sense = 'L';
-    rhs = con_rhs;
-    }
-   else
-    if( con_rhs == Inf< double >() ) {
-     sense = 'G';
-     rhs = con_lhs;
-     }
-    else {
-     sense = 'R';
-     rhs = con_lhs;
-     rngval = con_rhs - con_lhs;
-     }
-
- rhs = cpx_bound( rhs );
-
- // push the row into the CPLEX model. The CPXaddrows signature is
- // (env, lp, ccnt = 0, rcnt = 1, nzcnt, rhs, sense, rmatbeg, rmatind,
- //  rmatval, colname, rowname); ccnt = 0 means no new column is
- // introduced together with the row, which is the typical bundle-cut
- // insertion scenario
- CPXaddrows( env , lp , 0 , 1 , int( rmatind.size() ) , & rhs , & sense ,
-             rmatbeg.data() , rmatind.data() , rmatval.data() ,
-             nullptr , nullptr );
- if( sense == 'R' ) {
-  // the constraint has just been added at the end of the row list,
-  // so its CPLEX index is numrows - 1 (numrows has already been
-  // bumped by the MILPSolver::add_dynamic_constraint call above)
-  int index = numrows - 1;
-  CPXchgrngval( env , lp , 1 , & index , & rngval );
-  }
-
- if( inverted )
-  f_inverted_rows.insert( con );
-
- }  // end( CPXMILPSolver::add_dynamic_constraint )
+ add_dynamic_constraints( { con } );
+ }
 
 /*--------------------------------------------------------------------------*/
 
@@ -3291,67 +3640,49 @@ void CPXMILPSolver::add_dynamic_constraints(
  if( cons.empty() )
   return;
 
- // collect the rows that fit the batch path (equality / one-sided
- // inequality, lhs <= rhs) into a CSR-flavoured (rmatbeg, rmatind,
- // rmatval, sense, rhs) tuple, and route the remaining ranged rows or
- // inverted rows through the single-row fallback. Inverted rows (lhs
- // > rhs) need the f_inverted_rows bookkeeping that add_dynamic_constraint
- // performs row by row; ranged rows need the separate CPXchgrngval
- // post-step. Both are uncommon in the typical MasterProblemBlock
- // master and routing them one by one keeps CPXaddrows free of the
- // per-row exceptions while still amortising the API overhead of the
- // common case (cuts pushed by PolyhedralFunctionBlock as a single
- // batched BlockModAdd<FRowConstraint>)
+ // the rows in CSR form, with the sense and the rhs of each, the positions
+ // and the ranges of the ranged ones and the inverted ones
  std::vector< const FRowConstraint * > batch;
- std::vector< const FRowConstraint * > singles;
  batch.reserve( cons.size() );
- for( auto * c : cons ) {
-  if( ! c )
-   continue;
-  auto con_lhs = c->get_lhs();
-  auto con_rhs = c->get_rhs();
-  const bool inverted = con_lhs > con_rhs;
-  const bool ranged = ( ! inverted ) && ( con_lhs != con_rhs ) &&
-                      ( con_lhs > -Inf< double >() ) &&
-                      ( con_rhs < Inf< double >() );
-  if( inverted || ranged )
-   singles.push_back( c );
-  else
-   batch.push_back( c );
-  }
-
- for( auto * c : singles )
-  add_dynamic_constraint( c );
-
- if( batch.empty() )
-  return;
-
- const int n = int( batch.size() );
  std::vector< int > rmatbeg;
- rmatbeg.reserve( n );
+ rmatbeg.reserve( cons.size() );
  std::vector< int > rmatind;
  std::vector< double > rmatval;
  std::vector< char > sense;
- sense.reserve( n );
+ sense.reserve( cons.size() );
  std::vector< double > rhs;
- rhs.reserve( n );
+ rhs.reserve( cons.size() );
+ std::vector< int > rngidx;
+ std::vector< double > rngval;
+ std::vector< const FRowConstraint * > inverted;
 
  const auto idx_of = [ this ]( const ColVariable * v ) {
                       return( cpx_index_of_variable( v ) );
                       };
 
- for( auto * c : batch ) {
-  auto lf = dynamic_cast< const LinearFunction * >( c->get_function() );
-  if( ! lf )
-   throw( std::invalid_argument(
-             "CPXMILPSolver::add_dynamic_constraints: "
-             "the FRowConstraint is not linear" ) );
-  rmatbeg.push_back( int( rmatind.size() ) );
-  scatter_lf_to_csr( lf , idx_of , rmatind , rmatval );
+ for( auto * c : cons ) {
+  if( ! c )
+   continue;
 
+  // a row with no Function is an empty one
+  rmatbeg.push_back( int( rmatind.size() ) );
+  if( auto f = c->get_function() ) {
+   auto lf = memo_cast< const LinearFunction * >( f );
+   if( ! lf )
+    throw( std::invalid_argument(
+              "CPXMILPSolver::add_dynamic_constraints: "
+              "the FRowConstraint is not linear" ) );
+   scatter_lf_to_csr( lf , idx_of , rmatind , rmatval );
+   }
+
+  // the (lhs, rhs) pair in the sense-and-rhs format of CPLEX; a row with
+  // lhs > rhs is a feasible equality at rhs, and compute() short-circuits
+  // to kInfeasible while it stays so [see f_inverted_rows]
   auto con_lhs = c->get_lhs();
   auto con_rhs = c->get_rhs();
-  if( con_lhs == con_rhs ) {
+  if( con_lhs >= con_rhs ) {
+   if( con_lhs > con_rhs )
+    inverted.push_back( c );
    sense.push_back( 'E' );
    rhs.push_back( con_rhs );
    }
@@ -3360,29 +3691,53 @@ void CPXMILPSolver::add_dynamic_constraints(
     sense.push_back( 'L' );
     rhs.push_back( con_rhs );
     }
-   else {
-    sense.push_back( 'G' );
-    rhs.push_back( con_lhs );
-    }
+   else
+    if( con_rhs == Inf< double >() ) {
+     sense.push_back( 'G' );
+     rhs.push_back( con_lhs );
+     }
+    else {
+     sense.push_back( 'R' );
+     rhs.push_back( con_lhs );
+     rngidx.push_back( int( batch.size() ) );
+     rngval.push_back( con_rhs - con_lhs );
+     }
+
+  rhs.back() = cpx_bound( rhs.back() );
+  batch.push_back( c );
   }
- const int nnz = int( rmatind.size() );
 
- // update the dictionaries (only) for every batched row, in the same
- // order they appear in the CSR layout. This mirrors the dictionary
- // refresh that the base MILPSolver::add_dynamic_constraint does on
- // the single-row path before delegating to the derived solver's
- // back-end call
- for( auto * c : batch )
-  MILPSolver::add_dynamic_constraint( c );
+ if( batch.empty() )
+  return;
 
- const int rc = CPXaddrows( env , lp , 0 , n , nnz , rhs.data() ,
-                            sense.data() , rmatbeg.data() , rmatind.data() ,
-                            rmatval.data() , nullptr , nullptr );
+ const int n = int( batch.size() );
+ const int first = CPXgetnumrows( env , lp );
+
+ // the dictionaries of all the rows at once, in the order of the CSR layout
+ // [see MILPSolver::register_dynamic_constraints()]
+ register_dynamic_constraints( batch );
+
+ const int rc = CPXaddrows( env , lp , 0 , n , int( rmatind.size() ) ,
+                            rhs.data() , sense.data() , rmatbeg.data() ,
+                            rmatind.data() , rmatval.data() ,
+                            nullptr , nullptr );
  if( rc )
   throw( std::runtime_error(
               std::string( "CPXMILPSolver::add_dynamic_constraints: "
                            "CPXaddrows returned status " ) +
               std::to_string( rc ) ) );
+
+ // the ranges, the new rows being at the end
+ if( ! rngidx.empty() ) {
+  for( auto & i : rngidx )
+   i += first;
+  CPXchgrngval( env , lp , int( rngidx.size() ) , rngidx.data() ,
+                rngval.data() );
+  }
+
+ f_inverted_rows.insert( inverted.begin() , inverted.end() );
+
+ basis_add( n );
 
  }  // end( CPXMILPSolver::add_dynamic_constraints )
 
@@ -3390,78 +3745,85 @@ void CPXMILPSolver::add_dynamic_constraints(
 
 void CPXMILPSolver::add_dynamic_variable( const ColVariable * var )
 {
- bool was_mip = int_vars > 0;  // was a MIP before the change
-
- // call the method of MILPSolver to update dictionaries (and int_vars)
- MILPSolver::add_dynamic_variable( var );
-
- bool is_mip = int_vars > 0;  // is a MIP after the change
-
- // get the bounds
- auto bd = CPXMILPSolver::get_problem_bounds( *var );
- fix_bounds( *var , bd );  // a Variable may come already fixed
-
- // update the CPLEX problem
- CPXaddcols( env , lp , 1 , 0 , nullptr , nullptr , nullptr , nullptr,
-	     & bd[ 0 ] , & bd[ 1 ] , nullptr );
-
- // update problem type, if necessary
- if( is_mip ) {       // the problem is a MIP
-  //!! int idx = index_of_dynamic_variable( var );
-  // the variable has just been inserted at the end
-  int idx = numcols - 1;
-
-  char new_ctype;     // get the new variable type
-  if( var->is_integer() && ( ! relax_int_vars ) ) {
-   if( var->is_unitary() && var->is_positive() )
-    new_ctype = 'B';  // Binary
-   else
-    new_ctype = 'I';  // Integer
-   }
-  else
-   new_ctype = 'C';   // Continuous
-
-  if( was_mip )       // and it was a MIP before
-   // set the ctype for the one variable
-   CPXchgctype( env , lp , 1 , & idx , & new_ctype );
-  else {              // it was not a MIP before
-   // the first integer variable is added
-   // all ctype values must be [ re ]added to the problem
-   switch( CPXgetprobtype( env, lp ) ) {
-    case( CPXPROB_LP ): CPXchgprobtype( env , lp , CPXPROB_MILP ); break;
-    case( CPXPROB_QP ): CPXchgprobtype( env , lp , CPXPROB_MIQP ); break;
-    default:
-     throw( std::runtime_error(
-                "CPXMILPSolver: wrong CPLEX problem type" ) );
-    }
-
-   // all variables are continuous
-   std::vector< char > ctype( numcols , 'C' );
-   ctype[ idx ] = new_ctype;  // save the one that just became binary
-   CPXcopyctype( env , lp , ctype.data() );
-   }
-  }
- else                 // it is not a MIP
-  if( was_mip ) {     // but was so
-   // the last integer variable was removed, make the problem continuous
-   switch( CPXgetprobtype( env , lp ) ) {
-    case( CPXPROB_LP ):
-    case( CPXPROB_QP ):   break;  // this should not happe, but ...
-    case( CPXPROB_MILP ):
-    case( CPXPROB_FIXEDMILP ): CPXchgprobtype( env , lp , CPXPROB_LP ); break;
-    case( CPXPROB_MIQP ):
-    case( CPXPROB_FIXEDMIQP ): CPXchgprobtype( env , lp , CPXPROB_QP ); break;
-    default:
-     throw( std::runtime_error(
-                "CPXMILPSolver: wrong CPLEX problem type" ) );
-    }
-   }
-  // else do nothing, the problem stays continuous
-
- }  // end( CPXMILPSolver::add_dynamic_variable )
+ add_dynamic_variables( { var } );
+ }
 
 /*--------------------------------------------------------------------------*/
 
+void CPXMILPSolver::add_dynamic_variables(
+                            const std::vector< const ColVariable * > & vars )
+{
+ add_dynamic_variables( vars , std::vector< double >() );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void CPXMILPSolver::add_dynamic_variables(
+                            const std::vector< const ColVariable * > & vars ,
+                            const std::vector< double > & obj )
+{
+ if( vars.empty() )
+  return;
+
+ const bool was_mip = int_vars > 0;  // was a MIP before the change
+
+ // the dictionaries, the counters and the bounds of all the columns at once
+ register_dynamic_variables( vars );
+
+ const bool is_mip = int_vars > 0;  // is a MIP after the change
+
+ // the columns, each born empty with its bounds and its type
+ const int k = int( vars.size() );
+ const int first = CPXgetnumcols( env , lp );
+ std::vector< double > lbs( k ) , ubs( k );
+ std::vector< char > types( k );
+ for( int i = 0 ; i < k ; ++i ) {
+  auto var = vars[ i ];
+  auto bd = CPXMILPSolver::get_problem_bounds( *var );
+  fix_bounds( *var , bd );  // a Variable may come already fixed
+  lbs[ i ] = bd[ 0 ];
+  ubs[ i ] = bd[ 1 ];
+  if( var->is_integer() && ( ! relax_int_vars ) )
+   types[ i ] = ( var->is_unitary() && var->is_positive() ) ? 'B' : 'I';
+  else
+   types[ i ] = 'C';
+  }
+
+ // all in one call; the types go with them only if the problem is a MIP
+ // already, as they would make it one
+ const int rc = CPXnewcols( env , lp , k , obj.empty() ? nullptr : obj.data() ,
+                            lbs.data() , ubs.data() ,
+                            was_mip ? types.data() : nullptr , nullptr );
+ if( rc )
+  throw( std::runtime_error(
+              std::string( "CPXMILPSolver::add_dynamic_variables: "
+                           "CPXnewcols returned status " ) +
+              std::to_string( rc ) ) );
+
+ basis_add( 0 , lbs , ubs );
+
+ // adding columns does not make a MIP continuous, so the type of the
+ // problem changes only if the first integer columns come
+ if( was_mip || ( ! is_mip ) )
+  return;
+
+ switch( CPXgetprobtype( env, lp ) ) {
+  case( CPXPROB_LP ): CPXchgprobtype( env , lp , CPXPROB_MILP ); break;
+  case( CPXPROB_QP ): CPXchgprobtype( env , lp , CPXPROB_MIQP ); break;
+  default:
+   throw( std::runtime_error(
+              "CPXMILPSolver::add_dynamic_variables: "
+              "wrong CPLEX problem type" ) );
+  }
+
+ // all the ctype values are given, the old columns being continuous
+ std::vector< char > ctype( first , 'C' );
+ ctype.insert( ctype.end() , types.begin() , types.end() );
+ CPXcopyctype( env , lp , ctype.data() );
+
+ }  // end( CPXMILPSolver::add_dynamic_variables )
+
+/*--------------------------------------------------------------------------*/
 void CPXMILPSolver::add_dynamic_bound( const OneVarConstraint * con )
 {
  // no point in calling the method of MILPSolver, as it does nothing
@@ -3491,38 +3853,117 @@ void CPXMILPSolver::add_dynamic_bound( const OneVarConstraint * con )
 
 void CPXMILPSolver::remove_dynamic_constraint( const FRowConstraint * con )
 {
- int index = index_of_dynamic_constraint( con );
- if( index == Inf< int >() )
-  throw( std::runtime_error(
-             "CPXMILPSolver::remove_dynamic_constraint: "
-             "dynamic constraint not found" ) );
+ remove_dynamic_constraints( { con } );
+ }
 
- CPXdelrows( env , lp , index , index );
+/*--------------------------------------------------------------------------*/
 
- f_inverted_rows.erase( con );
+namespace {
+
+/// deletes the sorted and distinct rows or columns del with one call
+/** One CPXdel[ rows | cols ]() if they are contiguous, else one
+ * CPXdelset[ rows | cols ]() with the mask of the n there are. */
+
+void cpx_del( CPXCENVptr env , CPXLPptr lp , const std::vector< int > & del ,
+              int n , bool rows )
+{
+ if( del.back() - del.front() + 1 == int( del.size() ) ) {
+  if( rows )
+   CPXdelrows( env , lp , del.front() , del.back() );
+  else
+   CPXdelcols( env , lp , del.front() , del.back() );
+  return;
+  }
+
+ std::vector< int > mask( n , 0 );
+ for( auto i : del )
+  mask[ i ] = 1;
+ if( rows )
+  CPXdelsetrows( env , lp , mask.data() );
+ else
+  CPXdelsetcols( env , lp , mask.data() );
+ }
+
+}  // end( anonymous namespace )
+
+/*--------------------------------------------------------------------------*/
+
+void CPXMILPSolver::remove_dynamic_constraints(
+                         const std::vector< const FRowConstraint * > & cons )
+{
+ if( cons.empty() )
+  return;
+
+ // the rows to delete, with the indices of the model as it is now
+ std::vector< int > rows;
+ rows.reserve( cons.size() );
+ for( auto * con : cons ) {
+  int index = index_of_dynamic_constraint( con );
+  if( index == Inf< int >() )
+   throw( std::runtime_error(
+              "CPXMILPSolver::remove_dynamic_constraints: "
+              "dynamic constraint not found" ) );
+  rows.push_back( index );
+  }
+ std::sort( rows.begin() , rows.end() );
+ rows.erase( std::unique( rows.begin() , rows.end() ) , rows.end() );
+
+ cpx_del( env , lp , rows , CPXgetnumrows( env , lp ) , true );
+
+ for( auto * con : cons )
+  f_inverted_rows.erase( con );
+
+ basis_del( rows , true );
+
+ // NOTE: the quadratic structures need no update, as a problem with
+ // quadratic rows is loaded again rather than changed [see
+ // MILPSolver::dynamic_modification()]
 
  // call the method of MILPSolver to update the dictionaries (only)
- MILPSolver::remove_dynamic_constraint( con );
- }
+ forget_dynamic_constraints( cons );
+
+ }  // end( CPXMILPSolver::remove_dynamic_constraints )
 
 /*--------------------------------------------------------------------------*/
 
 void CPXMILPSolver::remove_dynamic_variable( const ColVariable * var )
 {
- int index = index_of_dynamic_variable( var );
- if( index == Inf< int >() )
-  throw( std::runtime_error(
-             "CPXMILPSolver::remove_dynamic_variable: "
-             "dynamic variable not found" ) );
-
- CPXdelcols( env , lp , index , index );
-
- // call the method of MILPSolver to update the dictionaries (only)
- MILPSolver::remove_dynamic_variable( var );
+ remove_dynamic_variables( { var } );
  }
 
 /*--------------------------------------------------------------------------*/
 
+void CPXMILPSolver::remove_dynamic_variables(
+                            const std::vector< const ColVariable * > & vars )
+{
+ if( vars.empty() )
+  return;
+
+ // the CPLEX columns of the variables, with the auxiliary ones skipped, all
+ // with the indices of the model as it is now
+ std::vector< int > cols;
+ cols.reserve( vars.size() );
+ for( auto * var : vars ) {
+  int index = cpx_index_of_dynamic_variable( var );
+  if( index == Inf< int >() )
+   throw( std::runtime_error(
+              "CPXMILPSolver::remove_dynamic_variables: "
+              "dynamic variable not found" ) );
+  cols.push_back( index );
+  }
+ std::sort( cols.begin() , cols.end() );
+ cols.erase( std::unique( cols.begin() , cols.end() ) , cols.end() );
+
+ cpx_del( env , lp , cols , CPXgetnumcols( env , lp ) , false );
+
+ basis_del( cols , false );
+
+ // call the method of MILPSolver to update the dictionaries (only)
+ forget_dynamic_variables( vars );
+
+ }  // end( CPXMILPSolver::remove_dynamic_variables )
+
+/*--------------------------------------------------------------------------*/
 void CPXMILPSolver::remove_dynamic_bound( const OneVarConstraint * con )
 {
  // no point in calling the method of MILPSolver, as it does nothing
@@ -3563,9 +4004,13 @@ int CPXMILPSolver::callback( CPXCALLBACKCONTEXTptr context ,
    // local or global progress- - - - - - - - - - - - - - - - - - - - - - - -
    // check upper / lower bounds and in case stop
 
+   // the values of CPLEX lack the constant of the objective, which the
+   // cutoffs have
    double solv , bndv;
    CPXcallbackgetinfodbl( context , CPXCALLBACKINFO_BEST_SOL , & solv );
    CPXcallbackgetinfodbl( context , CPXCALLBACKINFO_BEST_BND , & bndv );
+   solv += constant_value;
+   bndv += constant_value;
 
    if( get_objsense() == 1 ) {
     // a minimization problem: solv is upper bound and bndv is lower bound
@@ -3575,8 +4020,10 @@ int CPXMILPSolver::callback( CPXCALLBACKCONTEXTptr context ,
     if( bndv <= - 1e+75 )
      bndv = -Inf< double >();
 
-    if( ( bndv >= up_cut_off() ) || ( solv <= lw_cut_off() ) )
+    if( ( bndv >= up_cut_off() ) || ( solv <= lw_cut_off() ) ) {
+     f_cutoff_stop = true;
      CPXcallbackabort( context );
+     }
     }
    else {
     // a maximization problem: solv is lower bound and bndv is upper bound
@@ -3586,8 +4033,10 @@ int CPXMILPSolver::callback( CPXCALLBACKCONTEXTptr context ,
     if( bndv >= 1e+75 )
      bndv = Inf< double >();
 
-    if( ( solv >= up_cut_off() ) || ( bndv <= lw_cut_off() ) )
+    if( ( solv >= up_cut_off() ) || ( bndv <= lw_cut_off() ) ) {
+     f_cutoff_stop = true;
      CPXcallbackabort( context );
+     }
     }
    break;
    }
@@ -3754,7 +4203,8 @@ int CPXMILPSolver::get_explored_nodes( void ) const
     if( f_callback_set ) {
     // The callback is set
       if( current_Cntx != nullptr ) {
-        CPXcallbackgetinfoint( current_Cntx , CPXCALLBACKINFO_NODECOUNT , & n_nodes );
+        CPXcallbackgetinfoint( current_Cntx , CPXCALLBACKINFO_NODECOUNT ,
+                               & n_nodes );
         break;
       }
       else
@@ -3798,7 +4248,8 @@ long CPXMILPSolver::get_left_nodes( void ) const
     if( f_callback_set ) {
     // The callback is set
       if( current_Cntx != nullptr ) {
-        CPXcallbackgetinfolong( current_Cntx , CPXCALLBACKINFO_NODESLEFT , & n_nodes );
+        CPXcallbackgetinfolong( current_Cntx , CPXCALLBACKINFO_NODESLEFT ,
+                                & n_nodes );
         break;
       }
       else
@@ -3842,7 +4293,8 @@ bool CPXMILPSolver::has_feasible_sol( void )
     // The callback is set
       if( current_Cntx != nullptr ) {
         int feasible;
-        CPXcallbackgetinfoint( current_Cntx , CPXCALLBACKINFO_FEASIBLE , & feasible );
+        CPXcallbackgetinfoint( current_Cntx , CPXCALLBACKINFO_FEASIBLE ,
+                               & feasible );
         feasible_sol = bool( feasible );
         break;
       }
@@ -3895,7 +4347,8 @@ long CPXMILPSolver::get_id_node( void ) const
        case( CPX_CALLBACKCONTEXT_BRANCHING ) :
        case( CPX_CALLBACKCONTEXT_CANDIDATE ) :
         if( current_Cntx != nullptr ) {
-         CPXcallbackgetinfolong( current_Cntx , CPXCALLBACKINFO_NODEUID , & id_node );
+         CPXcallbackgetinfolong( current_Cntx , CPXCALLBACKINFO_NODEUID ,
+                                 & id_node );
          break;
          }
         else
@@ -3904,8 +4357,8 @@ long CPXMILPSolver::get_id_node( void ) const
                     "of callback function" ) );
        
        default:
-        // If the callback is invoked in a situation where there is no current node, 
-        // then the query produces an error.
+        // If the callback is invoked in a situation where there is no
+        // current node, then the query produces an error.
         throw( std::runtime_error(
                    "CPXMILPSolver: could not query current node from "
                    "CPX_CONTEXT "
@@ -3940,7 +4393,7 @@ void CPXMILPSolver::add_mip_starts(
 
  // Prepare CPLEX structures
  int nzcnt = 0;
- std::vector< int > beg( nzcnt, 0); // where the values of a mip start begin
+ std::vector< int > beg( nstarts , 0 );  // where each MIP start begins
  std::vector< int > idxs;
  std::vector< double > val;
 
@@ -3969,13 +4422,14 @@ void CPXMILPSolver::add_mip_starts(
     idxs.push_back( idx + count );
     }
    }
-
-  // Call specific CPLEX function
-  if( CPXaddmipstarts( env , lp , nstarts , nzcnt , beg.data() , 
-              idxs.data() , val.data() , NULL , NULL ) )
-   throw( std::runtime_error(
-              "CPXMILPSolver: unable to add specific MIP starts" ) );
   }
+
+ // all the starts at once
+ if( nstarts &&
+     CPXaddmipstarts( env , lp , nstarts , nzcnt , beg.data() ,
+                      idxs.data() , val.data() , nullptr , nullptr ) )
+  throw( std::runtime_error(
+             "CPXMILPSolver::add_mip_starts: unable to add the MIP starts" ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -4006,7 +4460,7 @@ void CPXMILPSolver::perform_separation( Configuration * cfg ,
  // add all the rows to the matrix, one by one
  for( auto con : rows ) {
   if( auto f = con->get_function() ) {
-   auto * lf = dynamic_cast< const LinearFunction * >( f );
+   auto * lf = memo_cast< const LinearFunction * >( f );
    if( ! lf )
     throw( std::invalid_argument(
                "CPXMILPSolver: the Constraint is not linear" ) );
@@ -4021,7 +4475,7 @@ void CPXMILPSolver::perform_separation( Configuration * cfg ,
    auto vit = rmatval.begin() + sz;
    for( auto & el : lf->get_v_var() ) {
     *(iit++) = cpx_index_of_variable( el.first );
-    *(vit++) = el.second;
+    *(vit++) = el.second * variable_weight( el.first , con );
     }
 
    // get the bounds
@@ -4108,6 +4562,7 @@ int CPXMILPSolver::cpx_dbl_par_map( idx_type par ) const
   case( dblRAccSol ): return( CPXPARAM_MIP_Pool_RelGap );
   case( dblAAccSol ): return( CPXPARAM_MIP_Pool_AbsGap );
   case( dblFAccSol ): return( CPXPARAM_Simplex_Tolerances_Feasibility );
+  case( dblIntFeasTol ): return( CPXPARAM_MIP_Tolerances_Integrality );
   }
 
  if( ( par >= dblFirstCPLEXPar ) && ( par < dblLastAlgParCPXS ) )
@@ -4316,10 +4771,10 @@ double CPXMILPSolver::get_dflt_dbl_par( idx_type par ) const
 
 const std::string & CPXMILPSolver::get_dflt_str_par( idx_type par ) const
 {
- // note: this implementation is not thread safe and it may lead to elements
- //       of value[] to be allocated more than once with some memory being
- //       lost, but the chances are too slim and the potential drawback too
- //       limted to warrant even a humble std::atomic_flag
+ // the defaults are read the first time they are asked for, under a lock
+ // so that Solver in different threads can ask for them together
+ static std::mutex mutex;
+ std::lock_guard< std::mutex > lock( mutex );
  static std::vector< std::string > value( strLastAlgParCPXS -
 					  strFirstCPLEXPar );
 
@@ -4405,7 +4860,7 @@ double CPXMILPSolver::get_dbl_par( idx_type par ) const
 
 const std::string & CPXMILPSolver::get_str_par( idx_type par ) const
 {
- static std::string value;
+ static thread_local std::string value;
 
  if( ( par >= strFirstCPLEXPar ) && ( par < strLastAlgParCPXS ) ) {
   int cplex_par = SMSpp_to_CPLEX_str_pars[ par - strFirstCPLEXPar ];
@@ -4473,10 +4928,10 @@ const std::string & CPXMILPSolver::int_par_idx2str( idx_type idx ) const
  // intCutSepPar is now handled by MILPSolver::int_par_idx2str() (via the
  // fall-through at the end of this method)
 
- // note: this implementation is not thread safe and it requires that the
- //       result is used immediately after the call (prior to any other call
- //       to int_par_idx2str()), this may have to be improved upon
- static std::string par_name;
+ // note: the string is one per thread, and the result has to be used
+ //       immediately after the call (prior to any other call to
+ //       int_par_idx2str() in the same thread)
+ static thread_local std::string par_name;
 
  if( ( idx >= intFirstCPLEXPar ) && ( idx < intLastAlgParCPXS ) ) {
   int cplex_par = SMSpp_to_CPLEX_int_pars[ idx - intFirstCPLEXPar ];
@@ -4522,10 +4977,10 @@ Solver::idx_type CPXMILPSolver::dbl_par_str2idx( const std::string & name )
 
 const std::string & CPXMILPSolver::dbl_par_idx2str( idx_type idx ) const
 {
- // note: this implementation is not thread safe and it requires that the
- //       result is used immediately after the call (prior to any other call
- //       to int_par_idx2str()), this may have to be improved upon
- static std::string par_name;
+ // note: the string is one per thread, and the result has to be used
+ //       immediately after the call (prior to any other call to
+ //       int_par_idx2str() in the same thread)
+ static thread_local std::string par_name;
 
  if( ( idx >= dblFirstCPLEXPar ) && ( idx < dblLastAlgParCPXS ) ) {
   int cplex_par = SMSpp_to_CPLEX_dbl_pars[ idx - dblFirstCPLEXPar ];
@@ -4571,10 +5026,10 @@ Solver::idx_type CPXMILPSolver::str_par_str2idx( const std::string & name )
 
 const std::string & CPXMILPSolver::str_par_idx2str( idx_type idx ) const
 {
- // note: this implementation is not thread safe and it requires that the
- //       result is used immediately after the call (prior to any other call
- //       to int_par_idx2str()), this may have to be improved upon
- static std::string par_name;
+ // note: the string is one per thread, and the result has to be used
+ //       immediately after the call (prior to any other call to
+ //       int_par_idx2str() in the same thread)
+ static thread_local std::string par_name;
 
  if( ( idx >= strFirstCPLEXPar ) && ( idx < strLastAlgParCPXS ) ) {
   int cplex_par = SMSpp_to_CPLEX_str_pars[ idx - strFirstCPLEXPar ];
@@ -4705,7 +5160,8 @@ void CPXMILPSolver::reload_constraint( const LinearFunction * lf )
  for( auto & var : lf->get_v_var() )
   if( auto idx = index_of_variable( var.first ) ; idx < Inf< int >() ) {
    cols.push_back( idx );
-   vals.push_back( var.second );
+   vals.push_back( var.second * variable_weight( var.first ,
+    static_cast< const FRowConstraint * >( lf->get_Observer() ) ) );
    }
 
  CPXchgcoeflist( env , lp , cols.size() , rows.data() , cols.data() ,
@@ -4733,6 +5189,7 @@ void CPXMILPSolver::reload_objective( Function * f )
  // from the LinearFunction. during the management of that Modification the
  // erroneous nonzero coefficients will be zeroed
 
+ const double w = objective_weight( f );
  auto nv = f->get_num_active_var();
  if( ! nv )  // but this was an empty Objective (?)
   return;    // so nothing changes
@@ -4745,11 +5202,11 @@ void CPXMILPSolver::reload_objective( Function * f )
  std::vector< double > values;
  values.reserve( nv );
 
- if( auto lf = dynamic_cast< const LinearFunction * >( f ) ) {
+ if( auto lf = memo_cast< const LinearFunction * >( f ) ) {
   for( auto & el : lf->get_v_var() )
    if( auto idx = index_of_variable( el.first ) ; idx < Inf< int >() ) {
     indices.push_back( idx );
-    values.push_back( el.second );
+    values.push_back( w * el.second );
     }
 
   CPXchgobj( env , lp , indices.size() , indices.data() , values.data() );
@@ -4758,15 +5215,15 @@ void CPXMILPSolver::reload_objective( Function * f )
   return;
   }
 
- if( auto * qf = dynamic_cast< const DQuadFunction * >( f ) ) {
+ if( auto * qf = memo_cast< const DQuadFunction * >( f ) ) {
   for( auto & el : qf->get_v_var() )
    if( auto idx = index_of_variable( std::get< 0 >( el ) ) ;
        idx < Inf< int >() ) {
     // linear coefficients can be changed all at once with CPXchgobj
     indices.push_back( idx );
-    values.push_back( std::get< 1 >( el ) );
+    values.push_back( w * std::get< 1 >( el ) );
     // quadratic coefficients need be changed one at a time
-    CPXchgqpcoef( env , lp , idx , idx , 2 * std::get< 2 >( el ) );
+    CPXchgqpcoef( env , lp , idx , idx , 2 * w * std::get< 2 >( el ) );
     }
 
   CPXchgobj( env , lp , indices.size() , indices.data() , values.data() );
@@ -4931,63 +5388,64 @@ void CPXMILPSolver::generate_qcon_matrix( std::vector< int > & qidx1 ,
 
 /*--------------------------------------------------------------------------*/
 
- double CPXMILPSolver::evaluate_dual_qcon( Index row ,
-        std::vector< double > x_sol )
+double CPXMILPSolver::evaluate_dual_qcon( Index row ,
+                                          const std::vector< double > & x_sol )
 {
-  // Retrieve index of quadratic constraint in the specific index set
-  int qcon_idx = cpx_quad_con_aux[ row ];
-  if( qcon_idx == -1 )
-    throw( std::runtime_error("Error in retrieving index of quadratic constraint "
-      " in CPXMILPSolver::evaluate_dual_qcon()" ) );
+ const int qcon_idx = cpx_quad_con_aux[ row ];
+ if( qcon_idx == -1 )
+  throw( std::logic_error( "CPXMILPSolver::evaluate_dual_qcon: row " +
+                           std::to_string( row ) + " is not quadratic" ) );
 
-  // retrieve quadratic matrix
-  auto QMatrix = q_part[ row ];
-  int n_nz_QMat = QMatrix.size();
+ // the quadratic constraint as CPLEX has it: a first call with no space
+ // gives the sizes, as minus the surpluses
+ int linnz , quadnz , linsurplus , quadsurplus;
+ double rhs;
+ char sense;
+ CPXgetqconstr( env , lp , & linnz , & quadnz , & rhs , & sense , nullptr ,
+                nullptr , 0 , & linsurplus , nullptr , nullptr , nullptr , 0 ,
+                & quadsurplus , qcon_idx );
+ const int linspace = std::max( 0 , - linsurplus );
+ const int quadspace = std::max( 0 , - quadsurplus );
+ std::vector< int > linind( linspace ) , quadrow( quadspace ) ,
+                    quadcol( quadspace );
+ std::vector< double > linval( linspace ) , quadval( quadspace );
+ if( CPXgetqconstr( env , lp , & linnz , & quadnz , & rhs , & sense ,
+                    linind.data() , linval.data() , linspace , & linsurplus ,
+                    quadrow.data() , quadcol.data() , quadval.data() ,
+                    quadspace , & quadsurplus , qcon_idx ) )
+  throw( std::runtime_error( "CPXMILPSolver::evaluate_dual_qcon: unable to "
+                             "get the quadratic constraint of row " +
+                             std::to_string( row ) ) );
 
-  // Evaluate gradient in optimum. Due to the usually high sparsity of 
-  // quadratic matrix, we will store this also in a sparse way.
-  std::vector< int > ind_gradient;
-  ind_gradient.reserve( n_nz_QMat );
-  std::vector< double > val_gradient;
-  val_gradient.reserve( n_nz_QMat );
-
-  for( auto it = QMatrix.begin(); it != QMatrix.end(); ++it) {
-    auto tuple_idxs = it->first;
-    int first_idx = tuple_idxs.first;
-    int second_idx = tuple_idxs.second;
-
-    double coeff = it->second;
-    
-    // Verify if we already have seen the row index
-    auto it_idx = std::find( ind_gradient.begin() , ind_gradient.end() , first_idx );
-    if( it_idx == ind_gradient.end() ) {
-      // Insert new element into the gradient structures
-      ind_gradient.push_back( first_idx );
-      val_gradient.push_back( coeff * x_sol[ second_idx ] );
-    }
-    else{
-      // In this case we have to sum the new quantity to the previous one evaluated
-      // (we are doing a dot product).
-      auto dist = it_idx - ind_gradient.begin();
-      val_gradient[ dist ] += coeff * x_sol[ second_idx ];
-    }
+ // the gradient of the constraint at x_sol
+ std::vector< double > grad( x_sol.size() , 0 );
+ for( int k = 0 ; k < linnz ; ++k )
+  grad[ linind[ k ] ] += linval[ k ];
+ for( int k = 0 ; k < quadnz ; ++k ) {
+  grad[ quadrow[ k ] ] += quadval[ k ] * x_sol[ quadcol[ k ] ];
+  grad[ quadcol[ k ] ] += quadval[ k ] * x_sol[ quadrow[ k ] ];
   }
 
-  // Retrieve dual slack values for specifc quadratic constraint.
-  int nz_sl;
-  std::vector< int > ind( n_nz_QMat , -1 );
-  std::vector< double > val( n_nz_QMat , 0 );
-  int surplus_p;
+ // the dual slack of the constraint is its multiplier times the gradient,
+ // which is read on the component of the gradient largest in absolute value
+ int nz , surplus;
+ std::vector< int > ind( x_sol.size() );
+ std::vector< double > val( x_sol.size() );
+ if( CPXgetqconstrdslack( env , lp , qcon_idx , & nz , ind.data() ,
+                          val.data() , int( ind.size() ) , & surplus ) )
+  throw( std::runtime_error( "CPXMILPSolver::evaluate_dual_qcon: unable to "
+                             "get the dual slack of row " +
+                             std::to_string( row ) ) );
 
-  int status = CPXgetqconstrdslack( env , lp , qcon_idx , & nz_sl, ind.data() ,
-    val.data() , n_nz_QMat , & surplus_p );
-  if( status )
-    throw( std::runtime_error(
-               "CPXMILPSolver: error while retrieving dual slack values for "
-               "constraint " + std::to_string( row ) ) );
+ int best = -1;
+ double largest = 0;
+ for( int k = 0 ; k < nz ; ++k )
+  if( std::abs( grad[ ind[ k ] ] ) > largest ) {
+   largest = std::abs( grad[ ind[ k ] ] );
+   best = k;
+   }
 
-
-  return( -1.0 );
+ return( ( best < 0 ) ? 0 : val[ best ] / grad[ ind[ best ] ] );
  }
 
 /*--------------------------------------------------------------------------*/
