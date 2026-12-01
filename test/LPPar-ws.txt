@@ -1,5 +1,5 @@
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
-# - - - - - - - - - - - - - - - LPPar-ws.txt - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - LPPar-ws.txt  - - - - - - - - - - - - - - - -
 #
 # A txt description of a BlockSolverConfig attaching every :MILPSolver of
 # LPPar-all.txt to the LP of test_free_workspace.cpp, followed by those
@@ -50,5 +50,5 @@ SCIPMILPSolver       # name of Solver, if it is in the build
 *LPCfg-ws-SCIP.txt   # SCIPMILPSolver, memory freed
 
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
-# - - - - - - - - - - - - - - END LPPar-ws.txt - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - END LPPar-ws.txt  - - - - - - - - - - - - - - -
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
