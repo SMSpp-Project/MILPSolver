@@ -33,6 +33,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   far slower than a solve from scratch: `CPXMILPSolver` and `GRBMILPSolver`
   use it, `HiGHSMILPSolver` and `MOSEKMILPSolver` on an LP only
 
+- the new event `eProgress` of `MILPSolver` is called while a MIP search
+  runs, each time its incumbent or its bound changes, and `get_progress()`
+  gives them with the nodes so far and the time since the start of
+  `compute()`: `HiGHSMILPSolver` calls it from its MIP callback, which is
+  set also when a handler is there, `SCIPMILPSolver` from its event handler
+  at each new incumbent and each node solved; nothing is done when no
+  handler is set
+
 ### Changed
 
 - with the shared libraries each backend is a plugin of its own, linked to
@@ -136,6 +144,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `HiGHSMILPSolver` solves an LP that the dual simplex and the interior point
+  have left with an unknown status or a solve error once more by the primal
+  simplex, from scratch and without the presolve, before it answers
+  `kError`: on a badly scaled infeasible LP the dual simplex of HiGHS 1.16.0
+  can end so, from the previous basis and from scratch alike, the interior
+  point gives no certificate, and the phase 1 of the primal simplex proves
+  the infeasibility; `test_infeasible_lp` checks it, and that a simplex
+  iteration limit of the configuration still gives `kStopIter`
+
 - the generators of the parameters (`cpx_pars`, `grb_pars`, `scip_pars`,
   `highs_pars`, `mosek_pars`, `pips_pars`) run with OpenBLAS on one thread,
   in the CMake and in the makefile build: a back-end linked to OpenBLAS, as
@@ -211,6 +228,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `QPOASESMILPSolver` gives the status of an unbounded QP, and
   `SCIPMILPSolver` that of a status of SCIP it does not decode, with no
   arithmetic or conditional between two enumerations
+
+- the MIP callback of `HiGHSMILPSolver` takes an infinite cutoff as none:
+  an infinite bound of the search, which HiGHS gives once it has proven the
+  problem infeasible, no longer reaches it and stops the solve as if a
+  cutoff had been met, which made an infeasible MIP end with `kCutOff`
+  whenever the callback was set for another reason
 
 ## [0.12.0] - 2026-11-16
 

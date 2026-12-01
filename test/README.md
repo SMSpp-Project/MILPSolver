@@ -114,6 +114,14 @@ Three testers for the `MILPSolver` module, each registered as a separate
   the search (`grb-suboptimal.lp` with `MILPCfg-grb-suboptimal.txt`); both
   are the SOCP formulation of a delay-constrained routing problem.
 
+- `test_infeasible_lp` verifies that `HiGHSMILPSolver` answers
+  `kInfeasible` on a badly scaled infeasible LP (`infeasible-lp.lp`, the
+  linearized representation of two `PolyhedralFunction`), on which the dual
+  simplex of HiGHS can end with an unknown status and the primal simplex is
+  tried last, and `kStopIter` when the simplex iteration limit of the
+  configuration stops it (`LPCfg-infeasible.txt` and
+  `LPCfg-infeasible-iter.txt`).
+
 - `test_qp` verifies what each `:MILPSolver` of the build does with small
   quadratic models whose optimum is known: a convex QP with a separable and
   a non-separable objective, minimized and (its opposite) maximized, with
