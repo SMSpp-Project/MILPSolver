@@ -148,7 +148,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and HiGHS turns the status Unknown into Optimal by its relative tolerances.
   Such an LP is solved again as one whose status is Unknown, from scratch,
   by the other algorithm and by the primal simplex, and if none of them
-  gives a feasible solution `compute()` returns `kError`
+  gives a feasible solution `compute()` returns `kError`;
+  `test_optimal_infeasible` checks it on such an LP of a stage of an
+  `SDDPBlock` of `UCBlock`
 
 - `HiGHSMILPSolver` solves a MIP from scratch, but for the MIP start given
   to it: HiGHS 1.16.0 answered a MIP solved again after a change of the
