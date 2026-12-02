@@ -731,12 +731,28 @@ int HiGHSMILPSolver::guts_of_compute( void )
  int m_status;
  m_status = Highs_getModelStatus( highs );
 
+ // an LP that HiGHS calls optimal with a solution that is not primal
+ // feasible has not been solved: on a badly scaled LP the simplex can end
+ // with primal infeasibilities above the tolerance that its clean-up does
+ // not remove, and the status Unknown becomes Optimal all the same, while
+ // there is no solution for has_var_solution() to report; it is solved
+ // again as an LP whose status is Unknown is
+ const auto infeasible_optimum = [ & ]( int status ) {
+  if( ( status != kHighsModelStatusOptimal ) || ( int_vars > 0 ) ||
+      ( q_hessian_nnz > 0 ) )
+   return( false );
+  HighsInt sol_status = kHighsSolutionStatusNone;
+  Highs_getIntInfoValue( highs , "primal_solution_status" , & sol_status );
+  return( sol_status != kHighsSolutionStatusFeasible );
+  };
+
  // If an LP is solved and then modified, the original optimal basis is used
  // to provide a starting basis for the modified LP.
  // Sometimes, HiGHS could produce an error when solving from the advanced
  // basis, returning a model status Unknown. In such cases, we can try to
  // re-solve the model from scratch.
- if( m_status == kHighsModelStatusUnknown ) {
+ if( ( m_status == kHighsModelStatusUnknown ) ||
+     infeasible_optimum( m_status ) ) {
   Highs_clearSolver( highs );
 
   // Call HiGHS to solve the problem
@@ -866,6 +882,7 @@ int HiGHSMILPSolver::guts_of_compute( void )
  // stopped, which goes to the interior point
  if( ( ( m_status == kHighsModelStatusUnknown ) ||
        ( m_status == kHighsModelStatusSolveError ) ||
+       infeasible_optimum( m_status ) ||
        ( ipm_fallback_set &&
          ( m_status == kHighsModelStatusIterationLimit ) ) ) &&
      ( int_vars == 0 ) && ( q_hessian_nnz == 0 ) ) {
@@ -896,7 +913,8 @@ int HiGHSMILPSolver::guts_of_compute( void )
  // point gives no certificate of infeasibility, and it is the phase 1 of
  // the primal simplex that proves it
  if( ( ( m_status == kHighsModelStatusUnknown ) ||
-       ( m_status == kHighsModelStatusSolveError ) ) &&
+       ( m_status == kHighsModelStatusSolveError ) ||
+       infeasible_optimum( m_status ) ) &&
      ( int_vars == 0 ) && ( q_hessian_nnz == 0 ) )
   m_status = run_primal_simplex();
 
@@ -910,7 +928,11 @@ int HiGHSMILPSolver::guts_of_compute( void )
   sol_status = kCutOff;
   }
  else
-  sol_status = decode_model_status( m_status );
+  // an LP still optimal with no primal feasible solution has none to give
+  if( infeasible_optimum( m_status ) )
+   sol_status = kError;
+  else
+   sol_status = decode_model_status( m_status );
  return( sol_status );
 
  }  // end( HiGHSMILPSolver::guts_of_compute )

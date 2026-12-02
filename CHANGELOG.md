@@ -141,6 +141,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `HiGHSMILPSolver` no longer returns `kOK` for an LP that HiGHS calls
+  optimal with a solution that is not primal feasible, for which
+  `has_var_solution()` is false: on a badly scaled LP the dual simplex from
+  the previous basis can end with primal infeasibilities above the tolerance,
+  and HiGHS turns the status Unknown into Optimal by its relative tolerances.
+  Such an LP is solved again as one whose status is Unknown, from scratch,
+  by the other algorithm and by the primal simplex, and if none of them
+  gives a feasible solution `compute()` returns `kError`
+
 - `HiGHSMILPSolver` solves a MIP from scratch, but for the MIP start given
   to it: HiGHS 1.16.0 answered a MIP solved again after a change of the
   capacity of a knapsack, which came after a change of a weight, with the
