@@ -141,6 +141,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `HiGHSMILPSolver` solves a MIP from scratch, but for the MIP start given
+  to it: HiGHS 1.16.0 answered a MIP solved again after a change of the
+  capacity of a knapsack, which came after a change of a weight, with the
+  solution of the previous run, feasible but no longer optimal, and with an
+  objective value that was not even its own; `batch-pisinger` of the
+  `BinaryKnapsackBlock` tests, changing the instance with `-K`, checks it
+
+- `HiGHSMILPSolver::add_mip_starts()` gives HiGHS all the entries of the MIP
+  start, not as many as the starts are (i.e., one)
+
 - `HiGHSMILPSolver` solves an LP that the dual simplex and the interior point
   have left with an unknown status or a solve error once more by the primal
   simplex, from scratch and without the presolve, before it answers

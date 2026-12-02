@@ -842,6 +842,7 @@ void add_mip_starts(
  void * highs;  ///< Highs instance
 
  bool f_callback_set;  // true if the callback has been set
+ bool f_mip_start = false;       ///< a MIP start waits for the next run
  bool f_lp_cutoff_stop = false;  ///< stopped at set_lp_cutoff()'s bound
  double f_saved_cutoff = 0;       ///< objective_bound before set_lp_cutoff()
  HighsInt f_saved_strategy = 0;   ///< simplex_strategy before it

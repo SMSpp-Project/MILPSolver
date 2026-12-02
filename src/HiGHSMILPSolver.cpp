@@ -621,6 +621,14 @@ int HiGHSMILPSolver::guts_of_compute( void )
 
  // the actual call to HiGHS- - - - - - - - - - - - - - - - - - - - - - - - -
 
+ // a MIP starts from scratch, but for the MIP start given to it: HiGHS
+ // (1.16.0 at least) may answer a MIP solved again after the model has
+ // changed with the solution of the previous run, feasible but no longer
+ // optimal, and an objective value that is not even its own
+ if( ( int_vars > 0 ) && ( relax_int_vars != 2 ) && ( ! f_mip_start ) )
+  Highs_clearSolver( highs );
+ f_mip_start = false;
+
  // dispatch LP vs MIP: the MIP path is taken only if the model has integer
  // columns, i.e., with intRelaxIntVars == 0; with 1 or 2 the integer
  // Variable are loaded as continuous ones, int_vars is 0, and the LP (or
@@ -3062,8 +3070,14 @@ void HiGHSMILPSolver::add_mip_starts(
   std::cout << "WARNING: HiGHS supports only one starting solution. "
    "Only the first one will be used." << std::endl;
 
- Highs_setSparseSolution( highs , varidxs.size() , varidxs[ 0 ].data() , 
-    varvalues[ 0 ].data() );
+ if( ( nstarts == 0 ) || varidxs[ 0 ].empty() )
+  return;
+
+ // the number of entries is that of the first start, not that of starts
+ if( Highs_setSparseSolution( highs , varidxs[ 0 ].size() ,
+			      varidxs[ 0 ].data() , varvalues[ 0 ].data() )
+     != kHighsStatusError )
+  f_mip_start = true;
  }
 
 /*--------------------------------------------------------------------------*/
