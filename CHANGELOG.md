@@ -152,6 +152,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `test_optimal_infeasible` checks it on such an LP of a stage of an
   `SDDPBlock` of `UCBlock`
 
+- `CPXMILPSolver` leaves the objective limits and the cutoffs of CPLEX
+  (`CPXPARAM_Simplex_Limits_{Upper,Lower}Obj` and
+  `CPXPARAM_MIP_Tolerances_{Upper,Lower}Cutoff`) at the value they are
+  given: CPLEX reports these parameters with an empty range, and every
+  value, the default set by a non-differential `ComputeConfig` included,
+  was taken as 0, so that the master of `BendersDecompositionSolver`
+  stopped at its second round with an error
+
 - `HiGHSMILPSolver` solves a MIP from scratch, but for the MIP start given
   to it: HiGHS 1.16.0 answered a MIP solved again after a change of the
   capacity of a knapsack, which came after a change of a weight, with the

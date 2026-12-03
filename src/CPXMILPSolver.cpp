@@ -4611,9 +4611,11 @@ void CPXMILPSolver::set_par( idx_type par , double value )
  if( int cp = cpx_dbl_par_map( par ) ) {
   // a value out of the range of the parameter (an infinite or a negative
   // time limit, say) is taken as the nearest end of the range: CPLEX would
-  // refuse it and keep the previous one
+  // refuse it and keep the previous one; a parameter without range (the
+  // objective limits and cutoffs) is reported by CPLEX with mn == mx == 0
   double dflt , mn , mx;
-  if( ! CPXinfodblparam( env , cp , & dflt , & mn , & mx ) )
+  if( ( ! CPXinfodblparam( env , cp , & dflt , & mn , & mx ) ) &&
+      ( mn < mx ) )
    value = std::clamp( value , mn , mx );
   CPXsetdblparam( env , cp , value );
   return;
