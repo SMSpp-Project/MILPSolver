@@ -43,6 +43,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- the tool `pips_pars` needs the path to PIPS-IPM++ by `-s`, and no
+  longer looks for it in the environment variables `PIPSIPMPP_ROOT`,
+  `PIPS_ROOT` and `PIPSIPM_ROOT`
+
 - with the shared libraries each backend is a plugin of its own, linked to
   the library and to its solver only, which a program loads when it asks the
   factory for it, so that a program built with no solver runs with those
