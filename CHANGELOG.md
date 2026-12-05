@@ -152,7 +152,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and HiGHS turns the status Unknown into Optimal by its relative tolerances.
   Such an LP is solved again as one whose status is Unknown, from scratch,
   by the other algorithm and by the primal simplex, and if none of them
-  gives a feasible solution `compute()` returns `kError`;
+  gives a feasible solution `compute()` returns `kLowPrecision`, with no
+  bound on either side, so that a caller that needs only the dual solution,
+  as `BendersDecompositionSolver` with its subproblems, can still use it;
   `test_optimal_infeasible` checks it on such an LP of a stage of an
   `SDDPBlock` of `UCBlock`
 

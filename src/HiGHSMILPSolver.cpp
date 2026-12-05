@@ -928,9 +928,10 @@ int HiGHSMILPSolver::guts_of_compute( void )
   sol_status = kCutOff;
   }
  else
-  // an LP still optimal with no primal feasible solution has none to give
+  // an LP still optimal with no primal feasible solution has none to give,
+  // and no bound, but its dual solution may still serve (say, for a cut)
   if( infeasible_optimum( m_status ) )
-   sol_status = kError;
+   sol_status = kLowPrecision;
   else
    sol_status = decode_model_status( m_status );
  return( sol_status );
