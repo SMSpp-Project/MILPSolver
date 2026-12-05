@@ -23,7 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   iterate reaches the incumbent. The bounds of the continuous variables are
   rows, those of the integer ones restrict the children (or are rows with
   `intFQIntBoundsAsRows`); a Hessian that is not positive definite makes
-  `compute()` return `kError`
+  `compute()` return `kError`. The dual solution is that of the leaf of the
+  incumbent, i.e., of the QP with the integer variables fixed to their
+  values in it
 
 - `MILPSolver::remove_dynamic_constraints()`,
   `MILPSolver::remove_dynamic_variables()` and

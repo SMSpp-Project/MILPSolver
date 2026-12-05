@@ -45,7 +45,7 @@ using namespace SMSpp_di_unipi_it;
 
 static const std::array< std::string , 5 > FQ_int_pars_str = {
  "intFQWarmStart" , "intFQEarlyPrune" , "intFQIntBoundsAsRows" ,
-   "intFQMaxQPIter" ,
+ "intFQMaxQPIter" ,
  "intFQPostSolve"
  };
 
@@ -208,11 +208,15 @@ void FASTQPAMILPSolver::convert( void )
 
  f_A.clear();
  f_b.clear();
+ f_rrow.clear();
+ f_rsgn.clear();
  f_m = 0;
 
- // adds the row s a' x <= s rhs, a being given by the n values at a (or
- // being e_k if a is nullptr); an empty row is only checked
- auto add_row = [ & ]( const double * a , int k , double s , double rhs ) {
+ // adds the row s a' x <= s rhs of the row i of the Block (-1 for a bound),
+ // a being given by the n values at a (or being e_k if a is nullptr); an
+ // empty row is only checked
+ auto add_row = [ & ]( const double * a , int k , double s , double rhs ,
+		       int i ) {
   bool empty = true;
   if( a ) {
    for( int j = 0 ; j < n ; ++j )
@@ -238,6 +242,8 @@ void FASTQPAMILPSolver::convert( void )
   else
    f_A[ pos + k ] = s;
   f_b.push_back( s * rhs );
+  f_rrow.push_back( i );
+  f_rsgn.push_back( s );
   ++f_m;
   };
 
@@ -246,23 +252,23 @@ void FASTQPAMILPSolver::convert( void )
   switch( sense[ i ] ) {
    case( 'L' ):
     if( is_finite( rhs[ i ] ) )
-     add_row( a , 0 , 1 , rhs[ i ] );
+     add_row( a , 0 , 1 , rhs[ i ] , i );
     break;
    case( 'G' ):
     if( is_finite( rhs[ i ] ) )
-     add_row( a , 0 , -1 , rhs[ i ] );
+     add_row( a , 0 , -1 , rhs[ i ] , i );
     break;
    case( 'E' ):
-    add_row( a , 0 , 1 , rhs[ i ] );
-    add_row( a , 0 , -1 , rhs[ i ] );
+    add_row( a , 0 , 1 , rhs[ i ] , i );
+    add_row( a , 0 , -1 , rhs[ i ] , i );
     break;
    case( 'R' ): {
     const double lo = rhs[ i ] + std::min( rngval[ i ] , 0.0 );
     const double hi = rhs[ i ] + std::max( rngval[ i ] , 0.0 );
     if( is_finite( hi ) )
-     add_row( a , 0 , 1 , hi );
+     add_row( a , 0 , 1 , hi , i );
     if( is_finite( lo ) )
-     add_row( a , 0 , -1 , lo );
+     add_row( a , 0 , -1 , lo , i );
     break;
     }
    default:
@@ -284,9 +290,9 @@ void FASTQPAMILPSolver::convert( void )
    u = f_ihi[ k ];
    }
   if( is_finite( u ) )
-   add_row( nullptr , k , 1 , u );
+   add_row( nullptr , k , 1 , u , -1 );
   if( is_finite( l ) )
-   add_row( nullptr , k , -1 , l );
+   add_row( nullptr , k , -1 , l , -1 );
   }
 
  f_bsc.resize( f_m );
@@ -466,7 +472,7 @@ bool FASTQPAMILPSolver::preprocess( void )
 
  // the workspace of FAST-QPA
  for( auto * w : { &w_xt , &w_gt , &w_d , &w_y , &w_r , &w_p , &w_Qp , &w_xb ,
-      &w_gb ,
+		   &w_gb ,
 		   &w_xn , &w_gn , &w_x2 , &w_g2 , &w_pl } )
   w->assign( m , 0 );
  w_N.resize( m );
@@ -1410,6 +1416,7 @@ int FASTQPAMILPSolver::guts_of_compute( void )
   lvl = -1;
 
  // the leaf of the incumbent, solved again from scratch
+ f_lam = best_lam;
  if( f_has_sol && f_post_solve && ( n1 < n ) ) {
   std::vector< double > x;
   auto lm = best_lam;
@@ -1418,9 +1425,11 @@ int FASTQPAMILPSolver::guts_of_compute( void )
    if( val <= UB + prune_eps( UB ) ) {
     UB = val;
     xbest.swap( x );
+    f_lam.swap( lm );
     }
    }
   }
+ f_lam.resize( m , 0 );  // none at all if no variable is free
 
  if( f_has_sol ) {
   f_UB = UB;
@@ -1508,7 +1517,51 @@ void FASTQPAMILPSolver::get_var_solution( Configuration * solc )
   throw( std::logic_error( "FASTQPAMILPSolver::get_var_solution: "
 			   "no solution available" ) );
 
- MILPSolver::write_var_solution( f_x );
+ MILPSolver::write_var_solution( f_x , solc );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void FASTQPAMILPSolver::get_dual_solution( Configuration * solc )
+{
+ if( ! f_has_sol )
+  throw( std::logic_error( "FASTQPAMILPSolver::get_dual_solution: "
+			   "no solution available" ) );
+
+ /* At the leaf the free variables satisfy 2 Q x + c + A' lam = 0 in the
+  * internal form, whose rows are s a' x <= s rhs of the rows of the Block
+  * and of the bounds: in the sign of the Block (as the multipliers given by
+  * the other :MILPSolver), the row i takes - s lam of each of its internal
+  * rows, and the reduced cost of a column is its component of the gradient
+  * of the Lagrangian without the bounds, i.e., the multiplier of its bound
+  * (that of the value it is fixed to, for an integer variable). */
+
+ const int n = f_n;
+ std::vector< double > pi( numrows , 0 );
+ std::vector< double > gl( n );
+ for( int k = 0 ; k < n ; ++k ) {
+  const double * row = f_Q.data() + std::size_t( k ) * n;
+  double v = f_c[ k ];
+  for( int j = 0 ; j < n ; ++j )
+   v += 2 * row[ j ] * f_x[ f_perm[ j ] ];
+  gl[ k ] = v;
+  }
+
+ for( int r = 0 ; r < f_m ; ++r ) {
+  const double l = f_lam[ r ];
+  if( ( l == 0 ) || ( f_rrow[ r ] < 0 ) )
+   continue;
+  pi[ f_rrow[ r ] ] -= f_sign * f_rsgn[ r ] * l;
+  const double * a = f_A.data() + std::size_t( r ) * n;
+  for( int k = 0 ; k < n ; ++k )
+   gl[ k ] += a[ k ] * l;
+  }
+
+ std::vector< double > rc( numcols , 0 );
+ for( int k = 0 ; k < n ; ++k )
+  rc[ f_perm[ k ] ] = f_sign * gl[ k ];
+
+ MILPSolver::write_dual_solution( pi , rc , solc );
  }
 
 /*--------------------------------------------------------------------------*/

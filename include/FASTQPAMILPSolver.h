@@ -127,9 +127,9 @@ namespace SMSpp_di_unipi_it
  *   from its node once the rest of the tree is (with an incumbent by then,
  *   in all likelihood);
  *
- * - no dual solution is provided, not even if there is no integer
- *   variable, and neither is any unbounded ray or infeasibility
- *   certificate;
+ * - the dual solution is that of the leaf of the incumbent [see
+ *   get_dual_solution()], and no unbounded ray or infeasibility
+ *   certificate is provided;
  *
  * - whenever a Modification is received the problem is loaded again whole
  *   from the Block [see MILPSolver::reload_on_modification()], and the
@@ -288,9 +288,21 @@ class FASTQPAMILPSolver : public MILPSolver
 
  void get_var_solution( Configuration * solc = nullptr ) override;
 
- /// no dual solution is ever available
+ /// true if there is an incumbent, whose leaf gives the dual solution
 
- bool has_dual_solution( void ) override { return( false ); }
+ bool has_dual_solution( void ) override { return( f_has_sol ); }
+
+ /// writes the dual solution of the leaf of the incumbent in the Block
+ /** The dual solution is that of the continuous QP of the leaf of the
+  * incumbent, i.e., of the problem with the integer variables fixed to
+  * their values in it: the multipliers of the rows are those of its dual,
+  * and the reduced cost of a column is the component of the gradient of
+  * the Lagrangian there, hence the multiplier of the bound that fixes an
+  * integer variable, and that of the active bound of a continuous one. A
+  * problem with no continuous variable has all the multipliers of the rows
+  * at zero. */
+
+ void get_dual_solution( Configuration * solc = nullptr ) override;
 
  /// returns the number of nodes of the last solve, the root included
 
@@ -503,14 +515,16 @@ class FASTQPAMILPSolver : public MILPSolver
  int f_m = 0;        ///< number of rows
  double f_sign = 1;  ///< -1 if a maximization was negated
 
- std::vector< int > f_perm;    ///< the column of each internal variable
- std::vector< double > f_Q;    ///< the Hessian / 2, dense, row-major
- std::vector< double > f_c;    ///< the linear term
- std::vector< double > f_A;    ///< the rows, dense, row-major
- std::vector< double > f_b;    ///< the right-hand sides
- std::vector< double > f_bsc;  ///< max( 1 , | b | ), to scale violations
- std::vector< double > f_ilo;  ///< lower bounds of the integer variables
- std::vector< double > f_ihi;  ///< upper bounds of the integer variables
+ std::vector< int > f_perm;     ///< the column of each internal variable
+ std::vector< double > f_Q;     ///< the Hessian / 2, dense, row-major
+ std::vector< double > f_c;     ///< the linear term
+ std::vector< double > f_A;     ///< the rows, dense, row-major
+ std::vector< double > f_b;     ///< the right-hand sides
+ std::vector< int > f_rrow;     ///< the row of the Block of each row, or -1
+ std::vector< double > f_rsgn;  ///< the sign it has been taken with
+ std::vector< double > f_bsc;   ///< max( 1 , | b | ), to scale violations
+ std::vector< double > f_ilo;   ///< lower bounds of the integer variables
+ std::vector< double > f_ihi;   ///< upper bounds of the integer variables
 
  // the data of each depth l: those of l < f_n1 are the ones of the
  // branching, the last of f_Qt , f_lmax and f_eps is the one of the leaves
@@ -541,6 +555,7 @@ class FASTQPAMILPSolver : public MILPSolver
  double f_UB = Inf< double >();   ///< the internal value of the incumbent
  double f_LB = -Inf< double >();  ///< the internal lower bound
  std::vector< double > f_x;       ///< the incumbent, in the original order
+ std::vector< double > f_lam;     ///< the multipliers of its leaf
  long f_nodes = 0;                ///< number of nodes
  long f_qp_it = 0;                ///< number of iterations of FAST-QPA
  long f_root_it = 0;              ///< number of them at the root
