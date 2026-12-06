@@ -120,6 +120,12 @@ Three testers for the `MILPSolver` module, each registered as a separate
   configuration stops it (`LPCfg-infeasible.txt` and
   `LPCfg-infeasible-iter.txt`).
 
+- `test_optimal_infeasible` verifies that `HiGHSMILPSolver` gives a
+  solution whenever it answers `kOK` on a badly scaled LP
+  (`optimal-infeasible.lp`, the LP of a stage of an `SDDPBlock` of
+  `UCBlock`), which HiGHS calls optimal with a solution that is not primal
+  feasible.
+
 - `test_qp` verifies what each `:MILPSolver` of the build does with small
   quadratic models whose optimum is known: a convex QP with a separable and
   a non-separable objective, minimized and (its opposite) maximized, with

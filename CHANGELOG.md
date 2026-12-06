@@ -61,6 +61,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- the tool `pips_pars` needs the path to PIPS-IPM++ by `-s`, and no
+  longer looks for it in the environment variables `PIPSIPMPP_ROOT`,
+  `PIPS_ROOT` and `PIPSIPM_ROOT`
+
 - with the shared libraries each backend is a plugin of its own, linked to
   the library and to its solver only, which a program loads when it asks the
   factory for it, so that a program built with no solver runs with those
@@ -158,6 +162,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   being used
 
 ### Fixed
+
+- `HiGHSMILPSolver` no longer returns `kOK` for an LP that HiGHS calls
+  optimal with a solution that is not primal feasible, for which
+  `has_var_solution()` is false: on a badly scaled LP the dual simplex from
+  the previous basis can end with primal infeasibilities above the tolerance,
+  and HiGHS turns the status Unknown into Optimal by its relative tolerances.
+  Such an LP is solved again as one whose status is Unknown, from scratch,
+  by the other algorithm and by the primal simplex, and if none of them
+  gives a feasible solution `compute()` returns `kLowPrecision`, with no
+  bound on either side, so that a caller that needs only the dual solution,
+  as `BendersDecompositionSolver` with its subproblems, can still use it;
+  `test_optimal_infeasible` checks it on such an LP of a stage of an
+  `SDDPBlock` of `UCBlock`
+
+- `CPXMILPSolver` leaves the objective limits and the cutoffs of CPLEX
+  (`CPXPARAM_Simplex_Limits_{Upper,Lower}Obj` and
+  `CPXPARAM_MIP_Tolerances_{Upper,Lower}Cutoff`) at the value they are
+  given: CPLEX reports these parameters with an empty range, and every
+  value, the default set by a non-differential `ComputeConfig` included,
+  was taken as 0, so that the master of `BendersDecompositionSolver`
+  stopped at its second round with an error
+
+- `HiGHSMILPSolver` solves a MIP from scratch, but for the MIP start given
+  to it: HiGHS 1.16.0 answered a MIP solved again after a change of the
+  capacity of a knapsack, which came after a change of a weight, with the
+  solution of the previous run, feasible but no longer optimal, and with an
+  objective value that was not even its own; `batch-pisinger` of the
+  `BinaryKnapsackBlock` tests, changing the instance with `-K`, checks it
+
+- `HiGHSMILPSolver::add_mip_starts()` gives HiGHS all the entries of the MIP
+  start, not as many as the starts are (i.e., one)
 
 - `HiGHSMILPSolver` solves an LP that the dual simplex and the interior point
   have left with an unknown status or a solve error once more by the primal

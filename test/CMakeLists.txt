@@ -165,6 +165,13 @@ add_test(NAME test_infeasible_lp
          COMMAND test_infeasible_lp
          WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
+# ----- test_optimal_infeasible --------------------------------------------- #
+
+add_milp_test(test_optimal_infeasible test_optimal_infeasible.cpp)
+add_test(NAME test_optimal_infeasible
+         COMMAND test_optimal_infeasible
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
 # ----- test_dynamic -------------------------------------------------------- #
 
 add_milp_test(test_dynamic test_dynamic.cpp)

@@ -621,6 +621,14 @@ int HiGHSMILPSolver::guts_of_compute( void )
 
  // the actual call to HiGHS- - - - - - - - - - - - - - - - - - - - - - - - -
 
+ // a MIP starts from scratch, but for the MIP start given to it: HiGHS
+ // (1.16.0 at least) may answer a MIP solved again after the model has
+ // changed with the solution of the previous run, feasible but no longer
+ // optimal, and an objective value that is not even its own
+ if( ( int_vars > 0 ) && ( relax_int_vars != 2 ) && ( ! f_mip_start ) )
+  Highs_clearSolver( highs );
+ f_mip_start = false;
+
  // dispatch LP vs MIP: the MIP path is taken only if the model has integer
  // columns, i.e., with intRelaxIntVars == 0; with 1 or 2 the integer
  // Variable are loaded as continuous ones, int_vars is 0, and the LP (or
@@ -723,12 +731,28 @@ int HiGHSMILPSolver::guts_of_compute( void )
  int m_status;
  m_status = Highs_getModelStatus( highs );
 
+ // an LP that HiGHS calls optimal with a solution that is not primal
+ // feasible has not been solved: on a badly scaled LP the simplex can end
+ // with primal infeasibilities above the tolerance that its clean-up does
+ // not remove, and the status Unknown becomes Optimal all the same, while
+ // there is no solution for has_var_solution() to report; it is solved
+ // again as an LP whose status is Unknown is
+ const auto infeasible_optimum = [ & ]( int status ) {
+  if( ( status != kHighsModelStatusOptimal ) || ( int_vars > 0 ) ||
+      ( q_hessian_nnz > 0 ) )
+   return( false );
+  HighsInt sol_status = kHighsSolutionStatusNone;
+  Highs_getIntInfoValue( highs , "primal_solution_status" , & sol_status );
+  return( sol_status != kHighsSolutionStatusFeasible );
+  };
+
  // If an LP is solved and then modified, the original optimal basis is used
  // to provide a starting basis for the modified LP.
  // Sometimes, HiGHS could produce an error when solving from the advanced
  // basis, returning a model status Unknown. In such cases, we can try to
  // re-solve the model from scratch.
- if( m_status == kHighsModelStatusUnknown ) {
+ if( ( m_status == kHighsModelStatusUnknown ) ||
+     infeasible_optimum( m_status ) ) {
   Highs_clearSolver( highs );
 
   // Call HiGHS to solve the problem
@@ -858,6 +882,7 @@ int HiGHSMILPSolver::guts_of_compute( void )
  // stopped, which goes to the interior point
  if( ( ( m_status == kHighsModelStatusUnknown ) ||
        ( m_status == kHighsModelStatusSolveError ) ||
+       infeasible_optimum( m_status ) ||
        ( ipm_fallback_set &&
          ( m_status == kHighsModelStatusIterationLimit ) ) ) &&
      ( int_vars == 0 ) && ( q_hessian_nnz == 0 ) ) {
@@ -888,7 +913,8 @@ int HiGHSMILPSolver::guts_of_compute( void )
  // point gives no certificate of infeasibility, and it is the phase 1 of
  // the primal simplex that proves it
  if( ( ( m_status == kHighsModelStatusUnknown ) ||
-       ( m_status == kHighsModelStatusSolveError ) ) &&
+       ( m_status == kHighsModelStatusSolveError ) ||
+       infeasible_optimum( m_status ) ) &&
      ( int_vars == 0 ) && ( q_hessian_nnz == 0 ) )
   m_status = run_primal_simplex();
 
@@ -902,7 +928,12 @@ int HiGHSMILPSolver::guts_of_compute( void )
   sol_status = kCutOff;
   }
  else
-  sol_status = decode_model_status( m_status );
+  // an LP still optimal with no primal feasible solution has none to give,
+  // and no bound, but its dual solution may still serve (say, for a cut)
+  if( infeasible_optimum( m_status ) )
+   sol_status = kLowPrecision;
+  else
+   sol_status = decode_model_status( m_status );
  return( sol_status );
 
  }  // end( HiGHSMILPSolver::guts_of_compute )
@@ -3062,8 +3093,14 @@ void HiGHSMILPSolver::add_mip_starts(
   std::cout << "WARNING: HiGHS supports only one starting solution. "
    "Only the first one will be used." << std::endl;
 
- Highs_setSparseSolution( highs , varidxs.size() , varidxs[ 0 ].data() , 
-    varvalues[ 0 ].data() );
+ if( ( nstarts == 0 ) || varidxs[ 0 ].empty() )
+  return;
+
+ // the number of entries is that of the first start, not that of starts
+ if( Highs_setSparseSolution( highs , varidxs[ 0 ].size() ,
+			      varidxs[ 0 ].data() , varvalues[ 0 ].data() )
+     != kHighsStatusError )
+  f_mip_start = true;
  }
 
 /*--------------------------------------------------------------------------*/

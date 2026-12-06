@@ -101,27 +101,6 @@ std::string basename( const std::string & p )
 
 /*--------------------------------------------------------------------------*/
 
-/// Adds a non-empty path to a candidate list
-void add_candidate( std::vector< std::string > & candidates ,
-                    const std::string & candidate )
-{
- if( ! candidate.empty() )
-  candidates.push_back( candidate );
-}
-
-/*--------------------------------------------------------------------------*/
-
-/// Adds an environment variable value to a candidate list, if it is defined
-void add_env_candidate( std::vector< std::string > & candidates ,
-                        const char * env )
-{
- const char * value = std::getenv( env );
- if( value && *value )
-  add_candidate( candidates , value );
-}
-
-/*--------------------------------------------------------------------------*/
-
 /// Finds the PIPS-IPM/Core/Options directory from a user-supplied path
 std::string normalize_source_path( const std::string & p )
 {
@@ -142,36 +121,13 @@ std::string normalize_source_path( const std::string & p )
 
 /*--------------------------------------------------------------------------*/
 
-/// Finds the PIPS-IPM/Core/Options directory automatically
-std::string find_source_path()
-{
- std::vector< std::string > candidates;
-
- add_env_candidate( candidates , "PIPSIPMPP_ROOT" );
- add_env_candidate( candidates , "PIPS_ROOT" );
- add_env_candidate( candidates , "PIPSIPM_ROOT" );
-
- for( const auto & c : candidates ) {
-  try {
-   return( normalize_source_path( c ) );
-  }
-  catch( const std::exception & ) {}
- }
-
- throw( std::runtime_error(
-  "Could not automatically locate PIPS-IPM/Core/Options. "
-  "Use -s or --source to specify it." ) );
-}
-
-/*--------------------------------------------------------------------------*/
-
 /// Prints the tool description and usage
 void docopt()
 {
  // http://docopt.org
  std::cout << docopt_desc << std::endl;
  std::cout << "Usage:\n"
-           << "  " << exe << " [-v] [-s <source>] [-c <class>] [-i <header>]"
+           << "  " << exe << " [-v] -s <source> [-c <class>] [-i <header>]"
            << " [-p <prefix>] <path>\n"
            << "  " << exe << " -h | --help\n"
            << std::endl
@@ -180,9 +136,6 @@ void docopt()
            << "  -s, --source <source>  Path to PIPS-IPM/Core/Options, to "
             "PIPS-IPM,"
            << " or to the PIPS-IPM++ root.\n"
-           << "                         If omitted, the tool searches common "
-            "local"
-           << " repository locations.\n"
            << "  -c, --class <class>    Solver class name used in the "
             "generated maps"
            << " [default: PIPSMILPSolver].\n"
@@ -752,12 +705,13 @@ int main( int argc , char ** argv )
  exe = get_filename( argv[ 0 ] );
  process_args( argc , argv );
 
- if( source_path.empty() )
-  source_path = find_source_path();
- else
-  source_path = normalize_source_path( source_path );
+ if( source_path.empty() ) {
+  std::cerr << "The path to PIPS-IPM++ is missing: use -s or --source to "
+            "specify it.\nTry " << exe << " --help for more information.\n";
+  exit( 1 );
+ }
 
- source_path = strip_trailing_slash( source_path );
+ source_path = strip_trailing_slash( normalize_source_path( source_path ) );
 
  if( verbose ) {
   std::cout << "PIPS-IPM++ options path is " << source_path << std::endl;
