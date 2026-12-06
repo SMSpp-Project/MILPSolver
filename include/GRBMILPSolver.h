@@ -727,7 +727,8 @@ void add_mip_starts(
  /// removes a single dynamic ColVariable
  void remove_dynamic_variable( const ColVariable * var ) override;
 
- /// removes the given dynamic ColVariable, with one update
+ /// removes the given dynamic ColVariable, leaving the update to the first
+ /// read [see grb_col()]
  void remove_dynamic_variables(
             const std::vector< const ColVariable * > & vars ) override;
 
@@ -778,19 +779,22 @@ void add_mip_starts(
   * has to say so by setting f_model_dirty, since nothing else does it for
   * it, and that a method reading the model back in the middle of its own
   * changes has to set it again afterwards, because the read consumes the
-  * mark. A deletion is the one change that cannot be deferred at all: the
-  * indices GUROBI accepts are the ones before it until the model is
-  * updated, so the methods deleting rows or columns update on the spot,
-  * once for all those of a Modification, and clear the mark [see
-  * remove_dynamic_constraints()]. Rows and columns are instead added
-  * without an update, since GUROBI (with its default UpdateMode) takes them
-  * at once for any further change, and the index of a new column is
-  * counted rather than read [see num_cols()]. */
+  * mark. Until the model is updated, GUROBI takes the indices of the
+  * model before the deletions queued since: a deleted column keeps its
+  * index, while the dictionaries forget it at once, hence every column
+  * index given to GUROBI goes through grb_col(), and the update is left
+  * to the first read like any other change [see remove_dynamic_variables()].
+  * The rows are deleted with an update on the spot, once for all those of
+  * a Modification [see remove_dynamic_constraints()]. Rows and columns are
+  * added without an update, since GUROBI (with its default UpdateMode)
+  * takes them at once for any further change, and the index of a new
+  * column is counted rather than read [see num_cols()]. */
  GRBmodel * updated_model( void ) const;
 
 /*--------------------------------------------------------------------------*/
  /// updates the model, whether or not it has changes, and clears the marks
- /** Returns the status of GRBupdatemodel(). */
+ /** The pending deletions of columns are cleared with the marks [see
+  * f_del_shift]. Returns the status of GRBupdatemodel(). */
  int update_now( void ) const;
 
 /*--------------------------------------------------------------------------*/
@@ -801,8 +805,8 @@ void add_mip_starts(
 /*--------------------------------------------------------------------------*/
  /// the number of columns, those added since the last update included
  /** GUROBI shows the number of columns as of the last update, to which
-  * those added since are summed [see f_new_cols]; since every deletion
-  * updates the model, there are no pending ones to subtract. */
+  * those added since are summed [see f_new_cols] and from which those
+  * deleted since are subtracted [see f_del_shift]. */
  int num_cols( void ) const;
 
 /*--------------------------------------------------------------------------*/
@@ -810,8 +814,25 @@ void add_mip_starts(
  /** To be called right before the GUROBI call adding a single column, or a
   * ranged row with its slack: the column is the last one, its cost is 0,
   * and it is recorded in f_pending_obj, so that its coefficient can be read
-  * and changed without updating the model. */
+  * and changed without updating the model. The index returned is that of
+  * the model after the update, as all those of the dictionaries are [see
+  * grb_col()]. */
  int new_col( void );
+
+/*--------------------------------------------------------------------------*/
+ /// the GUROBI index of column j until the next update
+ /** The column indices of the dictionaries, of map_rng_con_aux_var and of
+  * the methods of this class are those of the model after the update,
+  * while until then GUROBI takes those of the model before the deletions
+  * queued since [see f_del_shift]: this maps the former to the latter,
+  * Inf< int >() into itself, and is the identity if no deletion is
+  * pending. To be applied to every column index right before the GUROBI
+  * call that takes it; an index of the model after the update does not
+  * change with the update, hence it can be computed at any time. */
+ int grb_col( int j ) const;
+
+ /// grb_col() on each of the n indices in j, in place
+ void grb_cols( int n , int * j ) const;
 
 /*--------------------------------------------------------------------------*/
  /// an attribute of the solution, from the model or from what was kept
@@ -889,13 +910,14 @@ void add_mip_starts(
 /*--------------------------------------------------------------------------*/
  /// the objective coefficients of the given columns, read in one call
  /** Reads the linear coefficient of the Objective for each of the given
-  * columns, in one call: a coefficient that has to be changed by a delta
-  * has to be read first. GUROBI shows the coefficients as of the last
-  * update, over which those written since are laid [see f_pending_obj], so
-  * that a stream of changes to the Objective, each reading what it changes,
-  * costs no update. A column added since the last update has no
-  * coefficient GUROBI can show, so its zero cost is recorded there as soon
-  * as it is added [see new_col()], and it is never read from the model. */
+  * columns [see grb_col()], in one call: a coefficient that has to be
+  * changed by a delta has to be read first. GUROBI shows the coefficients
+  * as of the last update, over which those written since are laid [see
+  * f_pending_obj], so that a stream of changes to the Objective, each
+  * reading what it changes, costs no update. A column added since the last
+  * update has no coefficient GUROBI can show, so its zero cost is recorded
+  * there as soon as it is added [see new_col()], and it is never read from
+  * the model. */
 
  void get_obj_coefficients( std::vector< int > & idxs ,
                             std::vector< double > & vals ) const;
@@ -903,7 +925,8 @@ void add_mip_starts(
 /*--------------------------------------------------------------------------*/
  /// writes the objective coefficients of the given columns
  /** Every linear coefficient of the Objective is written by this, which
-  * records it in f_pending_obj until the next update. */
+  * records it in f_pending_obj until the next update; the indices are
+  * those of the model after the update [see grb_col()]. */
 
  void set_obj_coefficients( int n , const int * idxs , const double * vals );
 
@@ -936,7 +959,8 @@ void add_mip_starts(
  /// true if the model has changes GUROBI has not digested yet
  mutable bool f_model_dirty = false;
 
- /// the objective coefficients written since the last update, by column
+ /// the objective coefficients written since the last update, by GUROBI
+ /// column before the update [see grb_col()]
  mutable std::unordered_map< int , double > f_pending_obj;
 
  /// the number of columns added since the last update
@@ -944,6 +968,10 @@ void add_mip_starts(
 
  /// the number of rows added since the last update
  mutable int f_new_rows = 0;
+
+ /// d_i - i for the GUROBI columns d_0 < d_1 < ... deleted since the last
+ /// update, numbered as before it [see grb_col()]
+ mutable std::vector< int > f_del_shift;
 
  /// a_i - i for the GUROBI columns a_0 < a_1 < ... of the auxiliary
  /// variables, ranged and quadratic, valid if f_aux_valid

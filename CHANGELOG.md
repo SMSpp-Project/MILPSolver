@@ -43,6 +43,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `GRBMILPSolver` defers the update of the GUROBI model after deleting
+  dynamic columns to the next solve or read, translating the column indices
+  of the calls in between to those of the model before the update, instead
+  of updating it after every deletion; a deletion still updates the model
+  first if one of its columns was added since the last update, and so does
+  every deletion of rows
+
 - the tool `pips_pars` needs the path to PIPS-IPM++ by `-s`, and no
   longer looks for it in the environment variables `PIPSIPMPP_ROOT`,
   `PIPS_ROOT` and `PIPSIPM_ROOT`

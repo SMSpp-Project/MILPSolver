@@ -431,6 +431,7 @@ void GRBMILPSolver::clear_problem( unsigned int what )
   model = nullptr;
   }
 
+ f_del_shift.clear();  // the deletions pending go with the model
  f_kept = KeptSolution();
  f_vbasis.clear();
  f_cbasis.clear();
@@ -469,17 +470,19 @@ void GRBMILPSolver::get_obj_coefficients( std::vector< int > & idxs ,
 
  // the coefficients written since the last update, those of the columns
  // added since included, come from f_pending_obj; only the others are read
- // from the model, which has them as of the last update
+ // from the model, which has them as of the last update; both are by
+ // GUROBI column before the update [see grb_col()]
  std::vector< int > ridx;
  std::vector< std::size_t > rpos;
- for( std::size_t i = 0 ; i < idxs.size() ; ++i )
-  if( auto it = f_pending_obj.find( idxs[ i ] ) ;
-      it != f_pending_obj.end() )
+ for( std::size_t i = 0 ; i < idxs.size() ; ++i ) {
+  const int g = grb_col( idxs[ i ] );
+  if( auto it = f_pending_obj.find( g ) ; it != f_pending_obj.end() )
    vals[ i ] = it->second;
   else {
-   ridx.push_back( idxs[ i ] );
+   ridx.push_back( g );
    rpos.push_back( i );
    }
+  }
 
  if( ridx.empty() )
   return;
@@ -500,15 +503,24 @@ void GRBMILPSolver::set_obj_coefficients( int n , const int * idxs ,
  if( n <= 0 )
   return;
 
+ // the GUROBI columns, a copy only if some deletion is pending
+ std::vector< int > g;
+ const int * gidx = idxs;
+ if( ! f_del_shift.empty() ) {
+  g.assign( idxs , idxs + n );
+  grb_cols( n , g.data() );
+  gidx = g.data();
+  }
+
  if( int status = GRBsetdblattrlist( model , GRB_DBL_ATTR_OBJ , n ,
-                                     const_cast< int * >( idxs ) ,
+                                     const_cast< int * >( gidx ) ,
                                      const_cast< double * >( vals ) ) )
   throw( std::runtime_error( "GRBMILPSolver::set_obj_coefficients: "
                              "GRBsetdblattrlist returned with status " +
                              std::to_string( status ) ) );
 
  for( int i = 0 ; i < n ; ++i )
-  f_pending_obj[ idxs[ i ] ] = vals[ i ];
+  f_pending_obj[ gidx[ i ] ] = vals[ i ];
  f_model_dirty = true;
 
  }  // end( GRBMILPSolver::set_obj_coefficients )
@@ -534,6 +546,7 @@ int GRBMILPSolver::update_now( void ) const
  const int status = GRBupdatemodel( model );
  f_model_dirty = false;
  f_pending_obj.clear();
+ f_del_shift.clear();
  f_new_cols = f_new_rows = 0;
  return( status );
 
@@ -554,7 +567,7 @@ int GRBMILPSolver::num_cols( void ) const
 {
  int nv = 0;
  GRBgetintattr( model , GRB_INT_ATTR_NUMVARS , & nv );
- return( nv + f_new_cols );
+ return( nv + f_new_cols - int( f_del_shift.size() ) );
 
  }  // end( GRBMILPSolver::num_cols )
 
@@ -562,13 +575,45 @@ int GRBMILPSolver::num_cols( void ) const
 
 int GRBMILPSolver::new_col( void )
 {
- const int j = num_cols();
+ // GUROBI numbers the new column after all those it has before the update,
+ // the deleted ones included
+ int nv = 0;
+ GRBgetintattr( model , GRB_INT_ATTR_NUMVARS , & nv );
+ const int g = nv + f_new_cols;
  ++f_new_cols;
- f_pending_obj[ j ] = 0;
+ f_pending_obj[ g ] = 0;
  f_model_dirty = true;
- return( j );
+ return( g - int( f_del_shift.size() ) );
 
  }  // end( GRBMILPSolver::new_col )
+
+/*--------------------------------------------------------------------------*/
+
+int GRBMILPSolver::grb_col( int j ) const
+{
+ if( f_del_shift.empty() || ( j == Inf< int >() ) )
+  return( j );
+
+ // with d_0 < d_1 < ... the deleted columns, the column j of the model
+ // after the update is j + k before it, k being the number of i such that
+ // d_i - i <= j, as d_i - i is nondecreasing [see f_del_shift]
+ return( j + int( std::upper_bound( f_del_shift.begin() ,
+                                    f_del_shift.end() , j ) -
+                  f_del_shift.begin() ) );
+
+ }  // end( GRBMILPSolver::grb_col )
+
+/*--------------------------------------------------------------------------*/
+
+void GRBMILPSolver::grb_cols( int n , int * j ) const
+{
+ if( f_del_shift.empty() )
+  return;
+
+ for( int i = 0 ; i < n ; ++i )
+  j[ i ] = grb_col( j[ i ] );
+
+ }  // end( GRBMILPSolver::grb_cols )
 
 /*--------------------------------------------------------------------------*/
 
@@ -2845,6 +2890,7 @@ void GRBMILPSolver::var_modification( const VariableMod * mod )
  auto idx = grb_index_of_variable( var );
  if( idx == Inf< int >() )  // the Variable is not (yet) there (?)
   return;                   // nothing to do
+ idx = grb_col( idx );
         
  // react to changes in the integrality - - - - - - - - - - - - - - - - - - -
  if( ColVariable::is_integer( mod->old_state() ) !=
@@ -2928,16 +2974,16 @@ void GRBMILPSolver::make_free_row( int index )
   GRBaddvar( model , 0 , nullptr , nullptr , 0.0 , -GRB_INFINITY ,
              GRB_INFINITY , GRB_CONTINUOUS , nullptr );
   double one = 1.0;
-  GRBchgcoeffs( model , 1 , & index , & idx_aux_var , & one );
+  int gaux = grb_col( idx_aux_var );
+  GRBchgcoeffs( model , 1 , & index , & gaux , & one );
   map_rng_con_aux_var.push_back( { index , idx_aux_var } );
   f_aux_valid = false;
   }
  else {
   idx_aux_var = it_rng->second;
-  GRBsetdblattrelement( model , GRB_DBL_ATTR_LB , idx_aux_var ,
-                        -GRB_INFINITY );
-  GRBsetdblattrelement( model , GRB_DBL_ATTR_UB , idx_aux_var ,
-                        GRB_INFINITY );
+  const int gaux = grb_col( idx_aux_var );
+  GRBsetdblattrelement( model , GRB_DBL_ATTR_LB , gaux , -GRB_INFINITY );
+  GRBsetdblattrelement( model , GRB_DBL_ATTR_UB , gaux , GRB_INFINITY );
   }
 
  GRBsetcharattrelement( model , GRB_CHAR_ATTR_SENSE , index , GRB_EQUAL );
@@ -3033,9 +3079,9 @@ void GRBMILPSolver::const_modification( const ConstraintMod * mod )
      // We allow this to happen, but we have to fix the auxiliary slack
      // variable to 0 (UB = 0), so that the equality  a'x + s = rhs  reduces
      // to  a'x = rhs  (rngval is not even defined on this non-ranged branch)
-     int idx_aux_var = ( *it_rng ).second;
-     GRBsetdblattrelement( model , GRB_DBL_ATTR_LB , idx_aux_var , 0.0 );
-     GRBsetdblattrelement( model , GRB_DBL_ATTR_UB , idx_aux_var , 0.0 );
+     const int gaux = grb_col( ( *it_rng ).second );
+     GRBsetdblattrelement( model , GRB_DBL_ATTR_LB , gaux , 0.0 );
+     GRBsetdblattrelement( model , GRB_DBL_ATTR_UB , gaux , 0.0 );
     }
    }
    else{
@@ -3055,7 +3101,8 @@ void GRBMILPSolver::const_modification( const ConstraintMod * mod )
      GRBaddvar( model , 0 , nullptr , nullptr , 0.0 , 0.0 , rngval ,
                 GRB_CONTINUOUS , nullptr );
      double one = 1.0;
-     GRBchgcoeffs( model , 1 , & index , & idx_aux_var , & one );
+     int gaux = grb_col( idx_aux_var );
+     GRBchgcoeffs( model , 1 , & index , & gaux , & one );
      // the map is kept sorted by aux var index (ascending), as the
      // solution/dual extraction walks it together with the column index; the
      // new slack has the largest index so far, hence it goes at the back
@@ -3065,9 +3112,10 @@ void GRBMILPSolver::const_modification( const ConstraintMod * mod )
     else
      idx_aux_var = ( *it_rng ).second;
 
+    const int gaux = grb_col( idx_aux_var );
     GRBsetcharattrelement( model , GRB_CHAR_ATTR_SENSE , index , GRB_EQUAL );
-    GRBsetdblattrelement( model , GRB_DBL_ATTR_LB , idx_aux_var , 0.0 );
-    GRBsetdblattrelement( model , GRB_DBL_ATTR_UB , idx_aux_var , rngval );
+    GRBsetdblattrelement( model , GRB_DBL_ATTR_LB , gaux , 0.0 );
+    GRBsetdblattrelement( model , GRB_DBL_ATTR_UB , gaux , rngval );
     GRBsetdblattrelement( model , GRB_DBL_ATTR_RHS , index , rhs );
    }
 
@@ -3117,6 +3165,7 @@ void GRBMILPSolver::bound_modification( const OneVarConstraintMod * mod )
  auto vi = grb_index_of_variable( var );
  if( vi == Inf< int >() )  // the ColVariable has been removed
   return;                  // is strange, but there is nothing to do
+ vi = grb_col( vi );
 
  switch( mod->type() ) {
 
@@ -3317,7 +3366,8 @@ void GRBMILPSolver::objective_function_modification( const FunctionMod * mod )
 
    for( std::size_t i = 0 ; i < nval.size() ; ++i ) {
     nval[ i ] += ldelta[ i ];
-    add_qp_term( model , cidxs[ i ] , cidxs[ i ] , qdelta[ i ] );
+    add_qp_term( model , grb_col( cidxs[ i ] ) , grb_col( cidxs[ i ] ) ,
+                 qdelta[ i ] );
     }
 
    set_obj_coefficients( int( cidxs.size() ) , cidxs.data() , nval.data() );
@@ -3362,7 +3412,8 @@ void GRBMILPSolver::objective_function_modification( const FunctionMod * mod )
 
    for( std::size_t i = 0 ; i < nval.size() ; ++i ) {
     nval[ i ] += ldelta[ i ];
-    add_qp_term( model , cidx[ i ] , cidx[ i ] , qdelta[ i ] );
+    add_qp_term( model , grb_col( cidx[ i ] ) , grb_col( cidx[ i ] ) ,
+                 qdelta[ i ] );
     }
 
    set_obj_coefficients( int( cidx.size() ) , cidx.data() , nval.data() );
@@ -3393,7 +3444,7 @@ void GRBMILPSolver::objective_function_modification( const FunctionMod * mod )
     grb_index_of_variable( memo_cast< ColVariable * >( vars[ 1 ] ) );
 
    // Update quadratic coefficient
-   add_qp_term( model , idx1 , idx2 , delta_coeff );
+   add_qp_term( model , grb_col( idx1 ) , grb_col( idx2 ) , delta_coeff );
    return;
    }
   else
@@ -3447,6 +3498,7 @@ void GRBMILPSolver::set_quadratic_objective( const std::vector< int > & cols ,
    }
  if( c.empty() )
   return;
+ grb_cols( int( c.size() ) , c.data() );
  if( int status = GRBaddqpterms( model , int( c.size() ) , c.data() ,
                                  c.data() , d.data() ) )
   throw( std::runtime_error( "GRBMILPSolver::set_quadratic_objective: "
@@ -3474,6 +3526,7 @@ void GRBMILPSolver::set_matrix_coefficients(
   }
  if( r.empty() )
   return;
+ grb_cols( int( c.size() ) , c.data() );
  if( int status = GRBchgcoeffs( model , int( r.size() ) , r.data() ,
 				c.data() , v.data() ) )
   throw( std::runtime_error( "GRBMILPSolver::set_matrix_coefficients: "
@@ -3536,6 +3589,7 @@ void GRBMILPSolver::constraint_function_modification( const FunctionMod *mod )
  nval.resize( nsz );
 
  std::vector< int > rows( nsz , row );
+ grb_cols( int( nsz ) , cidx.data() );
  GRBchgcoeffs( model , nsz , rows.data() , cidx.data() , nval.data() );
  // GRBupdatemodel( model );
 
@@ -3697,7 +3751,7 @@ void GRBMILPSolver::objective_fvars_modification( const FunctionModVars *mod )
           else
             idxit_row = std::find( idxit_row + 1 , oldind_row.end() , idx );
         }
-        add_qp_term( model , idx , idx , oldqval );
+        add_qp_term( model , grb_col( idx ) , grb_col( idx ) , oldqval );
 
         indices.push_back( idx );
         values.push_back( 0 );
@@ -3740,7 +3794,8 @@ void GRBMILPSolver::objective_fvars_modification( const FunctionModVars *mod )
     double q_diff = ( w * std::get<2>( t ) );
 
     // quadratic coefficients need be changed one at a time
-    add_qp_term( model , glob_idx1 , glob_idx2 , q_diff );
+    add_qp_term( model , grb_col( glob_idx1 ) , grb_col( glob_idx2 ) ,
+                 q_diff );
   }
   // Here we don't need any return, as we know that any QuadFunction
   // derives from a DQuadFunction
@@ -3791,7 +3846,7 @@ void GRBMILPSolver::objective_fvars_modification( const FunctionModVars *mod )
           else
             idxit_row = std::find( idxit_row + 1 , oldind_row.end() , idx );
         }
-        add_qp_term( model , idx , idx , oldqval );
+        add_qp_term( model , grb_col( idx ) , grb_col( idx ) , oldqval );
 
         indices.push_back( idx );
         values.push_back( 0 );
@@ -3842,7 +3897,8 @@ void GRBMILPSolver::objective_fvars_modification( const FunctionModVars *mod )
       nqval = w * modq->coeff()[ pos[ k ] ].second;
      }
 
-    add_qp_term( model , indices[ k ] , indices[ k ] , nqval );
+    add_qp_term( model , grb_col( indices[ k ] ) ,
+                 grb_col( indices[ k ] ) , nqval );
    }
 
   set_obj_coefficients( int( indices.size() ) , indices.data() ,
@@ -3925,6 +3981,7 @@ void GRBMILPSolver::constraint_fvars_modification(
   }
 
  // update the coefficients
+ grb_cols( int( indices.size() ) , indices.data() );
  GRBchgcoeffs( model , indices.size() , rows.data() , 
                 indices.data() , values.data() );
  f_model_dirty = true;
@@ -3960,7 +4017,7 @@ void GRBMILPSolver::add_dynamic_constraint( const FRowConstraint * con )
  // gather the row in CSR form via the shared base-class helper
  scatter_lf_to_csr( lf ,
                     [ this ]( const ColVariable * v ) {
-                     return( grb_index_of_variable( v ) );
+                     return( grb_col( grb_index_of_variable( v ) ) );
                      } ,
                     rmatind , rmatval );
 
@@ -4086,7 +4143,7 @@ void GRBMILPSolver::add_dynamic_constraints(
  rhs.reserve( n );
 
  const auto idx_of = [ this ]( const ColVariable * v ) {
-                      return( grb_index_of_variable( v ) );
+                      return( grb_col( grb_index_of_variable( v ) ) );
                       };
 
  for( auto * c : batch ) {
@@ -4226,6 +4283,7 @@ void GRBMILPSolver::add_dynamic_bound( const OneVarConstraint * con )
              "GRBMILPSolver::add_dynamic_bound: "
              "added a bound on unknown Variable"
 			   ) );
+ idx = grb_col( idx );
 
  auto bd = GRBMILPSolver::get_problem_bounds( *var );
 
@@ -4254,8 +4312,9 @@ void GRBMILPSolver::remove_dynamic_constraints(
  // delete yet [see sync_additions()]
  sync_additions();
 
- // the rows to delete and the slacks of those that are ranged, all with
- // the indices of the model as it is now
+ // the rows to delete, with the indices of the model as it is now, and
+ // the slacks of those that are ranged, with the indices of the model
+ // after the update [see grb_col()]
  std::vector< int > rows;
  rows.reserve( cons.size() );
  std::vector< int > cols;
@@ -4294,17 +4353,19 @@ void GRBMILPSolver::remove_dynamic_constraints(
   }
  f_aux_valid = false;
 
- if( ! cols.empty() )
+ if( ! cols.empty() ) {
+  grb_cols( int( cols.size() ) , cols.data() );
   GRBdelvars( model , int( cols.size() ) , cols.data() );
+  }
  GRBdelconstrs( model , int( rows.size() ) , rows.data() );
 
  /* Gurobi queues a deletion like any other change: until the model is
   * updated the row indices it accepts are still the ones before it, while
   * the dictionaries are renumbered below, so every later index-based write
-  * would land off by the rows deleted before it. Deferring the update is
-  * what makes a stream of changes cheap, but a deletion cannot be
-  * deferred; deleting the rows of a Modification at once costs one update
-  * instead of one for each. */
+  * would land off by the rows deleted before it. The rows have no
+  * translation of their indices like that of the columns [see grb_col()],
+  * hence the update is done here, once for all the rows of a Modification,
+  * and it makes effective the deletions of columns pending as well. */
 
  update_now();
 
@@ -4333,15 +4394,19 @@ void GRBMILPSolver::remove_dynamic_variables(
  if( vars.empty() )
   return;
 
- sync_additions();  // [see remove_dynamic_constraints()]
-
  // true Gurobi columns of the variables, with the aux var columns skipped,
- // all with the indices of the model as it is now
+ // all with the indices of the model after the update [see grb_col()]
  std::vector< int > cols;
  cols.reserve( vars.size() );
  for( auto * var : vars )
-  cols.push_back( grb_index_of_dynamic_variable( var ) );
+  if( auto c = grb_index_of_dynamic_variable( var ) ; c < Inf< int >() )
+   cols.push_back( c );
+ if( cols.empty() ) {
+  forget_dynamic_variables( vars );
+  return;
+  }
  std::sort( cols.begin() , cols.end() );
+ cols.erase( std::unique( cols.begin() , cols.end() ) , cols.end() );
 
  // every slack moves down by as many deleted columns as come before it,
  // which keeps the map sorted by .second
@@ -4350,12 +4415,29 @@ void GRBMILPSolver::remove_dynamic_variables(
                                         elem.second ) - cols.begin() );
  f_aux_valid = false;
 
+ // a column added since the last update is not one GUROBI can delete yet
+ // [see sync_additions()]: as grb_col() is increasing, the last column
+ // tells whether any of them is
+ int nv = 0;
+ GRBgetintattr( model , GRB_INT_ATTR_NUMVARS , & nv );
+ if( grb_col( cols.back() ) >= nv )
+  update_now();
+
+ // the columns of the model before the update, which GUROBI takes until
+ // then; the deletion is queued, and the update left to the first read
+ grb_cols( int( cols.size() ) , cols.data() );
  GRBdelvars( model , int( cols.size() ) , cols.data() );
 
- // a queued deletion leaves the column indices as they were, so it is made
- // effective here [see remove_dynamic_constraints()]
-
- update_now();
+ // the deleted columns join those pending, as d_i - i [see f_del_shift]
+ std::vector< int > del( f_del_shift.size() + cols.size() );
+ for( std::size_t i = 0 ; i < f_del_shift.size() ; ++i )
+  f_del_shift[ i ] += int( i );
+ std::merge( f_del_shift.begin() , f_del_shift.end() ,
+             cols.begin() , cols.end() , del.begin() );
+ for( std::size_t i = 0 ; i < del.size() ; ++i )
+  del[ i ] -= int( i );
+ f_del_shift = std::move( del );
+ f_model_dirty = true;
 
  // NOTE: at the moment there is no need of checking the quadratic structures,
  // as we only allow quadratic static constraints. Hence, all the modification
@@ -4409,9 +4491,11 @@ bool GRBMILPSolver::add_columns( const std::vector< Variable * > & vars ,
   vals.push_back( evals[ e ] );
   }
 
- if( ! rows.empty() )
+ if( ! rows.empty() ) {
+  grb_cols( int( cols.size() ) , cols.data() );
   GRBchgcoeffs( model , rows.size() , rows.data() , cols.data() ,
                 vals.data() );
+  }
 
  std::vector< int > oidx;
  std::vector< double > oval;
@@ -4573,10 +4657,13 @@ bool GRBMILPSolver::change_coefficients(
   return( false );  // a Function of something this Solver does not have
   }
 
- if( ! rows.empty() )
+ if( ! rows.empty() ) {
+  grb_cols( int( cols.size() ) , cols.data() );
   GRBchgcoeffs( model , rows.size() , rows.data() , cols.data() ,
                 vals.data() );
+  }
 
+ grb_cols( int( qcols.size() ) , qcols.data() );
  for( std::size_t i = 0 ; i < qcols.size() ; ++i )
   add_qp_term( model , qcols[ i ] , qcols[ i ] , qdeltas[ i ] );
 
@@ -4666,6 +4753,9 @@ bool GRBMILPSolver::change_bounds(
    }
   }
 
+ grb_cols( int( lidx.size() ) , lidx.data() );
+ grb_cols( int( uidx.size() ) , uidx.data() );
+
  if( ! lidx.empty() )
   GRBsetdblattrlist( model , GRB_DBL_ATTR_LB , lidx.size() , lidx.data() ,
                      lval.data() );
@@ -4727,6 +4817,7 @@ bool GRBMILPSolver::change_variables(
    lval.push_back( el.second[ 0 ] );
    uval.push_back( el.second[ 1 ] );
    }
+  grb_cols( int( idxs.size() ) , idxs.data() );
 
   GRBsetdblattrlist( model , GRB_DBL_ATTR_LB , idxs.size() , idxs.data() ,
                      lval.data() );
@@ -4770,6 +4861,7 @@ bool GRBMILPSolver::change_sides(
   if( ! auxs.empty() ) {
    // the slack of a free row has no lower bound, which it gets back
    std::vector< double > zeros( auxs.size() , 0.0 );
+   grb_cols( int( auxs.size() ) , auxs.data() );
    GRBsetdblattrlist( model , GRB_DBL_ATTR_LB , auxs.size() , auxs.data() ,
                       zeros.data() );
    GRBsetdblattrlist( model , GRB_DBL_ATTR_UB , auxs.size() , auxs.data() ,
@@ -4883,6 +4975,7 @@ void GRBMILPSolver::remove_dynamic_bound( const OneVarConstraint * con )
  int idx = grb_index_of_variable( var );
  if( idx == Inf< int >() )  // the ColVariable has been removed
   return;                   // is strange, but there is nothing to do
+ idx = grb_col( idx );
 
  auto bd = GRBMILPSolver::get_problem_bounds( *var );
 
@@ -5456,7 +5549,7 @@ void GRBMILPSolver::add_mip_starts(
   // the values of the start in one call, at the GUROBI indices
   std::vector< int > idx( varidxs[ i ].size() );
   for( std::size_t j = 0 ; j < idx.size() ; ++j )
-   idx[ j ] = grb_index_of_variable( varidxs[ i ][ j ] );
+   idx[ j ] = grb_col( grb_index_of_variable( varidxs[ i ][ j ] ) );
   GRBsetdblattrlist( model , GRB_DBL_ATTR_START , int( idx.size() ) ,
                      idx.data() , varvalues[ i ].data() );
   }
