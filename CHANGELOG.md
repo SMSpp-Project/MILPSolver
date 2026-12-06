@@ -43,6 +43,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- the default of `intMaxThread` of `PIPSMILPSolver` stays 0, i.e., the
+  OpenMP runtime as it is, now that the default of `Solver` is 1; the other
+  `:MILPSolver`s keep the default of the solver they wrap, whose 0 is the
+  "as many as the solver sees fit" of `ThinComputeInterface`
+
 - the tool `pips_pars` needs the path to PIPS-IPM++ by `-s`, and no
   longer looks for it in the environment variables `PIPSIPMPP_ROOT`,
   `PIPS_ROOT` and `PIPSIPM_ROOT`
