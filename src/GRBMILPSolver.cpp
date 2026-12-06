@@ -575,6 +575,12 @@ int GRBMILPSolver::num_cols( void ) const
 
 int GRBMILPSolver::new_col( void )
 {
+ // the deletions still pending are made effective first: GUROBI given
+ // deleted and added columns in one update loses the basis, and the next
+ // solve starts from scratch
+ if( ! f_del_shift.empty() )
+  update_now();
+
  // GUROBI numbers the new column after all those it has before the update,
  // the deleted ones included
  int nv = 0;

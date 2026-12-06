@@ -48,7 +48,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of the calls in between to those of the model before the update, instead
   of updating it after every deletion; a deletion still updates the model
   first if one of its columns was added since the last update, and so does
-  every deletion of rows
+  every deletion of rows, while an addition of columns makes the pending
+  deletions effective first, since GUROBI given both in one update loses
+  the basis; on the bundle master of a Benders decomposition with
+  Lagrangian subproblems this takes 6% of the instructions off the run
 
 - the tool `pips_pars` needs the path to PIPS-IPM++ by `-s`, and no
   longer looks for it in the environment variables `PIPSIPMPP_ROOT`,
