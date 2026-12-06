@@ -150,6 +150,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `GRBMILPSolver` gives each solve of a continuous model the basis of the
+  previous optimal one: after a change of the quadratic objective alone,
+  made by `GRBaddqpterms()`, GUROBI could start the next solve of a QP from
+  scratch, which on the master problem of a bundle method with a large t
+  took a million simplex iterations instead of a hundred.
+
 - `HiGHSMILPSolver` no longer returns `kOK` for an LP that HiGHS calls
   optimal with a solution that is not primal feasible, for which
   `has_var_solution()` is false: on a badly scaled LP the dual simplex from

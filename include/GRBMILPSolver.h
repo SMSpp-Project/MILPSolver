@@ -840,11 +840,15 @@ void add_mip_starts(
  void free_workspace( void );
 
 /*--------------------------------------------------------------------------*/
- /// gives the model the basis kept by free_workspace(), if any
- /** A row or a column added since gets the status of a basic row or of a
-  * column at its lower bound, which is how GUROBI warm starts after the
-  * same change to a model it has kept; a model with fewer rows or columns
-  * than the basis starts cold. */
+ /// gives the model the basis of the last optimal solve, if any
+ /** The basis is kept after each optimal solve, and by free_workspace(),
+  * since GUROBI does not always start from its own: after a change of the
+  * quadratic objective alone, made by GRBaddqpterms(), the next solve of a
+  * QP may start from scratch. A row or a column added since gets the
+  * status of a basic row or of a column at its lower bound, which is how
+  * GUROBI warm starts after the same change to a model it has kept; a
+  * deletion of rows or columns drops the basis, and so does a model with
+  * fewer rows or columns than it, which starts cold. */
 
  void restore_basis( void );
 
@@ -979,7 +983,7 @@ void add_mip_starts(
   };
  mutable KeptSolution f_kept;
 
- /// the basis kept by free_workspace(), until the next solve
+ /// the basis of the last optimal solve, until the next one
  std::vector< int > f_vbasis;
  std::vector< int > f_cbasis;
 

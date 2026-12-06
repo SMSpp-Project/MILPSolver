@@ -1533,6 +1533,25 @@ int GRBMILPSolver::guts_of_compute( void )
  if( ( sol_status == kInfeasible ) || ( sol_status == kUnbounded ) )
   compute_certificate( m_status );
 
+ // the basis of an optimal solve is given to the next one [see
+ // restore_basis()]
+ if( m_status == GRB_OPTIMAL ) {
+  auto m = updated_model();
+  int n = 0 , r = 0;
+  if( ( ! GRBgetintattr( m , GRB_INT_ATTR_NUMVARS , & n ) ) &&
+      ( ! GRBgetintattr( m , GRB_INT_ATTR_NUMCONSTRS , & r ) ) ) {
+   f_vbasis.resize( n );
+   f_cbasis.resize( r );
+   if( GRBgetintattrarray( m , GRB_INT_ATTR_VBASIS , 0 , n ,
+                           f_vbasis.data() ) ||
+       ( r && GRBgetintattrarray( m , GRB_INT_ATTR_CBASIS , 0 , r ,
+                                  f_cbasis.data() ) ) ) {
+    f_vbasis.clear();
+    f_cbasis.clear();
+    }
+   }
+  }
+
  // with intFreeWorkspace, an LP optimal or stopped by the cutoff, whose
  // solution is all in X, Pi and RC, does without the workspace of GUROBI
  // until the next solve [see free_workspace()]
@@ -4297,6 +4316,8 @@ void GRBMILPSolver::remove_dynamic_constraints(
  if( ! cols.empty() )
   GRBdelvars( model , int( cols.size() ) , cols.data() );
  GRBdelconstrs( model , int( rows.size() ) , rows.data() );
+ f_vbasis.clear();  // the kept basis no longer fits the model
+ f_cbasis.clear();
 
  /* Gurobi queues a deletion like any other change: until the model is
   * updated the row indices it accepts are still the ones before it, while
@@ -4351,6 +4372,8 @@ void GRBMILPSolver::remove_dynamic_variables(
  f_aux_valid = false;
 
  GRBdelvars( model , int( cols.size() ) , cols.data() );
+ f_vbasis.clear();  // the kept basis no longer fits the model
+ f_cbasis.clear();
 
  // a queued deletion leaves the column indices as they were, so it is made
  // effective here [see remove_dynamic_constraints()]
