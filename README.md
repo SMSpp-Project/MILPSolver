@@ -79,6 +79,7 @@ Currently available derived classes are:
   bounds each node by the dual of its continuous relaxation solved by a
   feasible active-set method; it needs no external library, and it is meant
   for problems with few rows
+
 - `DAQPMILPSolver`, providing the interface with the open-source dual
   active-set solver [DAQP](https://github.com/darnstrom/daqp) (convex QP
   and LP problems with linear constraints, dense, no integer variables)
