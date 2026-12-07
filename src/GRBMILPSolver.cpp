@@ -1360,15 +1360,23 @@ int GRBMILPSolver::guts_of_compute( void )
  // answer is no solution, and the model is solved again from scratch with
  // the primal simplex; this only for a basic solution, since that of the
  // barrier without crossover has none, and its MaxVio also holds the
- // complementarity violation, which BarConvTol has already accepted
+ // complementarity violation, which BarConvTol has already accepted. Far
+ // beyond is relative to the largest finite bound and right-hand side,
+ // since MaxVio is absolute and a model whose data reach 1e+5 has
+ // violations of 1e-6 from the round-off alone
  if( m_status == GRB_OPTIMAL ) {
   auto menv = GRBgetenv( model );
   double vio = 0;
   double ftol = 1e-6;
+  double mbnd = 0;
+  double mrhs = 0;
   int vbasis;
   GRBgetdblattr( model , GRB_DBL_ATTR_MAX_VIO , & vio );
   GRBgetdblparam( menv , GRB_DBL_PAR_FEASIBILITYTOL , & ftol );
-  if( ( vio > std::max( 1e-6 , 1e3 * ftol ) ) &&
+  GRBgetdblattr( model , GRB_DBL_ATTR_MAX_BOUND , & mbnd );
+  GRBgetdblattr( model , GRB_DBL_ATTR_MAX_RHS , & mrhs );
+  const double scale = std::max( { 1.0 , mbnd , mrhs } );
+  if( ( vio > std::max( 1e-6 , 1e3 * ftol ) * scale ) &&
       ( ! GRBgetintattrelement( model , GRB_INT_ATTR_VBASIS , 0 ,
                                 & vbasis ) ) ) {
    int method;

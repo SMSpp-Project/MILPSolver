@@ -150,6 +150,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `GRBMILPSolver` solves a continuous model again with the primal simplex
+  only when the violation of its solution is far beyond the tolerance
+  relative to the largest finite bound and right-hand side of the model,
+  not in absolute terms: on the master problem of a bundle method whose
+  data reach 1e+5 a violation of 1e-6 from the round-off alone threw the
+  basis away, and the solve from scratch that followed took 54000 simplex
+  iterations.
+
 - `GRBMILPSolver` gives each solve of a continuous model the basis of the
   previous optimal one: after a change of the quadratic objective alone,
   made by `GRBaddqpterms()`, GUROBI could start the next solve of a QP from
