@@ -138,7 +138,17 @@ namespace SMSpp_di_unipi_it {
  * A continuous LP on which HiGHS ends with model status Unknown or Solve
  * error is solved once more with the other algorithm, the simplex if the
  * "solver" option asks for an interior point and the interior point
- * otherwise, after which "solver" goes back to what it was. */
+ * otherwise, after which "solver" goes back to what it was.
+ *
+ * A continuous LP that HiGHS still leaves Unknown after all this, or calls
+ * optimal with a solution that is not primal feasible, with a dual
+ * feasible solution and a primal one whose every violation of a row or
+ * of a bound is within primal_feasibility_tolerance plus RoundoffTol times
+ * the magnitude of that row or bound (the largest of its finite sides and
+ * of its value), is taken as solved: the absolute tolerance of HiGHS cannot
+ * be met on rows whose sides are, say, 1e+10, where the rounding of the
+ * activity alone exceeds it, and HiGHS calls such an LP Unknown although
+ * its solution is optimal up to the rounding [see RoundoffTol]. */
 
 class HiGHSMILPSolver : public MILPSolver {
 
@@ -203,6 +213,14 @@ class HiGHSMILPSolver : public MILPSolver {
 
  /// the tolerance of the check of an optimal QP with a larger error
  static constexpr double QPCheckTol = 1e-6;
+
+ /// the relative violation of an LP left Unknown taken as rounding
+ /** A continuous LP that HiGHS leaves Unknown, or optimal with no primal
+  * feasible solution, with a dual feasible solution is taken as solved if
+  * no row or bound of it is violated by more than
+  * primal_feasibility_tolerance plus RoundoffTol times its magnitude [see
+  * the class]. */
+ static constexpr double RoundoffTol = 1e-12;
 
  /// enum for string parameters (options in HiGHS)
  enum str_par_type_HiGHS {
@@ -844,6 +862,7 @@ void add_mip_starts(
  bool f_callback_set;  // true if the callback has been set
  bool f_mip_start = false;       ///< a MIP start waits for the next run
  bool f_lp_cutoff_stop = false;  ///< stopped at set_lp_cutoff()'s bound
+ bool f_roundoff_optimum = false;  ///< an Unknown LP solved up to rounding
  double f_saved_cutoff = 0;       ///< objective_bound before set_lp_cutoff()
  HighsInt f_saved_strategy = 0;   ///< simplex_strategy before it
  std::string f_saved_solver;      ///< solver before it
