@@ -181,6 +181,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `HiGHSMILPSolver` takes as solved an LP that HiGHS leaves Unknown, or
+  calls optimal with a primal solution that is not feasible, if its dual
+  solution is feasible and its primal one violates no row and no bound by
+  more than `primal_feasibility_tolerance` plus `RoundoffTol` (1e-12) times
+  the magnitude of that row or bound, before the last attempt with the
+  primal simplex from scratch and after it: on a Benders master problem
+  whose right-hand sides reach 9e+9 the violation of 1.7e-5 from the
+  rounding alone gave `kError`, or the primal simplex called the master
+  unbounded, and `BendersDecompositionSolver` stopped
+
 - `GRBMILPSolver` solves a continuous model again with the primal simplex
   only when the violation of its solution is far beyond the tolerance
   relative to the largest finite bound and right-hand side of the model,
