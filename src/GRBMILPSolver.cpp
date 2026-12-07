@@ -1411,15 +1411,23 @@ int GRBMILPSolver::guts_of_compute( void )
  // answer is no solution, and the model is solved again from scratch with
  // the primal simplex; this only for a basic solution, since that of the
  // barrier without crossover has none, and its MaxVio also holds the
- // complementarity violation, which BarConvTol has already accepted
+ // complementarity violation, which BarConvTol has already accepted. Far
+ // beyond is relative to the largest finite bound and right-hand side,
+ // since MaxVio is absolute and a model whose data reach 1e+5 has
+ // violations of 1e-6 from the round-off alone
  if( m_status == GRB_OPTIMAL ) {
   auto menv = GRBgetenv( model );
   double vio = 0;
   double ftol = 1e-6;
+  double mbnd = 0;
+  double mrhs = 0;
   int vbasis;
   GRBgetdblattr( model , GRB_DBL_ATTR_MAX_VIO , & vio );
   GRBgetdblparam( menv , GRB_DBL_PAR_FEASIBILITYTOL , & ftol );
-  if( ( vio > std::max( 1e-6 , 1e3 * ftol ) ) &&
+  GRBgetdblattr( model , GRB_DBL_ATTR_MAX_BOUND , & mbnd );
+  GRBgetdblattr( model , GRB_DBL_ATTR_MAX_RHS , & mrhs );
+  const double scale = std::max( { 1.0 , mbnd , mrhs } );
+  if( ( vio > std::max( 1e-6 , 1e3 * ftol ) * scale ) &&
       ( ! GRBgetintattrelement( model , GRB_INT_ATTR_VBASIS , 0 ,
                                 & vbasis ) ) ) {
    int method;
@@ -1583,6 +1591,25 @@ int GRBMILPSolver::guts_of_compute( void )
  // infeasible or an unbounded model has, comes from a solve of its own
  if( ( sol_status == kInfeasible ) || ( sol_status == kUnbounded ) )
   compute_certificate( m_status );
+
+ // the basis of an optimal solve is given to the next one [see
+ // restore_basis()]
+ if( m_status == GRB_OPTIMAL ) {
+  auto m = updated_model();
+  int n = 0 , r = 0;
+  if( ( ! GRBgetintattr( m , GRB_INT_ATTR_NUMVARS , & n ) ) &&
+      ( ! GRBgetintattr( m , GRB_INT_ATTR_NUMCONSTRS , & r ) ) ) {
+   f_vbasis.resize( n );
+   f_cbasis.resize( r );
+   if( GRBgetintattrarray( m , GRB_INT_ATTR_VBASIS , 0 , n ,
+                           f_vbasis.data() ) ||
+       ( r && GRBgetintattrarray( m , GRB_INT_ATTR_CBASIS , 0 , r ,
+                                  f_cbasis.data() ) ) ) {
+    f_vbasis.clear();
+    f_cbasis.clear();
+    }
+   }
+  }
 
  // with intFreeWorkspace, an LP optimal or stopped by the cutoff, whose
  // solution is all in X, Pi and RC, does without the workspace of GUROBI
@@ -4364,6 +4391,8 @@ void GRBMILPSolver::remove_dynamic_constraints(
   GRBdelvars( model , int( cols.size() ) , cols.data() );
   }
  GRBdelconstrs( model , int( rows.size() ) , rows.data() );
+ f_vbasis.clear();  // the kept basis no longer fits the model
+ f_cbasis.clear();
 
  /* Gurobi queues a deletion like any other change: until the model is
   * updated the row indices it accepts are still the ones before it, while
@@ -4433,6 +4462,8 @@ void GRBMILPSolver::remove_dynamic_variables(
  // then; the deletion is queued, and the update left to the first read
  grb_cols( int( cols.size() ) , cols.data() );
  GRBdelvars( model , int( cols.size() ) , cols.data() );
+ f_vbasis.clear();  // the kept basis no longer fits the model
+ f_cbasis.clear();
 
  // the deleted columns join those pending, as d_i - i [see f_del_shift]
  std::vector< int > del( f_del_shift.size() + cols.size() );

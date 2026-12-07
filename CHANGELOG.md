@@ -9,6 +9,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `tools/install_milp_backends.sh`, which installs one back-end per call
+  (`--backend=highs`, `scip` with PaPILO, `mosek`, `pips`, `daqp`,
+  `qpoases`, `proxsuite`, `piqp`, `osqp`, `qpmad`, `hpipm` with BLASFEO,
+  `permon` with PETSc, `quadprog`, `clarabel`) on Linux and macOS, in place
+  of the code of `INSTALL.sh` of the umbrella, which calls it: the same
+  versions, options of CMake and directories (`$HOME/<dir>` by default),
+  with the contract of the installers of the modules of SMS++ (`--prefix`,
+  `--version`, `--jobs`, `--system`, `--env-file`, the version marker, the
+  set-aside of the old installation, exit 3 where a back-end is not
+  installed); `tools/install_milp_backends.ps1` installs SCIP, MOSEK and
+  Clarabel on Windows, in place of the code of `INSTALL.ps1`, and takes
+  SCIP 9.2.1, the version of Linux and macOS, in place of 9.0.0
+
+- `--backend=gurobi` of `tools/install_milp_backends.sh` and `.ps1`, which
+  install Gurobi 13.0.1 (`--version` for another one) in place of the code
+  of `INSTALL.sh` and `INSTALL.ps1` of the umbrella, in the same
+  directories and with the same version marker; on macOS the payload of
+  its package is extracted by `pkgutil --expand-full`, with no `sudo`, and
+  on Linux `aarch64` takes the `armlinux64` archive; the license is left
+  to the user, as before
+
 - `MILPSolver::remove_dynamic_constraints()`,
   `MILPSolver::remove_dynamic_variables()` and
   `MILPSolver::add_dynamic_variables()`, which remove or add all the rows or
@@ -42,6 +63,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   handler is set
 
 ### Changed
+
+- the default of `intMaxThread` of `PIPSMILPSolver` stays 0, i.e., the
+  OpenMP runtime as it is, now that the default of `Solver` is 1; the other
+  `:MILPSolver`s keep the default of the solver they wrap, whose 0 is the
+  "as many as the solver sees fit" of `ThinComputeInterface`
 
 - `GRBMILPSolver` defers the update of the GUROBI model after deleting
   dynamic columns to the next solve or read, translating the column indices
@@ -154,6 +180,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   being used
 
 ### Fixed
+
+- `GRBMILPSolver` solves a continuous model again with the primal simplex
+  only when the violation of its solution is far beyond the tolerance
+  relative to the largest finite bound and right-hand side of the model,
+  not in absolute terms: on the master problem of a bundle method whose
+  data reach 1e+5 a violation of 1e-6 from the round-off alone threw the
+  basis away, and the solve from scratch that followed took 54000 simplex
+  iterations.
+
+- `GRBMILPSolver` gives each solve of a continuous model the basis of the
+  previous optimal one: after a change of the quadratic objective alone,
+  made by `GRBaddqpterms()`, GUROBI could start the next solve of a QP from
+  scratch, which on the master problem of a bundle method with a large t
+  took a million simplex iterations instead of a hundred.
 
 - `HiGHSMILPSolver` no longer returns `kOK` for an LP that HiGHS calls
   optimal with a solution that is not primal feasible, for which

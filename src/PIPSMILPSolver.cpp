@@ -851,6 +851,11 @@ int PIPSMILPSolver::get_dflt_int_par( idx_type par ) const
 			     SMSpp_to_PIPS_int_pars[ par - intFirstPIPSPar ]
 			     ) );
 
+ // 0, i.e., the OpenMP runtime as it is, like the solvers of MILP that
+ // decide their threads [see ThinComputeInterface::intMaxThread]
+ if( par == intMaxThread )
+  return( 0 );
+
  return( MILPSolver::get_dflt_int_par( par ) );
  }
 
