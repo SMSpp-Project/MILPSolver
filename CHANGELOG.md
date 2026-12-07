@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `tools/install_milp_backends.sh`, which installs one back-end per call
+  (`--backend=highs`, `scip` with PaPILO, `mosek`, `pips`, `daqp`,
+  `qpoases`, `proxsuite`, `piqp`, `osqp`, `qpmad`, `hpipm` with BLASFEO,
+  `permon` with PETSc, `quadprog`, `clarabel`) on Linux and macOS, in place
+  of the code of `INSTALL.sh` of the umbrella, which calls it: the same
+  versions, options of CMake and directories (`$HOME/<dir>` by default),
+  with the contract of the installers of the modules of SMS++ (`--prefix`,
+  `--version`, `--jobs`, `--system`, `--env-file`, the version marker, the
+  set-aside of the old installation, exit 3 where a back-end is not
+  installed); `tools/install_milp_backends.ps1` installs SCIP, MOSEK and
+  Clarabel on Windows, in place of the code of `INSTALL.ps1`, and takes
+  SCIP 9.2.1, the version of Linux and macOS, in place of 9.0.0
+
 - `MILPSolver::remove_dynamic_constraints()`,
   `MILPSolver::remove_dynamic_variables()` and
   `MILPSolver::add_dynamic_variables()`, which remove or add all the rows or
