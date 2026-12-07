@@ -22,6 +22,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Clarabel on Windows, in place of the code of `INSTALL.ps1`, and takes
   SCIP 9.2.1, the version of Linux and macOS, in place of 9.0.0
 
+- `--backend=gurobi` of `tools/install_milp_backends.sh` and `.ps1`, which
+  install Gurobi 13.0.1 (`--version` for another one) in place of the code
+  of `INSTALL.sh` and `INSTALL.ps1` of the umbrella, in the same
+  directories and with the same version marker; on macOS the payload of
+  its package is extracted by `pkgutil --expand-full`, with no `sudo`, and
+  on Linux `aarch64` takes the `armlinux64` archive; the license is left
+  to the user, as before
+
 - `MILPSolver::remove_dynamic_constraints()`,
   `MILPSolver::remove_dynamic_variables()` and
   `MILPSolver::add_dynamic_variables()`, which remove or add all the rows or

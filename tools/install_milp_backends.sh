@@ -3,9 +3,9 @@
 #    Install the backends of MILPSolver                                       #
 #                                                                             #
 #    The :MILPSolver of MILPSolver wrap MILP and QP solvers [see the README]. #
-#    This script installs the open-source ones and MOSEK, one per call,       #
-#    chosen by --backend, under a prefix ($HOME/<dir> by default, <dir> the   #
-#    directory below); it is idempotent, and it never asks for root:          #
+#    This script installs the open-source ones, MOSEK and Gurobi, one per     #
+#    call, chosen by --backend, under a prefix ($HOME/<dir> by default, <dir> #
+#    the directory below); it is idempotent, and it never asks for root:      #
 #                                                                             #
 #        ./install_milp_backends.sh --backend=<name> [--prefix=<dir>]         #
 #                                   [--version=<ver>] [--jobs=<n>]            #
@@ -16,6 +16,7 @@
 #        highs      HiGHS       HiGHS_ROOT      head of its branch, with HiPO #
 #        scip       scip        SCIP_ROOT       archive 9.2.1, with PaPILO    #
 #        mosek      mosek       MOSEK_ROOT      tools of the latest 12.0.x    #
+#        gurobi     gurobi      GUROBI_ROOT     archive 13.0.1                #
 #        pips       pips-ipmpp  PIPS_ROOT       head of its branch, Linux     #
 #        daqp       daqp        DAQP_ROOT       latest release                #
 #        qpoases    qpOASES     qpOASES_ROOT    latest release                #
@@ -29,8 +30,9 @@
 #        clarabel   clarabel    Clarabel_ROOT   latest release, by cargo      #
 #                                                                             #
 #    A backend that follows a repository is built again only when the clone   #
-#    has moved, and SCIP and MOSEK, unpacked from an archive, are installed   #
-#    again when their version (--version, else the one above) changes. With   #
+#    has moved, and SCIP, MOSEK and Gurobi, unpacked from an archive, are     #
+#    installed again when their version (--version, else the one above)       #
+#    changes; the license of MOSEK and Gurobi is left to the user. With       #
 #    --system (when run as root on Linux) it installs by apt the packages     #
 #    that a backend needs (OpenBLAS for HiGHS, gfortran and TBB for SCIP, MPI #
 #    and MUMPS for PIPS-IPM++, bzip2 for MOSEK, cargo for Clarabel) and       #
@@ -42,7 +44,7 @@
 #    Linux and macOS). It writes into the --env-file the variable of the      #
 #    prefix, the directory of the libraries (LIBDIR, not for the headers-only #
 #    ProxSuite and qpmad and for PIPS-IPM++, used from its build tree) and    #
-#    the one of the programs of HiGHS, SCIP and MOSEK (BINDIR).               #
+#    the one of the programs of HiGHS, SCIP, MOSEK and Gurobi (BINDIR).       #
 #                                                                             #
 #                                Donato Meoli                                 #
 #                         Dipartimento di Informatica                         #
@@ -182,6 +184,7 @@ case "$backend" in
   highs) dir=HiGHS ;;
   scip) dir=scip ;;
   mosek) dir=mosek ;;
+  gurobi) dir=gurobi ;;
   pips) dir=pips-ipmpp ;;
   daqp) dir=daqp ;;
   qpoases) dir=qpOASES ;;
@@ -356,6 +359,59 @@ install_mosek() {
   echo "~/mosek/mosek.lic or point MOSEKLM_LICENSE_FILE to it."
   env_out MOSEK_ROOT "$prefix"
   env_out LIBDIR "${home}/bin"
+  env_out BINDIR "${home}/bin"
+}
+
+# Gurobi from its archive, which unpacks as gurobi<version without
+# dots>/<platform>: that directory is the prefix, in which FindGUROBI.cmake
+# of the core and makefile-libGUROBI of the umbrella look for the platform.
+# On macOS the archive is a package, whose payload pkgutil extracts with no
+# installation and no root, and the library takes its new path as its
+# install name. The version marker is the name of the archive
+install_gurobi() {
+  local ver=${version:-13.0.1} platform archive home lib payload
+  case "${os}/$(uname -m)" in
+    Linux/aarch64) platform=armlinux64 ;;
+    Linux/*) platform=linux64 ;;
+    *) platform=macos_universal2 ;;
+  esac
+  archive="gurobi${ver}_${platform}.tar.gz"
+  if [ "$os" = "Darwin" ]; then
+    archive="gurobi${ver}_${platform}.pkg"
+  fi
+  home="${prefix}/${platform}"
+  echo "Installing or updating Gurobi..."
+  if version_differs "$prefix" "$archive"; then
+    set_aside "$prefix"
+    work=$(mktemp -d)
+    curl -fL -o "${work}/${archive}" \
+         "https://packages.gurobi.com/${ver%.*}/${archive}"
+    if [ "$os" = "Darwin" ]; then
+      pkgutil --expand-full "${work}/${archive}" "${work}/pkg"
+      payload=$(find "${work}/pkg" -type f \
+                  -path "*/${platform}/include/gurobi_c.h" | head -1)
+      if [ -z "$payload" ]; then
+        echo "No ${platform}/include/gurobi_c.h in ${archive}" >&2
+        return 1
+      fi
+      mv "${payload%/"${platform}"/include/gurobi_c.h}" "$prefix"
+      lib=$(ls "${home}/lib" | grep -E '^libgurobi[0-9]+\.dylib$' | head -1)
+      install_name_tool -id "${home}/lib/${lib}" "${home}/lib/${lib}"
+      codesign -s - -f "${home}/lib/${lib}"
+    else
+      tar -xzf "${work}/${archive}" -C "$work"
+      mv "${work}/gurobi${ver//./}" "$prefix"
+      ld_register "${home}/lib" gurobi
+    fi
+    mark_version "$prefix" "$archive"
+  else
+    echo "Gurobi already at its version."
+  fi
+  echo "Gurobi needs a license (free for academic use, see"
+  echo "https://www.gurobi.com/academia/academic-program-and-licenses/):"
+  echo "put it in ~/gurobi.lic or point GRB_LICENSE_FILE to it."
+  env_out GUROBI_ROOT "$prefix"
+  env_out LIBDIR "${home}/lib"
   env_out BINDIR "${home}/bin"
 }
 

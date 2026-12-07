@@ -12,6 +12,10 @@
 #        mosek     the MSI of the latest MOSEK 12.0.x (-Version), which       #
 #                  installs into C:\Program Files\Mosek (the prefix), one     #
 #                  directory per major.minor version, and upgrades in place   #
+#        gurobi    the MSI of Gurobi 13.0.1 (-Version), run interactively,    #
+#                  whose directory is renamed to the prefix (C:\gurobi by     #
+#                  default) and every system variable that named the old one  #
+#                  changed                                                    #
 #        clarabel  the C interface of Clarabel (Clarabel.cpp) at its latest   #
 #                  release, built by cargo (Rust is installed by Chocolatey   #
 #                  if missing), into the prefix (C:\clarabel by default)      #
@@ -24,9 +28,10 @@
 #    It accepts the parameters common to the installers of the modules of     #
 #    SMS++ (also -Jobs, which it does not use), throws on failure and on a    #
 #    wrong -Backend, exits with 3 for a backend that it does not install,     #
-#    writes the prefix (SCIP_ROOT, MOSEK_ROOT, Clarabel_ROOT) and the         #
-#    directory of the DLLs (BINDIR) into the -EnvFile, and adds nothing to    #
-#    the Path, which INSTALL.ps1 does from the -EnvFile.                      #
+#    writes the prefix (SCIP_ROOT, MOSEK_ROOT, GUROBI_ROOT, Clarabel_ROOT)    #
+#    and the directory of the DLLs (BINDIR) into the -EnvFile, and adds       #
+#    nothing to the Path, which INSTALL.ps1 does from the -EnvFile; the       #
+#    license of MOSEK and Gurobi is left to the user.                         #
 #                                                                             #
 #                                Donato Meoli                                 #
 #                         Dipartimento di Informatica                         #
@@ -247,6 +252,45 @@ function Install-MOSEK
     Write-Env BINDIR "$root\$majorMinor\tools\platform\win64x86\bin"
 }
 
+# Gurobi, from its MSI, which puts it in C:\gurobi<version without dots>:
+# the directory is renamed to the prefix, which has no version in it
+function Install-Gurobi
+{
+    $root = if ($Prefix) { $Prefix } else { "C:\gurobi" }
+    $ver = if ($Version) { $Version } else { "13.0.1" }
+    Write-Host "Installing or updating Gurobi..."
+    if (Test-VersionDiffers -Root $root -Version $ver) {
+        Set-Aside -Root $root
+        try {
+            $majorMinor = $ver.Substring(0, $ver.LastIndexOf('.'))
+            $msi = "Gurobi-$ver-win64.msi"
+            $setup = Join-Path $env:TEMP $msi
+            Invoke-WebRequest -UseBasicParsing -OutFile $setup `
+                -Uri "https://packages.gurobi.com/$majorMinor/$msi"
+            Start-Process -FilePath "msiexec.exe" -ArgumentList "/i", $setup `
+                -Wait
+            Remove-Item $setup
+            $installed = "C:\gurobi" + $ver.Replace('.', '')
+            Move-Item -Path $installed -Destination $root -ErrorAction Stop
+            # the variables (the Path) that the installer set
+            Update-EnvironmentVariables -oldPattern $installed -newValue $root
+            Set-InstalledVersion -Root $root -Version $ver
+        } catch {
+            Restore-SetAside -Root $root
+            throw
+        }
+        Write-Host "... Gurobi installed successfully."
+    } else {
+        Write-Host "... Gurobi already at its version."
+    }
+    Write-Host "Gurobi needs a license (free for academic use, see"
+    Write-Host ("https://www.gurobi.com/academia/" +
+        "academic-program-and-licenses/): put gurobi.lic in")
+    Write-Host "%USERPROFILE% or point GRB_LICENSE_FILE to it."
+    Write-Env GUROBI_ROOT $root
+    Write-Env BINDIR "$root\win64\bin"
+}
+
 # The C interface of Clarabel (Clarabel.cpp) at its latest release, whose
 # DLL is built by cargo from the Rust solver it carries as a submodule; its
 # CMake installs nothing, hence the headers are taken from its include
@@ -295,6 +339,7 @@ try {
     switch ($Backend) {
         "scip" { Install-SCIP }
         "mosek" { Install-MOSEK }
+        "gurobi" { Install-Gurobi }
         "clarabel" { Install-Clarabel }
         { $_ -in "highs", "daqp", "qpoases", "proxsuite", "piqp", "osqp",
                  "qpmad", "quadprog" } {
