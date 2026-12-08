@@ -697,6 +697,7 @@ int HiGHSMILPSolver::guts_of_compute( void )
   bind_free_rows();
 
  f_lp_cutoff_stop = false;
+ f_roundoff_optimum = false;
  const bool lp_cutoff = set_lp_cutoff();
 
  // the simplex of an LP stops at the smaller of its iteration limit and
@@ -739,7 +740,7 @@ int HiGHSMILPSolver::guts_of_compute( void )
  // again as an LP whose status is Unknown is
  const auto infeasible_optimum = [ & ]( int status ) {
   if( ( status != kHighsModelStatusOptimal ) || ( int_vars > 0 ) ||
-      ( q_hessian_nnz > 0 ) )
+      ( q_hessian_nnz > 0 ) || f_roundoff_optimum )
    return( false );
   HighsInt sol_status = kHighsSolutionStatusNone;
   Highs_getIntInfoValue( highs , "primal_solution_status" , & sol_status );
@@ -906,17 +907,79 @@ int HiGHSMILPSolver::guts_of_compute( void )
   Highs_setStringOptionValue( highs , "solver" , solver_option.data() );
   }
 
- // an LP that none of the above has solved nor proved anything about is
- // given a last chance with the primal simplex from scratch, without the
- // presolve: on a badly scaled infeasible LP the dual simplex can end
- // Unknown, from the previous basis and from scratch alike, the interior
- // point gives no certificate of infeasibility, and it is the phase 1 of
- // the primal simplex that proves it
+ // an LP Unknown, or optimal with no primal feasible solution, whose dual
+ // solution is feasible and whose primal one violates no row nor bound by
+ // more than the rounding of its magnitude is solved: the absolute
+ // tolerance of HiGHS is below the rounding of rows with large sides [see
+ // RoundoffTol]
+ const auto roundoff_optimum = [ & ]( void ) {
+  if( ( ( m_status != kHighsModelStatusUnknown ) &&
+        ( ! infeasible_optimum( m_status ) ) ) || ( int_vars > 0 ) ||
+      ( q_hessian_nnz > 0 ) )
+   return( false );
+  HighsInt dss = kHighsSolutionStatusNone;
+  Highs_getIntInfoValue( highs , "dual_solution_status" , & dss );
+  if( dss != kHighsSolutionStatusFeasible )
+   return( false );
+  double ptol = 0;
+  Highs_getDoubleOptionValue( highs , "primal_feasibility_tolerance" ,
+                              & ptol );
+  const double inf = Highs_getInfinity( highs );
+  const auto within = [ & ]( double v , double l , double u ) {
+   double mag = std::abs( v );
+   if( l > - inf ) mag = std::max( mag , std::abs( l ) );
+   if( u < inf ) mag = std::max( mag , std::abs( u ) );
+   const double tol = ptol + RoundoffTol * mag;
+   return( ( v >= l - tol ) && ( v <= u + tol ) );
+   };
+
+  const HighsInt nc = Highs_getNumCol( highs );
+  const HighsInt nr = Highs_getNumRow( highs );
+  std::vector< double > col_value( nc ) , col_dual( nc );
+  std::vector< double > row_value( nr ) , row_dual( nr );
+  std::vector< double > lower( std::max( nc , nr ) );
+  std::vector< double > upper( lower.size() );
+  HighsInt num , nz;
+  if( Highs_getSolution( highs , col_value.data() , col_dual.data() ,
+                         row_value.data() , row_dual.data() )
+      == kHighsStatusError )
+   return( false );
+  if( nc ) {
+   Highs_getColsByRange( highs , 0 , nc - 1 , & num , nullptr ,
+                         lower.data() , upper.data() , & nz , nullptr ,
+                         nullptr , nullptr );
+   for( HighsInt j = 0 ; j < nc ; ++j )
+    if( ! within( col_value[ j ] , lower[ j ] , upper[ j ] ) )
+     return( false );
+   }
+  if( nr ) {
+   Highs_getRowsByRange( highs , 0 , nr - 1 , & num , lower.data() ,
+                         upper.data() , & nz , nullptr , nullptr ,
+                         nullptr );
+   for( HighsInt i = 0 ; i < nr ; ++i )
+    if( ! within( row_value[ i ] , lower[ i ] , upper[ i ] ) )
+     return( false );
+   }
+  f_roundoff_optimum = true;
+  m_status = kHighsModelStatusOptimal;
+  return( true );
+  };
+
+ // an LP that none of the above has solved nor proved anything about, not
+ // even up to rounding, is given a last chance with the primal simplex from
+ // scratch, without the presolve: on a badly scaled infeasible LP the dual
+ // simplex can end Unknown, from the previous basis and from scratch alike,
+ // the interior point gives no certificate of infeasibility, and it is the
+ // phase 1 of the primal simplex that proves it; the solution of the
+ // interior point that is optimal up to rounding is kept, since the primal
+ // simplex from scratch can call such a badly scaled LP unbounded
  if( ( ( m_status == kHighsModelStatusUnknown ) ||
        ( m_status == kHighsModelStatusSolveError ) ||
        infeasible_optimum( m_status ) ) &&
-     ( int_vars == 0 ) && ( q_hessian_nnz == 0 ) )
+     ( int_vars == 0 ) && ( q_hessian_nnz == 0 ) && ( ! roundoff_optimum() ) )
   m_status = run_primal_simplex();
+
+ roundoff_optimum();
 
  if( lp_cutoff )
   reset_lp_cutoff();
@@ -1238,7 +1301,8 @@ bool HiGHSMILPSolver::has_var_solution( void )
              "an error occurred in getting primal_solution_status "
              "with Highs_getIntInfoValue" ) );
 
- if( sol_status == kHighsSolutionStatusFeasible )  // the solution is feasible
+ // the solution is feasible, or up to rounding [see RoundoffTol]
+ if( ( sol_status == kHighsSolutionStatusFeasible ) || f_roundoff_optimum )
   return( true );
  else  // there is no solution information or the solution is not feasible
   return( false );

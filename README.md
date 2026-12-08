@@ -169,7 +169,11 @@ SMS++ lists. What follows is about building it yourself.
 
 - for `GRBMILPSolver` you will need
   [GUROBI Optimizer](https://www.gurobi.com/solutions/gurobi-optimizer)
-  10.0.0 or later
+  10.0.0 or later, in `GUROBI_ROOT` (the directory that holds the one of
+  the platform, e.g., `/opt/gurobi` with `/opt/gurobi/linux64`), and a
+  license of it in `~/gurobi.lic` or wherever `GRB_LICENSE_FILE` says
+  (Gurobi gives [free academic
+  licenses](https://www.gurobi.com/academia/academic-program-and-licenses/))
 
 - for `HiGHSMILPSolver` you will need [HiGHS](https://highs.dev) 1.8.0 or
   later
@@ -207,7 +211,7 @@ structures for representing quadratic `Objective` / `Constraint`.
   later, whose build needs a Rust toolchain (`cargo`): since its CMake
   installs nothing, its `include` directory and the `libclarabel_c` built by
   `cargo build --release` in `rust_wrapper` go to the `include` and `lib`
-  directories of `Clarabel_ROOT`, as `INSTALL.sh` of the umbrella does
+  directories of `Clarabel_ROOT`, as `tools/install_milp_backends.sh` does
 
 - for `ProxQPMILPSolver` you will need
   [ProxSuite](https://github.com/Simple-Robotics/proxsuite) 0.4 or later,
@@ -240,22 +244,29 @@ structures for representing quadratic `Objective` / `Constraint`.
   [quadprog](https://github.com/quadprog/quadprog), which has no library of
   its own: its three C sources (`solve.QP.c`, `linear-algebra.c`,
   `qr-update.c`) are compiled into `libquadprog` in `quadprog_ROOT/lib`,
-  exporting only `qpgen2_`, as `INSTALL.sh` of the umbrella does (unless
-  `--without-quadprog`)
+  exporting only `qpgen2_`, as `tools/install_milp_backends.sh` does
 
 - for `HPIPMMILPSolver` you will need [HPIPM](https://github.com/giaf/hpipm)
   0.1.2 or later and [BLASFEO](https://github.com/giaf/blasfeo), installed
   with their CMake (`cmake --install`) in `HPIPM_ROOT` and `BLASFEO_ROOT`
   (the latter defaults to the former); the library of HPIPM has to find
   that of BLASFEO at run time, e.g., by both being in the same directory and
-  HPIPM being built with `-DCMAKE_INSTALL_RPATH='$ORIGIN'`, as `INSTALL.sh`
-  of the umbrella does
+  HPIPM being built with `-DCMAKE_INSTALL_RPATH='$ORIGIN'`, as
+  `tools/install_milp_backends.sh` does
 
 - for `PERMONMILPSolver` you will need [PETSc](https://petsc.org) 3.22 or
   later, with real double scalars and its pkg-config file in
   `PETSC_DIR/lib/pkgconfig`, and [PERMON](https://github.com/permon/permon)
   of the same version, built by its makefile in `PERMON_ROOT` (whose
   `include` and `lib` are searched)
+
+The open-source back-ends, MOSEK and Gurobi are installed, one per call,
+by `tools/install_milp_backends.sh --backend=<name>` (e.g., `highs`,
+`scip`, `gurobi`), under `$HOME/<dir>` or the `--prefix` given, and on
+Windows SCIP, MOSEK, Gurobi and Clarabel, which vcpkg does not give, by
+`tools/install_milp_backends.ps1`; the installation scripts of the umbrella
+call them, and their headers list the back-ends, the arguments and the
+variables they write.
 
 All actual `:MILPSolver` are optional but you will need at least one of them to
 actually solve MILP/LP problems. Without any of them, you can still build a
