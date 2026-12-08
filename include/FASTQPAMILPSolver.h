@@ -149,6 +149,13 @@ namespace SMSpp_di_unipi_it
  *
  * The following restrictions apply:
  *
+ * - FAST-QPA is meant for few rows: a problem whose nodes or leaves have a
+ *   dual with many rows, degenerate (e.g., the dual master problem of a
+ *   bundle method with hundreds of cuts, whose bounds are rows), may not
+ *   be solved within intFQMaxQPIter iterations, and compute() then returns
+ *   kError (kLowPrecision if an incumbent is found); the primal master
+ *   problems, and those with few rows, are solved;
+ *
  * - a singular quadratic part of the Objective is handled as above only if
  *   the integer variables that the shift is put on have finite bounds and,
  *   if there are integer variables, if so do the continuous ones on which

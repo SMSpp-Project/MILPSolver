@@ -82,7 +82,9 @@ Currently available derived classes are:
   solves LPs and QPs with a singular Hessian, unbounded ones included, and
   refuses only a Hessian singular on unbounded integer variables, or on
   unbounded continuous ones when there are integer variables; it needs no
-  external library, and it is meant for problems with few rows
+  external library, and it is meant for problems with few rows: one whose
+  nodes have a dual with many rows, degenerate (e.g., the dual master
+  problem of a bundle method with hundreds of cuts), is out of its reach
 
 - `DAQPMILPSolver`, providing the interface with the open-source dual
   active-set solver [DAQP](https://github.com/darnstrom/daqp) (convex QP

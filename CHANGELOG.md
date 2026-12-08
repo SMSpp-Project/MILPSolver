@@ -35,7 +35,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unbounded integer variables, or on unbounded continuous ones when there
   are integer variables. The dual solution is that of the leaf of the
   incumbent, i.e., of the QP with the integer variables fixed to their
-  values in it
+  values in it. FAST-QPA is meant for few rows: a problem whose nodes have
+  a dual with many rows, degenerate (e.g., the dual master problem of a
+  bundle method with hundreds of cuts), is out of its reach, while the
+  primal master problems are solved
 
 - `tools/install_milp_backends.sh`, which installs one back-end per call
   (`--backend=highs`, `scip` with PaPILO, `mosek`, `pips`, `daqp`,
