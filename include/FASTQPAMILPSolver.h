@@ -519,9 +519,17 @@ class FASTQPAMILPSolver : public MILPSolver
  void dual_hessian( int l , const std::vector< double > & Qi ,
 		    std::vector< double > & Qt ) const;
 
+ /// the number of rows of the dual at depth \p l (-1 for the reduced QP)
+
+ int rows_of( int l ) const {
+  return( l < 0 ? f_rm : ( l < f_n1 ? f_m : f_mr ) );
+  }
+
  /// solves the dual of a node at depth \p l by FAST-QPA
  /** Solves \f$ \min \{ q( \lambda ) = \lambda^\top \tilde{Q}_l \lambda +
-  * \tilde{c}^\top \lambda \,:\, \lambda \geq 0 \} \f$ starting from \p lam
+  * \tilde{c}^\top \lambda \,:\, \lambda \geq 0 \} \f$, with
+  * \f$ \tilde{Q}_l \f$ that of the reduced QP of bound_qp() if \p l is
+  * -1, starting from \p lam
   * and, if \p use_act, from the active set \p act, stopping as soon as \f$
   * q( \lambda ) \leq \f$ \p qcut. On return \p lam, \p act, \p g (the
   * gradient) and \p qv (the value) are those of the last iterate. Returns
@@ -558,20 +566,44 @@ class FASTQPAMILPSolver : public MILPSolver
 
  /// the solution of the leaf of the integer values \p fix
  /** Writes in \p x the solution of the leaf whose integer variables have
-  * the values in \p fix, the dual starting from \p lam (and from the
-  * active set \p act if \p use_act) and solved to the tolerance \p tol,
-  * by the proximal-point iterations if continuous variables are shifted
-  * [see intFQProx], the first of which is centred at the continuous part of
-  * \p x if \p from_x, at the middle of the bounds otherwise. Returns 0 if
-  * the leaf is solved, 1 if a certificate of its unboundedness is found, 2
-  * if intFQMaxProxIter is reached with a solution feasible within
-  * dblFAccSol, 3 if the dual is not solved or its primal solution is not
-  * feasible. */
+  * the values in \p fix, its QP with the bounds being solved by bound_qp()
+  * from the multipliers \p lam of the rows (and from the active set \p act
+  * if \p use_act) to the tolerance \p tol, by the proximal-point
+  * iterations if continuous variables are shifted [see intFQProx], the
+  * first of which is centred at the continuous part of \p x if \p from_x,
+  * at the middle of the bounds otherwise. Returns 0 if the leaf is solved,
+  * 1 if a certificate of its unboundedness is found, 2 if intFQMaxProxIter
+  * is reached, 3 if a QP is not solved, 4 if the leaf is proved empty. */
 
  int prox_leaf( const std::vector< double > & fix ,
 		std::vector< double > & lam , std::vector< char > & act ,
 		bool use_act , double tol , std::vector< double > & x ,
 		bool from_x );
+
+ /// solves the QP of a leaf with the bounds of its continuous variables
+ /** Solves \f$ \min \{ x^\top H x + c^\top x \,:\, A_C x \leq b ,\,
+  * l \leq x \leq u \} \f$ on the continuous variables, H being their
+  * block of Q + E, \p c given in \p cs and the right-hand sides \p bf of
+  * the rows after the fixings, by a primal-dual active set on the bounds:
+  * \p bst gives the side of each variable (-1 at its lower bound, 1 at its
+  * upper one, 0 free), from which it starts and which it returns, and the
+  * QP on the free variables, the others fixed, is solved by FAST-QPA on
+  * the dual of the rows, from \p lam (and from the active set \p act if \p
+  * use_act) to the tolerance \p tol. Writes the solution in the continuous
+  * part of \p x and the slacks of the rows in \p g. Returns 0 if solved, 3
+  * if not, 4 if the leaf is proved empty. */
+
+ int bound_qp( const std::vector< double > & cs ,
+	       const std::vector< double > & bf , std::vector< double > & lam ,
+	       std::vector< char > & act , bool use_act , double tol ,
+	       std::vector< signed char > & bst , std::vector< double > & x ,
+	       std::vector< double > & g );
+
+ /// computes the data of the reduced QP of bound_qp() whose free variables
+ /// are those with \p bst 0; false if their block of H is not positive
+ /// definite
+
+ bool reduce( const std::vector< signed char > & bst );
 
  /// true if \p u is a direction of recession of the leaf along which it
  /// decreases, \p cb being its linear term [see prox_leaf()]
@@ -579,9 +611,14 @@ class FASTQPAMILPSolver : public MILPSolver
  bool recession( const std::vector< double > & cb ,
 		 const std::vector< double > & u ) const;
 
- /// the largest eigenvalue of the symmetric \p k x \p k matrix \p M
+ /// an estimate from above of the largest eigenvalue of the symmetric
+ /// positive semidefinite \p k x \p k matrix \p M
+ /** The smallest of the bound of Gershgorin and of the
+  * \f$ \| M^p \|_F^{1 / p} \f$ for p = 1, 2, 4, each of which is at least
+  * \f$ \| M^p \|_2^{1 / p} = \lambda_{\max}( M ) \f$ and at most
+  * \f$ r^{1 / ( 2 p )} \lambda_{\max}( M ) \f$ with r the rank of M. */
 
- static double max_eigenvalue( std::vector< double > M , int k );
+ static double max_eigenvalue( const std::vector< double > & M , int k );
 
 /*--------------------------------------------------------------------------*/
 /*--------------------------- PRIVATE FIELDS -------------------------------*/
@@ -626,6 +663,8 @@ class FASTQPAMILPSolver : public MILPSolver
  int f_n = 0;        ///< number of variables
  int f_n1 = 0;       ///< number of integer variables
  int f_m = 0;        ///< number of rows
+ int f_mr = 0;       ///< number of them that the leaves have
+ int f_nb = 0;       ///< number of continuous variables with a bound
  double f_sign = 1;  ///< -1 if a maximization was negated
 
  std::vector< int > f_perm;     ///< the column of each internal variable
@@ -658,13 +697,26 @@ class FASTQPAMILPSolver : public MILPSolver
  std::vector< std::vector< double > > f_Az;  ///< A_l z^l
  std::vector< double > f_s;                  ///< z^l' Q_l z^l
  std::vector< std::vector< double > > f_Qt;  ///< Hessian of the dual
- std::vector< double > f_lmax;  ///< largest eigenvalue of f_Qt[ l ]
+ std::vector< double > f_lmax;  ///< estimate of the largest eigenvalue
  std::vector< double > f_eps;   ///< parameter of the active-set estimate
 
  std::vector< double > f_xroot;  ///< minimum of the objective with no row
  double f_froot = 0;             ///< its value
  std::vector< double > f_Qil;    ///< Q_l^{-1} of the leaves
  std::vector< double > f_Wl;     ///< - Q_l^{-1} A_l' / 2 of the leaves
+ std::vector< double > f_clo;    ///< lower bounds of the continuous ones
+ std::vector< double > f_chi;    ///< upper bounds of the continuous ones
+
+ // the reduced QP of bound_qp(), kept as long as its free variables are
+
+ std::vector< char > f_rkey;     ///< 1 for each free variable, empty if none
+ std::vector< int > f_rF;        ///< the free variables
+ std::vector< double > f_rL;     ///< Cholesky factor of their block of H
+ std::vector< double > f_rW;     ///< - H_FF^{-1} A_F' / 2
+ std::vector< double > f_rQt;    ///< its dual Hessian, A_F H_FF^{-1} A_F' / 4
+ int f_rm = 0;                   ///< number of its rows
+ double f_rlmax = 0;             ///< estimate of its largest eigenvalue
+ double f_reps = 1;              ///< parameter of the active-set estimate
 
  // the workspace of FAST-QPA
 

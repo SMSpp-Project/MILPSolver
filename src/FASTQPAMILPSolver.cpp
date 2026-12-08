@@ -29,6 +29,7 @@
 #include <chrono>
 #include <cmath>
 #include <limits>
+#include <set>
 #include <stdexcept>
 
 #include "FASTQPAMILPSolver.h"
@@ -87,6 +88,12 @@ static constexpr int FQ_REC_STEPS = 3;
 
 static constexpr double FQ_ROUND = 1e-14;
 
+// the iterations of the active set of the bounds that change all the
+// violated ones at once [see bound_qp()], after which they are changed one
+// at a time
+
+static constexpr int FQ_PDAS_STEPS = 20;
+
 /*--------------------------------------------------------------------------*/
 /*-------------------------------- FUNCTIONS -------------------------------*/
 /*--------------------------------------------------------------------------*/
@@ -109,6 +116,26 @@ static double pg_norm( const double * x , const double * g , int m )
   s += v * v;
   }
  return( std::sqrt( s ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+// solves L L' w = w in place, L being lower triangular, k x k, row-major
+
+static void solve_chol( const std::vector< double > & L , int k ,
+			std::vector< double > & w )
+{
+ for( int i = 0 ; i < k ; ++i ) {
+  double v = w[ i ];
+  for( int h = 0 ; h < i ; ++h )
+   v -= L[ std::size_t( i ) * k + h ] * w[ h ];
+  w[ i ] = v / L[ std::size_t( i ) * k + i ];
+  }
+ for( int i = k - 1 ; i >= 0 ; --i ) {
+  double v = w[ i ];
+  for( int h = i + 1 ; h < k ; ++h )
+   v -= L[ std::size_t( h ) * k + i ] * w[ h ];
+  w[ i ] = v / L[ std::size_t( i ) * k + i ];
+  }
  }
 
 /*--------------------------------------------------------------------------*/
@@ -297,17 +324,29 @@ void FASTQPAMILPSolver::convert( void )
    }
   }
 
- // the bounds of the continuous variables, and if so asked of the integer
- // ones (their windows, already rounded)
- for( int k = 0 ; k < n ; ++k ) {
-  double l = lb[ f_perm[ k ] ];
-  double u = ub[ f_perm[ k ] ];
-  if( k < f_n1 ) {
-   if( ! f_int_bounds_rows )
-    continue;
-   l = f_ilo[ k ];
-   u = f_ihi[ k ];
+ // if so asked, the bounds of the integer variables (their windows,
+ // already rounded), the last rows of the leaves
+ if( f_int_bounds_rows )
+  for( int k = 0 ; k < f_n1 ; ++k ) {
+   if( is_finite( f_ihi[ k ] ) )
+    add_row( nullptr , k , 1 , f_ihi[ k ] , -1 );
+   if( is_finite( f_ilo[ k ] ) )
+    add_row( nullptr , k , -1 , f_ilo[ k ] , -1 );
    }
+ f_mr = f_m;
+
+ // the bounds of the continuous variables, which the leaves handle by
+ // themselves [see bound_qp()], are rows of the nodes above them, if any
+ f_nb = 0;
+ for( int k = f_n1 ; k < n ; ++k ) {
+  const double l = lb[ f_perm[ k ] ];
+  const double u = ub[ f_perm[ k ] ];
+  if( is_finite( l ) || is_finite( u ) )
+   ++f_nb;
+  if( l > u + f_feas_tol * std::max( 1.0 , std::abs( u ) ) )
+   f_bad_data = true;
+  if( f_n1 == 0 )
+   continue;
   if( is_finite( u ) )
    add_row( nullptr , k , 1 , u , -1 );
   if( is_finite( l ) )
@@ -642,12 +681,25 @@ bool FASTQPAMILPSolver::preprocess( void )
     for( int t = 0 ; t < m ; ++t )
      Qt[ std::size_t( r ) * m + t ] = Qt[ std::size_t( t ) * m + r ] = 0;
 
+  // the leaves only have the first f_mr rows: their Hessian is the
+  // leading block
+  if( l == n1 ) {
+   const int mr = f_mr;
+   std::vector< double > Ql( std::size_t( mr ) * mr );
+   for( int r = 0 ; r < mr ; ++r )
+    std::copy( Qt.begin() + std::size_t( r ) * m ,
+	       Qt.begin() + std::size_t( r ) * m + mr ,
+	       Ql.begin() + std::size_t( r ) * mr );
+   f_lmax[ l ] = max_eigenvalue( Ql , mr );
+   f_eps[ l ] = ( f_lmax[ l ] > 0 ) ? f_eps_factor / ( 2 * f_lmax[ l ] )
+				    : 1;
+   f_Qt[ l ].swap( Ql );
+   break;
+   }
+
   f_lmax[ l ] = max_eigenvalue( Qt , m );
   f_eps[ l ] = ( f_lmax[ l ] > 0 ) ? f_eps_factor / ( 2 * f_lmax[ l ] ) : 1;
   f_Qt[ l ] = Qt;
-
-  if( l == n1 )
-   break;
 
   // u = Q_l^{-1} e_1 and the direction z^l = u / u_1 along which the
   // minimum moves when the first free variable is fixed
@@ -687,18 +739,27 @@ bool FASTQPAMILPSolver::preprocess( void )
   Qi.swap( Qn );
   }
 
- // the data of the leaves: Q_{n1}^{-1} and - Q_{n1}^{-1} A_{n1}' / 2
+ // the data of the leaves: Q_{n1}^{-1}, - Q_{n1}^{-1} A_{n1}' / 2 on their
+ // f_mr rows, and the bounds of the continuous variables
  const int k = n - n1;
+ const int mr = f_mr;
  f_Qil = Qi;
- f_Wl.assign( std::size_t( k ) * m , 0 );
+ f_Wl.assign( std::size_t( k ) * mr , 0 );
  for( int j = 0 ; j < k ; ++j )
-  for( int r = 0 ; r < m ; ++r ) {
+  for( int r = 0 ; r < mr ; ++r ) {
    const double * a = f_A.data() + std::size_t( r ) * n + n1;
    double v = 0;
    for( int t = 0 ; t < k ; ++t )
     v += Qi[ std::size_t( j ) * k + t ] * a[ t ];
-   f_Wl[ std::size_t( j ) * m + r ] = -v / 2;
+   f_Wl[ std::size_t( j ) * mr + r ] = -v / 2;
    }
+ f_clo.resize( k );
+ f_chi.resize( k );
+ for( int j = 0 ; j < k ; ++j ) {
+  f_clo[ j ] = lb[ f_perm[ n1 + j ] ];
+  f_chi[ j ] = ub[ f_perm[ n1 + j ] ];
+  }
+ f_rkey.clear();
 
  // the workspace of FAST-QPA
  for( auto * w : { &w_xt , &w_gt , &w_d , &w_y , &w_r , &w_p , &w_Qp , &w_xb ,
@@ -713,59 +774,49 @@ bool FASTQPAMILPSolver::preprocess( void )
 
 /*--------------------------------------------------------------------------*/
 
-double FASTQPAMILPSolver::max_eigenvalue( std::vector< double > M , int k )
+double FASTQPAMILPSolver::max_eigenvalue( const std::vector< double > & M ,
+					  int k )
 {
- // cyclic Jacobi rotations until the off-diagonal part is negligible
  if( k == 0 )
   return( 0 );
 
- double fro = 0;
- for( auto v : M )
-  fro += v * v;
- if( fro == 0 )
+ // the bound of Gershgorin, max_i sum_j | M_ij |
+ double gb = 0;
+ for( int i = 0 ; i < k ; ++i ) {
+  double s = 0;
+  for( int j = 0 ; j < k ; ++j )
+   s += std::abs( M[ std::size_t( i ) * k + j ] );
+  gb = std::max( gb , s );
+  }
+ if( gb == 0 )
   return( 0 );
 
- for( int sweep = 0 ; sweep < 100 ; ++sweep ) {
-  double off = 0;
-  for( int p = 0 ; p < k ; ++p )
-   for( int q = p + 1 ; q < k ; ++q )
-    off += M[ std::size_t( p ) * k + q ] * M[ std::size_t( p ) * k + q ];
-  if( off <= 1e-30 * fro )
+ // || M^p ||_F^{1/p} >= || M^p ||_2^{1/p} = lambda_max for p = 1 , 2 , 4,
+ // M^p being computed scaled by gb^{-p} to avoid overflow
+ std::vector< double > P( M.size() ) , P2( M.size() );
+ for( std::size_t h = 0 ; h < M.size() ; ++h )
+  P[ h ] = M[ h ] / gb;
+ double best = 1;
+ for( int p = 1 ; ; p *= 2 ) {
+  double fr = 0;
+  for( auto v : P )
+   fr += v * v;
+  best = std::min( best , std::pow( fr , 0.5 / p ) );
+  if( p == 4 )
    break;
-
-  for( int p = 0 ; p < k ; ++p )
-   for( int q = p + 1 ; q < k ; ++q ) {
-    const double apq = M[ std::size_t( p ) * k + q ];
-    if( apq == 0 )
-     continue;
-    const double app = M[ std::size_t( p ) * k + p ];
-    const double aqq = M[ std::size_t( q ) * k + q ];
-    const double theta = ( aqq - app ) / ( 2 * apq );
-    const double t = ( theta >= 0 ? 1 : -1 ) /
-		     ( std::abs( theta ) + std::sqrt( theta * theta + 1 ) );
-    const double c = 1 / std::sqrt( t * t + 1 );
-    const double s = t * c;
-    for( int r = 0 ; r < k ; ++r ) {  // columns p and q
-     const double mrp = M[ std::size_t( r ) * k + p ];
-     const double mrq = M[ std::size_t( r ) * k + q ];
-     M[ std::size_t( r ) * k + p ] = c * mrp - s * mrq;
-     M[ std::size_t( r ) * k + q ] = s * mrp + c * mrq;
-     }
-    for( int r = 0 ; r < k ; ++r ) {  // rows p and q
-     const double mpr = M[ std::size_t( p ) * k + r ];
-     const double mqr = M[ std::size_t( q ) * k + r ];
-     M[ std::size_t( p ) * k + r ] = c * mpr - s * mqr;
-     M[ std::size_t( q ) * k + r ] = s * mpr + c * mqr;
-     }
+  for( int i = 0 ; i < k ; ++i )
+   for( int j = i ; j < k ; ++j ) {
+    const double * a = P.data() + std::size_t( i ) * k;
+    const double * b = P.data() + std::size_t( j ) * k;
+    double v = 0;
+    for( int h = 0 ; h < k ; ++h )
+     v += a[ h ] * b[ h ];
+    P2[ std::size_t( i ) * k + j ] = P2[ std::size_t( j ) * k + i ] = v;
     }
+  P.swap( P2 );
   }
 
- double lmax = 0;
- for( int p = 0 ; p < k ; ++p )
-  lmax = std::max( lmax , M[ std::size_t( p ) * k + p ] );
-
- // a margin for the rounding, an overestimate being harmless
- return( lmax * ( 1 + 1e-10 ) );
+ return( gb * best * ( 1 + 1e-10 ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -774,8 +825,8 @@ double FASTQPAMILPSolver::eval_dual( int l , const double * ct ,
 				     const double * x , double * g ) const
 {
  // g = 2 Qt x + ct over the nonzeros of x, and q = x' ( g + ct ) / 2
- const int m = f_m;
- const double * Qt = f_Qt[ l ].data();
+ const int m = rows_of( l );
+ const double * Qt = ( l < 0 ) ? f_rQt.data() : f_Qt[ l ].data();
  std::copy( ct , ct + m , g );
  for( int j = 0 ; j < m ; ++j )
   if( x[ j ] != 0 ) {
@@ -799,10 +850,10 @@ int FASTQPAMILPSolver::fast_qpa( int l , const double * ct , double qcut ,
 				 bool use_act , double * g , double & qv ,
 				 double lam_big )
 {
- const int m = f_m;
- const double * Qt = f_Qt[ l ].data();
- const double eps = f_eps[ l ];
- const double eta = f_eta * f_lmax[ l ];
+ const int m = rows_of( l );
+ const double * Qt = ( l < 0 ) ? f_rQt.data() : f_Qt[ l ].data();
+ const double eps = ( l < 0 ) ? f_reps : f_eps[ l ];
+ const double eta = f_eta * ( ( l < 0 ) ? f_rlmax : f_lmax[ l ] );
 
  double * xt = w_xt.data();
  double * gt = w_gt.data();
@@ -1102,7 +1153,7 @@ bool FASTQPAMILPSolver::infeasible( int l , const double * ct ,
  // 0 and u' b < 0, b being their right-hand sides after the fixings, i.e.,
  // u' ct + u' A_l xh with xh the minimum with no row
  const int n = f_n;
- const int m = f_m;
+ const int m = rows_of( l );
  const int k = n - l;
 
  double su = 0;
@@ -1170,7 +1221,7 @@ int FASTQPAMILPSolver::prox_leaf( const std::vector< double > & fix ,
 {
  const int n = f_n;
  const int n1 = f_n1;
- const int m = f_m;
+ const int mr = f_mr;
  const int k = n - n1;
 
  // the linear term of the free variables, c_j + 2 sum_i Q_ji r_i, and the
@@ -1184,8 +1235,8 @@ int FASTQPAMILPSolver::prox_leaf( const std::vector< double > & fix ,
   cb[ j ] = v;
   }
 
- std::vector< double > bf( m );
- for( int r = 0 ; r < m ; ++r ) {
+ std::vector< double > bf( mr );
+ for( int r = 0 ; r < mr ; ++r ) {
   const double * a = f_A.data() + std::size_t( r ) * n;
   double v = f_b[ r ];
   for( int i = 0 ; i < n1 ; ++i )
@@ -1193,86 +1244,52 @@ int FASTQPAMILPSolver::prox_leaf( const std::vector< double > & fix ,
   bf[ r ] = v;
   }
 
- // the centre of the proximal term
+ // the centre of the proximal term, and the sides of the bounds: those
+ // that the start violates or touches
  std::vector< double > xc( k );
- for( int j = 0 ; j < k ; ++j )
+ std::vector< signed char > bst( k , 0 );
+ for( int j = 0 ; j < k ; ++j ) {
   xc[ j ] = from_x ? x[ n1 + j ] : f_ctr[ n1 + j ];
+  if( from_x && ( xc[ j ] <= f_clo[ j ] ) )
+   bst[ j ] = -1;
+  else if( from_x && ( xc[ j ] >= f_chi[ j ] ) )
+   bst[ j ] = 1;
+  }
  x.resize( n );
  for( int i = 0 ; i < n1 ; ++i )
   x[ i ] = fix[ i ];
 
- lam.resize( m , 0 );
- act.resize( m , 0 );
- std::vector< double > cs( k ) , xh( k ) , xn( k ) , dx( k ) , dxp( k , 0 );
- std::vector< double > ct( m ) , g( m );
+ lam.resize( f_m , 0 );
+ act.resize( f_m , 0 );
+ std::vector< double > cs( k ) , xn( k ) , dx( k ) , dxp( k , 0 );
+ std::vector< double > g( mr );
  const int maxit = f_prox ? f_max_prox_iter : 1;
  // with the multipliers fixed, the iterates would move by the same step
  // along the kernel forever: the dual is solved to a tolerance below that
  // of the stationarity, which its projected gradient bounds
  const double ptol = f_prox ? std::min( tol , f_prox_tol / 2 ) : tol;
  int settled = 0;
- bool feasible = false;
 
  for( int it = 0 ; it < maxit ; ++it ) {
-  // the minimum with no row of f + sum_j E_jj ( x_j - xc_j )^2, whose
-  // linear term is cb - 2 E xc, and the right-hand sides of its dual
+  // the minimum of f + sum_j E_jj ( x_j - xc_j )^2, whose linear term is
+  // cb - 2 E xc
   for( int j = 0 ; j < k ; ++j )
    cs[ j ] = cb[ j ] - 2 * f_E[ n1 + j ] * xc[ j ];
-  for( int j = 0 ; j < k ; ++j ) {
-   const double * row = f_Qil.data() + std::size_t( j ) * k;
-   double v = 0;
-   for( int t = 0 ; t < k ; ++t )
-    v += row[ t ] * cs[ t ];
-   xh[ j ] = -v / 2;
-   }
-  for( int r = 0 ; r < m ; ++r ) {
-   const double * a = f_A.data() + std::size_t( r ) * n + n1;
-   double v = 0;
-   for( int j = 0 ; j < k ; ++j )
-    v += a[ j ] * xh[ j ];
-   ct[ r ] = bf[ r ] - v;
-   }
 
   if( f_prox )
    ++f_prox_it;
-  double qv;
-  int res = fast_qpa( n1 , ct.data() , -Inf< double >() , ptol ,
-		      lam.data() , act.data() , use_act , g.data() , qv ,
-		      Inf< double >() );
-  // the multipliers of the previous iteration may be a start from which
-  // FAST-QPA stalls: once more from 0
-  if( ( res >= 2 ) && use_act ) {
-   std::fill( lam.begin() , lam.end() , 0 );
-   res = fast_qpa( n1 , ct.data() , -Inf< double >() , ptol , lam.data() ,
-		   act.data() , false , g.data() , qv , Inf< double >() );
-   }
+  const int res = bound_qp( cs , bf , lam , act , use_act , ptol , bst , x ,
+			    g );
   use_act = true;
-  if( ( res == 1 ) ||
-      ( res == 3 && pg_norm( lam.data() , g.data() , m ) > f_feas_tol ) )
-   return( 3 );
-
-  // the gradient of the dual is the slack of the rows
-  feasible = true;
-  for( int r = 0 ; r < m ; ++r )
-   if( g[ r ] < -f_feas_tol * f_bsc[ r ] ) {
-    feasible = false;
-    break;
-    }
-
-  for( int j = 0 ; j < k ; ++j ) {
-   const double * w = f_Wl.data() + std::size_t( j ) * m;
-   double v = xh[ j ];
-   for( int r = 0 ; r < m ; ++r )
-    v += w[ r ] * lam[ r ];
-   xn[ j ] = v;
-   }
-  std::copy( xn.begin() , xn.end() , x.begin() + n1 );
+  if( res != 0 )
+   return( res );
+  std::copy( x.begin() + n1 , x.end() , xn.begin() );
 
   if( ! f_prox )
-   return( feasible ? 0 : 3 );
+   return( 0 );
 
-  // the stationarity of f is violated by 2 E ( xc - xn ) alone, to be
-  // compared with its gradient 2 Q xn + cb
+  // the stationarity of f on the box and the rows is violated by
+  // 2 E ( xc - xn ) alone, to be compared with the gradient 2 Q xn + cb
   double res_d = 0;
   double dmax = 0;
   double gmax = 0;
@@ -1286,7 +1303,7 @@ int FASTQPAMILPSolver::prox_leaf( const std::vector< double > & fix ,
     v += 2 * row[ t ] * xn[ t ];
    gmax = std::max( gmax , std::abs( v ) );
    }
-  if( feasible && ( res_d <= f_prox_tol * std::max( 1.0 , gmax ) ) )
+  if( res_d <= f_prox_tol * std::max( 1.0 , gmax ) )
    return( 0 );
 
   // a displacement that no longer changes may be a direction of recession
@@ -1303,16 +1320,305 @@ int FASTQPAMILPSolver::prox_leaf( const std::vector< double > & fix ,
   xc.swap( xn );
   }
 
- return( feasible ? 2 : 3 );
+ return( 2 );
 
  }  // end( FASTQPAMILPSolver::prox_leaf )
+
+/*--------------------------------------------------------------------------*/
+
+bool FASTQPAMILPSolver::reduce( const std::vector< signed char > & bst )
+{
+ const int n = f_n;
+ const int n1 = f_n1;
+ const int mr = f_mr;
+ const int k = n - n1;
+
+ std::vector< char > key( k );
+ for( int j = 0 ; j < k ; ++j )
+  key[ j ] = ( bst[ j ] == 0 );
+ if( key == f_rkey )
+  return( true );
+ f_rkey.clear();
+
+ f_rF.clear();
+ for( int j = 0 ; j < k ; ++j )
+  if( key[ j ] )
+   f_rF.push_back( j );
+ const int kF = f_rF.size();
+ auto H = [ & ]( int a , int b ) {
+  return( f_Qs[ std::size_t( n1 + f_rF[ a ] ) * n + n1 + f_rF[ b ] ] );
+  };
+
+ // the Cholesky factor of H_FF, which must be positive definite
+ double maxd = 0;
+ for( int a = 0 ; a < kF ; ++a )
+  maxd = std::max( maxd , H( a , a ) );
+ auto & L = f_rL;
+ L.assign( std::size_t( kF ) * kF , 0 );
+ for( int a = 0 ; a < kF ; ++a ) {
+  double d = H( a , a );
+  for( int h = 0 ; h < a ; ++h )
+   d -= L[ std::size_t( a ) * kF + h ] * L[ std::size_t( a ) * kF + h ];
+  if( ( ! ( d > f_pd_tol * maxd ) ) || ( ! ( d > 0 ) ) )
+   return( false );
+  const double laa = std::sqrt( d );
+  L[ std::size_t( a ) * kF + a ] = laa;
+  for( int i = a + 1 ; i < kF ; ++i ) {
+   double v = H( i , a );
+   for( int h = 0 ; h < a ; ++h )
+    v -= L[ std::size_t( i ) * kF + h ] * L[ std::size_t( a ) * kF + h ];
+   L[ std::size_t( i ) * kF + a ] = v / laa;
+   }
+  }
+
+ // W = - H_FF^{-1} A_F' / 2, column by column, and Qt = - A_F W / 2
+ f_rW.assign( std::size_t( kF ) * mr , 0 );
+ std::vector< double > w( kF );
+ for( int r = 0 ; r < mr ; ++r ) {
+  const double * ar = f_A.data() + std::size_t( r ) * n + n1;
+  for( int a = 0 ; a < kF ; ++a )
+   w[ a ] = ar[ f_rF[ a ] ];
+  solve_chol( L , kF , w );
+  for( int a = 0 ; a < kF ; ++a )
+   f_rW[ std::size_t( a ) * mr + r ] = -w[ a ] / 2;
+  }
+ f_rQt.assign( std::size_t( mr ) * mr , 0 );
+ for( int r = 0 ; r < mr ; ++r ) {
+  const double * ar = f_A.data() + std::size_t( r ) * n + n1;
+  for( int t = r ; t < mr ; ++t ) {
+   double v = 0;
+   for( int a = 0 ; a < kF ; ++a )
+    v -= ar[ f_rF[ a ] ] * f_rW[ std::size_t( a ) * mr + t ];
+   f_rQt[ std::size_t( r ) * mr + t ] = f_rQt[ std::size_t( t ) * mr + r ] =
+     v / 2;
+   }
+  }
+ f_rm = mr;
+ f_rlmax = max_eigenvalue( f_rQt , mr );
+ f_reps = ( f_rlmax > 0 ) ? f_eps_factor / ( 2 * f_rlmax ) : 1;
+ f_rkey.swap( key );
+ return( true );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+int FASTQPAMILPSolver::bound_qp( const std::vector< double > & cs ,
+				 const std::vector< double > & bf ,
+				 std::vector< double > & lam ,
+				 std::vector< char > & act , bool use_act ,
+				 double tol , std::vector< signed char > & bst ,
+				 std::vector< double > & x ,
+				 std::vector< double > & g )
+{
+ const int n = f_n;
+ const int n1 = f_n1;
+ const int mr = f_mr;
+ const int k = n - n1;
+ auto H = [ & ]( int i , int j ) {
+  return( f_Qs[ std::size_t( n1 + i ) * n + n1 + j ] );
+  };
+ auto A = [ & ]( int r , int j ) {
+  return( f_A[ std::size_t( r ) * n + n1 + j ] );
+  };
+ auto val = [ & ]( int j ) {
+  return( bst[ j ] < 0 ? f_clo[ j ] : f_chi[ j ] );
+  };
+
+ double scale = 1;
+ for( int j = 0 ; j < k ; ++j )
+  scale = std::max( scale , std::abs( cs[ j ] ) );
+ const double dtol = 1e-9 * scale;
+
+ std::vector< double > cF , xh , ct( mr ) , w( k ) , gl( k );
+ std::set< std::vector< signed char > > seen;
+ seen.insert( bst );
+ bool murty = false;  // one change at a time, once a set comes back
+ const int maxit = 10 * k + 100;
+
+ for( int it = 0 ; it < maxit ; ++it ) {
+  if( ! reduce( bst ) )
+   return( 3 );
+  const int kF = f_rF.size();
+
+  // the minimum with no row on F, the others at their bounds, and the
+  // right-hand sides of its dual
+  cF.assign( kF , 0 );
+  for( int a = 0 ; a < kF ; ++a ) {
+   const int i = f_rF[ a ];
+   double v = cs[ i ];
+   for( int j = 0 ; j < k ; ++j )
+    if( bst[ j ] != 0 )
+     v += 2 * H( i , j ) * val( j );
+   cF[ a ] = -v / 2;
+   }
+  xh = cF;
+  solve_chol( f_rL , kF , xh );
+  for( int r = 0 ; r < mr ; ++r ) {
+   double v = bf[ r ];
+   for( int j = 0 ; j < k ; ++j )
+    if( bst[ j ] != 0 )
+     v -= A( r , j ) * val( j );
+   for( int a = 0 ; a < kF ; ++a )
+    v -= A( r , f_rF[ a ] ) * xh[ a ];
+   ct[ r ] = v;
+   }
+
+  // u = lam / sum( lam ) proves the rows on F empty if u' A_F = 0 and
+  // u' ct < 0
+  auto empty = [ & ]() {
+   double su = 0;
+   for( int r = 0 ; r < mr ; ++r )
+    su += lam[ r ];
+   if( ! ( su > 0 ) )
+    return( false );
+   double amax = 0;
+   double ub = 0;
+   std::fill( w.begin() , w.end() , 0.0 );
+   for( int r = 0 ; r < mr ; ++r ) {
+    const double ur = lam[ r ] / su;
+    ub += ur * ct[ r ];
+    if( ur == 0 )
+     continue;
+    for( int j = 0 ; j < k ; ++j ) {
+     w[ j ] += ur * A( r , j );
+     amax = std::max( amax , std::abs( A( r , j ) ) );
+     }
+    }
+   double res = 0;
+   for( int a = 0 ; a < kF ; ++a )
+    res = std::max( res , std::abs( w[ f_rF[ a ] ] ) );
+   return( ( res <= 1e-9 * std::max( amax , 1.0 ) ) &&
+	   ( ub < -f_feas_tol ) );
+   };
+
+  double qv;
+  int res = 4;
+  bool is_empty = false;
+  for( double lam_big = FQ_LAM_BIG ; ; lam_big *= 1e3 ) {
+   res = fast_qpa( -1 , ct.data() , -Inf< double >() , tol , lam.data() ,
+		   act.data() , use_act , g.data() , qv ,
+		   lam_big < FQ_BIG ? lam_big : Inf< double >() );
+   use_act = true;
+   if( res != 4 )
+    break;
+   if( ( is_empty = empty() ) )
+    break;
+   }
+  // the multipliers of a previous solve may be a start from which FAST-QPA
+  // stalls: once more from 0
+  if( ( ! is_empty ) && ( res >= 2 ) ) {
+   std::fill( lam.begin() , lam.begin() + mr , 0.0 );
+   res = fast_qpa( -1 , ct.data() , -Inf< double >() , tol , lam.data() ,
+		   act.data() , false , g.data() , qv , Inf< double >() );
+   }
+  if( ( ! is_empty ) && ( mr > 0 ) &&
+      ( *std::max_element( lam.begin() , lam.begin() + mr ) > FQ_LAM_BIG ) )
+   is_empty = empty();
+
+  // with the rows on F empty, the variables of B whose bound forbids
+  // u' A x <= u' b are freed: if there is none, u and the bounds prove the
+  // leaf empty
+  if( is_empty ) {
+   double amax = 1;
+   for( int r = 0 ; r < mr ; ++r )
+    for( int j = 0 ; j < k ; ++j )
+     amax = std::max( amax , std::abs( A( r , j ) ) );
+   bool freed = false;
+   for( int j = 0 ; j < k ; ++j )
+    if( ( ( bst[ j ] < 0 ) && ( w[ j ] < -1e-9 * amax ) ) ||
+	( ( bst[ j ] > 0 ) && ( w[ j ] > 1e-9 * amax ) ) ) {
+     bst[ j ] = 0;
+     freed = true;
+     }
+   if( ! freed )
+    return( 4 );
+   std::fill( lam.begin() , lam.begin() + mr , 0.0 );
+   use_act = false;
+   seen.insert( bst );
+   continue;
+   }
+
+  if( ( res >= 2 ) && ( pg_norm( lam.data() , g.data() , mr ) > f_feas_tol ) )
+   return( 3 );
+
+  // the solution on F, and the gradient of the Lagrangian, whose entries
+  // on B are the multipliers of the bounds
+  for( int j = 0 ; j < k ; ++j )
+   if( bst[ j ] != 0 )
+    x[ n1 + j ] = val( j );
+  for( int a = 0 ; a < kF ; ++a ) {
+   const double * wa = f_rW.data() + std::size_t( a ) * mr;
+   double v = xh[ a ];
+   for( int r = 0 ; r < mr ; ++r )
+    v += wa[ r ] * lam[ r ];
+   x[ n1 + f_rF[ a ] ] = v;
+   }
+  for( int j = 0 ; j < k ; ++j ) {
+   if( bst[ j ] == 0 )
+    continue;
+   double v = cs[ j ];
+   for( int t = 0 ; t < k ; ++t )
+    v += 2 * H( j , t ) * x[ n1 + t ];
+   for( int r = 0 ; r < mr ; ++r )
+    v += A( r , j ) * lam[ r ];
+   gl[ j ] = v;
+   }
+
+  // the changes: a free variable out of its bounds goes to that bound, one
+  // at a bound whose multiplier is negative is freed
+  std::vector< std::pair< int , signed char > > chg;
+  for( int j = 0 ; j < k ; ++j ) {
+   const double xj = x[ n1 + j ];
+   const double lo = f_clo[ j ];
+   const double hi = f_chi[ j ];
+   if( bst[ j ] == 0 ) {
+    if( xj < lo - f_feas_tol * std::max( 1.0 , std::abs( lo ) ) )
+     chg.emplace_back( j , -1 );
+    else if( xj > hi + f_feas_tol * std::max( 1.0 , std::abs( hi ) ) )
+     chg.emplace_back( j , 1 );
+    }
+   else if( ( ( bst[ j ] < 0 ) && ( gl[ j ] < -dtol ) ) ||
+	    ( ( bst[ j ] > 0 ) && ( gl[ j ] > dtol ) ) )
+    chg.emplace_back( j , 0 );
+   }
+
+  if( chg.empty() ) {  // the KKT conditions hold
+   for( int a = 0 ; a < kF ; ++a ) {
+    double & xj = x[ n1 + f_rF[ a ] ];
+    xj = std::min( std::max( xj , f_clo[ f_rF[ a ] ] ) , f_chi[ f_rF[ a ] ] );
+    }
+   for( int r = 0 ; r < mr ; ++r )
+    if( g[ r ] < -f_feas_tol * f_bsc[ r ] )
+     return( 3 );
+   return( 0 );
+   }
+
+  if( ! murty ) {
+   auto nb = bst;
+   for( auto & c : chg )
+    nb[ c.first ] = c.second;
+   if( seen.count( nb ) || ( it >= FQ_PDAS_STEPS ) )
+    murty = true;
+   else {
+    bst.swap( nb );
+    seen.insert( bst );
+    }
+   }
+  if( murty )  // the change of least index alone
+   bst[ chg.front().first ] = chg.front().second;
+  }
+
+ return( 3 );
+
+ }  // end( FASTQPAMILPSolver::bound_qp )
 
 /*--------------------------------------------------------------------------*/
 
 bool FASTQPAMILPSolver::recession( const std::vector< double > & cb ,
 				   const std::vector< double > & u ) const
 {
- // u / || u ||_inf must have Q u = 0 , A u <= 0 and cb' u < 0 on the
+ // u / || u ||_inf must have Q u = 0 , A u <= 0 , u_j >= 0 if x_j has a
+ // lower bound , u_j <= 0 if it has an upper one and cb' u < 0 on the
  // continuous variables, within tolerances relative to the data
  const int n = f_n;
  const int n1 = f_n1;
@@ -1333,7 +1639,7 @@ bool FASTQPAMILPSolver::recession( const std::vector< double > & cb ,
    return( false );
   }
 
- for( int r = 0 ; r < f_m ; ++r ) {
+ for( int r = 0 ; r < f_mr ; ++r ) {
   const double * a = f_A.data() + std::size_t( r ) * n + n1;
   double v = 0;
   double am = 0;
@@ -1344,6 +1650,12 @@ bool FASTQPAMILPSolver::recession( const std::vector< double > & cb ,
   if( v > FQ_REC_TOL * std::max( 1.0 , am ) * um )
    return( false );
   }
+
+ // the bounds, which the leaves handle by themselves
+ for( int j = 0 ; j < k ; ++j )
+  if( ( is_finite( f_clo[ j ] ) && ( u[ j ] < -FQ_REC_TOL * um ) ) ||
+      ( is_finite( f_chi[ j ] ) && ( u[ j ] > FQ_REC_TOL * um ) ) )
+   return( false );
 
  double cu = 0;
  double cm = 0;
@@ -1488,6 +1800,7 @@ int FASTQPAMILPSolver::guts_of_compute( void )
    }
 
   const bool leaf = ( cl == n1 );
+  const int ml = rows_of( cl );
   const double cutv = cut();
   // the bound of the node is fu - qv - corr, which reaches the cutoff when
   // qv <= qcut; with no valid bound only an unbounded dual is cut
@@ -1497,7 +1810,7 @@ int FASTQPAMILPSolver::guts_of_compute( void )
   // with no incumbent, a dual that does not converge quickly may be an
   // unbounded one, which no cutoff stops: its node is postponed
   capped = capped && ( ! is_finite( UB ) );
-  f_it_cap = capped ? 3 * m + 20 : Inf< int >();
+  f_it_cap = capped ? 3 * ml + 20 : Inf< int >();
   double qv;
   int res;
   for( double lam_big = FQ_LAM_BIG ; ; lam_big *= 1e3 ) {
@@ -1515,8 +1828,8 @@ int FASTQPAMILPSolver::guts_of_compute( void )
    use_act = true;
    }
   f_it_cap = Inf< int >();
-  if( ( m > 0 ) &&
-      ( *std::max_element( lam[ cl ].begin() , lam[ cl ].end() ) >
+  if( ( ml > 0 ) &&
+      ( *std::max_element( lam[ cl ].begin() , lam[ cl ].begin() + ml ) >
 	FQ_LAM_BIG ) &&
       infeasible( cl , ct.data() , xh[ cl ].data() , lam[ cl ].data() ) )
    return( Inf< double >() );
@@ -1532,20 +1845,23 @@ int FASTQPAMILPSolver::guts_of_compute( void )
   if( ( res == 1 ) || ( lb >= cutv ) || ( ! leaf ) )
    return( lb );
 
-  // a leaf with shifted continuous variables: the proximal-point
-  // iterations from the solution of its relaxation, which is the first
-  if( f_prox ) {
+  // a leaf with bounds on its continuous variables, or with them shifted:
+  // its QP with the bounds [see bound_qp()], by the proximal-point
+  // iterations if shifted, from the solution of its relaxation
+  if( f_prox || ( f_nb > 0 ) ) {
    for( int i = 0 ; i < n1 ; ++i )
     xleaf[ i ] = fix[ i ];
    for( int j = 0 ; j < n - n1 ; ++j ) {
-    const double * w = f_Wl.data() + std::size_t( j ) * m;
+    const double * w = f_Wl.data() + std::size_t( j ) * ml;
     double x = xh[ cl ][ j ];
-    for( int r = 0 ; r < m ; ++r )
+    for( int r = 0 ; r < ml ; ++r )
      x += w[ r ] * lam[ cl ][ r ];
     xleaf[ n1 + j ] = x;
     }
    const int pr = prox_leaf( fix , lam[ cl ] , act[ cl ] , true , tol ,
 			     xleaf , true );
+   if( pr == 4 )
+    return( Inf< double >() );
    if( ( pr == 1 ) && ( n1 == 0 ) ) {
     unbounded = true;
     return( -Inf< double >() );
@@ -1570,7 +1886,7 @@ int FASTQPAMILPSolver::guts_of_compute( void )
   // a leaf: the gradient of the dual is the slack of the rows; a leaf whose
   // dual is not solved and whose primal solution is not feasible is left
   // with its lower bound alone
-  for( int r = 0 ; r < m ; ++r )
+  for( int r = 0 ; r < ml ; ++r )
    if( g[ r ] < -f_feas_tol * f_bsc[ r ] ) {
     ++unsolved;
     return( lb );
@@ -1578,7 +1894,7 @@ int FASTQPAMILPSolver::guts_of_compute( void )
 
   // its value is fu + lam' Qt lam, i.e., fu + lam' ( g - ct ) / 2
   double val = fu[ cl ];
-  for( int r = 0 ; r < m ; ++r )
+  for( int r = 0 ; r < ml ; ++r )
    val += lam[ cl ][ r ] * ( g[ r ] - ct[ r ] ) / 2;
   if( ! ( val < UB ) )
    return( lb );
@@ -1587,9 +1903,9 @@ int FASTQPAMILPSolver::guts_of_compute( void )
   for( int i = 0 ; i < n1 ; ++i )
    xleaf[ i ] = fix[ i ];
   for( int j = 0 ; j < k ; ++j ) {
-   const double * w = f_Wl.data() + std::size_t( j ) * m;
+   const double * w = f_Wl.data() + std::size_t( j ) * ml;
    double x = xh[ cl ][ j ];
-   for( int r = 0 ; r < m ; ++r )
+   for( int r = 0 ; r < ml ; ++r )
     x += w[ r ] * lam[ cl ][ r ];
    xleaf[ n1 + j ] = x;
    }
