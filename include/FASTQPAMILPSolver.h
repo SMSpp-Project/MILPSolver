@@ -3,7 +3,7 @@
 /*--------------------------------------------------------------------------*/
 /** @file
  * Header file for the FASTQPAMILPSolver class, implementing the MILPSolver
- * interface for strictly convex Mixed-Integer Quadratic Programs with linear
+ * interface for convex Mixed-Integer Quadratic Programs with linear
  * constraints by a depth-first branch-and-bound that fixes the integer
  * variables in a predetermined order and bounds each node by the dual of its
  * continuous relaxation, solved by a feasible active-set method.
@@ -48,7 +48,7 @@ namespace SMSpp_di_unipi_it
 /*--------------------------------------------------------------------------*/
 /*--------------------------- GENERAL NOTES --------------------------------*/
 /*--------------------------------------------------------------------------*/
-/// branch-and-bound for strictly convex MIQPs with a dual active-set method
+/// branch-and-bound for convex MIQPs with a dual active-set method
 /** The FASTQPAMILPSolver implements the MILPSolver interface for the
  * problems
  *
@@ -57,16 +57,18 @@ namespace SMSpp_di_unipi_it
  *           x_i \in \mathbb{Z} \,,\, i \in I \}
  * \f]
  *
- * where \f$ Q \f$ is positive definite on all the variables, by the
- * branch-and-bound of "A Feasible Active Set Method with Reoptimization for
- * Convex Quadratic Mixed-Integer Programming", SIAM J. Optim. 26(3), 2016,
- * which extends that of "An effective branch-and-bound algorithm for convex
- * quadratic integer programming", Math. Program. 135, 2012, to linear
- * constraints. It is registered in the Solver factory, hence it can be
- * selected by name ("FASTQPAMILPSolver") in a BlockSolverConfig.
+ * where \f$ Q \f$ is positive semidefinite, by the branch-and-bound of "A
+ * Feasible Active Set Method with Reoptimization for Convex Quadratic
+ * Mixed-Integer Programming", SIAM J. Optim. 26(3), 2016, which extends that
+ * of "An effective branch-and-bound algorithm for convex quadratic integer
+ * programming", Math. Program. 135, 2012, to linear constraints; both assume
+ * \f$ Q \f$ positive definite, and a singular one is handled as described
+ * below. It is registered in the Solver factory, hence it can be selected by
+ * name ("FASTQPAMILPSolver") in a BlockSolverConfig.
  *
  * The integer variables are fixed one at a time, always in the same order
- * (that of the columns, the integer ones first), so that all the data of a
+ * (that of the columns, the integer ones first, those shifted as described
+ * below before the others), so that all the data of a
  * node that do not depend on the values of the fixings are computed once
  * per depth before the search: the inverse of the Hessian of the free
  * variables (by Schur complements of the previous one), the direction
@@ -99,6 +101,46 @@ namespace SMSpp_di_unipi_it
  * continuous variables is solved again, from scratch and to a tighter
  * tolerance.
  *
+ * If \f$ Q \f$ is singular [see intFQProx], the relaxations have the
+ * Hessian \f$ Q + E \f$, with \f$ E \f$ diagonal, nonnegative and chosen
+ * by a Cholesky factorization of \f$ Q \f$ that takes the continuous
+ * variables first, then the integer ones with an infinite bound, then the
+ * others. If the block of the continuous variables is singular, \f$ E_{jj}
+ * = \rho \f$ [see dblFQProx] on all of them if there is no integer
+ * variable, on those with two finite bounds otherwise; then a pivot of a
+ * bounded integer variable that is not positive is given the \f$ E_{jj}
+ * \f$ that makes it dblFQIntShift times \f$ s = \max \{ \max_j Q_{jj} ,
+ * 1 \} \f$. The objective of the relaxations is then \f$ f( x ) + \sum_j
+ * E_{jj} ( x_j - l_j ) ( x_j - u_j ) \f$, \f$ l_j \f$ and \f$ u_j \f$
+ * being the bounds of \f$ x_j \f$, which is not larger than \f$ f \f$
+ * within them: the bounds of the nodes are valid, early pruning included.
+ * The term of an integer variable is a constant once the variable is fixed,
+ * which is why the shifted ones are fixed first: the bound of a node is
+ * that of \f$ f \f$ once the constant is taken out, and the nodes where
+ * they are all fixed have the bounds they would have with \f$ E = 0 \f$.
+ * Since taking out the constant makes the bound of a child not convex in
+ * its fixed value, a side of the children of a shifted variable is closed
+ * only by the bound with the constant in.
+ *
+ * The continuous variables are never fixed, and the relaxation of a leaf
+ * with shifted ones is \f$ \min \{ f( x ) + \rho \| x_C - \bar{x}_C \|^2
+ * \} \f$, \f$ \bar{x}_C \f$ being the middle of the bounds (0 for an
+ * unbounded variable, which is shifted only with no integer variable):
+ * from it, the leaf is solved by the proximal-point iterations of "A dual
+ * active-set solver for embedded quadratic programming using recursive
+ * LDL^T updates", IEEE Trans. Automat. Control 67(8), 2022, each of which
+ * moves \f$ \bar{x}_C \f$ to the last solution and solves the dual again
+ * by FAST-QPA, from its last multipliers and active set and with the same
+ * data of the depth. Since \f$ 2 ( Q x^{k+1} )_C + c_C + A_C^\top \lambda =
+ * 2 \rho ( x^k_C - x^{k+1}_C ) \f$, they stop when \f$ 2 \rho \| x^{k+1}_C
+ * - x^k_C \|_\infty \f$ is at most dblFQProxTol times the largest
+ * component of the gradient of \f$ f \f$ (and 1). The displacement \f$
+ * u = x^{k+1}_C - x^k_C \f$ of a problem unbounded below tends to a
+ * constant: once it changes by less than 1e-6 relative for 3 iterations,
+ * it is checked to be a certificate of the unboundedness, i.e., \f$ Q u =
+ * 0 \f$, \f$ A u \leq 0 \f$ and \f$ c^\top u < 0 \f$ within the
+ * tolerances, and compute() returns kUnbounded if it is.
+ *
  * The problem of the Block is put in the above form as follows: a
  * maximization is negated, a row with sense 'G' is negated, an equality or
  * a ranged row gives two rows, and a finite bound of a continuous variable
@@ -107,11 +149,12 @@ namespace SMSpp_di_unipi_it
  *
  * The following restrictions apply:
  *
- * - the quadratic part of the Objective must be positive definite on all
- *   the variables, continuous ones included (a variable appearing only
- *   linearly is not allowed): compute() returns kError otherwise, after a
- *   failed Cholesky factorization, and quadratic constraints are not
- *   supported (load_problem() throws);
+ * - a singular quadratic part of the Objective is handled as above only if
+ *   the integer variables that the shift is put on have finite bounds and,
+ *   if there are integer variables, if so do the continuous ones on which
+ *   the block of the continuous variables is singular: compute() returns
+ *   kError otherwise, as it does on any singular one with intFQProx = 0,
+ *   and quadratic constraints are not supported (load_problem() throws);
  *
  * - with unbounded integer variables and no incumbent, the enumeration of
  *   a problem whose relaxation is feasible but which has no integer
@@ -183,6 +226,19 @@ class FASTQPAMILPSolver : public MILPSolver
    * tolerance dblFQPostOptTol, as in section 3.5 of the paper; ignored if
    * all the variables are integer. */
   intFQPostSolve ,
+  /// whether a singular Q is shifted rather than refused
+  /**< If 1 [default], a Q that is not positive definite is shifted as
+   * described in the comment of the class, with the proximal-point
+   * iterations at the leaves if continuous variables are shifted; if 0,
+   * compute() returns kError on it. A positive definite Q is not changed in
+   * either case. */
+  intFQProx ,
+  /// maximum number of proximal-point iterations at a leaf
+  /**< The default is 100000 [see intFQProx]. A leaf that reaches it has the
+   * solution of its last iteration, if this is feasible, and its bound is
+   * that of its relaxation; if then the gap is not closed, compute()
+   * returns kStopIter. */
+  intFQMaxProxIter ,
   /// first allowed new int parameter for derived classes
   intLastAlgParFQ
   };
@@ -229,6 +285,26 @@ class FASTQPAMILPSolver : public MILPSolver
    * factorization is at most this times the largest of its diagonal
    * elements. The default is 1e-12. */
   dblFQPDTol ,
+  /// the proximal parameter, relative to the diagonal of Q
+  /**< The \f$ \rho \f$ of the shift of the continuous variables [see
+   * intFQProx] is this times \f$ \max \{ \max_j Q_{jj} , 1 \} \f$: a
+   * larger one means more proximal-point iterations, a smaller one a dual
+   * worse conditioned, which FAST-QPA may not solve within intFQMaxQPIter
+   * iterations. The default is 1e-2. */
+  dblFQProx ,
+  /// the tolerance of the proximal-point iterations
+  /**< They stop when \f$ 2 \rho \| x^{k+1}_C - x^k_C \|_\infty \f$ is
+   * at most this times the largest absolute value of a component of the
+   * gradient of the objective (and 1) [see intFQProx]. The default is
+   * 1e-9. */
+  dblFQProxTol ,
+  /// the pivot of a shifted integer variable, relative to the diagonal of Q
+  /**< A pivot of a bounded integer variable that the factorization finds not
+   * positive [see intFQProx] is made this times \f$ \max \{ \max_j
+   * Q_{jj} , 1 \} \f$: a larger one makes the bound weaker by the term of
+   * the shifted variables that are not fixed, a smaller one makes the
+   * relaxation flatter along them. The default is 0.1. */
+  dblFQIntShift ,
   /// first allowed new double parameter for derived classes
   dblLastAlgParFQ
   };
@@ -421,9 +497,27 @@ class FASTQPAMILPSolver : public MILPSolver
 
  void convert( void );
 
- /// computes the data of every depth; false if Q is not positive definite
+ /// chooses the diagonal shift E of a singular Q; false if there is none
+ /** Sets f_E, f_Qs, f_cs, f_ctr, f_K, f_nD, f_prox and f_bound_ok, and
+  * puts the columns of the shifted integer variables first [see the
+  * comment of the class]; returns false if Q is singular and intFQProx is
+  * 0, or if no shift on bounded variables makes it positive definite. */
+
+ bool regularize( void );
+
+ /// computes the data of every depth; false if Q + E is not positive definite
 
  bool preprocess( void );
+
+ /// the inverse of the block of Q + E from the column \p l to the last one
+ /** Returns false if the block is not positive definite. */
+
+ bool block_inverse( int l , std::vector< double > & Qi ) const;
+
+ /// the Hessian of the dual at depth \p l, A_l Qi A_l' / 4, in \p Qt
+
+ void dual_hessian( int l , const std::vector< double > & Qi ,
+		    std::vector< double > & Qt ) const;
 
  /// solves the dual of a node at depth \p l by FAST-QPA
  /** Solves \f$ \min \{ q( \lambda ) = \lambda^\top \tilde{Q}_l \lambda +
@@ -462,15 +556,28 @@ class FASTQPAMILPSolver : public MILPSolver
 
  double prune_eps( double ub ) const;
 
- /// the solution of the leaf of the integer values \p fix, from scratch
+ /// the solution of the leaf of the integer values \p fix
  /** Writes in \p x the solution of the leaf whose integer variables have
-  * the values in \p fix, the dual starting from \p lam and solved to the
-  * tolerance \p tol; returns false if the dual is not solved or its primal
-  * solution is not feasible within dblFAccSol. */
+  * the values in \p fix, the dual starting from \p lam (and from the
+  * active set \p act if \p use_act) and solved to the tolerance \p tol,
+  * by the proximal-point iterations if continuous variables are shifted
+  * [see intFQProx], the first of which is centred at the continuous part of
+  * \p x if \p from_x, at the middle of the bounds otherwise. Returns 0 if
+  * the leaf is solved, 1 if a certificate of its unboundedness is found, 2
+  * if intFQMaxProxIter is reached with a solution feasible within
+  * dblFAccSol, 3 if the dual is not solved or its primal solution is not
+  * feasible. */
 
- bool solve_leaf( const std::vector< double > & fix ,
-		  std::vector< double > & lam , double tol ,
-		  std::vector< double > & x );
+ int prox_leaf( const std::vector< double > & fix ,
+		std::vector< double > & lam , std::vector< char > & act ,
+		bool use_act , double tol , std::vector< double > & x ,
+		bool from_x );
+
+ /// true if \p u is a direction of recession of the leaf along which it
+ /// decreases, \p cb being its linear term [see prox_leaf()]
+
+ bool recession( const std::vector< double > & cb ,
+		 const std::vector< double > & u ) const;
 
  /// the largest eigenvalue of the symmetric \p k x \p k matrix \p M
 
@@ -488,6 +595,8 @@ class FASTQPAMILPSolver : public MILPSolver
  int f_max_qp_iter = 1000;               ///< intFQMaxQPIter
  int f_it_cap = Inf< int >();            ///< a tighter limit, if any
  bool f_post_solve = true;               ///< intFQPostSolve
+ bool f_fq_prox = true;                  ///< intFQProx
+ int f_max_prox_iter = 100000;           ///< intFQMaxProxIter
  double f_opt_tol = 1e-5;                ///< dblFQOptTol
  double f_post_opt_tol = 1e-9;           ///< dblFQPostOptTol
  double f_eps_factor = 0.5;              ///< dblFQEpsFactor
@@ -495,6 +604,9 @@ class FASTQPAMILPSolver : public MILPSolver
  double f_gamma = 1e-4;                  ///< dblFQGamma
  double f_eta = 1e-9;                    ///< dblFQEta
  double f_pd_tol = 1e-12;                ///< dblFQPDTol
+ double f_prox_rel = 1e-2;               ///< dblFQProx
+ double f_prox_tol = 1e-9;               ///< dblFQProxTol
+ double f_int_shift = 0.1;               ///< dblFQIntShift
  long f_max_nodes = Inf< int >();        ///< intMaxIter
  double f_max_time = Inf< double >();    ///< dblMaxTime
  double f_abs_acc = 1e-6;                ///< dblAbsAcc
@@ -507,7 +619,8 @@ class FASTQPAMILPSolver : public MILPSolver
 
  bool f_dirty = true;      ///< true if convert() is to be called
  bool f_prep = false;      ///< true if preprocess() has been called
- bool f_pd = true;         ///< false if Q is not positive definite
+ bool f_pd = true;         ///< false if Q + E is not positive definite
+ bool f_reg = true;        ///< false if Q has no shift [see regularize()]
  bool f_bad_data = false;  ///< true if the data are infeasible
 
  int f_n = 0;        ///< number of variables
@@ -525,6 +638,18 @@ class FASTQPAMILPSolver : public MILPSolver
  std::vector< double > f_bsc;   ///< max( 1 , | b | ), to scale violations
  std::vector< double > f_ilo;   ///< lower bounds of the integer variables
  std::vector< double > f_ihi;   ///< upper bounds of the integer variables
+
+ // the shift of a singular Q [see regularize()]
+
+ std::vector< double > f_E;    ///< the diagonal of E
+ std::vector< double > f_Qs;   ///< Q + E, dense, row-major
+ std::vector< double > f_cs;   ///< the linear term of the relaxations
+ std::vector< double > f_ctr;  ///< the middle of the bounds of a shifted one
+ double f_K = 0;               ///< the constant term of the relaxations
+ double f_qs = 1;              ///< max( max_j Q_jj , 1 )
+ int f_nD = 0;                 ///< number of shifted integer variables
+ bool f_prox = false;          ///< true if continuous variables are shifted
+ bool f_bound_ok = true;       ///< false if an unbounded one is
 
  // the data of each depth l: those of l < f_n1 are the ones of the
  // branching, the last of f_Qt , f_lmax and f_eps is the one of the leaves
@@ -559,6 +684,7 @@ class FASTQPAMILPSolver : public MILPSolver
  long f_nodes = 0;                ///< number of nodes
  long f_qp_it = 0;                ///< number of iterations of FAST-QPA
  long f_root_it = 0;              ///< number of them at the root
+ long f_prox_it = 0;              ///< number of proximal-point iterations
 
 /*--------------------------------------------------------------------------*/
 
