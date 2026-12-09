@@ -217,11 +217,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   basis away, and the solve from scratch that followed took 54000 simplex
   iterations.
 
-- `GRBMILPSolver` gives each solve of a continuous model the basis of the
-  previous optimal one: after a change of the quadratic objective alone,
-  made by `GRBaddqpterms()`, GUROBI could start the next solve of a QP from
-  scratch, which on the master problem of a bundle method with a large t
-  took a million simplex iterations instead of a hundred.
+- `GRBMILPSolver` gives a solve of a continuous model the basis of the
+  previous optimal one when the quadratic objective is all that has changed
+  since: after such a change, made by `GRBaddqpterms()`, GUROBI could start
+  the next solve of a QP from scratch, which on the master problem of a
+  bundle method with a large t took a million simplex iterations instead of
+  a hundred. After any other change GUROBI starts from its own state, since
+  on a degenerate QP the statuses alone lead to another optimum within the
+  tolerances: given after every change, they made the bundle method of the
+  Lagrangian dual of the `HQPDistBlock` of `random 5` in the
+  `batch-generated` of `tests/HQPBlock` stall in a sequence of null steps
+  and stop with `kLowPrecision`. A coefficient of the linear objective is
+  written only if it changes.
 
 - `HiGHSMILPSolver` no longer returns `kOK` for an LP that HiGHS calls
   optimal with a solution that is not primal feasible, for which
