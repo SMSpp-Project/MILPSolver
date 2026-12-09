@@ -1673,12 +1673,9 @@ class MILPSolver : public CDASolver
 
  /// buffers of the scan of the columns, kept for the whole load
  /** Each column is scanned with these rather than with containers of its
-  * own [see scan_variable()]: the rows it is active in, ( row , position )
-  * pairs sorted by row, the ( row , coefficient ) entries of the column and
-  * the bounds it has. */
+  * own [see scan_variable()]: the rows it is active in and the bounds it
+  * has. */
  std::vector< FRowConstraint * > f_scan_rows;
- std::vector< std::pair< int , Index > > f_scan_pos;
- std::vector< std::pair< int , double > > f_scan_sorted;
  std::vector< OneVarConstraint * > f_scan_bounds;
 
  std::string prob_name;    ///< problem name
@@ -2618,9 +2615,15 @@ class MILPSolver : public CDASolver
  void scan_dynamic_variable( const ColVariable & var , Index & col );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
- /// fills the dictionaries and the matrix with one ColVariable
+ /// fills the dictionaries with one ColVariable, and in the linear case the
+ /// number of entries of its column [see fill_columns_by_rows()]
 
  void scan_variable( const ColVariable & var , Index & col );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// writes the entries of the columns in the linear case, row by row
+
+ void fill_columns_by_rows( void );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /** Scans a dynamic FRowConstraint and fills the dictionaries accordingly.

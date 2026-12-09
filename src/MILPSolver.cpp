@@ -537,6 +537,9 @@ void MILPSolver::load_problem( void )
 
  std::sort( dvar_to_idx.begin() , dvar_to_idx.end() );
 
+ if( numquadrows == 0 )
+  fill_columns_by_rows();
+
  if( numquadrows != 0 ) {
   // scan the static constraints - - - - - - - - - - - - - - - - - - - - - - -
   // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -1287,55 +1290,62 @@ void MILPSolver::scan_variable( const ColVariable & var , Index & col )
   * If the model is LP, then matbeg, matcnt, ... store the matrix coefficients
   * grouped by column. */
  if( numquadrows == 0 ) {
-  // coalesce the column: one matrix entry per DISTINCT constraint the
-  // variable is active in, with coefficient = the SUM of all of the
-  // variable's coefficients in that constraint. A variable may legitimately
-  // appear more than once in a single LinearFunction (e.g. in some AC
-  // network formulations): emitting one (row, col) entry per occurrence is
-  // both wrong (the coefficients must add up, not repeat) and rejected by
-  // some backends (HiGHS >= 1.14 errors on duplicate row indices). The
-  // entries are sorted by row index, as the solvers expect, and the count
-  // stays consistent with the distinct count of the nzelements counter;
-  // the buffers are those of the whole load, not one per column
-  f_scan_pos.clear();
-  for( Index k = 0 ; k < f_scan_rows.size() ; ++k )
-   f_scan_pos.emplace_back( index_of_constraint( f_scan_rows[ k ] ) , k );
-  std::sort( f_scan_pos.begin() , f_scan_pos.end() );
-
-  // the first occurrence of each row is summed, the others are dropped
-  f_scan_sorted.clear();
-  for( Index k = 0 ; k < f_scan_pos.size() ; ++k ) {
-   if( k && ( f_scan_pos[ k ].first == f_scan_pos[ k - 1 ].first ) )
-    continue;                  // this constraint has already been summed
-   auto * con = f_scan_rows[ f_scan_pos[ k ].second ];
-   auto * f = static_cast< const LinearFunction * >( con->get_function() );
-   double coeff = 0;
-   bool found = false;
-   for( const auto & pr : f->get_v_var() )
-    if( pr.first == & var ) {
-     coeff += pr.second * variable_weight( & var , con );
-     found = true;
-     }
-   if( ! found )
-    // this should never happen since we loop on the active constraints
-    throw( std::invalid_argument(
-               "MILPSolver::scan_variable: "
-               "this ColVariable is not active in the examined "
-               "FRowConstraint" ) );
-   f_scan_sorted.emplace_back( f_scan_pos[ k ].first , coeff );
-   }
-
-  matcnt[ col ] = f_scan_sorted.size();
+  // one matrix entry per DISTINCT row the variable is active in, since a
+  // variable may appear more than once in a single LinearFunction (e.g., in
+  // some AC network formulations) and its coefficients there add up (some
+  // backends reject a repeated row in a column, besides); the entries are
+  // written by fill_columns_by_rows(), once all the columns are known
+  std::sort( f_scan_rows.begin() , f_scan_rows.end() );
+  matcnt[ col ] = std::unique( f_scan_rows.begin() , f_scan_rows.end() )
+                  - f_scan_rows.begin();
   matbeg[ col ] = ( col == 0 ) ? 0 : matbeg[ col - 1 ] + matcnt[ col - 1 ];
-
-  Index j = 0;
-  for( const auto & [ row , coeff ] : f_scan_sorted ) {
-   matind[ matbeg[ col ] + j ] = row;
-   matval[ matbeg[ col ] + j ] = coeff;
-   ++j;
-   }
   }
  ++col;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MILPSolver::fill_columns_by_rows( void )
+{
+ // the rows are read in the order of their index, so the entries of each
+ // column come sorted by row, as the solvers expect, and the occurrences of
+ // a variable in the same row are consecutive and summed into one entry; the
+ // cost is that of reading the matrix once, rather than that of looking for
+ // the variable in each row it is active in
+ std::vector< int > filled( numcols , 0 );
+
+ for( int i = 0 ; i < numrows ; ++i ) {
+  auto con = constraint_with_index( i );
+  if( ! con )
+   continue;
+  auto lf = memo_cast< const LinearFunction * >( con->get_function() );
+  if( ! lf )
+   continue;
+
+  for( const auto & [ v , coeff ] : lf->get_v_var() ) {
+   const int j = index_of_variable( v );
+   if( j == Inf< int >() )
+    continue;  // not a column of this problem
+
+   const double val = coeff * variable_weight( v , con );
+   const auto pos = matbeg[ j ] + filled[ j ];
+   if( filled[ j ] && ( matind[ pos - 1 ] == i ) )
+    matval[ pos - 1 ] += val;
+   else {
+    if( filled[ j ] == matcnt[ j ] )
+     throw( std::logic_error( "MILPSolver::fill_columns_by_rows: more rows "
+                              "for a column than it is active in" ) );
+    matind[ pos ] = i;
+    matval[ pos ] = val;
+    ++filled[ j ];
+    }
+   }
+  }
+
+ for( int j = 0 ; j < numcols ; ++j )
+  if( filled[ j ] != matcnt[ j ] )
+   throw( std::logic_error( "MILPSolver::fill_columns_by_rows: a column is "
+                            "active in a row that is not in the problem" ) );
  }
 
 /*--------------------------------------------------------------------------*/
