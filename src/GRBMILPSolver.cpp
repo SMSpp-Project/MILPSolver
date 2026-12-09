@@ -4041,6 +4041,15 @@ void GRBMILPSolver::add_dynamic_constraint( const FRowConstraint * con )
             "GRBMILPSolver::add_dynamic_constraint: "
             "the FRowConstraint is not linear" ) );
 
+ // the auxiliary column of a ranged row is counted before the indices of
+ // the row are taken, since new_col() may make the pending deletions
+ // effective and so change those indices [see grb_col()]
+ const bool ranged = ( ! con->is_relaxed() ) &&
+                     ( con->get_lhs() > -Inf< double >() ) &&
+                     ( con->get_rhs() < Inf< double >() ) &&
+                     ( con->get_lhs() != con->get_rhs() );
+ const int aux_idx = ranged ? new_col() : -1;
+
  const int nzcnt = lf->get_num_active_var();
  std::vector< int > rmatind;
  rmatind.reserve( nzcnt );
@@ -4107,7 +4116,6 @@ void GRBMILPSolver::add_dynamic_constraint( const FRowConstraint * con )
   // from the model [see num_cols()] rather than derived from
   // numcols + n_ranged_con, which is fragile once the column layout has
   // been perturbed by deletions or runtime conversions
-  const int aux_idx = new_col();
   GRBaddrangeconstr( model , rmatind.size() , rmatind.data() ,
                      rmatval.data() , lhs , rhs , nullptr );
   // the new aux var has the largest column index, so the map stays sorted
