@@ -199,6 +199,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `MILPSolver` releases the lock of its `Block` also when loading the
+  problem or generating its abstract representation throws (e.g.,
+  `std::bad_alloc` on a large `Block`), so that the `Block` can still be
+  locked by the next `Solver` while the exception goes up
+
 - `HiGHSMILPSolver` takes as solved an LP that HiGHS leaves Unknown, or
   calls optimal with a primal solution that is not feasible, if its dual
   solution is feasible and its primal one violates no row and no bound by

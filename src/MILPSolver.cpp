@@ -98,10 +98,17 @@ void MILPSolver::set_Block( Block * block )
    throw( std::runtime_error(
               "MILPSolver::set_Block: unable to lock the Block" ) );
 
-  // generate abstract representation
-  block->generate_abstract_variables();
-  block->generate_abstract_constraints();
-  block->generate_objective();
+  // generate abstract representation, unlocking the Block if it throws
+  try {
+   block->generate_abstract_variables();
+   block->generate_abstract_constraints();
+   block->generate_objective();
+   }
+  catch( ... ) {
+   if( ! owned )
+    block->unlock( f_id );
+   throw;
+   }
 
   if( ! owned )
    block->unlock( f_id );
@@ -212,6 +219,18 @@ void MILPSolver::load_problem( void )
  if( ( ! owned ) && ( ! f_Block->read_lock() ) )
   throw( std::runtime_error(
              "MILPSolver::load_problem: unable to lock the Block" ) );
+
+ // the read-lock is released however this method is left, also by an
+ // exception (say, std::bad_alloc on a large Block)
+ struct ReadLock {
+  Block * b;
+  void release( void ) {
+   if( b )
+    b->read_unlock();
+   b = nullptr;
+   }
+  ~ReadLock() { release(); }
+  } rlock{ owned ? nullptr : f_Block };
 
  // construct the set of involved Block in BFS order, skipping any
  // sub-Block marked as ignored. The exclusion list is owned by the
@@ -608,8 +627,7 @@ void MILPSolver::load_problem( void )
 
  // unlock the Block- - - - - - - - - - - - - - - - - - - - - - - - - - - - -
  // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
- if( ! owned )
-  f_Block->read_unlock();
+ rlock.release();
 
  DEBUG_LOG( "objective   = " << log_vector( objective ) << std::endl );
  DEBUG_LOG( "q_objective = " << log_vector( q_objective ) << std::endl );
