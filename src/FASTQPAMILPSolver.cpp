@@ -29,6 +29,7 @@
 #include <chrono>
 #include <cmath>
 #include <limits>
+#include <memory>
 #include <stdexcept>
 
 #include "FASTQPAMILPSolver.h"
@@ -578,28 +579,29 @@ void FASTQPAMILPSolver::dual_hessian( int l ,
 
 /*--------------------------------------------------------------------------*/
 
-bool FASTQPAMILPSolver::preprocess( void )
+std::shared_ptr< const FQDepthData > FASTQPAMILPSolver::depth_data( void )
 {
  const int n = f_n;
  const int m = f_m;
  const int n1 = f_n1;
 
+ auto D = std::make_shared< FQDepthData >();
+ D->n = n;
+ D->n1 = n1;
+ D->m = m;
+ D->nD = f_nD;
+ D->prox = f_prox;
+ D->eps_factor = f_eps_factor;
+ D->pd_tol = f_pd_tol;
+ D->perm = f_perm;
+ D->Qs = f_Qs;
+ D->A = f_A;
+
  // ( Q + E )^{-1}, which must be positive definite
  std::vector< double > Qi;
  if( ! block_inverse( 0 , Qi ) )
-  return( false );
-
- // the minimum with no row, - ( Q + E )^{-1} c / 2, and its value c' x / 2
- // plus the constant of the shift
- f_xroot.assign( n , 0 );
- f_froot = f_K;
- for( int i = 0 ; i < n ; ++i ) {
-  double v = 0;
-  for( int j = 0 ; j < n ; ++j )
-   v += Qi[ std::size_t( i ) * n + j ] * f_cs[ j ];
-  f_xroot[ i ] = -v / 2;
-  f_froot += f_cs[ i ] * f_xroot[ i ] / 2;
-  }
+  return( nullptr );
+ D->Qi0 = Qi;
 
  // the Hessian of the dual of the root, A ( Q + E )^{-1} A' / 4
  std::vector< double > Qt;
@@ -614,25 +616,25 @@ bool FASTQPAMILPSolver::preprocess( void )
     break;
     }
 
- f_z.assign( n1 , {} );
- f_Az.assign( n1 , {} );
- f_s.assign( n1 , 0 );
- f_Qt.assign( n1 + 1 , {} );
- f_lmax.assign( n1 + 1 , 0 );
- f_eps.assign( n1 + 1 , 1 );
+ D->z.assign( n1 , {} );
+ D->Az.assign( n1 , {} );
+ D->s.assign( n1 , 0 );
+ D->Qt.assign( n1 + 1 , {} );
+ D->lmax.assign( n1 + 1 , 0 );
+ D->eps.assign( n1 + 1 , 1 );
 
  // the depths l = 0 ... n1 - 1, Qi being ( Q + E )_l^{-1}, of size k = n - l
  for( int l = 0 ; l <= n1 ; ++l ) {
   const int k = n - l;
   if( time_up() )
-   return( false );
+   return( nullptr );
 
   // past the shifted integer variables, and at the leaves if continuous
   // variables are shifted, the data are computed afresh rather than by
   // Schur complements, which have accumulated the errors of Q + E
   if( ( l > 0 ) && ( ( l == f_nD ) || ( f_prox && ( l == n1 ) ) ) ) {
    if( ! block_inverse( l , Qi ) )
-    return( false );
+    return( nullptr );
    dual_hessian( l , Qi , Qt );
    }
 
@@ -644,9 +646,10 @@ bool FASTQPAMILPSolver::preprocess( void )
     for( int t = 0 ; t < m ; ++t )
      Qt[ std::size_t( r ) * m + t ] = Qt[ std::size_t( t ) * m + r ] = 0;
 
-  f_lmax[ l ] = max_eigenvalue( Qt , m );
-  f_eps[ l ] = ( f_lmax[ l ] > 0 ) ? f_eps_factor / ( 2 * f_lmax[ l ] ) : 1;
-  f_Qt[ l ] = Qt;
+  D->lmax[ l ] = max_eigenvalue( Qt , m );
+  D->eps[ l ] = ( D->lmax[ l ] > 0 ) ? f_eps_factor / ( 2 * D->lmax[ l ] )
+				     : 1;
+  D->Qt[ l ] = Qt;
 
   if( l == n1 )
    break;
@@ -655,14 +658,14 @@ bool FASTQPAMILPSolver::preprocess( void )
   // minimum moves when the first free variable is fixed
   const double u0 = Qi[ 0 ];
   if( ! ( u0 > 0 ) )
-   return( false );
-  auto & z = f_z[ l ];
+   return( nullptr );
+  auto & z = D->z[ l ];
   z.resize( k );
   for( int j = 0 ; j < k ; ++j )
    z[ j ] = Qi[ std::size_t( j ) * k ] / u0;
-  f_s[ l ] = 1 / u0;
+  D->s[ l ] = 1 / u0;
 
-  auto & Az = f_Az[ l ];
+  auto & Az = D->Az[ l ];
   Az.assign( m , 0 );
   for( int r = 0 ; r < m ; ++r ) {
    const double * a = f_A.data() + std::size_t( r ) * n + l;
@@ -691,16 +694,57 @@ bool FASTQPAMILPSolver::preprocess( void )
 
  // the data of the leaves: Q_{n1}^{-1} and - Q_{n1}^{-1} A_{n1}' / 2
  const int k = n - n1;
- f_Qil = Qi;
- f_Wl.assign( std::size_t( k ) * m , 0 );
+ D->Qil = Qi;
+ D->Wl.assign( std::size_t( k ) * m , 0 );
  for( int j = 0 ; j < k ; ++j )
   for( int r = 0 ; r < m ; ++r ) {
    const double * a = f_A.data() + std::size_t( r ) * n + n1;
    double v = 0;
    for( int t = 0 ; t < k ; ++t )
     v += Qi[ std::size_t( j ) * k + t ] * a[ t ];
-   f_Wl[ std::size_t( j ) * m + r ] = -v / 2;
+   D->Wl[ std::size_t( j ) * m + r ] = -v / 2;
    }
+
+ return( D );
+
+ }  // end( FASTQPAMILPSolver::depth_data )
+
+/*--------------------------------------------------------------------------*/
+
+bool FASTQPAMILPSolver::depth_data_fits( const FQDepthData & dd ) const
+{
+ return( dd.same_source( f_n , f_n1 , f_m , f_nD , f_prox , f_eps_factor ,
+			 f_pd_tol , f_perm , f_Qs , f_A ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+bool FASTQPAMILPSolver::preprocess( void )
+{
+ const int n = f_n;
+ const int m = f_m;
+
+ if( f_dd && depth_data_fits( *f_dd ) )
+  ++f_dd_reused;
+ else {
+  f_dd = depth_data();
+  if( ! f_dd )
+   return( false );
+  ++f_dd_built;
+  }
+
+ // the minimum with no row, - ( Q + E )^{-1} c / 2, and its value c' x / 2
+ // plus the constant of the shift
+ const auto & Qi = f_dd->Qi0;
+ f_xroot.assign( n , 0 );
+ f_froot = f_K;
+ for( int i = 0 ; i < n ; ++i ) {
+  double v = 0;
+  for( int j = 0 ; j < n ; ++j )
+   v += Qi[ std::size_t( i ) * n + j ] * f_cs[ j ];
+  f_xroot[ i ] = -v / 2;
+  f_froot += f_cs[ i ] * f_xroot[ i ] / 2;
+  }
 
  // the workspace of FAST-QPA
  for( auto * w : { &w_xt , &w_gt , &w_d , &w_y , &w_r , &w_p , &w_Qp , &w_xb ,
@@ -777,7 +821,7 @@ double FASTQPAMILPSolver::eval_dual( int l , const double * ct ,
 {
  // g = 2 Qt x + ct over the nonzeros of x, and q = x' ( g + ct ) / 2
  const int m = f_m;
- const double * Qt = f_Qt[ l ].data();
+ const double * Qt = f_dd->Qt[ l ].data();
  std::copy( ct , ct + m , g );
  for( int j = 0 ; j < m ; ++j )
   if( x[ j ] != 0 ) {
@@ -820,9 +864,9 @@ int FASTQPAMILPSolver::fast_qpa( int l , const double * ct , double qcut ,
 				 double lam_big )
 {
  const int m = f_m;
- const double * Qt = f_Qt[ l ].data();
- const double eps = f_eps[ l ];
- const double eta = f_eta * f_lmax[ l ];
+ const double * Qt = f_dd->Qt[ l ].data();
+ const double eps = f_dd->eps[ l ];
+ const double eta = f_eta * f_dd->lmax[ l ];
 
  double * xt = w_xt.data();
  double * gt = w_gt.data();
@@ -1241,7 +1285,7 @@ int FASTQPAMILPSolver::prox_leaf( const std::vector< double > & fix ,
   for( int j = 0 ; j < k ; ++j )
    cs[ j ] = cb[ j ] - 2 * f_E[ n1 + j ] * xc[ j ];
   for( int j = 0 ; j < k ; ++j ) {
-   const double * row = f_Qil.data() + std::size_t( j ) * k;
+   const double * row = f_dd->Qil.data() + std::size_t( j ) * k;
    double v = 0;
    for( int t = 0 ; t < k ; ++t )
     v += row[ t ] * cs[ t ];
@@ -1282,7 +1326,7 @@ int FASTQPAMILPSolver::prox_leaf( const std::vector< double > & fix ,
     }
 
   for( int j = 0 ; j < k ; ++j ) {
-   const double * w = f_Wl.data() + std::size_t( j ) * m;
+   const double * w = f_dd->Wl.data() + std::size_t( j ) * m;
    double v = xh[ j ];
    for( int r = 0 ; r < m ; ++r )
     v += w[ r ] * lam[ r ];
@@ -1378,9 +1422,9 @@ bool FASTQPAMILPSolver::recession( const std::vector< double > & cb ,
 
 /*--------------------------------------------------------------------------*/
 
-int FASTQPAMILPSolver::guts_of_compute( void )
+int FASTQPAMILPSolver::prepare_search(
+				  std::chrono::steady_clock::time_point t0 )
 {
- const auto t0 = std::chrono::steady_clock::now();
  auto elapsed = [ & ]() {
   return(
     std::chrono::duration< double >( std::chrono::steady_clock::now() - t0 )
@@ -1403,7 +1447,7 @@ int FASTQPAMILPSolver::guts_of_compute( void )
   }
 
  if( ! f_reg )
-  return( f_status = kError );
+  return( kError );
 
  if( ! f_prep ) {
   f_pd = preprocess();
@@ -1412,7 +1456,7 @@ int FASTQPAMILPSolver::guts_of_compute( void )
    if( f_log && ( log_verbosity > 0 ) )
     *f_log << "FASTQPAMILPSolver: status " << kStopTime
 	   << " before the search, time " << elapsed() << std::endl;
-   return( f_status = kStopTime );
+   return( kStopTime );
    }
   f_prep = true;
   }
@@ -1421,20 +1465,23 @@ int FASTQPAMILPSolver::guts_of_compute( void )
   if( f_log && ( log_verbosity > 0 ) )
    *f_log << "FASTQPAMILPSolver: the quadratic part of the Objective is "
 	  << "not positive definite" << std::endl;
-  return( f_status = kError );
+  return( kError );
   }
 
  if( f_bad_data ) {
   f_LB = Inf< double >();
-  return( f_status = kInfeasible );
+  return( kInfeasible );
   }
 
- const int n = f_n;
- const int n1 = f_n1;
- const int m = f_m;
+ return( kOK );
 
- // the cutoffs, in the internal form (minimization, no constant term)
- double upcut , lwcut;
+ }  // end( FASTQPAMILPSolver::prepare_search )
+
+/*--------------------------------------------------------------------------*/
+
+void FASTQPAMILPSolver::internal_cutoffs( double & upcut , double & lwcut )
+ const
+{
  if( f_sign > 0 ) {
   upcut = f_up_cutoff - constant_value;
   lwcut = f_lw_cutoff - constant_value;
@@ -1447,387 +1494,467 @@ int FASTQPAMILPSolver::guts_of_compute( void )
   upcut = Inf< double >();
  if( std::isnan( lwcut ) )
   lwcut = -Inf< double >();
+ }
 
- double UB = upcut;
+/*--------------------------------------------------------------------------*/
 
- // a node is pruned when its lower bound reaches this
- auto cut = [ & ]() {
-  return( is_finite( UB ) ? std::min( UB - prune_eps( UB ) , FQ_BIG )
-			   : FQ_BIG );
-  };
+void FASTQPAMILPSolver::init_path( FQPath & P ) const
+{
+ const int n = f_n;
+ const int n1 = f_n1;
+ const int m = f_m;
 
- // the state of the nodes along the current path, one per depth
- std::vector< std::vector< double > > xh( n1 + 1 );  // the minimum, no row
- std::vector< std::vector< double > > Axh( n1 + 1 ,
-					   std::vector< double >( m ) );
- std::vector< std::vector< double > > lam( n1 + 1 ,
-					   std::vector< double >( m ) );
- std::vector< std::vector< char > > act( n1 + 1 , std::vector< char >( m ) );
+ P.xh.assign( n1 + 1 , {} );
+ P.Axh.assign( n1 + 1 , std::vector< double >( m ) );
+ P.lam.assign( n1 + 1 , std::vector< double >( m ) );
+ P.act.assign( n1 + 1 , std::vector< char >( m ) );
  for( int l = 0 ; l <= n1 ; ++l )
-  xh[ l ].resize( n - l );
- std::vector< double > fu( n1 + 1 );  // the value of the minimum, no row
- std::vector< double > corr( n1 + 1 );  // the constant of the shift in fu
- std::vector< double > LB( n1 + 1 );  // the lower bound
- std::vector< double > v( n1 + 1 );   // the value of the branching variable
- std::vector< double > dn( n1 + 1 );  // the next child below v
- std::vector< double > up( n1 + 1 );  // the next child above v
- std::vector< char > dn_open( n1 + 1 );
- std::vector< char > up_open( n1 + 1 );
- std::vector< char > side( n1 + 1 );  // the side of the last child
- std::vector< double > fix( n1 );     // the values of the integer ones
+  P.xh[ l ].resize( n - l );
+ P.fu.assign( n1 + 1 , 0 );
+ P.corr.assign( n1 + 1 , 0 );
+ P.LB.assign( n1 + 1 , 0 );
+ P.v.assign( n1 + 1 , 0 );
+ P.dn.assign( n1 + 1 , 0 );
+ P.up.assign( n1 + 1 , 0 );
+ P.dn_open.assign( n1 + 1 , 0 );
+ P.up_open.assign( n1 + 1 , 0 );
+ P.side.assign( n1 + 1 , 0 );
+ P.fix.assign( n1 , 0 );
 
- std::vector< double > ct( m );
- std::vector< double > g( m );
- std::vector< double > best_fix;
- std::vector< double > best_lam;
- std::vector< double > xbest;
- std::vector< double > xleaf( n );
+ P.ct.assign( m , 0 );
+ P.g.assign( m , 0 );
+ P.xleaf.assign( n , 0 );
+ P.xbest.clear();
+ P.best_fix.clear();
+ P.best_lam.clear();
 
- // the evaluation of the node at depth cl, whose data are set: returns its
- // lower bound, after having made it the incumbent if it is a leaf whose
- // solution is better than that; lbu is the bound with the constant of the
- // shift of the variable fixed last, by which a side may be closed
- bool accepted = false;
- bool postponed = false;
- bool unbounded = false;
- long unsolved = 0;    // number of leaves neither pruned nor solved
- long prox_stops = 0;  // number of leaves stopped by intFQMaxProxIter
- double lbu = 0;
- auto eval = [ & ]( int cl , bool use_act , bool capped ) -> double {
-  ++f_nodes;
-  accepted = postponed = false;
-  lbu = Inf< double >();
-  for( int r = 0 ; r < m ; ++r )
-   ct[ r ] = f_b[ r ] - Axh[ cl ][ r ];
-  const double cp = ( cl > 0 ) ? corr[ cl - 1 ] : 0;
+ P.accepted = P.postponed = P.unbounded = false;
+ P.lbu = 0;
+ P.unsolved = P.prox_stops = 0;
+ P.LBmin = Inf< double >();
+ P.lvl = -1;
+ P.later.clear();
+ P.next_later = 0;
+ }
 
-  if( ( cl == n1 ) && ( n1 == n ) ) {  // a leaf with no free variable
-   for( int r = 0 ; r < m ; ++r )
-    if( ct[ r ] < -f_feas_tol * f_bsc[ r ] )
-     return( Inf< double >() );
-   lbu = fu[ cl ] - cp;
-   if( fu[ cl ] < UB ) {
-    xleaf.assign( fix.begin() , fix.end() );
-    const double val = value_of( xleaf );
-    if( val < UB ) {
-     UB = val;
-     xbest = xleaf;
-     f_has_sol = accepted = true;
-     }
-    }
-   return( fu[ cl ] - corr[ cl ] );
-   }
+/*--------------------------------------------------------------------------*/
 
-  const bool leaf = ( cl == n1 );
-  const double cutv = cut();
-  // the bound of the node is fu - qv - corr, which reaches the cutoff when
-  // qv <= qcut; with no valid bound only an unbounded dual is cut
-  const double qcut = fu[ cl ] - ( ( f_early_prune && f_bound_ok )
-				   ? cutv + corr[ cl ] : FQ_BIG );
-  const double tol = leaf ? std::min( f_opt_tol , f_feas_tol ) : f_opt_tol;
-  // with no incumbent, a dual that does not converge quickly may be an
-  // unbounded one, which no cutoff stops: its node is postponed
-  capped = capped && ( ! is_finite( UB ) );
-  f_it_cap = capped ? 3 * m + 20 : Inf< int >();
-  double qv;
-  int res;
-  for( double lam_big = FQ_LAM_BIG ; ; lam_big *= 1e3 ) {
-   res = fast_qpa( cl , ct.data() , qcut , tol , lam[ cl ].data() ,
-		   act[ cl ].data() , use_act , g.data() , qv ,
-		   lam_big < FQ_BIG ? lam_big : Inf< double >() );
-   if( res != 4 )
-    break;
-   if( infeasible( cl , ct.data() , xh[ cl ].data() , lam[ cl ].data() ) ) {
-    f_it_cap = Inf< int >();
-    return( Inf< double >() );
-    }
-   if( capped )
-    break;
-   use_act = true;
-   }
-  f_it_cap = Inf< int >();
-  // stopped by dblMaxTime: the dual value is a bound all the same
-  if( f_timed_out ) {
-   lbu = f_bound_ok ? fu[ cl ] - qv - cp : -Inf< double >();
-   return( f_bound_ok ? fu[ cl ] - qv - corr[ cl ] : -Inf< double >() );
-   }
-  if( ( m > 0 ) &&
-      ( *std::max_element( lam[ cl ].begin() , lam[ cl ].end() ) >
-	FQ_LAM_BIG ) &&
-      infeasible( cl , ct.data() , xh[ cl ].data() , lam[ cl ].data() ) )
-   return( Inf< double >() );
-  const double lbE = fu[ cl ] - qv;  // the bound of the shifted objective
-  if( lbE >= FQ_BIG )
-   return( Inf< double >() );
-  const double lb = f_bound_ok ? lbE - corr[ cl ] : -Inf< double >();
-  lbu = f_bound_ok ? lbE - cp : -Inf< double >();
-  if( capped && ( ( res == 2 ) || ( res == 4 ) ) && ( lb < cutv ) ) {
-   postponed = true;
-   return( lb );
-   }
-  if( ( res == 1 ) || ( lb >= cutv ) || ( ! leaf ) )
-   return( lb );
+void FASTQPAMILPSolver::set_root( FQPath & P ) const
+{
+ const int n = f_n;
+ const int m = f_m;
 
-  // a leaf with shifted continuous variables: the proximal-point
-  // iterations from the solution of its relaxation, which is the first
-  if( f_prox ) {
-   for( int i = 0 ; i < n1 ; ++i )
-    xleaf[ i ] = fix[ i ];
-   for( int j = 0 ; j < n - n1 ; ++j ) {
-    const double * w = f_Wl.data() + std::size_t( j ) * m;
-    double x = xh[ cl ][ j ];
-    for( int r = 0 ; r < m ; ++r )
-     x += w[ r ] * lam[ cl ][ r ];
-    xleaf[ n1 + j ] = x;
-    }
-   const int pr = prox_leaf( fix , lam[ cl ] , act[ cl ] , true , tol ,
-			     xleaf , true );
-   if( ( pr == 1 ) && ( n1 == 0 ) ) {
-    unbounded = true;
-    return( -Inf< double >() );
-    }
-   if( ( pr == 1 ) || ( pr == 3 ) ) {
-    ++unsolved;
-    return( lb );
-    }
-   if( pr == 2 )
-    ++prox_stops;
-   const double val = value_of( xleaf );
-   if( val < UB ) {
-    UB = val;
-    xbest = xleaf;
-    best_fix.assign( fix.begin() , fix.end() );
-    best_lam = lam[ cl ];
-    f_has_sol = accepted = true;
-    }
-   return( pr == 0 ? val : lb );
-   }
-
-  // a leaf: the gradient of the dual is the slack of the rows; a leaf whose
-  // dual is not solved and whose primal solution is not feasible is left
-  // with its lower bound alone
-  for( int r = 0 ; r < m ; ++r )
-   if( g[ r ] < -f_feas_tol * f_bsc[ r ] ) {
-    ++unsolved;
-    return( lb );
-    }
-
-  // its value is fu + lam' Qt lam, i.e., fu + lam' ( g - ct ) / 2
-  double val = fu[ cl ];
-  for( int r = 0 ; r < m ; ++r )
-   val += lam[ cl ][ r ] * ( g[ r ] - ct[ r ] ) / 2;
-  if( ! ( val < UB ) )
-   return( lb );
-
-  const int k = n - n1;
-  for( int i = 0 ; i < n1 ; ++i )
-   xleaf[ i ] = fix[ i ];
-  for( int j = 0 ; j < k ; ++j ) {
-   const double * w = f_Wl.data() + std::size_t( j ) * m;
-   double x = xh[ cl ][ j ];
-   for( int r = 0 ; r < m ; ++r )
-    x += w[ r ] * lam[ cl ][ r ];
-   xleaf[ n1 + j ] = x;
-   }
-  val = value_of( xleaf );
-
-  // a bound above the value of the solution is the sign of a dual that is
-  // unbounded but for the rounding: the leaf is left with its bound alone
-  if( lb > val + prune_eps( val ) ) {
-   ++unsolved;
-   return( lb );
-   }
-
-  if( val < UB ) {
-   UB = val;
-   xbest = xleaf;
-   best_fix.assign( fix.begin() , fix.end() );
-   best_lam = lam[ cl ];
-   f_has_sol = accepted = true;
-   }
-  return( lb );
-  };
-
- // the children of the node at depth l: the integer values of its
- // branching variable by increasing distance from v[ l ], within its window
- auto setup_children = [ & ]( int l ) {
-  double vv = xh[ l ][ 0 ];
-  for( int r = 0 ; r < m ; ++r )
-   vv -= f_Az[ l ][ r ] * lam[ l ][ r ] / ( 2 * f_s[ l ] );
-  v[ l ] = vv;
-  const double fl = std::floor( vv );
-  dn[ l ] = std::min( fl , f_ihi[ l ] );
-  dn_open[ l ] = ( dn[ l ] >= f_ilo[ l ] );
-  up[ l ] = std::max( fl + 1 , f_ilo[ l ] );
-  up_open[ l ] = ( up[ l ] <= f_ihi[ l ] );
-  };
-
- auto next_child = [ & ]( int l , double & r ) -> bool {
-  bool down;
-  if( dn_open[ l ] && up_open[ l ] )
-   down = ( v[ l ] - dn[ l ] <= up[ l ] - v[ l ] );
-  else if( dn_open[ l ] )
-   down = true;
-  else if( up_open[ l ] )
-   down = false;
-  else
-   return( false );
-
-  if( down ) {
-   r = dn[ l ];
-   dn[ l ] -= 1;
-   dn_open[ l ] = ( dn[ l ] >= f_ilo[ l ] );
-   side[ l ] = 0;
-   }
-  else {
-   r = up[ l ];
-   up[ l ] += 1;
-   up_open[ l ] = ( up[ l ] <= f_ihi[ l ] );
-   side[ l ] = 1;
-   }
-  return( true );
-  };
-
- // the child of the node at depth l fixing its branching variable to r:
- // the minimum with no row moves along z^l, its value grows by alpha^2 s^l
- auto move_to_child = [ & ]( int l , double r ) {
-  const int k = n - l;
-  const double alpha = r - xh[ l ][ 0 ];
-  const auto & z = f_z[ l ];
-  auto & xc = xh[ l + 1 ];
-  const auto & xp = xh[ l ];
-  for( int j = 1 ; j < k ; ++j )
-   xc[ j - 1 ] = xp[ j ] + alpha * z[ j ];
-  for( int i = 0 ; i < m ; ++i )
-   Axh[ l + 1 ][ i ] = Axh[ l ][ i ] + alpha * f_Az[ l ][ i ];
-  fu[ l + 1 ] = fu[ l ] + alpha * alpha * f_s[ l ];
-  corr[ l + 1 ] = corr[ l ];
-  if( l < f_nD )  // E_ll ( r - l_l ) ( r - u_l ), the term of x_l = r
-   corr[ l + 1 ] += f_E[ l ] * ( r - f_ilo[ l ] ) * ( r - f_ihi[ l ] );
-  fix[ l ] = r;
-  };
-
- auto make_child = [ & ]( int l , double r ) {
-  move_to_child( l , r );
-  if( f_warm_start ) {
-   lam[ l + 1 ] = lam[ l ];
-   act[ l + 1 ] = act[ l ];
-   }
-  else {
-   std::fill( lam[ l + 1 ].begin() , lam[ l + 1 ].end() , 0.0 );
-   std::fill( act[ l + 1 ].begin() , act[ l + 1 ].end() , 0 );
-   }
-  };
-
- // the root
- std::copy( f_xroot.begin() , f_xroot.end() , xh[ 0 ].begin() );
+ std::copy( f_xroot.begin() , f_xroot.end() , P.xh[ 0 ].begin() );
  for( int r = 0 ; r < m ; ++r ) {
   const double * a = f_A.data() + std::size_t( r ) * n;
   double s = 0;
   for( int j = 0 ; j < n ; ++j )
    s += a[ j ] * f_xroot[ j ];
-  Axh[ 0 ][ r ] = s;
+  P.Axh[ 0 ][ r ] = s;
   }
- fu[ 0 ] = f_froot;
- corr[ 0 ] = 0;
+ P.fu[ 0 ] = f_froot;
+ P.corr[ 0 ] = 0;
+ }
 
- double LBmin = Inf< double >();  // the least bound of the pruned nodes
- int stop = kOK;
- int lvl = -1;
+/*--------------------------------------------------------------------------*/
 
- // the sides of the nodes whose first child has been postponed: the node
- // at depth l, its fixings, multipliers, active set, bound and branching
- // value, the side and its next child
- struct Postponed
- {
-  int l;
-  std::vector< double > fix;
-  std::vector< double > lam;
-  std::vector< char > act;
-  double lb;
-  double v;
-  bool down;
-  double r;
-  };
- std::vector< Postponed > later;
- std::size_t next_later = 0;
+double FASTQPAMILPSolver::cut( const FQPath & P ) const
+{
+ return( is_finite( P.UB ) ? std::min( P.UB - prune_eps( P.UB ) , FQ_BIG )
+			   : FQ_BIG );
+ }
 
- auto close_side = [ & ]( int l ) {
-  if( side[ l ] == 0 )
-   dn_open[ l ] = false;
-  else
-   up_open[ l ] = false;
-  };
+/*--------------------------------------------------------------------------*/
 
- // the depth-first search of the subtree of the node at depth base, which
- // is lvl; with first_full, its first child is not postponed
- auto search = [ & ]( int base , bool first_full ) {
-  for( long loop = 0 ; lvl >= base ; ++loop ) {
-   if( f_has_sol && ( UB <= lwcut ) )
-    return( int( kCutOff ) );
-   if( f_nodes >= f_max_nodes )
-    return( int( kStopIter ) );
-   if( time_up() )
-    return( int( kStopTime ) );
+double FASTQPAMILPSolver::eval_node( FQPath & P , int cl , bool use_act ,
+				     bool capped )
+{
+ const int n = f_n;
+ const int n1 = f_n1;
+ const int m = f_m;
+ const FQDepthData & D = *f_dd;
+ auto & ct = P.ct;
+ auto & g = P.g;
+ auto & xleaf = P.xleaf;
+ const auto & fix = P.fix;
 
-   // a new incumbent may prune a node of the path
-   if( LB[ lvl ] >= cut() ) {
-    LBmin = std::min( LBmin , LB[ lvl ] );
-    --lvl;
-    continue;
+ ++f_nodes;
+ P.accepted = P.postponed = false;
+ P.lbu = Inf< double >();
+ for( int r = 0 ; r < m ; ++r )
+  ct[ r ] = f_b[ r ] - P.Axh[ cl ][ r ];
+ const double cp = ( cl > 0 ) ? P.corr[ cl - 1 ] : 0;
+
+ if( ( cl == n1 ) && ( n1 == n ) ) {  // a leaf with no free variable
+  for( int r = 0 ; r < m ; ++r )
+   if( ct[ r ] < -f_feas_tol * f_bsc[ r ] )
+    return( Inf< double >() );
+  P.lbu = P.fu[ cl ] - cp;
+  if( P.fu[ cl ] < P.UB ) {
+   xleaf.assign( fix.begin() , fix.end() );
+   const double val = value_of( xleaf );
+   if( val < P.UB ) {
+    P.UB = val;
+    P.xbest = xleaf;
+    f_has_sol = P.accepted = true;
     }
-
-   double r;
-   if( ! next_child( lvl , r ) ) {
-    --lvl;
-    continue;
-    }
-
-   make_child( lvl , r );
-   const int cl = lvl + 1;
-   const double lbc = eval( cl , f_warm_start , ! first_full );
-   first_full = false;
-
-   // the side is postponed as a whole, its outer siblings being no less
-   // likely to be infeasible
-   if( postponed ) {
-    later.push_back(
-      { lvl , std::vector< double >( fix.begin() , fix.begin() + lvl ) ,
-	lam[ lvl ] , act[ lvl ] , LB[ lvl ] , v[ lvl ] , side[ lvl ] == 0 ,
-	r } );
-    close_side( lvl );
-    continue;
-    }
-
-   // by convexity, the outer siblings of a child whose bound reaches the
-   // incumbent, or of a leaf that is the incumbent, are no better; with a
-   // shift, the bound is lbu, and a leaf may not be the minimum of f
-   const bool exact = ( lvl >= f_nD ) && ( ! f_prox );
-   if( cl == n1 ) {
-    LBmin = std::min( LBmin , lbc );
-    if( ( accepted && exact ) || ( lbu >= cut() ) )
-     close_side( lvl );
-    continue;
-    }
-
-   if( lbc >= cut() ) {
-    LBmin = std::min( LBmin , lbc );
-    if( lbu >= cut() )
-     close_side( lvl );
-    continue;
-    }
-
-   LB[ cl ] = lbc;
-   setup_children( cl );
-   lvl = cl;
    }
-  return( int( kOK ) );
+  return( P.fu[ cl ] - P.corr[ cl ] );
+  }
+
+ const bool leaf = ( cl == n1 );
+ const double cutv = cut( P );
+ // the bound of the node is fu - qv - corr, which reaches the cutoff when
+ // qv <= qcut; with no valid bound only an unbounded dual is cut
+ const double qcut = P.fu[ cl ] - ( ( f_early_prune && f_bound_ok )
+				    ? cutv + P.corr[ cl ] : FQ_BIG );
+ const double tol = leaf ? std::min( f_opt_tol , f_feas_tol ) : f_opt_tol;
+ // with no incumbent, a dual that does not converge quickly may be an
+ // unbounded one, which no cutoff stops: its node is postponed
+ capped = capped && ( ! is_finite( P.UB ) );
+ f_it_cap = capped ? 3 * m + 20 : Inf< int >();
+ double qv;
+ int res;
+ for( double lam_big = FQ_LAM_BIG ; ; lam_big *= 1e3 ) {
+  res = fast_qpa( cl , ct.data() , qcut , tol , P.lam[ cl ].data() ,
+		  P.act[ cl ].data() , use_act , g.data() , qv ,
+		  lam_big < FQ_BIG ? lam_big : Inf< double >() );
+  if( res != 4 )
+   break;
+  if( infeasible( cl , ct.data() , P.xh[ cl ].data() ,
+		  P.lam[ cl ].data() ) ) {
+   f_it_cap = Inf< int >();
+   return( Inf< double >() );
+   }
+  if( capped )
+   break;
+  use_act = true;
+  }
+ f_it_cap = Inf< int >();
+ // stopped by dblMaxTime: the dual value is a bound all the same
+ if( f_timed_out ) {
+  P.lbu = f_bound_ok ? P.fu[ cl ] - qv - cp : -Inf< double >();
+  return( f_bound_ok ? P.fu[ cl ] - qv - P.corr[ cl ] : -Inf< double >() );
+  }
+ if( ( m > 0 ) &&
+     ( *std::max_element( P.lam[ cl ].begin() , P.lam[ cl ].end() ) >
+       FQ_LAM_BIG ) &&
+     infeasible( cl , ct.data() , P.xh[ cl ].data() , P.lam[ cl ].data() ) )
+  return( Inf< double >() );
+ const double lbE = P.fu[ cl ] - qv;  // the bound of the shifted objective
+ if( lbE >= FQ_BIG )
+  return( Inf< double >() );
+ const double lb = f_bound_ok ? lbE - P.corr[ cl ] : -Inf< double >();
+ P.lbu = f_bound_ok ? lbE - cp : -Inf< double >();
+ if( capped && ( ( res == 2 ) || ( res == 4 ) ) && ( lb < cutv ) ) {
+  P.postponed = true;
+  return( lb );
+  }
+ if( ( res == 1 ) || ( lb >= cutv ) || ( ! leaf ) )
+  return( lb );
+
+ // a leaf with shifted continuous variables: the proximal-point
+ // iterations from the solution of its relaxation, which is the first
+ if( f_prox ) {
+  for( int i = 0 ; i < n1 ; ++i )
+   xleaf[ i ] = fix[ i ];
+  for( int j = 0 ; j < n - n1 ; ++j ) {
+   const double * w = D.Wl.data() + std::size_t( j ) * m;
+   double x = P.xh[ cl ][ j ];
+   for( int r = 0 ; r < m ; ++r )
+    x += w[ r ] * P.lam[ cl ][ r ];
+   xleaf[ n1 + j ] = x;
+   }
+  const int pr = prox_leaf( fix , P.lam[ cl ] , P.act[ cl ] , true , tol ,
+			    xleaf , true );
+  if( ( pr == 1 ) && ( n1 == 0 ) ) {
+   P.unbounded = true;
+   return( -Inf< double >() );
+   }
+  if( ( pr == 1 ) || ( pr == 3 ) ) {
+   ++P.unsolved;
+   return( lb );
+   }
+  if( pr == 2 )
+   ++P.prox_stops;
+  const double val = value_of( xleaf );
+  if( val < P.UB ) {
+   P.UB = val;
+   P.xbest = xleaf;
+   P.best_fix.assign( fix.begin() , fix.end() );
+   P.best_lam = P.lam[ cl ];
+   f_has_sol = P.accepted = true;
+   }
+  return( pr == 0 ? val : lb );
+  }
+
+ // a leaf: the gradient of the dual is the slack of the rows; a leaf whose
+ // dual is not solved and whose primal solution is not feasible is left
+ // with its lower bound alone
+ for( int r = 0 ; r < m ; ++r )
+  if( g[ r ] < -f_feas_tol * f_bsc[ r ] ) {
+   ++P.unsolved;
+   return( lb );
+   }
+
+ // its value is fu + lam' Qt lam, i.e., fu + lam' ( g - ct ) / 2
+ double val = P.fu[ cl ];
+ for( int r = 0 ; r < m ; ++r )
+  val += P.lam[ cl ][ r ] * ( g[ r ] - ct[ r ] ) / 2;
+ if( ! ( val < P.UB ) )
+  return( lb );
+
+ const int k = n - n1;
+ for( int i = 0 ; i < n1 ; ++i )
+  xleaf[ i ] = fix[ i ];
+ for( int j = 0 ; j < k ; ++j ) {
+  const double * w = D.Wl.data() + std::size_t( j ) * m;
+  double x = P.xh[ cl ][ j ];
+  for( int r = 0 ; r < m ; ++r )
+   x += w[ r ] * P.lam[ cl ][ r ];
+  xleaf[ n1 + j ] = x;
+  }
+ val = value_of( xleaf );
+
+ // a bound above the value of the solution is the sign of a dual that is
+ // unbounded but for the rounding: the leaf is left with its bound alone
+ if( lb > val + prune_eps( val ) ) {
+  ++P.unsolved;
+  return( lb );
+  }
+
+ if( val < P.UB ) {
+  P.UB = val;
+  P.xbest = xleaf;
+  P.best_fix.assign( fix.begin() , fix.end() );
+  P.best_lam = P.lam[ cl ];
+  f_has_sol = P.accepted = true;
+  }
+ return( lb );
+
+ }  // end( FASTQPAMILPSolver::eval_node )
+
+/*--------------------------------------------------------------------------*/
+
+void FASTQPAMILPSolver::setup_children( FQPath & P , int l ) const
+{
+ const FQDepthData & D = *f_dd;
+ double vv = P.xh[ l ][ 0 ];
+ for( int r = 0 ; r < f_m ; ++r )
+  vv -= D.Az[ l ][ r ] * P.lam[ l ][ r ] / ( 2 * D.s[ l ] );
+ P.v[ l ] = vv;
+ const double fl = std::floor( vv );
+ P.dn[ l ] = std::min( fl , f_ihi[ l ] );
+ P.dn_open[ l ] = ( P.dn[ l ] >= f_ilo[ l ] );
+ P.up[ l ] = std::max( fl + 1 , f_ilo[ l ] );
+ P.up_open[ l ] = ( P.up[ l ] <= f_ihi[ l ] );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+bool FASTQPAMILPSolver::next_child( FQPath & P , int l , double & r ) const
+{
+ bool down;
+ if( P.dn_open[ l ] && P.up_open[ l ] )
+  down = ( P.v[ l ] - P.dn[ l ] <= P.up[ l ] - P.v[ l ] );
+ else if( P.dn_open[ l ] )
+  down = true;
+ else if( P.up_open[ l ] )
+  down = false;
+ else
+  return( false );
+
+ if( down ) {
+  r = P.dn[ l ];
+  P.dn[ l ] -= 1;
+  P.dn_open[ l ] = ( P.dn[ l ] >= f_ilo[ l ] );
+  P.side[ l ] = 0;
+  }
+ else {
+  r = P.up[ l ];
+  P.up[ l ] += 1;
+  P.up_open[ l ] = ( P.up[ l ] <= f_ihi[ l ] );
+  P.side[ l ] = 1;
+  }
+ return( true );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void FASTQPAMILPSolver::move_to_child( FQPath & P , int l , double r ) const
+{
+ const FQDepthData & D = *f_dd;
+ const int k = f_n - l;
+ const double alpha = r - P.xh[ l ][ 0 ];
+ const auto & z = D.z[ l ];
+ auto & xc = P.xh[ l + 1 ];
+ const auto & xp = P.xh[ l ];
+ for( int j = 1 ; j < k ; ++j )
+  xc[ j - 1 ] = xp[ j ] + alpha * z[ j ];
+ for( int i = 0 ; i < f_m ; ++i )
+  P.Axh[ l + 1 ][ i ] = P.Axh[ l ][ i ] + alpha * D.Az[ l ][ i ];
+ P.fu[ l + 1 ] = P.fu[ l ] + alpha * alpha * D.s[ l ];
+ P.corr[ l + 1 ] = P.corr[ l ];
+ if( l < f_nD )  // E_ll ( r - l_l ) ( r - u_l ), the term of x_l = r
+  P.corr[ l + 1 ] += f_E[ l ] * ( r - f_ilo[ l ] ) * ( r - f_ihi[ l ] );
+ P.fix[ l ] = r;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void FASTQPAMILPSolver::make_child( FQPath & P , int l , double r ) const
+{
+ move_to_child( P , l , r );
+ if( f_warm_start ) {
+  P.lam[ l + 1 ] = P.lam[ l ];
+  P.act[ l + 1 ] = P.act[ l ];
+  }
+ else {
+  std::fill( P.lam[ l + 1 ].begin() , P.lam[ l + 1 ].end() , 0.0 );
+  std::fill( P.act[ l + 1 ].begin() , P.act[ l + 1 ].end() , 0 );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void FASTQPAMILPSolver::close_side( FQPath & P , int l ) const
+{
+ if( P.side[ l ] == 0 )
+  P.dn_open[ l ] = false;
+ else
+  P.up_open[ l ] = false;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+int FASTQPAMILPSolver::search( FQPath & P , int base , bool first_full ,
+			       double lwcut )
+{
+ const int n1 = f_n1;
+ int & lvl = P.lvl;
+
+ for( long loop = 0 ; lvl >= base ; ++loop ) {
+  if( f_has_sol && ( P.UB <= lwcut ) )
+   return( int( kCutOff ) );
+  if( f_nodes >= f_max_nodes )
+   return( int( kStopIter ) );
+  if( time_up() )
+   return( int( kStopTime ) );
+
+  // a new incumbent may prune a node of the path
+  if( P.LB[ lvl ] >= cut( P ) ) {
+   P.LBmin = std::min( P.LBmin , P.LB[ lvl ] );
+   --lvl;
+   continue;
+   }
+
+  double r;
+  if( ! next_child( P , lvl , r ) ) {
+   --lvl;
+   continue;
+   }
+
+  make_child( P , lvl , r );
+  const int cl = lvl + 1;
+  const double lbc = eval_node( P , cl , f_warm_start , ! first_full );
+  first_full = false;
+
+  // the side is postponed as a whole, its outer siblings being no less
+  // likely to be infeasible
+  if( P.postponed ) {
+   P.later.push_back(
+     { lvl , std::vector< double >( P.fix.begin() , P.fix.begin() + lvl ) ,
+       P.lam[ lvl ] , P.act[ lvl ] , P.LB[ lvl ] , P.v[ lvl ] ,
+       P.side[ lvl ] == 0 , r } );
+   close_side( P , lvl );
+   continue;
+   }
+
+  // by convexity, the outer siblings of a child whose bound reaches the
+  // incumbent, or of a leaf that is the incumbent, are no better; with a
+  // shift, the bound is lbu, and a leaf may not be the minimum of f
+  const bool exact = ( lvl >= f_nD ) && ( ! f_prox );
+  if( cl == n1 ) {
+   P.LBmin = std::min( P.LBmin , lbc );
+   if( ( P.accepted && exact ) || ( P.lbu >= cut( P ) ) )
+    close_side( P , lvl );
+   continue;
+   }
+
+  if( lbc >= cut( P ) ) {
+   P.LBmin = std::min( P.LBmin , lbc );
+   if( P.lbu >= cut( P ) )
+    close_side( P , lvl );
+   continue;
+   }
+
+  P.LB[ cl ] = lbc;
+  setup_children( P , cl );
+  lvl = cl;
+  }
+ return( int( kOK ) );
+
+ }  // end( FASTQPAMILPSolver::search )
+
+/*--------------------------------------------------------------------------*/
+
+void FASTQPAMILPSolver::post_solve( FQPath & P )
+{
+ const int n = f_n;
+ const int m = f_m;
+
+ f_lam = P.best_lam;
+ if( f_has_sol && f_post_solve && ( f_n1 < n ) ) {
+  std::vector< double > x( P.xbest );
+  auto lm = P.best_lam;
+  std::vector< char > ac( m , 0 );
+  if( prox_leaf( P.best_fix , lm , ac , false , f_post_opt_tol , x ,
+		 true ) == 0 ) {
+   const double val = value_of( x );
+   if( val <= P.UB + prune_eps( P.UB ) ) {
+    P.UB = val;
+    P.xbest.swap( x );
+    f_lam.swap( lm );
+    }
+   }
+  }
+ f_lam.resize( m , 0 );  // none at all if no variable is free
+ }
+
+/*--------------------------------------------------------------------------*/
+
+int FASTQPAMILPSolver::guts_of_compute( void )
+{
+ const auto t0 = std::chrono::steady_clock::now();
+ auto elapsed = [ & ]() {
+  return(
+    std::chrono::duration< double >( std::chrono::steady_clock::now() - t0 )
+      .count() );
   };
+
+ if( const int st = prepare_search( t0 ) ; st != kOK )
+  return( f_status = st );
+
+ const int n = f_n;
+ const int n1 = f_n1;
+ const int m = f_m;
+
+ // the cutoffs, in the internal form (minimization, no constant term)
+ double upcut , lwcut;
+ internal_cutoffs( upcut , lwcut );
+
+ // the state of the nodes along the current path, one per depth
+ FQPath P;
+ init_path( P );
+ P.UB = upcut;
+ set_root( P );
+
+ int stop = kOK;
 
  // the root
- const double lbroot = eval( 0 , false , false );
+ const double lbroot = eval_node( P , 0 , false , false );
  f_root_it = f_qp_it;
- if( unbounded ) {
+ if( P.unbounded ) {
   f_LB = f_UB = -Inf< double >();
   if( f_log && ( log_verbosity > 0 ) )
    *f_log << "FASTQPAMILPSolver: status " << kUnbounded << ", "
@@ -1836,37 +1963,37 @@ int FASTQPAMILPSolver::guts_of_compute( void )
   return( f_status = kUnbounded );
   }
  if( n1 == 0 )
-  LBmin = lbroot;
- else if( lbroot >= cut() )
-  LBmin = lbroot;
+  P.LBmin = lbroot;
+ else if( lbroot >= cut( P ) )
+  P.LBmin = lbroot;
  else {
-  LB[ 0 ] = lbroot;
-  setup_children( 0 );
-  lvl = 0;
-  stop = search( 0 , false );
+  P.LB[ 0 ] = lbroot;
+  setup_children( P , 0 );
+  P.lvl = 0;
+  stop = search( P , 0 , false , lwcut );
   }
 
  // the postponed sides, each from the node it belongs to, rebuilt along
  // its fixings: with an incumbent their nodes are mostly pruned at once
- while( ( stop == kOK ) && ( next_later < later.size() ) ) {
-  const Postponed pp = later[ next_later++ ];
+ while( ( stop == kOK ) && ( P.next_later < P.later.size() ) ) {
+  const FQPath::Postponed pp = P.later[ P.next_later++ ];
   for( int l = 0 ; l < pp.l ; ++l )
-   move_to_child( l , pp.fix[ l ] );
-  lam[ pp.l ] = pp.lam;
-  act[ pp.l ] = pp.act;
-  LB[ pp.l ] = pp.lb;
-  v[ pp.l ] = pp.v;
-  dn_open[ pp.l ] = up_open[ pp.l ] = false;
+   move_to_child( P , l , pp.fix[ l ] );
+  P.lam[ pp.l ] = pp.lam;
+  P.act[ pp.l ] = pp.act;
+  P.LB[ pp.l ] = pp.lb;
+  P.v[ pp.l ] = pp.v;
+  P.dn_open[ pp.l ] = P.up_open[ pp.l ] = false;
   if( pp.down ) {
-   dn[ pp.l ] = pp.r;
-   dn_open[ pp.l ] = true;
+   P.dn[ pp.l ] = pp.r;
+   P.dn_open[ pp.l ] = true;
    }
   else {
-   up[ pp.l ] = pp.r;
-   up_open[ pp.l ] = true;
+   P.up[ pp.l ] = pp.r;
+   P.up_open[ pp.l ] = true;
    }
-  lvl = pp.l;
-  stop = search( pp.l , true );
+  P.lvl = pp.l;
+  stop = search( P , pp.l , true , lwcut );
   }
 
  // a node stopped by dblMaxTime may have been the last one
@@ -1875,53 +2002,38 @@ int FASTQPAMILPSolver::guts_of_compute( void )
 
  // what is still open: the path, and the postponed sides
  if( stop != kOK ) {
-  for( int l = 0 ; l <= lvl ; ++l )
-   LBmin = std::min( LBmin , LB[ l ] );
-  for( std::size_t h = next_later ; h < later.size() ; ++h )
-   LBmin = std::min( LBmin , later[ h ].lb );
+  for( int l = 0 ; l <= P.lvl ; ++l )
+   P.LBmin = std::min( P.LBmin , P.LB[ l ] );
+  for( std::size_t h = P.next_later ; h < P.later.size() ; ++h )
+   P.LBmin = std::min( P.LBmin , P.later[ h ].lb );
   }
  else
-  lvl = -1;
+  P.lvl = -1;
 
  // the leaf of the incumbent, solved again from scratch (the
  // proximal-point iterations from its solution)
- f_lam = best_lam;
- if( f_has_sol && f_post_solve && ( n1 < n ) ) {
-  std::vector< double > x( xbest );
-  auto lm = best_lam;
-  std::vector< char > ac( m , 0 );
-  if( prox_leaf( best_fix , lm , ac , false , f_post_opt_tol , x ,
-		 true ) == 0 ) {
-   const double val = value_of( x );
-   if( val <= UB + prune_eps( UB ) ) {
-    UB = val;
-    xbest.swap( x );
-    f_lam.swap( lm );
-    }
-   }
-  }
- f_lam.resize( m , 0 );  // none at all if no variable is free
+ post_solve( P );
 
  if( f_has_sol ) {
-  f_UB = UB;
-  f_LB = std::min( LBmin , UB );
+  f_UB = P.UB;
+  f_LB = std::min( P.LBmin , P.UB );
   f_x.assign( n , 0 );
   for( int k = 0 ; k < n ; ++k )
-   f_x[ f_perm[ k ] ] = xbest[ k ];
+   f_x[ f_perm[ k ] ] = P.xbest[ k ];
   }
  else
-  f_LB = ( ( stop == kOK ) && ( lvl < 0 ) && ( ! is_finite( upcut ) ) &&
-	   ( unsolved == 0 ) )
+  f_LB = ( ( stop == kOK ) && ( P.lvl < 0 ) && ( ! is_finite( upcut ) ) &&
+	   ( P.unsolved == 0 ) )
 	   ? Inf< double >()
-	   : LBmin;
+	   : P.LBmin;
 
  // with the whole tree explored, the bound may still leave a gap if some
  // leaf has not been solved, or has been stopped by intFQMaxProxIter
- if( ( lvl < 0 ) && ( stop == kOK ) ) {
+ if( ( P.lvl < 0 ) && ( stop == kOK ) ) {
   if( f_has_sol )
-   stop = ( f_LB >= UB - prune_eps( UB ) ) ? int( kOK )
-	  : ( prox_stops > 0 ) ? int( kStopIter ) : int( kLowPrecision );
-  else if( unsolved > 0 )
+   stop = ( f_LB >= P.UB - prune_eps( P.UB ) ) ? int( kOK )
+	  : ( P.prox_stops > 0 ) ? int( kStopIter ) : int( kLowPrecision );
+  else if( P.unsolved > 0 )
    stop = kError;
   else
    stop = is_finite( upcut ) ? int( kCutOff ) : int( kInfeasible );
