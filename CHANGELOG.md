@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `FASTQPAMILPSolver`, a `:MILPSolver` for strictly convex MIQPs with linear
+- `FASTQPAMILPSolver`, a `:MILPSolver` for convex MIQPs with linear
   constraints that needs no external solver: a depth-first branch-and-bound
   that fixes the integer variables one at a time in a fixed order, the
   children of a node by increasing distance from the value of the relaxation
@@ -22,10 +22,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   FAST-QPA from the multipliers of the father and pruned as soon as an
   iterate reaches the incumbent. The bounds of the continuous variables are
   rows, those of the integer ones restrict the children (or are rows with
-  `intFQIntBoundsAsRows`); a Hessian that is not positive definite makes
-  `compute()` return `kError`. The dual solution is that of the leaf of the
+  `intFQIntBoundsAsRows`). A singular Hessian (`intFQProx`) is shifted by
+  `E_jj (x_j - l_j)(x_j - u_j)`, not larger than the objective within the
+  bounds, so that the bounds of the nodes stay valid: on the bounded integer
+  variables whose pivot is not positive (`dblFQIntShift`), fixed first, the
+  term is a constant that is taken out of the bound once they are fixed,
+  and on the continuous variables (`dblFQProx`), all of them with no
+  integer variable and the bounded ones otherwise, whose leaves are then
+  solved by proximal-point iterations (`intFQMaxProxIter`, `dblFQProxTol`),
+  which recognise an unbounded problem by a direction of recession checked
+  as a certificate; `compute()` returns `kError` on a Hessian singular on
+  unbounded integer variables, or on unbounded continuous ones when there
+  are integer variables. The dual solution is that of the leaf of the
   incumbent, i.e., of the QP with the integer variables fixed to their
-  values in it
+  values in it. FAST-QPA is meant for few rows: a problem whose nodes have
+  a dual with many rows, degenerate (e.g., the dual master problem of a
+  bundle method with hundreds of cuts), is out of its reach, while the
+  primal master problems are solved
 
 - `tools/install_milp_backends.sh`, which installs one back-end per call
   (`--backend=highs`, `scip` with PaPILO, `mosek`, `pips`, `daqp`,

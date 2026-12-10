@@ -73,12 +73,18 @@ Currently available derived classes are:
   Block, no integer variables, Linux only; see also its
   [website](https://pips-ipmpp.gitlab.io/index.html))
 
-- `FASTQPAMILPSolver`, a native branch-and-bound for strictly convex
-  Mixed-Integer Quadratic Programs with linear constraints, i.e., whose
-  quadratic objective is positive definite on all the variables, which
-  bounds each node by the dual of its continuous relaxation solved by a
-  feasible active-set method; it needs no external library, and it is meant
-  for problems with few rows
+- `FASTQPAMILPSolver`, a native branch-and-bound for convex Mixed-Integer
+  Quadratic Programs with linear constraints, which bounds each node by the
+  dual of its continuous relaxation solved by a feasible active-set method;
+  a singular Hessian is shifted on the bounded integer variables, by a term
+  that vanishes once they are fixed, and on the continuous ones, whose
+  problems are then solved by proximal-point iterations, so that it also
+  solves LPs and QPs with a singular Hessian, unbounded ones included, and
+  refuses only a Hessian singular on unbounded integer variables, or on
+  unbounded continuous ones when there are integer variables; it needs no
+  external library, and it is meant for problems with few rows: one whose
+  nodes have a dual with many rows, degenerate (e.g., the dual master
+  problem of a bundle method with hundreds of cuts), is out of its reach
 
 - `DAQPMILPSolver`, providing the interface with the open-source dual
   active-set solver [DAQP](https://github.com/darnstrom/daqp) (convex QP
@@ -193,8 +199,8 @@ SMS++ lists. What follows is about building it yourself.
 
 All the `:MILPSolver` interfacing an external solver are optional, but you will
 need at least one of them to actually solve MILP/LP problems
-(`FASTQPAMILPSolver`, which is always built, only solves strictly convex
-MIQPs). Without any of them, you can still build a `MILPSolver` that loads the
+(`FASTQPAMILPSolver`, which is always built, only solves convex MIQPs).
+Without any of them, you can still build a `MILPSolver` that loads the
 problem from the SMS++ `Block` and makes it available as a (sparse) coefficient
 matrix + accompanying vectors (objective, LHS, RHS, LB, UB) + other data
 structures for representing quadratic `Objective` / `Constraint`.
