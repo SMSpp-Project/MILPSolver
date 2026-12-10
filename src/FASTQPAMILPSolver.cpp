@@ -794,6 +794,24 @@ double FASTQPAMILPSolver::eval_dual( int l , const double * ct ,
 
 /*--------------------------------------------------------------------------*/
 
+static double steady_seconds( void )
+{
+ return( std::chrono::duration< double >(
+	  std::chrono::steady_clock::now().time_since_epoch() ).count() );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+bool FASTQPAMILPSolver::time_up( void )
+{
+ if( ( ! f_timed_out ) && ( f_t_end < Inf< double >() ) &&
+     ( steady_seconds() > f_t_end ) )
+  f_timed_out = true;
+ return( f_timed_out );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 int FASTQPAMILPSolver::fast_qpa( int l , const double * ct , double qcut ,
 				 double tol , double * lam , char * act ,
 				 bool use_act , double * g , double & qv ,
@@ -832,7 +850,7 @@ int FASTQPAMILPSolver::fast_qpa( int l , const double * ct , double qcut ,
    return( 0 );
    }
 
-  if( it >= std::min( f_max_qp_iter , f_it_cap ) ) {
+  if( ( it >= std::min( f_max_qp_iter , f_it_cap ) ) || time_up() ) {
    estimate( lam , g );
    return( 2 );
    }
@@ -1214,6 +1232,8 @@ int FASTQPAMILPSolver::prox_leaf( const std::vector< double > & fix ,
  bool feasible = false;
 
  for( int it = 0 ; it < maxit ; ++it ) {
+  if( time_up() )
+   return( 3 );
   // the minimum with no row of f + sum_j E_jj ( x_j - xc_j )^2, whose
   // linear term is cb - 2 E xc, and the right-hand sides of its dual
   for( int j = 0 ; j < k ; ++j )
@@ -1241,13 +1261,13 @@ int FASTQPAMILPSolver::prox_leaf( const std::vector< double > & fix ,
 		      Inf< double >() );
   // the multipliers of the previous iteration may be a start from which
   // FAST-QPA stalls: once more from 0
-  if( ( res >= 2 ) && use_act ) {
+  if( ( res >= 2 ) && use_act && ( ! f_timed_out ) ) {
    std::fill( lam.begin() , lam.end() , 0 );
    res = fast_qpa( n1 , ct.data() , -Inf< double >() , ptol , lam.data() ,
 		   act.data() , false , g.data() , qv , Inf< double >() );
    }
   use_act = true;
-  if( ( res == 1 ) ||
+  if( f_timed_out || ( res == 1 ) ||
       ( res == 3 && pg_norm( lam.data() , g.data() , m ) > f_feas_tol ) )
    return( 3 );
 
@@ -1366,6 +1386,8 @@ int FASTQPAMILPSolver::guts_of_compute( void )
   };
 
  f_has_sol = false;
+ f_timed_out = false;
+ f_t_end = steady_seconds() + f_max_time;
  f_UB = Inf< double >();
  f_LB = -Inf< double >();
  f_nodes = f_qp_it = f_root_it = f_prox_it = 0;
@@ -1515,6 +1537,11 @@ int FASTQPAMILPSolver::guts_of_compute( void )
    use_act = true;
    }
   f_it_cap = Inf< int >();
+  // stopped by dblMaxTime: the dual value is a bound all the same
+  if( f_timed_out ) {
+   lbu = f_bound_ok ? fu[ cl ] - qv - cp : -Inf< double >();
+   return( f_bound_ok ? fu[ cl ] - qv - corr[ cl ] : -Inf< double >() );
+   }
   if( ( m > 0 ) &&
       ( *std::max_element( lam[ cl ].begin() , lam[ cl ].end() ) >
 	FQ_LAM_BIG ) &&
@@ -1731,7 +1758,7 @@ int FASTQPAMILPSolver::guts_of_compute( void )
     return( int( kCutOff ) );
    if( f_nodes >= f_max_nodes )
     return( int( kStopIter ) );
-   if( ( ( loop & 63 ) == 0 ) && ( elapsed() > f_max_time ) )
+   if( time_up() )
     return( int( kStopTime ) );
 
    // a new incumbent may prune a node of the path
@@ -1833,6 +1860,10 @@ int FASTQPAMILPSolver::guts_of_compute( void )
   stop = search( pp.l , true );
   }
 
+ // a node stopped by dblMaxTime may have been the last one
+ if( f_timed_out && ( stop == kOK ) )
+  stop = kStopTime;
+
  // what is still open: the path, and the postponed sides
  if( stop != kOK ) {
   for( int l = 0 ; l <= lvl ; ++l )
@@ -1870,7 +1901,8 @@ int FASTQPAMILPSolver::guts_of_compute( void )
    f_x[ f_perm[ k ] ] = xbest[ k ];
   }
  else
-  f_LB = ( ( lvl < 0 ) && ( ! is_finite( upcut ) ) && ( unsolved == 0 ) )
+  f_LB = ( ( stop == kOK ) && ( lvl < 0 ) && ( ! is_finite( upcut ) ) &&
+	   ( unsolved == 0 ) )
 	   ? Inf< double >()
 	   : LBmin;
 

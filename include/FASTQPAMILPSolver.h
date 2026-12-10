@@ -419,7 +419,9 @@ class FASTQPAMILPSolver : public MILPSolver
  *
  * - intMaxIter: the maximum number of nodes, the root included;
  *
- * - dblMaxTime: the time limit, in seconds;
+ * - dblMaxTime: the time limit, in seconds, checked at each node and at
+ *   each iteration of FAST-QPA and of the proximal point, so that a node
+ *   stopped by it keeps the bound of its dual iterate;
  *
  * - dblAbsAcc and dblRelAcc: a node is pruned if its lower bound is at
  *   least the incumbent minus the larger of dblAbsAcc and dblRelAcc times
@@ -526,6 +528,10 @@ class FASTQPAMILPSolver : public MILPSolver
  void dual_hessian( int l , const std::vector< double > & Qi ,
 		    std::vector< double > & Qt ) const;
 
+ /// true once dblMaxTime is reached, which is then remembered
+
+ bool time_up( void );
+
  /// solves the dual of a node at depth \p l by FAST-QPA
  /** Solves \f$ \min \{ q( \lambda ) = \lambda^\top \tilde{Q}_l \lambda +
   * \tilde{c}^\top \lambda \,:\, \lambda \geq 0 \} \f$ starting from \p lam
@@ -533,8 +539,8 @@ class FASTQPAMILPSolver : public MILPSolver
   * q( \lambda ) \leq \f$ \p qcut. On return \p lam, \p act, \p g (the
   * gradient) and \p qv (the value) are those of the last iterate. Returns
   * 0 if optimal within \p tol, 1 if stopped by \p qcut, 2 if stopped by the
-  * iteration limit, 3 if the line search has failed and 4 if a multiplier
-  * has gone past \p lam_big. */
+  * iteration limit or by dblMaxTime, 3 if the line search has failed and 4
+  * if a multiplier has gone past \p lam_big. */
 
  int fast_qpa( int l , const double * ct , double qcut , double tol ,
 	       double * lam ,
@@ -601,6 +607,8 @@ class FASTQPAMILPSolver : public MILPSolver
  bool f_int_bounds_rows = false;         ///< intFQIntBoundsAsRows
  int f_max_qp_iter = 1000;               ///< intFQMaxQPIter
  int f_it_cap = Inf< int >();            ///< a tighter limit, if any
+ double f_t_end = Inf< double >();       ///< when dblMaxTime is reached
+ bool f_timed_out = false;               ///< dblMaxTime has been reached
  bool f_post_solve = true;               ///< intFQPostSolve
  bool f_fq_prox = true;                  ///< intFQProx
  int f_max_prox_iter = 100000;           ///< intFQMaxProxIter
