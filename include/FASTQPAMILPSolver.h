@@ -521,6 +521,7 @@ class FASTQPAMILPSolver : public MILPSolver
  bool regularize( void );
 
  /// computes the data of every depth; false if Q + E is not positive definite
+ /** It is also false if stopped by dblMaxTime, f_timed_out telling it. */
 
  bool preprocess( void );
 

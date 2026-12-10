@@ -624,6 +624,8 @@ bool FASTQPAMILPSolver::preprocess( void )
  // the depths l = 0 ... n1 - 1, Qi being ( Q + E )_l^{-1}, of size k = n - l
  for( int l = 0 ; l <= n1 ; ++l ) {
   const int k = n - l;
+  if( time_up() )
+   return( false );
 
   // past the shifted integer variables, and at the leaves if continuous
   // variables are shifted, the data are computed afresh rather than by
@@ -1405,6 +1407,13 @@ int FASTQPAMILPSolver::guts_of_compute( void )
 
  if( ! f_prep ) {
   f_pd = preprocess();
+  // stopped by dblMaxTime: the next compute() starts it again
+  if( f_timed_out ) {
+   if( f_log && ( log_verbosity > 0 ) )
+    *f_log << "FASTQPAMILPSolver: status " << kStopTime
+	   << " before the search, time " << elapsed() << std::endl;
+   return( f_status = kStopTime );
+   }
   f_prep = true;
   }
 
