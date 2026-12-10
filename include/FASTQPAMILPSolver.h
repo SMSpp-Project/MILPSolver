@@ -156,6 +156,12 @@ namespace SMSpp_di_unipi_it
  *   kError (kLowPrecision if an incumbent is found); the primal master
  *   problems, and those with few rows, are solved;
  *
+ * - the shift of the integer variables vanishes only once they are fixed,
+ *   and therefore weakens the bounds of the nodes where many of them are
+ *   free: with a Hessian singular on tens of binary variables (e.g., a Unit
+ *   Commitment with hundreds of rows) the depth-first search may explore
+ *   thousands of nodes, and find no incumbent within a short time limit;
+ *
  * - a singular quadratic part of the Objective is handled as above only if
  *   the integer variables that the shift is put on have finite bounds and,
  *   if there are integer variables, if so do the continuous ones on which
