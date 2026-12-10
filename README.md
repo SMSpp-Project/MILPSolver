@@ -91,6 +91,16 @@ Currently available derived classes are:
   search are kept between two solves that only change the costs or the
   sides
 
+- `FASTQPARelaxationSolver`, the `FASTQPAMILPSolver` as a `RelaxationSolver`
+  of a branch-and-bound driver such as `BranchAndXSolver`: each node is an
+  interval of values of the next integer variable in the order of
+  `FASTQPAMILPSolver`, bounded by the dual of the relaxation at its value
+  closest to that of the relaxation of its father, and its children are the
+  two sides of the next variable and the rest of the interval; the
+  branchings are applied to the solver and never to the `Block`, and the
+  data of every depth are shared by the solvers of a parallel exploration
+  through the `GlobalInformation`
+
 - `DAQPMILPSolver`, providing the interface with the open-source dual
   active-set solver [DAQP](https://github.com/darnstrom/daqp) (convex QP
   and LP problems with linear constraints, dense, no integer variables)
