@@ -38,7 +38,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   values in it. FAST-QPA is meant for few rows: a problem whose nodes have
   a dual with many rows, degenerate (e.g., the dual master problem of a
   bundle method with hundreds of cuts), is out of its reach, while the
-  primal master problems are solved
+  primal master problems are solved. The data of every depth, which depend
+  on neither the linear costs nor the right-hand sides, are kept across
+  `compute()` as long as the Hessian with its shift, the rows, the order of
+  the variables, `dblFQEpsFactor` and `dblFQPDTol` do not change, so that
+  after a change of the costs or of the sides only the continuous minimum
+  is computed again
 
 - `tools/install_milp_backends.sh`, which installs one back-end per call
   (`--backend=highs`, `scip` with PaPILO, `mosek`, `pips`, `daqp`,

@@ -87,7 +87,9 @@ Currently available derived classes are:
   problem of a bundle method with hundreds of cuts), is out of its reach,
   and the shift weakens the bounds of the nodes where many integer
   variables are free, so that a Hessian singular on tens of binary
-  variables may take thousands of nodes
+  variables may take thousands of nodes; the data of each depth of the
+  search are kept between two solves that only change the costs or the
+  sides
 
 - `DAQPMILPSolver`, providing the interface with the open-source dual
   active-set solver [DAQP](https://github.com/darnstrom/daqp) (convex QP
