@@ -45,6 +45,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   after a change of the costs or of the sides only the continuous minimum
   is computed again
 
+- `FASTQPARelaxationSolver`, a `FASTQPAMILPSolver` that is a
+  `RelaxationSolver` (registered in the factory), which gives a
+  branch-and-bound driver such as `BranchAndXSolver` the nodes of the tree
+  of `FASTQPAMILPSolver` one at a time: a node is an interval of values of
+  the next integer variable in its order, evaluated at the value closest to
+  that of the relaxation of its father, whose bound with the constant of
+  the shift bounds the whole interval, and `branch()` gives the near and
+  the far side of the next variable, then the rest of the interval, which
+  is left out only when `GlobalInformation::str_LocalFixingAllowed` allows
+  it; the `AbstractChange` (`eFixX`, `eUnfixX`, `eChgLB`, `eChgUB`, alone or
+  in a `GroupChange`) are applied to the solver and never to the `Block`, a
+  fixing out of the order throws `std::invalid_argument`, the dual of a
+  node starts from the multipliers of its father, kept along the path or
+  given back by `FASTQPARelaxationSolverState`, the cutoff of the driver is
+  the incumbent of the node, and the data of every depth are shared by the
+  solvers on the same problem in the `GlobalInformation`, under
+  `FASTQPARelaxationSolver::str_FQDepthData`
+
 - `tools/install_milp_backends.sh`, which installs one back-end per call
   (`--backend=highs`, `scip` with PaPILO, `mosek`, `pips`, `daqp`,
   `qpoases`, `proxsuite`, `piqp`, `osqp`, `qpmad`, `hpipm` with BLASFEO,
@@ -221,6 +239,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   takes the indices of the row, which the column, by making the pending
   deletions of columns effective, could change: the row was added on the
   wrong columns
+
+- the `makefile` builds `FASTQPAMILPSolver`, whose object a second
+  definition of `MILPSOBJ` left out
 
 - `HiGHSMILPSolver` takes as solved an LP that HiGHS leaves Unknown, or
   calls optimal with a primal solution that is not feasible, if its dual
