@@ -425,9 +425,10 @@ class FASTQPAMILPSolver : public MILPSolver
  *
  * - intMaxIter: the maximum number of nodes, the root included;
  *
- * - dblMaxTime: the time limit, in seconds, checked at each node and at
- *   each iteration of FAST-QPA and of the proximal point, so that a node
- *   stopped by it keeps the bound of its dual iterate;
+ * - dblMaxTime: the time limit, in seconds, checked at each depth of the
+ *   preprocessing, at each node and at each iteration of FAST-QPA and of
+ *   the proximal point, so that a node stopped by it keeps the bound of
+ *   its dual iterate;
  *
  * - dblAbsAcc and dblRelAcc: a node is pruned if its lower bound is at
  *   least the incumbent minus the larger of dblAbsAcc and dblRelAcc times
