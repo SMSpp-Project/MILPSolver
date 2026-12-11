@@ -27,7 +27,7 @@
 #include <string>
 #include <vector>
 
-#include "MILPSolver.h"
+#include "MILPRelaxationSolver.h"
 
 /*--------------------------------------------------------------------------*/
 /*--------------------------- NAMESPACE ------------------------------------*/
@@ -101,7 +101,7 @@ namespace SMSpp_di_unipi_it
  *   has_var_direction() / has_dual_direction() interface of CDASolver is
  *   not implemented. */
 
-class QuadProgMILPSolver : public MILPSolver
+class QuadProgMILPSolver : public MILPRelaxationSolver
 {
 /*--------------------------------------------------------------------------*/
 /*----------------------- PUBLIC PART OF THE CLASS -------------------------*/
@@ -125,7 +125,7 @@ class QuadProgMILPSolver : public MILPSolver
   /**< If 1 [default], the inverse of the Cholesky factor of H computed by a
    * solve is given to the next one, as long as H (and the regularization)
    * has not changed; if 0, each solve factorizes H again. */
-  intQuadProgReuseFactor = intLastAlgParMILP ,
+  intQuadProgReuseFactor = intLastAlgParMRS ,
   /// first allowed new int parameter for derived classes
   intLastAlgParQuadProg
   };
@@ -154,7 +154,7 @@ class QuadProgMILPSolver : public MILPSolver
  * @{ */
 
  /// void constructor
- QuadProgMILPSolver( void ) : MILPSolver() {}
+ QuadProgMILPSolver( void ) : MILPRelaxationSolver() {}
 
 /*--------------------------------------------------------------------------*/
  /// destructor
@@ -227,8 +227,8 @@ class QuadProgMILPSolver : public MILPSolver
  void set_par( idx_type par , double value ) override;
 
  [[nodiscard]] idx_type get_num_int_par( void ) const override {
-  return( MILPSolver::get_num_int_par()
-	  + intLastAlgParQuadProg - intLastAlgParMILP );
+  return( MILPRelaxationSolver::get_num_int_par()
+	  + intLastAlgParQuadProg - intLastAlgParMRS );
   }
 
  [[nodiscard]] idx_type get_num_dbl_par( void ) const override {

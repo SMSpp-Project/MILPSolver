@@ -39,7 +39,7 @@
 
 #include <Highs.h>
 
-#include "MILPSolver.h"
+#include "MILPRelaxationSolver.h"
 
 #include <boost/preprocessor/cat.hpp>
 #include <boost/preprocessor/stringize.hpp>
@@ -150,7 +150,7 @@ namespace SMSpp_di_unipi_it {
  * activity alone exceeds it, and HiGHS calls such an LP Unknown although
  * its solution is optimal up to the rounding [see RoundoffTol]. */
 
-class HiGHSMILPSolver : public MILPSolver {
+class HiGHSMILPSolver : public MILPRelaxationSolver {
 
 /*--------------------------------------------------------------------------*/
 /*----------------------- PUBLIC PART OF THE CLASS -------------------------*/
@@ -167,7 +167,7 @@ class HiGHSMILPSolver : public MILPSolver {
  /// enum for integer parameters (options in HiGHS)
  enum int_par_type_HiGHS {
   // note: intCutSepPar has moved to MILPSolver base (enum int_par_type_MILP)
-  intFirstHiGHSPar = intLastAlgParMILP ,  ///< first HiGHS int/bool parameter
+  intFirstHiGHSPar = intLastAlgParMRS ,   ///< first HiGHS int/bool parameter
   /// first allowed new int parameter for derived classes
   intLastAlgParHiGHS = intFirstHiGHSPar + HiGHS_NUM_INT_PARS
   };
@@ -225,7 +225,7 @@ class HiGHSMILPSolver : public MILPSolver {
  /// enum for string parameters (options in HiGHS)
  enum str_par_type_HiGHS {
   /// first HiGHS string parameter
-  strFirstHiGHSPar = strLastAlgParMILP,
+  strFirstHiGHSPar = strLastAlgParMRS,
   /// first allowed new string parameter for derived classes
   strLastAlgParHiGHS = strFirstHiGHSPar + HiGHS_NUM_STR_PARS
   };
@@ -716,6 +716,11 @@ void add_mip_starts(
 
  /// handles a bound (OneVarConstraint) Modification
  void bound_modification( const OneVarConstraintMod * mod ) override;
+
+ /// writes the bounds of the column of \p var in the solver only
+ bool write_col_bounds( const ColVariable & var ) override;
+
+ bool can_write_col_bounds( void ) override { return( true ); }
 
  /// changes the linear coefficients of a whole group in one operation
  /** The costs go out with one Highs_changeColsCostBySet(), with the old cost
