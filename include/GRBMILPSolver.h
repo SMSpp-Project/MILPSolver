@@ -861,17 +861,33 @@ void add_mip_starts(
  void free_workspace( void );
 
 /*--------------------------------------------------------------------------*/
- /// gives the model the basis of the last optimal solve, if any
+ /// gives the model the basis of the last optimal solve, in two cases
  /** The basis is kept after each optimal solve, and by free_workspace(),
-  * since GUROBI does not always start from its own: after a change of the
-  * quadratic objective alone, made by GRBaddqpterms(), the next solve of a
-  * QP may start from scratch. A row or a column added since gets the
-  * status of a basic row or of a column at its lower bound, which is how
-  * GUROBI warm starts after the same change to a model it has kept; a
-  * deletion of rows or columns drops the basis, and so does a model with
-  * fewer rows or columns than it, which starts cold. */
+  * and it is given back only (i) after free_workspace(), whose copy of the
+  * model has no basis, and (ii) if the quadratic objective is all that has
+  * changed since the solve: GRBaddqpterms() drops the basis, and the next
+  * solve of a QP would start from scratch [see f_q_changed]. After any
+  * other change GUROBI starts better from its own state: on a degenerate
+  * QP the statuses alone lead to another optimum within the tolerances
+  * than the one GUROBI reaches, and a method iterating on the solutions
+  * may stall on it [see f_lin_changed]. After free_workspace(), a row or
+  * a column added since gets the status of a basic row or of a column at
+  * its lower bound, which is how GUROBI warm starts after the same change
+  * to a model it has kept; a deletion of rows or columns drops the basis,
+  * and so does a model with fewer rows or columns than it, which starts
+  * cold. */
 
  void restore_basis( void );
+
+/*--------------------------------------------------------------------------*/
+ /// GRBaddqpterms() on one term, skipped when the change is null
+ /** GUROBI drops the simplex basis whenever the quadratic part of the
+  * objective is touched, even by a null change, and the next solve starts
+  * from scratch; a change of the linear coefficients alone keeps it, hence
+  * a null change of a quadratic coefficient is not passed on, and any other
+  * is recorded [see f_q_changed]. */
+
+ void add_qp_term( int i , int j , double delta );
 
 /*--------------------------------------------------------------------------*/
  /// optimizes the model, in a new environment if the license refuses it
@@ -930,7 +946,8 @@ void add_mip_starts(
  /// writes the objective coefficients of the given columns
  /** Every linear coefficient of the Objective is written by this, which
   * records it in f_pending_obj until the next update; the indices are
-  * those of the model after the update [see grb_col()]. */
+  * those of the model after the update [see grb_col()]. Only the
+  * coefficients that change are written [see f_lin_changed]. */
 
  void set_obj_coefficients( int n , const int * idxs , const double * vals );
 
@@ -1014,6 +1031,18 @@ void add_mip_starts(
  /// the basis of the last optimal solve, until the next one
  std::vector< int > f_vbasis;
  std::vector< int > f_cbasis;
+
+ /// true if free_workspace() has replaced the model since the last solve
+ bool f_basis_lost = false;
+
+ /// true if the quadratic objective has changed since the last solve
+ bool f_q_changed = false;
+
+ /// true if anything but the quadratic objective has changed since then
+ /**< Set with f_model_dirty by every change but those of the quadratic
+  * objective, and by a write of the linear one only if some coefficient
+  * changes [see set_obj_coefficients()]; read by restore_basis(). */
+ mutable bool f_lin_changed = false;
 
  /// how many GRBMILPSolver are using each environment
  /**< The shared environment and those that it has replaced [see
