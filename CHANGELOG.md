@@ -217,6 +217,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   deletions of columns effective, could change: the row was added on the
   wrong columns
 
+- `HiGHSMILPSolver` solves again a continuous QP that the active set of
+  HiGHS has not solved, after the attempt from scratch, with the interior
+  point that HiGHS has for QPs from 1.16 on, and last with the primal
+  feasibility tolerance `QPFeasTol` (1e-5), its solution checked by
+  `compute()` at that tolerance: the active set ends some QPs with a dual
+  solution that is not feasible (1.16.1) or at a point that violates a row
+  (1.15.1), which HiGHS calls a solve error, and the continuous
+  relaxations of some nodes of a convex MIQP threw, so that the
+  branch-and-bound stopped. With HiGHS 1.15.1 some still throw, its active
+  set reaching NaN on them.
+
+- `HiGHSMILPSolver` returns `kUnbounded` on an unbounded continuous QP
+  whose Hessian is singular, checked on a feasible point and a direction
+  of recession `d` along which the objective decreases with `H d = 0`:
+  HiGHS ended such a QP at a finite point called optimal, and `compute()`
+  returned `kError`, or called it unbounded or infeasible. An answer
+  unbounded of HiGHS that the check does not confirm is no longer taken as
+  such.
+
 - `DAQPMILPSolver` returns `kUnbounded` on an unbounded QP whose Hessian is
   singular, which DAQP ended at its iteration limit, when a feasible point
   and a direction of recession `d` along which the objective decreases

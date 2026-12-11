@@ -101,39 +101,65 @@ namespace SMSpp_di_unipi_it {
  * - a QP whose outcome is neither optimal nor a definite answer (infeasible,
  *   unbounded, time limit) is solved again from scratch, which is what gets
  *   the active set out of a stall, and if it is still not solved with the
- *   larger regularizations QPRegularization and QPRetryRegularization of
- *   the Hessian in turn, after which qp_regularization_value goes back to
- *   what it was; the QPs that HiGHS solves at the first attempt are thus
+ *   interior point ("solver" = "ipm"), which HiGHS has for QPs from 1.16
+ *   on and which solves some QPs that the active set of 1.16.1 ends with a
+ *   solution that is not optimal (an earlier HiGHS runs the active set
+ *   again), then with the larger regularizations QPRegularization and
+ *   QPRetryRegularization of the Hessian in turn, and last with the
+ *   regularization of the configuration and primal_feasibility_tolerance
+ *   raised to QPFeasTol, after which all go back to what they were, the
+ *   solution of the last attempt being checked by compute() as with
+ *   dblKKTTol, with the tolerance QPFeasTol at least: the active set (up
+ *   to 1.15.1 at least) ends some QPs at a point that violates a row by,
+ *   say, 7e-6, which HiGHS then calls a solve error (HiGHS 1.16.1 solves
+ *   them); the QPs that HiGHS solves at the first attempt are thus
  *   solved exactly as they would be anyway, with the regularization of the
  *   configuration (the 1e-7 of HiGHS by default, which a larger one makes
  *   less precise and slower on many QPs);
  *
- * - a QP whose columns are all bounded and that the active set calls
- *   unbounded goes through the same attempts, since it cannot be: the
- *   active set (up to 1.15.1 at least) says so of some convex QP, which it
- *   takes for a nonconvex one;
+ * - a QP that the active set calls unbounded is taken as such only if it
+ *   is checked to be (see below), and goes through the same attempts
+ *   otherwise: the active set (up to 1.16.1 at least) says so of some
+ *   convex QP, which it takes for a nonconvex one, even with all its
+ *   columns bounded;
  *
- * - a QP that none of these attempts solves throws std::runtime_error,
- *   saying which Solver or stabilization to use instead, rather than
- *   returning a solution that is not there;
+ * - a QP that none of these attempts solves is unbounded if checked to
+ *   be, and throws std::runtime_error otherwise, saying which Solver or
+ *   stabilization to use instead, rather than returning a solution that is
+ *   not there;
  *
  * - a QP that the active set declares optimal with a primal-dual objective
  *   error (the info primal_dual_objective_error of HiGHS) larger than
- *   QPObjectiveError has its solution checked by compute() as with
- *   dblKKTTol, with the tolerance QPCheckTol at least, and compute()
- *   returns kError if it fails: on an unbounded QP whose Hessian is
- *   singular, e.g., the master problem of a bundle with vertical
- *   linearizations, the active set of HiGHS (up to 1.15.1 at least) ends at
- *   a finite point with the status optimal and an error close to 1, which
- *   is not optimal, and solving it again with a larger regularization would
- *   make it bounded, hence give a value just as wrong; on the other hand,
- *   the error of a right solution of the active set is mostly below 1e-5,
- *   but it reaches 1e-3 on some, and it is large on some right ones too
- *   (e.g., 5e-2 on a QP with no rows whose solution is exact), which the
- *   check accepts.
+ *   QPObjectiveError is unbounded if checked to be, and otherwise has its
+ *   solution checked by compute() as with dblKKTTol, with the tolerance
+ *   QPCheckTol at least, and compute() returns kError if it fails: on an
+ *   unbounded QP whose Hessian is singular, e.g., the master problem of a
+ *   bundle with vertical linearizations, the active set of HiGHS (up to
+ *   1.15.1 at least) ends at a finite point with the status optimal and an
+ *   error close to 1, which is not optimal, and solving it again with a
+ *   larger regularization would make it bounded, hence give a value just
+ *   as wrong; on the other hand, the error of a right solution of the
+ *   active set is mostly below 1e-5, but it reaches 1e-3 on some, and it
+ *   is large on some right ones too (e.g., 5e-2 on a QP with no rows whose
+ *   solution is exact), which the check accepts.
  *
  * Both options only act on QPs, and they can be set to any value in the
  * configuration as any other one.
+ *
+ * A continuous problem (LP or QP) is checked to be unbounded if it has a
+ * feasible point and a direction of recession d along which the objective
+ * decreases with H d = 0 (H the Hessian), i.e., if the LP min c' d : H d =
+ * 0, d in the cone of the finite bounds and sides of the problem (d_j >= 0
+ * for a finite lower bound, A_i d <= 0 for a finite upper side, and so on),
+ * - 1 <= d <= 1, solved by HiGHS on a model of its own, has a solution d
+ * that is not 0, which is then checked on the problem itself (c' d < 0, the
+ * cone up to 1e-7 and H d up to 1e-9 times the largest entry of H), and
+ * the feasible point is a solution of the LP with no objective on the rows
+ * and the bounds of the problem. A continuous problem that HiGHS calls
+ * unbounded or infeasible (its presolve has found it dual infeasible),
+ * still so for an LP after a solve without the presolve, is infeasible if
+ * that LP is, unbounded if checked to be, and otherwise taken as left
+ * Unknown by HiGHS (see below for an LP; a QP is not solved, kError).
  *
  * A continuous LP on which HiGHS ends with model status Unknown or Solve
  * error is solved once more with the other algorithm, the simplex if the
@@ -205,8 +231,15 @@ class HiGHSMILPSolver : public MILPSolver {
  /// iteration limit of the active set QP solver per row and column
  static constexpr int QPIterationFactor = 10;
 
- /// the regularization of the last attempt at a QP [see the class]
+ /// the regularization of the third attempt at a QP [see the class]
  static constexpr double QPRetryRegularization = 1e-4;
+
+ /// the primal feasibility tolerance of the last attempt at a QP
+ /** The last attempt at a continuous QP that the active set has not solved
+  * has the regularization of the configuration and primal_feasibility_
+  * tolerance raised to QPFeasTol, and its solution, if optimal, is checked
+  * by compute() with the tolerance QPFeasTol at least [see the class]. */
+ static constexpr double QPFeasTol = 1e-5;
 
  /// the largest primal-dual objective error of an optimal QP [see the class]
  static constexpr double QPObjectiveError = 1e-3;

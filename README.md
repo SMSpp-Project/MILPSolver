@@ -409,12 +409,24 @@ it ([ERGO-Code/HiGHS#3322](https://github.com/ERGO-Code/HiGHS/issues/3322),
 fixed by [#3325](https://github.com/ERGO-Code/HiGHS/pull/3325), which no
 release of HiGHS contains yet). `HiGHSMILPSolver` works around it for
 continuous QPs: the active set is stopped after an iteration limit, and a
-QP that it has not solved, or that it calls unbounded while all its columns
-are bounded, is solved again from scratch and, if needed, with the Hessian
-regularized by 1e-5 and then by 1e-4 instead of the 1e-7 of HiGHS. The QPs
+QP that it has not solved, or that it calls unbounded and is not checked
+to be, is solved again from scratch and, if needed, with the interior
+point that HiGHS has for QPs from 1.16 on, then with the
+Hessian regularized by 1e-5 and then by 1e-4 instead of the 1e-7 of HiGHS,
+and last with the primal feasibility tolerance 1e-5, since the active set
+ends some QPs at a point violating a row (1.15.1) or with a dual solution
+that is not feasible (1.16.1) and then reports a solve error. The
+continuous relaxations of the nodes of a convex MIQP need HiGHS 1.16.1:
+the active set of 1.15.1 fails on some of them with no workaround. The QPs
 that HiGHS solves at the first attempt are not affected; all the details
 are in the documentation of `HiGHSMILPSolver`, and the workaround will be
-removed once a release of HiGHS with the fix has been checked.
+removed once a release of HiGHS with the fixes has been checked.
+
+Neither HiGHS nor DAQP recognises an unbounded convex QP whose Hessian is
+singular (HiGHS ends it at a finite point, DAQP at its iteration limit):
+`HiGHSMILPSolver` and `DAQPMILPSolver` return `kUnbounded` when they find a
+feasible point and a direction of recession along which the objective
+decreases and the Hessian vanishes, checked on the problem.
 
 
 ## Getting help
