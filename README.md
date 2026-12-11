@@ -101,6 +101,16 @@ Currently available derived classes are:
   data of every depth are shared by the solvers of a parallel exploration
   through the `GlobalInformation`
 
+- `MILPRelaxationSolver`, the continuous relaxation solved by any
+  `:MILPSolver`, chosen by its name, as a `RelaxationSolver` of a
+  branch-and-bound driver such as `BranchAndXSolver`: the branchings change
+  the bounds of the integer variables in the `Block`, the variable is chosen
+  by the `BranchingRule` of SMS++ (the most fractional one, strong
+  branching, a learned rule, with the estimates of the pseudocosts), and
+  each node starts from the basis of its father [see `MILPSolverState`]
+  with `GRBMILPSolver`, `CPXMILPSolver`, `DAQPMILPSolver` and, for an LP,
+  `HiGHSMILPSolver`
+
 - `DAQPMILPSolver`, providing the interface with the open-source dual
   active-set solver [DAQP](https://github.com/darnstrom/daqp) (convex QP
   and LP problems with linear constraints, dense, no integer variables)
