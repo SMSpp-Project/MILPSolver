@@ -28,6 +28,8 @@
 #include <limits>
 #include <stdexcept>
 
+#include <Eigen/Dense>
+
 #include "DAQPMILPSolver.h"
 
 #include <daqp/utils.h>
@@ -48,6 +50,9 @@ static const std::array< std::string , 3 > DAQP_int_pars_str = {
 static const std::array< std::string , 5 > DAQP_dbl_pars_str = {
  "dblDAQPDualTol" , "dblDAQPZeroTol" , "dblDAQPPivotTol" ,
  "dblDAQPEpsProx" , "dblDAQPEtaProx" };
+
+// an eigenvalue of H up to this times the largest one is 0 [see descent_ray()]
+static constexpr double DAQP_KER_TOL = 1e-9;
 
 /*--------------------------------------------------------------------------*/
 /*------------------------- FACTORY MANAGEMENT -----------------------------*/
@@ -314,6 +319,14 @@ int DAQPMILPSolver::guts_of_compute( void )
  if( ( d_exitflag == DAQP_EXIT_INFEASIBLE ) && rows_feasible() )
   d_exitflag = DAQP_EXIT_UNBOUNDED;
 
+ // nor does DAQP tell that a problem whose H is singular is unbounded below:
+ // its proximal-point iterations drift along a direction of recession
+ // until the iteration limit, or cycle [see descent_ray()]
+ if( ( ( d_exitflag == DAQP_EXIT_ITERLIMIT ) ||
+       ( d_exitflag == DAQP_EXIT_CYCLE ) ) && descent_ray() &&
+     rows_feasible() )
+  d_exitflag = DAQP_EXIT_UNBOUNDED;
+
  // the value is computed here rather than taken from DAQP, whose value of a
  // problem solved by proximal-point iterations (e.g., a Linear Program) is
  // not that of the problem
@@ -376,6 +389,98 @@ bool DAQPMILPSolver::rows_feasible( void )
  elapsed_iter += res.iter;
  const bool feasible = ( decode_exitflag( res.exitflag ) == kOK );
  return( feasible );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+bool DAQPMILPSolver::descent_ray( void )
+{
+ const int n = d_n;
+ if( n == 0 )
+  return( false );
+
+ using RowMatrix = Eigen::Matrix< double , Eigen::Dynamic , Eigen::Dynamic ,
+				  Eigen::RowMajor >;
+ const Eigen::Map< const RowMatrix > H( d_dq.H.data() , n , n );
+ const Eigen::Map< const Eigen::VectorXd > f( d_dq.f.data() , n );
+
+ // an orthonormal basis N of the kernel of H
+ const Eigen::SelfAdjointEigenSolver< Eigen::MatrixXd > es( H );
+ if( es.info() != Eigen::Success )
+  return( false );
+ const auto & ev = es.eigenvalues();  // in increasing order
+ const double ktol = DAQP_KER_TOL *
+                     std::max( 1.0 , std::abs( ev( n - 1 ) ) );
+ int k = 0;
+ while( ( k < n ) && ( ev( k ) <= ktol ) )
+  ++k;
+ if( k == 0 )
+  return( false );
+ const Eigen::MatrixXd N = es.eigenvectors().leftCols( k );
+
+ // the cone of the finite bounds and sides as G y <= 0, d = N y, the
+ // bounds first and then the rows, as in d_bl and d_bu
+ const Eigen::Map< const RowMatrix > A( d_dq.A.empty() ? nullptr
+                                                     : d_dq.A.data() ,
+                                        d_m - n , n );
+ const RowMatrix AN = A * N;
+ std::vector< double > G;
+ for( int i = 0 ; i < d_m ; ++i )
+  for( double s : { -1.0 , 1.0 } ) {
+   if( ( s < 0 ) ? ( d_bl[ i ] <= - DAQP_INF ) : ( d_bu[ i ] >= DAQP_INF ) )
+    continue;
+   for( int h = 0 ; h < k ; ++h )
+    G.push_back( s * ( ( i < n ) ? N( i , h ) : AN( i - n , h ) ) );
+   }
+ const int mg = G.size() / k;
+
+ // the projection of - f on the cone: min f' N y + y' y / 2 : G y <= 0
+ Eigen::MatrixXd I = Eigen::MatrixXd::Identity( k , k );
+ Eigen::VectorXd g = N.transpose() * f;
+ std::vector< double > gu( mg , 0 ) , gl( mg , - DAQP_INF );
+ std::vector< int > sense( mg , 0 );
+ DAQPProblem qp{};
+ qp.n = k;
+ qp.m = mg;
+ qp.ms = 0;
+ qp.H = I.data();
+ qp.f = g.data();
+ qp.A = G.empty() ? nullptr : G.data();
+ qp.bupper = gu.data();
+ qp.blower = gl.data();
+ qp.sense = sense.data();
+ DAQPSettings settings;
+ daqp_default_settings( & settings );
+ Eigen::VectorXd y = Eigen::VectorXd::Zero( k );
+ std::vector< double > lam( mg , 0 );
+ DAQPResult res{};
+ res.x = y.data();
+ res.lam = lam.data();
+ daqp_quadprog( & res , & qp , & settings );
+ elapsed_iter += res.iter;
+ if( decode_exitflag( res.exitflag ) != kOK )
+  return( false );
+
+ // the direction, scaled to unit infinity norm, checked on the problem
+ Eigen::VectorXd d = N * y;
+ const double dn = d.lpNorm< Eigen::Infinity >();
+ const double ptol = settings.primal_tol;
+ if( dn <= ptol )
+  return( false );
+ d /= dn;
+ if( f.dot( d ) >= - ptol * std::max( 1.0 , f.lpNorm< Eigen::Infinity >() ) )
+  return( false );
+ if( ( H * d ).lpNorm< Eigen::Infinity >() >
+     ktol * std::sqrt( double( n ) ) )
+  return( false );
+ const Eigen::VectorXd Ad = A * d;
+ for( int i = 0 ; i < d_m ; ++i ) {
+  const double di = ( i < n ) ? d( i ) : Ad( i - n );
+  if( ( ( d_bl[ i ] > - DAQP_INF ) && ( di < - ptol ) ) ||
+      ( ( d_bu[ i ] < DAQP_INF ) && ( di > ptol ) ) )
+   return( false );
+  }
+ return( true );
  }
 
 /*--------------------------------------------------------------------------*/

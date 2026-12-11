@@ -96,6 +96,15 @@ namespace SMSpp_di_unipi_it
  *   of 1 may come out as 0.999999; the value of the solution is computed
  *   from it rather than taken from DAQP;
  *
+ * - DAQP does not detect that a problem whose H is singular is unbounded
+ *   below, its proximal-point iterations then running to the iteration
+ *   limit: a solve that ends there, or cycling, is unbounded (kUnbounded)
+ *   if the problem has a feasible point and a direction of recession d
+ *   with H d = 0 along which the objective decreases, which is looked for
+ *   in the kernel of H as the projection of the opposite of the linear
+ *   term on the cone of the finite bounds and sides, and checked on the
+ *   problem [see descent_ray()]; it keeps its status otherwise;
+ *
  * - no unbounded ray or infeasibility certificate is provided, i.e., the
  *   has_var_direction() / has_dual_direction() interface of CDASolver is
  *   not implemented. */
@@ -336,6 +345,18 @@ class DAQPMILPSolver : public MILPSolver
   * semidefinite, on a workspace of its own. */
 
  bool rows_feasible( void );
+
+ /// true if the problem has a direction of recession of descent
+ /** Looks for a direction d with H d = 0 (up to 1e-9 times the largest
+  * eigenvalue of H), f' d < 0 and d in the cone of the finite bounds and
+  * sides (d_j >= 0 for a finite lower bound, A_i d <= 0 for a finite upper
+  * side, and so on): the projection of - f on that cone within the kernel
+  * of H, a strictly convex QP solved by DAQP, is such a direction if it is
+  * not 0. The direction is then checked on the problem, up to the
+  * primal_tol of DAQP. Along it, from a feasible point, the objective of
+  * the problem decreases without bound. */
+
+ bool descent_ray( void );
 
  /// true if the last solve has given a primal solution
 
