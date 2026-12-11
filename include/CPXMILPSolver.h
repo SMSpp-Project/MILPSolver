@@ -190,6 +190,31 @@ class CPXMILPSolver : public MILPSolver {
  /// writes the current solution in the Block
  void get_var_solution( Configuration * solc = nullptr ) override;
 
+ /// the primal solution of the last compute(), by column [see
+ /// MILPSolver::get_col_solution()]
+ void get_col_solution( std::vector< double > & x ) override;
+
+ /// the basis of the last solve
+ /** A MILPSolverState with the statuses of the columns and of the rows of
+  * the problem of CPLEX, those kept by free_workspace() or given by
+  * put_State() if the next solve has not been done yet; nullptr if there
+  * is none, i.e., the last solve has not left a basic solution (say, a
+  * MIP, or a barrier without crossover). */
+
+ [[nodiscard]] State * get_State( void ) const override;
+
+ /// the basis the next solve of a continuous problem starts from
+ /** A MILPSolverState of a CPXMILPSolver, which the next solve gives CPLEX
+  * [see restore_basis()], and which is dropped if the problem has another
+  * number of columns or rows by then; any other State is ignored. A basis
+  * is only used by the simplex method: on a QP, the method of qpmethod has
+  * to be a simplex one for it to matter. */
+
+ void put_State( const State & state ) override;
+
+ /// as put_State( const State & ), moving the statuses
+ void put_State( State && state ) override;
+
  /// writes a given solution vector in the Block
  /** Implementation of get_var_solution(9 taking the values of the solution
   * to be written in the Block out of a std::vector< double > at least as
@@ -779,7 +804,8 @@ class CPXMILPSolver : public MILPSolver {
   };
  KeptSolution f_kept;
 
- /// the basis kept by free_workspace(), until the next solve
+ /// the basis kept by free_workspace() or given by put_State(), until the
+ /// next solve
  /**< The rows and the columns added or deleted in between are added to or
   * deleted from it too [see basis_add() and basis_del()]. */
  std::vector< int > f_cstat;
@@ -948,7 +974,8 @@ class CPXMILPSolver : public MILPSolver {
 
  void free_workspace( void );
 
- /// gives the problem the basis kept by free_workspace(), if any
+ /// gives the problem the basis kept by free_workspace() or given by
+ /// put_State(), if any
  /** The basis has followed the rows and the columns added and deleted
   * since [see basis_add() and basis_del()]; one whose size is not that of
   * the problem is dropped, and the solve starts cold, and a number of basic
@@ -956,6 +983,14 @@ class CPXMILPSolver : public MILPSolver {
   * last rows. */
 
  void restore_basis( void );
+
+ /// the largest violation of a linear row by the solution, relative to
+ /// the largest of 1 and the absolute right-hand side of the row
+ /** Checks a QP that the simplex has solved from a basis: with ranged
+  * rows, CPLEX may call optimal a point that violates one of them by its
+  * range, and guts_of_compute() then solves the QP again from no basis. */
+
+ [[nodiscard]] double max_row_violation( void ) const;
 
 /*--------------------------------------------------------------------------*/
  /// optimizes a continuous problem, with the barrier after intIPMFallback

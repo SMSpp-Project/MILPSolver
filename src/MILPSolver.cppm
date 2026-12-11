@@ -49,6 +49,7 @@ module;
 #if defined( MILPSolver_MODULE_HiGHS )
  #include "HiGHSMILPSolver.h"
 #endif
+#include "MILPRelaxationSolver.h"
 #if defined( MILPSolver_MODULE_MOSEK )
  #include "MOSEKMILPSolver.h"
 #endif
@@ -123,8 +124,13 @@ export namespace SMSpp_di_unipi_it {
  using SMSpp_di_unipi_it::HiGHSMILPSolver;
 #endif
 
+ // MILPRelaxationSolver.h
+ using SMSpp_di_unipi_it::MILPRelaxationChange;
+ using SMSpp_di_unipi_it::MILPRelaxationSolver;
+
  // MILPSolver.h
  using SMSpp_di_unipi_it::MILPSolver;
+ using SMSpp_di_unipi_it::MILPSolverState;
 
  // MOSEKMILPSolver.h
 #if defined( MILPSolver_MODULE_MOSEK )
