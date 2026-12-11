@@ -419,6 +419,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - the `makefile` builds `FASTQPAMILPSolver`, whose object a second
   definition of `MILPSOBJ` left out
+- `DAQPMILPSolver` returns `kUnbounded` on an unbounded QP whose Hessian is
+  singular, which DAQP ended at its iteration limit, when a feasible point
+  and a direction of recession `d` along which the objective decreases
+  with `H d = 0` are found and checked
 
 - `HiGHSMILPSolver` takes as solved an LP that HiGHS leaves Unknown, or
   calls optimal with a primal solution that is not feasible, if its dual
