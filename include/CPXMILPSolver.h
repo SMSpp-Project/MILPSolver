@@ -43,7 +43,7 @@
 
 #include <unordered_set>
 
-#include "MILPSolver.h"
+#include "MILPRelaxationSolver.h"
 
 // Include the proper CPLEX parameter mapping
 #include <boost/preprocessor/cat.hpp>
@@ -117,7 +117,7 @@ namespace SMSpp_di_unipi_it {
  * defaults of the mapped parameters are those of the back-end, not those
  * of Solver. */
 
-class CPXMILPSolver : public MILPSolver {
+class CPXMILPSolver : public MILPRelaxationSolver {
 
 /*--------------------------------------------------------------------------*/
 /*----------------------- PUBLIC PART OF THE CLASS -------------------------*/
@@ -134,7 +134,7 @@ class CPXMILPSolver : public MILPSolver {
  /// enum for integer parameters
  enum int_par_type_CPXS {
   // note: intCutSepPar has moved to MILPSolver base (enum int_par_type_MILP)
-  intFirstCPLEXPar = intLastAlgParMILP ,  ///< first CPLEX int/long parameter
+  intFirstCPLEXPar = intLastAlgParMRS ,   ///< first CPLEX int/long parameter
   /// first allowed new int parameter for derived classes
   intLastAlgParCPXS = intFirstCPLEXPar + CPX_NUM_INT_PARS
   };
@@ -150,7 +150,7 @@ class CPXMILPSolver : public MILPSolver {
  /// enum for string parameters
  enum str_par_type_CPXS {
   /// first CPLEX string parameter
-  strFirstCPLEXPar = strLastAlgParMILP,
+  strFirstCPLEXPar = strLastAlgParMRS,
   /// first allowed new string parameter for derived classes
   strLastAlgParCPXS = strFirstCPLEXPar + CPX_NUM_STR_PARS
   };
@@ -651,6 +651,11 @@ class CPXMILPSolver : public MILPSolver {
 
  /// handles a bound (OneVarConstraint) Modification
  void bound_modification( const OneVarConstraintMod * mod ) override;
+
+ /// writes the bounds of the column of \p var in the solver only
+ bool write_col_bounds( const ColVariable & var ) override;
+
+ bool can_write_col_bounds( void ) override { return( true ); }
 
  /// adds the whole column of each of the given Variable in one operation
  /** The columns are added by one CPXnewcols() with their costs [see

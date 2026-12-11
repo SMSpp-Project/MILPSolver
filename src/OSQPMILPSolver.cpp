@@ -92,7 +92,7 @@ SMSpp_insert_in_factory_cpp_0( OSQPMILPSolver );
 /*--------------------- CONSTRUCTOR AND DESTRUCTOR -------------------------*/
 /*--------------------------------------------------------------------------*/
 
-OSQPMILPSolver::OSQPMILPSolver( void ) : MILPSolver()
+OSQPMILPSolver::OSQPMILPSolver( void ) : MILPRelaxationSolver()
 {
  d_settings = OSQP_dflt;
  d_settings.verbose = 0;
@@ -781,7 +781,7 @@ void OSQPMILPSolver::set_par( idx_type par , int value )
    return;
   }
 
- MILPSolver::set_par( par , value );
+ MILPRelaxationSolver::set_par( par , value );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -807,7 +807,7 @@ void OSQPMILPSolver::set_par( idx_type par , double value )
   case( dblOSQPDelta ):      d_settings.delta = value;        return;
   }
 
- MILPSolver::set_par( par , value );
+ MILPRelaxationSolver::set_par( par , value );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -823,7 +823,7 @@ int OSQPMILPSolver::get_dflt_int_par( idx_type par ) const
   case( intOSQPCheckTermination ): return( OSQP_dflt.check_termination );
   }
 
- return( MILPSolver::get_dflt_int_par( par ) );
+ return( MILPRelaxationSolver::get_dflt_int_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -859,7 +859,7 @@ int OSQPMILPSolver::get_int_par( idx_type par ) const
   case( intOSQPCheckTermination ): return( d_settings.check_termination );
   }
 
- return( MILPSolver::get_int_par( par ) );
+ return( MILPRelaxationSolver::get_int_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -889,19 +889,19 @@ Solver::idx_type OSQPMILPSolver::int_par_str2idx( const std::string & name )
  auto it = std::find( OSQP_int_pars_str.begin() ,
 		      OSQP_int_pars_str.end() , name );
  if( it != OSQP_int_pars_str.end() )
-  return( intLastAlgParMILP + ( it - OSQP_int_pars_str.begin() ) );
+  return( intLastAlgParMRS + ( it - OSQP_int_pars_str.begin() ) );
 
- return( MILPSolver::int_par_str2idx( name ) );
+ return( MILPRelaxationSolver::int_par_str2idx( name ) );
  }
 
 /*--------------------------------------------------------------------------*/
 
 const std::string & OSQPMILPSolver::int_par_idx2str( idx_type idx ) const
 {
- if( ( idx >= intLastAlgParMILP ) && ( idx < intLastAlgParOSQP ) )
-  return( OSQP_int_pars_str[ idx - intLastAlgParMILP ] );
+ if( ( idx >= intLastAlgParMRS ) && ( idx < intLastAlgParOSQP ) )
+  return( OSQP_int_pars_str[ idx - intLastAlgParMRS ] );
 
- return( MILPSolver::int_par_idx2str( idx ) );
+ return( MILPRelaxationSolver::int_par_idx2str( idx ) );
  }
 
 /*--------------------------------------------------------------------------*/
