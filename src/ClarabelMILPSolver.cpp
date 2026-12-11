@@ -124,7 +124,7 @@ SMSpp_insert_in_factory_cpp_0( ClarabelMILPSolver );
 /*--------------------- CONSTRUCTOR AND DESTRUCTOR -------------------------*/
 /*--------------------------------------------------------------------------*/
 
-ClarabelMILPSolver::ClarabelMILPSolver( void ) : MILPSolver()
+ClarabelMILPSolver::ClarabelMILPSolver( void ) : MILPRelaxationSolver()
 {
  const auto & dflt = clarabel_defaults();
  d_max_iter = dflt.max_iter;
@@ -647,7 +647,7 @@ void ClarabelMILPSolver::set_par( idx_type par , int value )
   case( intLogVerb ): log_verbosity = value;              return;
   }
 
- MILPSolver::set_par( par , value );
+ MILPRelaxationSolver::set_par( par , value );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -663,7 +663,7 @@ void ClarabelMILPSolver::set_par( idx_type par , double value )
   case( dblClarabelInfeasRelTol ): d_tol_infeas_rel = value; return;
   }
 
- MILPSolver::set_par( par , value );
+ MILPRelaxationSolver::set_par( par , value );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -673,7 +673,7 @@ int ClarabelMILPSolver::get_dflt_int_par( idx_type par ) const
  if( par == intMaxIter )
   return( clarabel_defaults().max_iter );
 
- return( MILPSolver::get_dflt_int_par( par ) );
+ return( MILPRelaxationSolver::get_dflt_int_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -701,7 +701,7 @@ int ClarabelMILPSolver::get_int_par( idx_type par ) const
   case( intLogVerb ): return( log_verbosity );
   }
 
- return( MILPSolver::get_int_par( par ) );
+ return( MILPRelaxationSolver::get_int_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/

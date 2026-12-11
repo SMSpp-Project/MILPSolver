@@ -98,6 +98,24 @@ void MILPSolverState::deserialize( const netCDF::NcGroup & group )
   };
  read( "MILPS_NumCol" , "MILPS_ColStat" , col_stat );
  read( "MILPS_NumRow" , "MILPS_RowStat" , row_stat );
+
+ bnd_col.clear();
+ bnd_lb.clear();
+ bnd_ub.clear();
+ auto d = group.getDim( "MILPS_NumBnd" );
+ if( d.isNull() || ( d.getSize() == 0 ) )
+  return;
+ auto get = [ & group , & d ]( const char * var , auto & v ) {
+  auto nv = group.getVar( var );
+  if( nv.isNull() )
+   throw( std::logic_error( std::string( "MILPSolverState::deserialize: " )
+			    + var + " not found" ) );
+  v.resize( d.getSize() );
+  nv.getVar( v.data() );
+  };
+ get( "MILPS_BndCol" , bnd_col );
+ get( "MILPS_BndLB" , bnd_lb );
+ get( "MILPS_BndUB" , bnd_ub );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -115,6 +133,15 @@ void MILPSolverState::serialize( netCDF::NcGroup & group ) const
   };
  write( "MILPS_NumCol" , "MILPS_ColStat" , col_stat );
  write( "MILPS_NumRow" , "MILPS_RowStat" , row_stat );
+
+ if( bnd_col.empty() )
+  return;
+ auto d = group.addDim( "MILPS_NumBnd" , bnd_col.size() );
+ group.addVar( "MILPS_BndCol" , netCDF::NcInt() , d ).putVar( bnd_col.data() );
+ group.addVar( "MILPS_BndLB" , netCDF::NcDouble() , d ).putVar(
+							       bnd_lb.data() );
+ group.addVar( "MILPS_BndUB" , netCDF::NcDouble() , d ).putVar(
+							       bnd_ub.data() );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -139,6 +166,7 @@ void MILPSolver::set_Block( Block * block )
  Solver::set_Block( block );
 
  clear_cut_pool();  // the pool is made of rows of the previous Block
+ f_col_bounds.clear();  // and so are the bounds in the solver only
 
  if( block ) {
   bool owned = block->is_owned_by( f_id );
@@ -854,6 +882,12 @@ double MILPSolver::get_problem_lb( const ColVariable & var ) const
   if( auto box = cast_active< OneVarConstraint >( i ) )
    b = std::max( b , box->get_lhs() );
 
+ if( ! f_col_bounds.empty() ) {
+  const auto it = f_col_bounds.find( & var );
+  if( it != f_col_bounds.end() )
+   b = std::max( b , it->second[ 0 ] );
+  }
+
  return( b );
  }
 
@@ -866,6 +900,12 @@ double MILPSolver::get_problem_ub( const ColVariable & var ) const
  for( auto * i : var.active_stuff() )
   if( auto box = cast_active< OneVarConstraint >( i ) )
    b = std::min( b , box->get_rhs() );
+
+ if( ! f_col_bounds.empty() ) {
+  const auto it = f_col_bounds.find( & var );
+  if( it != f_col_bounds.end() )
+   b = std::min( b , it->second[ 1 ] );
+  }
 
  return( b );
  }
@@ -1070,8 +1110,7 @@ double MILPSolver::check_kkt( void )
 
 /*--------------------------------------------------------------------------*/
 
-std::array< double , 2 > MILPSolver::get_problem_bounds(
-					      const ColVariable & var ) const
+std::array< double , 2 > MILPSolver::block_bounds( const ColVariable & var )
 {
  std::array< double , 2 > ret;
  ret[ 0 ] = var.get_lb();
@@ -1082,6 +1121,24 @@ std::array< double , 2 > MILPSolver::get_problem_bounds(
    ret[ 0 ] = std::max( ret[ 0 ] , box->get_lhs() );
    ret[ 1 ] = std::min( ret[ 1 ] , box->get_rhs() );
    }
+
+ return( ret );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+std::array< double , 2 > MILPSolver::get_problem_bounds(
+					      const ColVariable & var ) const
+{
+ auto ret = block_bounds( var );
+
+ if( ! f_col_bounds.empty() ) {
+  const auto it = f_col_bounds.find( & var );
+  if( it != f_col_bounds.end() ) {
+   ret[ 0 ] = std::max( ret[ 0 ] , it->second[ 0 ] );
+   ret[ 1 ] = std::min( ret[ 1 ] , it->second[ 1 ] );
+   }
+  }
 
  return( ret );
  }
@@ -1632,6 +1689,82 @@ void MILPSolver::scan_constraint( const FRowConstraint & con , Index & row  )
 
  read_row_sides( con , row );
  ++row;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+bool MILPSolver::write_col_bounds( const ColVariable & var )
+{
+ if( lb.empty() || ( ! can_write_col_bounds() ) )
+  return( false );
+ const int j = index_of_variable( & var );
+ if( ( j < 0 ) || ( j >= numcols ) )
+  return( false );
+ read_column_bounds( var , j );
+ f_changed |= kBounds;
+ return( true );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MILPSolver::get_col_bounds( MILPSolverState & st ) const
+{
+ st.bnd_col.clear();
+ st.bnd_lb.clear();
+ st.bnd_ub.clear();
+ for( const auto & [ var , bd ] : f_col_bounds ) {
+  const int j = index_of_variable( var );
+  if( ( j < 0 ) || ( j >= numcols ) )
+   continue;
+  st.bnd_col.push_back( j );
+  st.bnd_lb.push_back( bd[ 0 ] );
+  st.bnd_ub.push_back( bd[ 1 ] );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MILPSolver::put_col_bounds( const MILPSolverState & st )
+{
+ if( f_col_bounds.empty() && st.bnd_col.empty() )
+  return;
+
+ // the columns that lose their bounds or change them, then the new ones
+ const auto old = std::move( f_col_bounds );
+ f_col_bounds.clear();
+ for( std::size_t k = 0 ; k < st.bnd_col.size() ; ++k )
+  if( auto var = variable_with_index( st.bnd_col[ k ] ) )
+   f_col_bounds[ var ] = { st.bnd_lb[ k ] , st.bnd_ub[ k ] };
+ for( const auto & [ var , bd ] : old ) {
+  const auto it = f_col_bounds.find( var );
+  if( ( it == f_col_bounds.end() ) || ( it->second != bd ) )
+   write_col_bounds( *var );
+  }
+ for( const auto & [ var , bd ] : f_col_bounds )
+  if( ! old.contains( var ) )
+   write_col_bounds( *var );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+State * MILPSolver::get_State( void ) const
+{
+ if( f_col_bounds.empty() )
+  return( nullptr );
+
+ auto st = new MILPSolverState();
+ st->solver = classname();
+ get_col_bounds( *st );
+ return( st );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MILPSolver::put_State( const State & state )
+{
+ auto st = dynamic_cast< const MILPSolverState * >( & state );
+ if( st && ( st->solver == classname() ) )
+  put_col_bounds( *st );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2336,9 +2469,12 @@ void MILPSolver::progress( double incumbent , double bound , long nodes )
 
 void MILPSolver::get_col_solution( std::vector< double > & x )
 {
- x.clear();
- throw( std::logic_error( "MILPSolver::get_col_solution: not implemented "
-			  "by " + classname() ) );
+ get_var_solution( nullptr );
+ x.resize( numcols );
+ for( int i = 0 ; i < numcols ; ++i ) {
+  auto var = variable_with_index( i );
+  x[ i ] = var ? var->get_value() : 0;
+  }
  }
 
 /*--------------------------------------------------------------------------*/

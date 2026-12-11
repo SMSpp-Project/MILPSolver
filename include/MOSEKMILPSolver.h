@@ -31,7 +31,7 @@
 
 #include <mosek.h>
 
-#include "MILPSolver.h"
+#include "MILPRelaxationSolver.h"
 
 // Include the proper MOSEK parameter mapping
 #include <boost/preprocessor/cat.hpp>
@@ -147,7 +147,7 @@ namespace SMSpp_di_unipi_it {
  * checked it out, is one for the whole process, shared by all the
  * MOSEKMILPSolver, each of which has a task of its own. */
 
-class MOSEKMILPSolver : public MILPSolver {
+class MOSEKMILPSolver : public MILPRelaxationSolver {
 
 /*--------------------------------------------------------------------------*/
 /*----------------------- PUBLIC PART OF THE CLASS -------------------------*/
@@ -163,7 +163,7 @@ class MOSEKMILPSolver : public MILPSolver {
 
  /// enum for integer parameters
  enum int_par_type_MOSEKS {
-  intFirstMOSEKPar = intLastAlgParMILP ,  ///< first MOSEK int parameter
+  intFirstMOSEKPar = intLastAlgParMRS ,   ///< first MOSEK int parameter
   /// first allowed new int parameter for derived classes
   intLastAlgParMOSEKS = intFirstMOSEKPar + MOSEK_NUM_INT_PARS
   };
@@ -179,7 +179,7 @@ class MOSEKMILPSolver : public MILPSolver {
  /// enum for string parameters
  enum str_par_type_MOSEKS {
   /// first MOSEK string parameter
-  strFirstMOSEKPar = strLastAlgParMILP ,
+  strFirstMOSEKPar = strLastAlgParMRS ,
   /// the symbolic value of the first MOSEK int parameter, by its name
   strFirstMOSEKSymPar = strFirstMOSEKPar + MOSEK_NUM_STR_PARS ,
   /// first allowed new string parameter for derived classes

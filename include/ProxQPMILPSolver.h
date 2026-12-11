@@ -35,7 +35,7 @@
 #include <Eigen/Core>
 #include <Eigen/SparseCore>
 
-#include "MILPSolver.h"
+#include "MILPRelaxationSolver.h"
 
 /*--------------------------------------------------------------------------*/
 /*----------------------- FORWARD DECLARATIONS -----------------------------*/
@@ -126,7 +126,7 @@ namespace SMSpp_di_unipi_it
  *   the problem as given (the dense backend does not tell such a problem
  *   from one it cannot solve, and stops at its iteration limit). */
 
-class ProxQPMILPSolver : public MILPSolver
+class ProxQPMILPSolver : public MILPRelaxationSolver
 {
 /*--------------------------------------------------------------------------*/
 /*----------------------- PUBLIC PART OF THE CLASS -------------------------*/
@@ -154,7 +154,7 @@ class ProxQPMILPSolver : public MILPSolver
    * multipliers of the inequalities, since those of a side that has changed
    * may have ProxQP stop at the previous solution; if 0, each solve starts
    * from the initial guess of intProxQPInitialGuess. */
-  intProxQPWarmStart = intLastAlgParMILP ,
+  intProxQPWarmStart = intLastAlgParMRS ,
   /// the start of a solve that is not warm-started
   /**< If 0, the primal and dual solutions start from zero; if 1 [default],
    * the primal solution starts from that of the problem with the
@@ -294,8 +294,8 @@ class ProxQPMILPSolver : public MILPSolver
  void set_par( idx_type par , double value ) override;
 
  [[nodiscard]] idx_type get_num_int_par( void ) const override {
-  return( MILPSolver::get_num_int_par()
-	  + intLastAlgParProxQP - intLastAlgParMILP );
+  return( MILPRelaxationSolver::get_num_int_par()
+	  + intLastAlgParProxQP - intLastAlgParMRS );
   }
 
  [[nodiscard]] idx_type get_num_dbl_par( void ) const override {

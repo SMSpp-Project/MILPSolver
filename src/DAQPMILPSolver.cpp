@@ -59,7 +59,7 @@ SMSpp_insert_in_factory_cpp_0( DAQPMILPSolver );
 /*--------------------- CONSTRUCTOR AND DESTRUCTOR -------------------------*/
 /*--------------------------------------------------------------------------*/
 
-DAQPMILPSolver::DAQPMILPSolver( void ) : MILPSolver()
+DAQPMILPSolver::DAQPMILPSolver( void ) : MILPRelaxationSolver()
 {
  daqp_default_settings( & d_settings );
  }
@@ -396,7 +396,8 @@ State * DAQPMILPSolver::get_State( void ) const
   if( d_ws_n == numcols )
    st->col_stat = d_ws;
 
- if( st->col_stat.empty() ) {
+ get_col_bounds( *st );
+ if( st->col_stat.empty() && st->bnd_col.empty() ) {
   delete st;
   return( nullptr );
   }
@@ -408,8 +409,11 @@ State * DAQPMILPSolver::get_State( void ) const
 void DAQPMILPSolver::put_State( const State & state )
 {
  auto st = dynamic_cast< const MILPSolverState * >( & state );
- if( ( ! st ) || ( st->solver != classname() ) ||
-     ( st->col_stat.size() != std::size_t( numcols + numrows ) ) )
+ if( ( ! st ) || ( st->solver != classname() ) )
+  return;
+
+ put_col_bounds( *st );
+ if( st->col_stat.size() != std::size_t( numcols + numrows ) )
   return;
 
  free_workspace();  // which would otherwise overwrite d_ws
@@ -422,8 +426,11 @@ void DAQPMILPSolver::put_State( const State & state )
 void DAQPMILPSolver::put_State( State && state )
 {
  auto st = dynamic_cast< MILPSolverState * >( & state );
- if( ( ! st ) || ( st->solver != classname() ) ||
-     ( st->col_stat.size() != std::size_t( numcols + numrows ) ) )
+ if( ( ! st ) || ( st->solver != classname() ) )
+  return;
+
+ put_col_bounds( *st );
+ if( st->col_stat.size() != std::size_t( numcols + numrows ) )
   return;
 
  free_workspace();  // which would otherwise overwrite d_ws
@@ -468,7 +475,7 @@ bool DAQPMILPSolver::solved( void ) const
 Solver::OFValue DAQPMILPSolver::get_lb( void )
 {
  if( solved() )
-  return( d_sign * d_fval + constant_value );
+  return( safe_bound_or( d_sign * d_fval + constant_value , true ) );
 
  switch( sol_status ) {
   case( kInfeasible ): return( objsense == -1 ? - Inf< OFValue >()
@@ -484,7 +491,7 @@ Solver::OFValue DAQPMILPSolver::get_lb( void )
 Solver::OFValue DAQPMILPSolver::get_ub( void )
 {
  if( solved() )
-  return( d_sign * d_fval + constant_value );
+  return( safe_bound_or( d_sign * d_fval + constant_value , false ) );
 
  switch( sol_status ) {
   case( kInfeasible ): return( objsense == -1 ? - Inf< OFValue >()
@@ -587,7 +594,7 @@ void DAQPMILPSolver::set_par( idx_type par , int value )
   case( intDAQPCycleTol ):    d_settings.cycle_tol = value;       return;
   }
 
- MILPSolver::set_par( par , value );
+ MILPRelaxationSolver::set_par( par , value );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -604,7 +611,7 @@ void DAQPMILPSolver::set_par( idx_type par , double value )
   case( dblDAQPEtaProx ): d_settings.eta_prox = value;    return;
   }
 
- MILPSolver::set_par( par , value );
+ MILPRelaxationSolver::set_par( par , value );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -622,7 +629,7 @@ int DAQPMILPSolver::get_dflt_int_par( idx_type par ) const
   case( intDAQPCycleTol ):    return( DAQP_DEFAULT_CYCLE_TOL );
   }
 
- return( MILPSolver::get_dflt_int_par( par ) );
+ return( MILPRelaxationSolver::get_dflt_int_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -657,7 +664,7 @@ int DAQPMILPSolver::get_int_par( idx_type par ) const
   case( intDAQPCycleTol ):    return( d_settings.cycle_tol );
   }
 
- return( MILPSolver::get_int_par( par ) );
+ return( MILPRelaxationSolver::get_int_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -685,19 +692,19 @@ Solver::idx_type DAQPMILPSolver::int_par_str2idx( const std::string & name )
  auto it = std::find( DAQP_int_pars_str.begin() , DAQP_int_pars_str.end() ,
 		      name );
  if( it != DAQP_int_pars_str.end() )
-  return( intLastAlgParMILP + ( it - DAQP_int_pars_str.begin() ) );
+  return( intLastAlgParMRS + ( it - DAQP_int_pars_str.begin() ) );
 
- return( MILPSolver::int_par_str2idx( name ) );
+ return( MILPRelaxationSolver::int_par_str2idx( name ) );
  }
 
 /*--------------------------------------------------------------------------*/
 
 const std::string & DAQPMILPSolver::int_par_idx2str( idx_type idx ) const
 {
- if( ( idx >= intLastAlgParMILP ) && ( idx < intLastAlgParDAQP ) )
-  return( DAQP_int_pars_str[ idx - intLastAlgParMILP ] );
+ if( ( idx >= intLastAlgParMRS ) && ( idx < intLastAlgParDAQP ) )
+  return( DAQP_int_pars_str[ idx - intLastAlgParMRS ] );
 
- return( MILPSolver::int_par_idx2str( idx ) );
+ return( MILPRelaxationSolver::int_par_idx2str( idx ) );
  }
 
 /*--------------------------------------------------------------------------*/

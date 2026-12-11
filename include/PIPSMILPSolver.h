@@ -40,7 +40,7 @@
 #include <PIPSIPMppInterface.hpp>
 #include <PIPSIPMppOptions.h>
 
-#include "MILPSolver.h"
+#include "MILPRelaxationSolver.h"
 
 #include "PIPS_defs.h"
 
@@ -106,7 +106,7 @@ namespace SMSpp_di_unipi_it
  *   PIPSMILPSolver instances in the same process; see the parameter
  *   handling methods for details. */
 
-class PIPSMILPSolver : public MILPSolver
+class PIPSMILPSolver : public MILPRelaxationSolver
 {
 /*--------------------------------------------------------------------------*/
 /*----------------------- PUBLIC PART OF THE CLASS -------------------------*/
@@ -126,7 +126,7 @@ class PIPSMILPSolver : public MILPSolver
   * intLastAlgParPIPS is provided so that the list can be easily further
   * extended by derived classes. */
  enum int_par_type_PIPS {
-  intFirstPIPSPar = intLastAlgParMILP ,  ///< first PIPS int parameter
+  intFirstPIPSPar = intLastAlgParMRS ,   ///< first PIPS int parameter
   /// first allowed new int parameter for derived classes
   intLastAlgParPIPS = intFirstPIPSPar + PIPS_NUM_INT_PARS
   };
@@ -148,7 +148,7 @@ class PIPSMILPSolver : public MILPSolver
   * value strLastAlgParPIPS is provided so that the list can be easily
   * further extended by derived classes. */
  enum str_par_type_PIPS {
-  strFirstPIPSPar = strLastAlgParMILP ,  ///< first PIPS string parameter
+  strFirstPIPSPar = strLastAlgParMRS ,  ///< first PIPS string parameter
   /// first allowed new string parameter for derived classes
   strLastAlgParPIPS = strFirstPIPSPar + PIPS_NUM_STR_PARS
   };

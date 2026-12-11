@@ -33,7 +33,7 @@
 
 #include <osqp.h>
 
-#include "MILPSolver.h"
+#include "MILPRelaxationSolver.h"
 
 /*--------------------------------------------------------------------------*/
 /*--------------------------- NAMESPACE ------------------------------------*/
@@ -121,7 +121,7 @@ namespace SMSpp_di_unipi_it
  *   statuses of OSQP, nor when the infeasibility of crossing sides is seen
  *   before OSQP is called. */
 
-class OSQPMILPSolver : public MILPSolver
+class OSQPMILPSolver : public MILPRelaxationSolver
 {
 /*--------------------------------------------------------------------------*/
 /*----------------------- PUBLIC PART OF THE CLASS -------------------------*/
@@ -146,7 +146,7 @@ class OSQPMILPSolver : public MILPSolver
    * and dual solution of the previous one, on the variables and rows that
    * are still there [see MILPSolver::previous_column_index()], the new ones
    * at 0; if 0, each solve starts from zero. */
-  intOSQPWarmStart = intLastAlgParMILP ,
+  intOSQPWarmStart = intLastAlgParMRS ,
   /// whether the solution of the ADMM is polished (default 1)
   intOSQPPolishing ,
   /// number of iterative refinement steps of the polishing (default 3)
@@ -299,8 +299,8 @@ class OSQPMILPSolver : public MILPSolver
  void set_par( idx_type par , double value ) override;
 
  [[nodiscard]] idx_type get_num_int_par( void ) const override {
-  return( MILPSolver::get_num_int_par()
-	  + intLastAlgParOSQP - intLastAlgParMILP );
+  return( MILPRelaxationSolver::get_num_int_par()
+	  + intLastAlgParOSQP - intLastAlgParMRS );
   }
 
  [[nodiscard]] idx_type get_num_dbl_par( void ) const override {

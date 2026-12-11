@@ -29,7 +29,7 @@
 #include <string>
 #include <vector>
 
-#include "MILPSolver.h"
+#include "MILPRelaxationSolver.h"
 
 /*--------------------------------------------------------------------------*/
 /*----------------------- FORWARD DECLARATIONS -----------------------------*/
@@ -115,7 +115,7 @@ namespace SMSpp_di_unipi_it
  *   has_var_direction() / has_dual_direction() interface of CDASolver is
  *   not implemented. */
 
-class QPOASESMILPSolver : public MILPSolver
+class QPOASESMILPSolver : public MILPRelaxationSolver
 {
 /*--------------------------------------------------------------------------*/
 /*----------------------- PUBLIC PART OF THE CLASS -------------------------*/
@@ -146,7 +146,7 @@ class QPOASESMILPSolver : public MILPSolver
    * up for a solve from scratch if it takes more than half as many working
    * set recalculations as variables and rows (at least 10); if 0, each
    * solve starts from scratch. */
-  intQPOASESHotStart = intLastAlgParMILP ,
+  intQPOASESHotStart = intLastAlgParMRS ,
   /// the set of Options of qpOASES the other parameters change
   /**< 0 [default] for the default Options of qpOASES, 1 for those it calls
    * reliable, 2 for those it calls MPC (faster, but with a singular H they
@@ -294,8 +294,8 @@ class QPOASESMILPSolver : public MILPSolver
  void set_par( idx_type par , double value ) override;
 
  [[nodiscard]] idx_type get_num_int_par( void ) const override {
-  return( MILPSolver::get_num_int_par()
-	  + intLastAlgParQPOASES - intLastAlgParMILP );
+  return( MILPRelaxationSolver::get_num_int_par()
+	  + intLastAlgParQPOASES - intLastAlgParMRS );
   }
 
  [[nodiscard]] idx_type get_num_dbl_par( void ) const override {

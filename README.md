@@ -101,16 +101,6 @@ Currently available derived classes are:
   data of every depth are shared by the solvers of a parallel exploration
   through the `GlobalInformation`
 
-- `MILPRelaxationSolver`, the continuous relaxation solved by any
-  `:MILPSolver`, chosen by its name, as a `RelaxationSolver` of a
-  branch-and-bound driver such as `BranchAndXSolver`: the branchings change
-  the bounds of the integer variables in the `Block`, the variable is chosen
-  by the `BranchingRule` of SMS++ (the most fractional one, strong
-  branching, a learned rule, with the estimates of the pseudocosts), and
-  each node starts from the basis of its father [see `MILPSolverState`]
-  with `GRBMILPSolver`, `CPXMILPSolver`, `DAQPMILPSolver` and, for an LP,
-  `HiGHSMILPSolver`
-
 - `DAQPMILPSolver`, providing the interface with the open-source dual
   active-set solver [DAQP](https://github.com/darnstrom/daqp) (convex QP
   and LP problems with linear constraints, dense, no integer variables)
@@ -171,6 +161,19 @@ by `MILPSolver` itself against the optimality conditions: with the parameter
 the solution are measured on the `Block` after each solve, and a solution
 that exceeds the tolerance is reported as `kError` (only the primal residual
 is measured on a MIP, or when the back-end gives no duals).
+
+Every back-end derives from `MILPRelaxationSolver`, which makes it a
+`RelaxationSolver` of a branch-and-bound driver such as `BranchAndXSolver`:
+named in the `BlockSolverConfig` of the driver with `intRelaxIntVars` 1 in
+its `ComputeConfig`, the back-end solves the continuous relaxation of each
+node, the branchings change the bounds of the integer variables in the
+solver only, with no `Modification` (in the `Block` for a back-end that
+cannot write them there), the variable is chosen by the `BranchingRule` of
+SMS++ (the most fractional one, strong branching, a learned rule, with the
+estimates of the pseudocosts), and each node starts from the basis of its
+father [see `MILPSolverState`] with `GRBMILPSolver`, `CPXMILPSolver`,
+`DAQPMILPSolver` and, for an LP, `HiGHSMILPSolver`. A back-end that is not
+driven as a `RelaxationSolver` solves as a plain `:MILPSolver`.
 
 Recent versions of every underlying solver are supported via a mechanism
 that auto-generates the `*_defs.h` and `*_maps.h` files for the version

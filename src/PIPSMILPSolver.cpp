@@ -68,7 +68,7 @@ SMSpp_insert_in_factory_cpp_0( PIPSMILPSolver );
 /*--------------------------------------------------------------------------*/
 
 PIPSMILPSolver::PIPSMILPSolver( void ) :
- MILPSolver() , pips_tree( nullptr ) , pips_interface( nullptr ) { }
+ MILPRelaxationSolver() , pips_tree( nullptr ) , pips_interface( nullptr ) { }
 
 /*--------------------------------------------------------------------------*/
 
@@ -155,7 +155,7 @@ void PIPSMILPSolver::set_Block( Block * block )
 		} );
   }
 
- MILPSolver::set_Block( block );
+ MILPRelaxationSolver::set_Block( block );
 }
 
 /*--------------------------------------------------------------------------*/
@@ -782,7 +782,7 @@ void PIPSMILPSolver::set_par( idx_type par , int value )
   return;
   }
 
- MILPSolver::set_par( par , value );
+ MILPRelaxationSolver::set_par( par , value );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -795,7 +795,7 @@ void PIPSMILPSolver::set_par( idx_type par , double value )
   return;
   }
 
- MILPSolver::set_par( par , value );
+ MILPRelaxationSolver::set_par( par , value );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -816,14 +816,14 @@ void PIPSMILPSolver::set_par( idx_type par , std::string && value )
   pipsipmpp::options::set_parameter( "WRITE_ORIGINAL_PROBLEM_TO_LP" ,
 				     value );
 
- MILPSolver::set_par( par , std::move( value ) );
+ MILPRelaxationSolver::set_par( par , std::move( value ) );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
 
 Solver::idx_type PIPSMILPSolver::get_num_int_par( void ) const {
- return( MILPSolver::get_num_int_par()
-	 + intLastAlgParPIPS - intLastAlgParMILP );
+ return( MILPRelaxationSolver::get_num_int_par()
+	 + intLastAlgParPIPS - intLastAlgParMRS );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -836,8 +836,8 @@ Solver::idx_type PIPSMILPSolver::get_num_dbl_par( void ) const {
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
 
 Solver::idx_type PIPSMILPSolver::get_num_str_par( void ) const {
- return( MILPSolver::get_num_str_par()
-	 + strLastAlgParPIPS - strLastAlgParMILP );
+ return( MILPRelaxationSolver::get_num_str_par()
+	 + strLastAlgParPIPS - strLastAlgParMRS );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -856,7 +856,7 @@ int PIPSMILPSolver::get_dflt_int_par( idx_type par ) const
  if( par == intMaxThread )
   return( 0 );
 
- return( MILPSolver::get_dflt_int_par( par ) );
+ return( MILPRelaxationSolver::get_dflt_int_par( par ) );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -885,7 +885,7 @@ const std::string & PIPSMILPSolver::get_dflt_str_par( idx_type par ) const
   return( value );
   }
 
- return( MILPSolver::get_dflt_str_par( par ) );
+ return( MILPRelaxationSolver::get_dflt_str_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -904,7 +904,7 @@ int PIPSMILPSolver::get_int_par( idx_type par ) const
  if( Pp.size() > 0 )
   return( pipsipmpp::options::get_int_parameter( Pp ) );
 
- return( MILPSolver::get_int_par( par ) );
+ return( MILPRelaxationSolver::get_int_par( par ) );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -931,7 +931,7 @@ const std::string & PIPSMILPSolver::get_str_par( idx_type par ) const
   return( value );
   }
 
- return( MILPSolver::get_str_par( par ) );
+ return( MILPRelaxationSolver::get_str_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -940,7 +940,7 @@ Solver::idx_type PIPSMILPSolver::int_par_str2idx(
 					     const std::string & name ) const
 {
  // check with MILPSolver first
- idx_type idx = MILPSolver::int_par_str2idx( name );
+ idx_type idx = MILPRelaxationSolver::int_par_str2idx( name );
  if( idx < Inf< idx_type >() )
   return( idx );
 
@@ -970,7 +970,7 @@ const std::string & PIPSMILPSolver::int_par_idx2str( idx_type idx ) const
   return( par_name );
   }
 
- return( MILPSolver::int_par_idx2str( idx ) );
+ return( MILPRelaxationSolver::int_par_idx2str( idx ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -1018,7 +1018,7 @@ Solver::idx_type PIPSMILPSolver::str_par_str2idx( const std::string & name )
  const
 {
  // check with MILPSolver first
- idx_type idx = MILPSolver::str_par_str2idx( name );
+ idx_type idx = MILPRelaxationSolver::str_par_str2idx( name );
  if( idx < Inf< idx_type >() )
   return( idx );
 
@@ -1048,7 +1048,7 @@ const std::string & PIPSMILPSolver::str_par_idx2str( idx_type idx ) const
   return( par_name );
   }
 
- return( MILPSolver::str_par_idx2str( idx ) );
+ return( MILPRelaxationSolver::str_par_idx2str( idx ) );
  }
 
 /*--------------------------------------------------------------------------*/

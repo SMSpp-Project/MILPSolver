@@ -67,7 +67,7 @@ SMSpp_insert_in_factory_cpp_0( QPOASESMILPSolver );
 /*--------------------- CONSTRUCTOR AND DESTRUCTOR -------------------------*/
 /*--------------------------------------------------------------------------*/
 
-QPOASESMILPSolver::QPOASESMILPSolver( void ) : MILPSolver() ,
+QPOASESMILPSolver::QPOASESMILPSolver( void ) : MILPRelaxationSolver() ,
  d_options( std::make_unique< qpOASES::Options >() )
 {
  set_print_level();
@@ -626,7 +626,7 @@ void QPOASESMILPSolver::set_par( idx_type par , int value )
     }
   }
 
- MILPSolver::set_par( par , value );
+ MILPRelaxationSolver::set_par( par , value );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -644,7 +644,7 @@ void QPOASESMILPSolver::set_par( idx_type par , double value )
   return;
   }
 
- MILPSolver::set_par( par , value );
+ MILPRelaxationSolver::set_par( par , value );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -664,7 +664,7 @@ int QPOASESMILPSolver::get_dflt_int_par( idx_type par ) const
   case( intQPOASESRefineSteps ): return( o.numRefinementSteps );
   }
 
- return( MILPSolver::get_dflt_int_par( par ) );
+ return( MILPRelaxationSolver::get_dflt_int_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -704,7 +704,7 @@ int QPOASESMILPSolver::get_int_par( idx_type par ) const
   case( intQPOASESRefineSteps ): return( o.numRefinementSteps );
   }
 
- return( MILPSolver::get_int_par( par ) );
+ return( MILPRelaxationSolver::get_int_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -734,19 +734,19 @@ Solver::idx_type QPOASESMILPSolver::int_par_str2idx(
  auto it = std::find( QPOASES_int_pars_str.begin() ,
 		      QPOASES_int_pars_str.end() , name );
  if( it != QPOASES_int_pars_str.end() )
-  return( intLastAlgParMILP + ( it - QPOASES_int_pars_str.begin() ) );
+  return( intLastAlgParMRS + ( it - QPOASES_int_pars_str.begin() ) );
 
- return( MILPSolver::int_par_str2idx( name ) );
+ return( MILPRelaxationSolver::int_par_str2idx( name ) );
  }
 
 /*--------------------------------------------------------------------------*/
 
 const std::string & QPOASESMILPSolver::int_par_idx2str( idx_type idx ) const
 {
- if( ( idx >= intLastAlgParMILP ) && ( idx < intLastAlgParQPOASES ) )
-  return( QPOASES_int_pars_str[ idx - intLastAlgParMILP ] );
+ if( ( idx >= intLastAlgParMRS ) && ( idx < intLastAlgParQPOASES ) )
+  return( QPOASES_int_pars_str[ idx - intLastAlgParMRS ] );
 
- return( MILPSolver::int_par_idx2str( idx ) );
+ return( MILPRelaxationSolver::int_par_idx2str( idx ) );
  }
 
 /*--------------------------------------------------------------------------*/

@@ -144,7 +144,7 @@ class SMSpp_di_unipi_it::SCIPMILPSolver_CutOff : public scip::ObjEventhdlr
 /*--------------------------------------------------------------------------*/
 
 SCIPMILPSolver::SCIPMILPSolver() :
-MILPSolver() , f_callback_set( false ) ,
+MILPRelaxationSolver() , f_callback_set( false ) ,
 UpCutOff( Inf< double >() ) , LwCutOff( -Inf< double >() ) ,
 f_cutoff_on( false )
 {
@@ -736,7 +736,7 @@ Solver::OFValue SCIPMILPSolver::get_lb( void )
               "SCIPMILPSolver::get_lb: Objective type not yet defined" ) );
   }
 
- return( lower_bound );
+ return( safe_bound_or( lower_bound , true ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -773,7 +773,7 @@ Solver::OFValue SCIPMILPSolver::get_ub( void )
               "SCIPMILPSolver::get_ub: Objective type not yet defined" ) );
   }
 
- return( upper_bound );
+ return( safe_bound_or( upper_bound , false ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -1263,6 +1263,32 @@ void SCIPMILPSolver::bound_modification( const OneVarConstraintMod * mod )
               "invalid type of OneVarConstraintMod" ) );
   }
  }  // end( SCIPMILPSolver::bound_modification )
+
+/*--------------------------------------------------------------------------*/
+
+bool SCIPMILPSolver::write_col_bounds( const ColVariable & var )
+{
+ auto idx = index_of_variable( & var );
+ if( idx == Inf< int >() )
+  return( false );
+ if( var.is_fixed() )  // the fixed value wins [see var_modification()]
+  return( true );
+ if( SCIPisTransformed( scip ) )
+  SCIP_CALL_ABORT( SCIPfreeTransform( scip ) );
+ auto scip_var = vars[ idx ];
+ auto bd = SCIPMILPSolver::get_problem_bounds( var );
+ // a column that SCIP has made binary is integer again if the bounds are
+ // not { 0 , 1 } [see bound_modification()]
+ if( ( SCIPvarGetType( scip_var ) == SCIP_VARTYPE_BINARY ) &&
+     ( ( bd[ 0 ] != 0 ) || ( bd[ 1 ] != 1 ) ) ) {
+  SCIP_Bool inf;
+  SCIP_CALL_ABORT( SCIPchgVarType( scip , scip_var , SCIP_VARTYPE_INTEGER ,
+				   & inf ) );
+  }
+ SCIP_CALL_ABORT( SCIPchgVarLb( scip , scip_var , bd[ 0 ] ) );
+ SCIP_CALL_ABORT( SCIPchgVarUb( scip , scip_var , bd[ 1 ] ) );
+ return( true );
+ }
 
 /*--------------------------------------------------------------------------*/
 
@@ -2309,7 +2335,7 @@ void SCIPMILPSolver::set_par( idx_type par, int value )
   return;
   }
 
- MILPSolver::set_par( par, value );
+ MILPRelaxationSolver::set_par( par, value );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2357,7 +2383,7 @@ void SCIPMILPSolver::set_par( idx_type par , double value )
   return;
   }
 
- MILPSolver::set_par( par , value );
+ MILPRelaxationSolver::set_par( par , value );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2389,7 +2415,7 @@ void SCIPMILPSolver::set_par( idx_type par , std::string && value )
   return;
   }
 
- MILPSolver::set_par( par , std::move( value ) );
+ MILPRelaxationSolver::set_par( par , std::move( value ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2446,16 +2472,16 @@ void SCIPMILPSolver::set_par( idx_type par ,
 
 ThinComputeInterface::idx_type SCIPMILPSolver::get_num_int_par( void ) const
 {
- return( MILPSolver::get_num_int_par() + intLastAlgParSCPS
-	                               - intLastAlgParMILP );
+ return( MILPRelaxationSolver::get_num_int_par() + intLastAlgParSCPS
+	                               - intLastAlgParMRS );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
 
 ThinComputeInterface::idx_type SCIPMILPSolver::get_num_str_par( void ) const
 {
- return( MILPSolver::get_num_str_par() + strLastAlgParSCPS
-	                               - strLastAlgParMILP );
+ return( MILPRelaxationSolver::get_num_str_par() + strLastAlgParSCPS
+	                               - strLastAlgParMRS );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -2530,7 +2556,7 @@ int SCIPMILPSolver::get_int_par( idx_type par ) const
    }
   }
 
- return( MILPSolver::get_int_par( par ) );
+ return( MILPRelaxationSolver::get_int_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2604,7 +2630,7 @@ const std::string & SCIPMILPSolver::get_str_par( idx_type par ) const
    }
   }
 
- return( MILPSolver::get_str_par( par ) );
+ return( MILPRelaxationSolver::get_str_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2676,7 +2702,7 @@ int SCIPMILPSolver::get_dflt_int_par( idx_type par ) const
    }
   }
 
- return( MILPSolver::get_dflt_int_par( par ) );
+ return( MILPRelaxationSolver::get_dflt_int_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2750,7 +2776,7 @@ const std::string & SCIPMILPSolver::get_dflt_str_par( idx_type par ) const
    }
   }
 
- return( MILPSolver::get_dflt_str_par( par ) );
+ return( MILPRelaxationSolver::get_dflt_str_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2797,7 +2823,7 @@ Solver::idx_type SCIPMILPSolver::int_par_str2idx( const std::string & name )
  if( ( it != SCIP_to_SMSpp_int_pars.end() ) && ( it->first == name ) )
   return( it->second );
 
- return( MILPSolver::int_par_str2idx( name ) );
+ return( MILPRelaxationSolver::int_par_str2idx( name ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2816,7 +2842,7 @@ const std::string & SCIPMILPSolver::int_par_idx2str( idx_type idx ) const
   return( SMSpp_to_SCIP_int_pars[ idx - intFirstSCIPPar ] );
 
 
- return( MILPSolver::int_par_idx2str( idx ) );
+ return( MILPRelaxationSolver::int_par_idx2str( idx ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2863,7 +2889,7 @@ Solver::idx_type SCIPMILPSolver::str_par_str2idx( const std::string & name )
  if( ( it != SCIP_to_SMSpp_str_pars.end() ) && ( it->first == name ) )
   return( it->second );
 
- return( MILPSolver::str_par_str2idx( name ) );
+ return( MILPRelaxationSolver::str_par_str2idx( name ) );
 }
 
 /*--------------------------------------------------------------------------*/
@@ -2874,7 +2900,7 @@ const std::string & SCIPMILPSolver::str_par_idx2str( idx_type idx ) const
  if( ( idx >= strFirstSCIPPar ) && ( idx < strLastAlgParSCPS ) )
   return( SMSpp_to_SCIP_str_pars[ idx - strFirstSCIPPar ] );
 
- return( MILPSolver::str_par_idx2str( idx ) );
+ return( MILPRelaxationSolver::str_par_idx2str( idx ) );
  }
 
 /*--------------------------------------------------------------------------*/

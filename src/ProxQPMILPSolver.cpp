@@ -77,7 +77,7 @@ SMSpp_insert_in_factory_cpp_0( ProxQPMILPSolver );
 /*--------------------- CONSTRUCTOR AND DESTRUCTOR -------------------------*/
 /*--------------------------------------------------------------------------*/
 
-ProxQPMILPSolver::ProxQPMILPSolver( void ) : MILPSolver()
+ProxQPMILPSolver::ProxQPMILPSolver( void ) : MILPRelaxationSolver()
 {
  d_eps_abs = ProxQP_dflt_eps_abs;
  d_eps_rel = ProxQP_dflt.eps_rel;
@@ -685,7 +685,7 @@ void ProxQPMILPSolver::set_par( idx_type par , int value )
   case( intProxQPCheckDualityGap ): d_check_gap = bool( value ); return;
   }
 
- MILPSolver::set_par( par , value );
+ MILPRelaxationSolver::set_par( par , value );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -711,7 +711,7 @@ void ProxQPMILPSolver::set_par( idx_type par , double value )
    }
   }
 
- MILPSolver::set_par( par , value );
+ MILPRelaxationSolver::set_par( par , value );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -726,7 +726,7 @@ int ProxQPMILPSolver::get_dflt_int_par( idx_type par ) const
   case( intProxQPCheckDualityGap ): return( ProxQP_dflt.check_duality_gap );
   }
 
- return( MILPSolver::get_dflt_int_par( par ) );
+ return( MILPRelaxationSolver::get_dflt_int_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -760,7 +760,7 @@ int ProxQPMILPSolver::get_int_par( idx_type par ) const
   case( intProxQPCheckDualityGap ): return( d_check_gap );
   }
 
- return( MILPSolver::get_int_par( par ) );
+ return( MILPRelaxationSolver::get_int_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -788,19 +788,19 @@ Solver::idx_type ProxQPMILPSolver::int_par_str2idx( const std::string & name )
  auto it = std::find( ProxQP_int_pars_str.begin() ,
 		      ProxQP_int_pars_str.end() , name );
  if( it != ProxQP_int_pars_str.end() )
-  return( intLastAlgParMILP + ( it - ProxQP_int_pars_str.begin() ) );
+  return( intLastAlgParMRS + ( it - ProxQP_int_pars_str.begin() ) );
 
- return( MILPSolver::int_par_str2idx( name ) );
+ return( MILPRelaxationSolver::int_par_str2idx( name ) );
  }
 
 /*--------------------------------------------------------------------------*/
 
 const std::string & ProxQPMILPSolver::int_par_idx2str( idx_type idx ) const
 {
- if( ( idx >= intLastAlgParMILP ) && ( idx < intLastAlgParProxQP ) )
-  return( ProxQP_int_pars_str[ idx - intLastAlgParMILP ] );
+ if( ( idx >= intLastAlgParMRS ) && ( idx < intLastAlgParProxQP ) )
+  return( ProxQP_int_pars_str[ idx - intLastAlgParMRS ] );
 
- return( MILPSolver::int_par_idx2str( idx ) );
+ return( MILPRelaxationSolver::int_par_idx2str( idx ) );
  }
 
 /*--------------------------------------------------------------------------*/

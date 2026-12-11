@@ -35,7 +35,7 @@
 #include <string>
 #include <vector>
 
-#include "MILPSolver.h"
+#include "MILPRelaxationSolver.h"
 
 /*--------------------------------------------------------------------------*/
 /*--------------------------- NAMESPACE ------------------------------------*/
@@ -323,9 +323,16 @@ struct FQPath
  *   parameters they depend on have not changed [see FQDepthData], which is
  *   the case of a change of c, of the right-hand sides or of the bounds that
  *   neither decide the shift nor make a bound finite or infinite, and only
- *   the minimum with no row is computed again. */
+ *   the minimum with no row is computed again.
+ *
+ * As every back-end of MILPSolver, FASTQPAMILPSolver is a RelaxationSolver
+ * [see MILPRelaxationSolver], whose relaxation is the continuous one with
+ * intRelaxIntVars == 1, solved by the dual of the root; the nodes of its own
+ * search are given to a branch-and-bound driver one at a time by
+ * FASTQPARelaxationSolver, which redefines the methods of the
+ * RelaxationSolver. */
 
-class FASTQPAMILPSolver : public MILPSolver
+class FASTQPAMILPSolver : public MILPRelaxationSolver
 {
 /*--------------------------------------------------------------------------*/
 /*----------------------- PUBLIC PART OF THE CLASS -------------------------*/
@@ -349,7 +356,7 @@ class FASTQPAMILPSolver : public MILPSolver
    * multipliers of its father and from the active set estimated there (as
    * in section 3.3 of the paper); if 0, from the zero multipliers and the
    * active set estimated at them. */
-  intFQWarmStart = intLastAlgParMILP ,
+  intFQWarmStart = intLastAlgParMRS ,
   /// whether a node is pruned as soon as a dual iterate reaches the cutoff
   /**< If 1 [default], the dual of a node stops, and the node is pruned, as
    * soon as an iterate gives a lower bound reaching the incumbent (as in
@@ -602,8 +609,8 @@ class FASTQPAMILPSolver : public MILPSolver
  void set_par( idx_type par , double value ) override;
 
  [[nodiscard]] idx_type get_num_int_par( void ) const override {
-  return( MILPSolver::get_num_int_par() + intLastAlgParFQ -
-	   intLastAlgParMILP );
+  return( MILPRelaxationSolver::get_num_int_par() + intLastAlgParFQ -
+	   intLastAlgParMRS );
   }
 
  [[nodiscard]] idx_type get_num_dbl_par( void ) const override {

@@ -110,8 +110,10 @@ namespace SMSpp_di_unipi_it
  * basis of a simplex method (GRBMILPSolver, CPXMILPSolver, HiGHSMILPSolver
  * on an LP), or the working set of an active-set method (DAQPMILPSolver),
  * one status per column and one per row of the model of the back-end, in
- * its own codes. The State is only good for the back-end that has given
- * it, whose classname() it carries, and the back-ends ignore any other. */
+ * its own codes, together with the bounds of the columns that are in the
+ * solver only [see MILPSolver::write_col_bounds()]. The State is only good
+ * for the back-end that has given it, whose classname() it carries, and
+ * the back-ends ignore any other. */
 
 class MILPSolverState : public State
 {
@@ -146,7 +148,10 @@ class MILPSolverState : public State
   * "MILPS_NumCol" and "MILPS_NumRow" and the variables "MILPS_ColStat",
   * indexed over the first, and "MILPS_RowStat", indexed over the second,
   * both of type netCDF::NcInt, with the statuses (a variable whose
-  * dimension is 0 is not there). */
+  * dimension is 0 is not there); if there are bounds in the solver only,
+  * the dimension "MILPS_NumBnd" and the variables "MILPS_BndCol", of type
+  * netCDF::NcInt, "MILPS_BndLB" and "MILPS_BndUB", of type
+  * netCDF::NcDouble, indexed over it, with the columns and their bounds. */
 
  void serialize( netCDF::NcGroup & group ) const override;
 
@@ -157,6 +162,12 @@ class MILPSolverState : public State
  std::string solver;           ///< the classname() of the back-end
  std::vector< int > col_stat;  ///< the statuses of the columns
  std::vector< int > row_stat;  ///< the statuses of the rows
+
+ /// the columns with bounds in the solver only [see
+ /// MILPSolver::write_col_bounds()], with their lower and upper ones
+ std::vector< int > bnd_col;
+ std::vector< double > bnd_lb;  ///< the lower bounds of bnd_col
+ std::vector< double > bnd_ub;  ///< the upper bounds of bnd_col
 
 /*--------------------------------------------------------------------------*/
 /*--------------------- PROTECTED PART OF THE CLASS ------------------------*/
@@ -403,8 +414,12 @@ class MILPSolver : public CDASolver
    * solution is, up to the rounding of these sums, and it is \f$ - \infty
    * \f$ as soon as a \f$ z_j \neq 0 \f$ points to an infinite bound, which
    * happens on any variable with no bound on one side (integer or not)
-   * unless \f$ z_j \f$ is exactly 0. The default is 0, i.e., no bound is
-   * computed and the Block is not written. */
+   * unless \f$ z_j \f$ is exactly 0. A finite safe bound replaces the
+   * get_lb() of a minimization (the get_ub() of a maximization) of
+   * GRBMILPSolver, CPXMILPSolver, HiGHSMILPSolver, SCIPMILPSolver and
+   * DAQPMILPSolver, which is how a driver such as BranchAndXSolver bounds a
+   * node with it [see MILPRelaxationSolver]. The default is 0, i.e., no
+   * bound is computed and the Block is not written. */
   intSafeBound ,
   intLastAlgParMILP  ///< 1st allowed new int parameter for derived classes
   };
@@ -1266,16 +1281,37 @@ class MILPSolver : public CDASolver
  /** Writes in \p x the value of each column in the solution, in the
   * natural format of write_var_solution(), i.e., x[ i ] is the value of the
   * ColVariable of the i-th column [see variable_with_index()]; with no
-  * solution it throws as get_var_solution() does. Unlike
-  * get_var_solution(), nothing is written in the Block, so that a caller
-  * that only reads the values (say, to choose a variable to branch upon)
-  * needs no lock on it. The base
-  * class throws std::logic_error: GRBMILPSolver, CPXMILPSolver,
-  * HiGHSMILPSolver, SCIPMILPSolver and DAQPMILPSolver implement it, and
-  * their get_var_solution() is this method followed by
-  * write_var_solution(). */
+  * solution it throws as get_var_solution() does. GRBMILPSolver,
+  * CPXMILPSolver, HiGHSMILPSolver, SCIPMILPSolver and DAQPMILPSolver read
+  * it from the back-end, with nothing written in the Block, so that a
+  * caller that only reads the values (say, to choose a variable to branch
+  * upon) needs no lock on it, and their get_var_solution() is this method
+  * followed by write_var_solution(); the base class writes the solution in
+  * the Block with get_var_solution() and reads it back. */
 
  virtual void get_col_solution( std::vector< double > & x );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// the State of the MILPSolver: the bounds in the solver only, if any
+ /** A MILPSolverState with the bounds that the solver has and the Block has
+  * not [see write_col_bounds()], nullptr if there are none; a back-end
+  * that gives the statuses of its columns and of its rows adds them to the
+  * same State. */
+
+ [[nodiscard]] State * get_State( void ) const override;
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// gives the MILPSolver the bounds in the solver only of a State
+ /** A MILPSolverState of this back-end replaces the bounds that the solver
+  * has and the Block has not with its own [see get_State()]; any other
+  * State is ignored. */
+
+ void put_State( const State & state ) override;
+
+ /// as put_State( const State & )
+ void put_State( State && state ) override {
+  MILPSolver::put_State( static_cast< const State & >( state ) );
+  }
 
 /** @} ---------------------------------------------------------------------*/
 /*------------------- METHODS FOR HANDLING THE PARAMETERS ------------------*/
@@ -1932,6 +1968,11 @@ class MILPSolver : public CDASolver
  /// the safe bound of the last compute() [see get_safe_bound()]
  double f_safe_bound = std::numeric_limits< double >::quiet_NaN();
 
+ /// bounds of columns in the solver only, intersected with those of the
+ /// Block by get_problem_bounds() [see write_col_bounds()]
+ std::unordered_map< const ColVariable * , std::array< double , 2 > >
+  f_col_bounds;
+
  /// objective coefficient removal tolerance (see dblObjRemovalTol)
  double obj_removal_tol = 1e-12;
 
@@ -2095,7 +2136,8 @@ class MILPSolver : public CDASolver
   *
   * The following two methods retrieve the upper and lower bound for the
   * given variable considering both the Variable bounds and all the active
-  * OneVarConstraints active for that Variable.
+  * OneVarConstraints active for that Variable, intersected with the bounds
+  * that the solver has and the Block has not [see write_col_bounds()].
   * @{ */
 
  /// gets the LB for the given variable in the problem
@@ -2113,9 +2155,31 @@ class MILPSolver : public CDASolver
  double check_kkt( void );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// the bound \p bound of a back-end, or the safe bound in its place
+ /** Returns #f_safe_bound if it is finite and it is a bound on the side
+  * of \p bound, i.e., \p lower is true (\p bound is the get_lb() of the
+  * back-end) and the problem is a minimization, or \p lower is false and
+  * it is a maximization; \p bound otherwise [see intSafeBound]. */
+
+ [[nodiscard]] OFValue safe_bound_or( OFValue bound , bool lower ) const {
+  return( std::isfinite( f_safe_bound ) && ( lower == ( objsense >= 0 ) ) ?
+	  OFValue( f_safe_bound ) : bound );
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
 
  virtual std::array< double , 2 > get_problem_bounds(
 					     const ColVariable & var ) const;
+
+ /// the bounds of \p var in the Block: those of its type and of all its
+ /// OneVarConstraint, without those in the solver only
+ static std::array< double , 2 > block_bounds( const ColVariable & var );
+
+ /// writes in \p st the bounds in the solver only [see write_col_bounds()]
+ void get_col_bounds( MILPSolverState & st ) const;
+
+ /// replaces the bounds in the solver only with those of \p st
+ void put_col_bounds( const MILPSolverState & st );
 
  /// restricts the bounds \p bd of the column of \p var to its value if fixed
  static void fix_bounds( const ColVariable & var ,
@@ -2451,6 +2515,30 @@ class MILPSolver : public CDASolver
               const std::vector< const RowConstraintMod * > & mods ) {
   return( false );
   }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// whether write_col_bounds() writes the bounds of a column in the solver
+ /** The base class answers true for a back-end that loads the problem again
+  * whole and changes its data in place [see reload_on_modification() and
+  * updates_in_place()]; GRBMILPSolver, CPXMILPSolver, HiGHSMILPSolver and
+  * SCIPMILPSolver answer true with their own calls. */
+
+ virtual bool can_write_col_bounds( void ) {
+  return( reload_on_modification() && updates_in_place() );
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// writes in the solver the bounds of the column of \p var
+ /** Writes in the solver, and only there, the bounds that
+  * get_problem_bounds() gives for \p var, i.e., those of the Block
+  * intersected with the ones of #f_col_bounds, the value of \p var if it is
+  * fixed; it is what the back-end does when it processes a
+  * OneVarConstraintMod, with no Modification. Returns false, with nothing
+  * done, if \p var has no column or the back-end cannot do it [see
+  * can_write_col_bounds()]; the base class writes them in lb and ub, for
+  * the next solve of a back-end that changes its data in place. */
+
+ virtual bool write_col_bounds( const ColVariable & var );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// Checks if the given function is an objective function

@@ -442,7 +442,7 @@ void QuadProgMILPSolver::set_par( idx_type par , int value )
   return;
   }
 
- MILPSolver::set_par( par , value );
+ MILPRelaxationSolver::set_par( par , value );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -454,7 +454,7 @@ void QuadProgMILPSolver::set_par( idx_type par , double value )
   return;
   }
 
- MILPSolver::set_par( par , value );
+ MILPRelaxationSolver::set_par( par , value );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -464,7 +464,7 @@ int QuadProgMILPSolver::get_dflt_int_par( idx_type par ) const
  if( par == intQuadProgReuseFactor )
   return( 1 );
 
- return( MILPSolver::get_dflt_int_par( par ) );
+ return( MILPRelaxationSolver::get_dflt_int_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -484,7 +484,7 @@ int QuadProgMILPSolver::get_int_par( idx_type par ) const
  if( par == intQuadProgReuseFactor )
   return( d_reuse );
 
- return( MILPSolver::get_int_par( par ) );
+ return( MILPRelaxationSolver::get_int_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -505,19 +505,19 @@ Solver::idx_type QuadProgMILPSolver::int_par_str2idx(
  auto it = std::find( QuadProg_int_pars_str.begin() ,
 		      QuadProg_int_pars_str.end() , name );
  if( it != QuadProg_int_pars_str.end() )
-  return( intLastAlgParMILP + ( it - QuadProg_int_pars_str.begin() ) );
+  return( intLastAlgParMRS + ( it - QuadProg_int_pars_str.begin() ) );
 
- return( MILPSolver::int_par_str2idx( name ) );
+ return( MILPRelaxationSolver::int_par_str2idx( name ) );
  }
 
 /*--------------------------------------------------------------------------*/
 
 const std::string & QuadProgMILPSolver::int_par_idx2str( idx_type idx ) const
 {
- if( ( idx >= intLastAlgParMILP ) && ( idx < intLastAlgParQuadProg ) )
-  return( QuadProg_int_pars_str[ idx - intLastAlgParMILP ] );
+ if( ( idx >= intLastAlgParMRS ) && ( idx < intLastAlgParQuadProg ) )
+  return( QuadProg_int_pars_str[ idx - intLastAlgParMRS ] );
 
- return( MILPSolver::int_par_idx2str( idx ) );
+ return( MILPRelaxationSolver::int_par_idx2str( idx ) );
  }
 
 /*--------------------------------------------------------------------------*/

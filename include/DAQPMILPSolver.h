@@ -31,7 +31,7 @@
 #include <string>
 #include <vector>
 
-#include "MILPSolver.h"
+#include "MILPRelaxationSolver.h"
 
 #include <daqp/api.h>
 
@@ -100,7 +100,7 @@ namespace SMSpp_di_unipi_it
  *   has_var_direction() / has_dual_direction() interface of CDASolver is
  *   not implemented. */
 
-class DAQPMILPSolver : public MILPSolver
+class DAQPMILPSolver : public MILPRelaxationSolver
 {
 /*--------------------------------------------------------------------------*/
 /*----------------------- PUBLIC PART OF THE CLASS -------------------------*/
@@ -126,7 +126,7 @@ class DAQPMILPSolver : public MILPSolver
    * previous one, on the variables and rows that are still there [see
    * MILPSolver::previous_column_index()], the new ones inactive; if 0,
    * each solve starts from the empty working set. */
-  intDAQPWarmStart = intLastAlgParMILP ,
+  intDAQPWarmStart = intLastAlgParMRS ,
   /// how the equality constraints are eliminated before the solve
   /**< The value of eq_reduction in DAQPSettings: -1 never, 0 [default]
    * only in a solve from scratch, 1 also in a warm-started one; ignored by
@@ -271,8 +271,8 @@ class DAQPMILPSolver : public MILPSolver
  void set_par( idx_type par , double value ) override;
 
  [[nodiscard]] idx_type get_num_int_par( void ) const override {
-  return( MILPSolver::get_num_int_par()
-	  + intLastAlgParDAQP - intLastAlgParMILP );
+  return( MILPRelaxationSolver::get_num_int_par()
+	  + intLastAlgParDAQP - intLastAlgParMRS );
   }
 
  [[nodiscard]] idx_type get_num_dbl_par( void ) const override {

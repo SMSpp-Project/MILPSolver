@@ -63,23 +63,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   solvers on the same problem in the `GlobalInformation`, under
   `FASTQPARelaxationSolver::str_FQDepthData`
 
-- `MILPRelaxationSolver`, a `RelaxationSolver` and `BranchEstimator`
-  (registered in the factory) whose node is the continuous relaxation of the
-  `Block` solved by an inner `:MILPSolver` that it owns, created by the
-  factory out of `strInnerSolverName` and given the `ComputeConfig` of
-  `strInnerSolverCfg`, which must set `intRelaxIntVars` to 1; the
-  branchings are `MILPRelaxationChange`, i.e., `AbstractChange` (`eChgLB`,
-  `eChgUB`, or `eFixX` on a variable whose type bounds it) applied to the
-  `Block`, whose `Modification` reach the inner `Solver`, so that an integer
-  variable needs a `BoxConstraint` (or an `LBConstraint` and an
-  `UBConstraint`); the variable branched upon is chosen among the
+- `MILPRelaxationSolver`, between `MILPSolver` and all the back-ends, which
+  makes each of them a `RelaxationSolver` and a `BranchEstimator`, so that
+  a branch-and-bound driver such as `BranchAndXSolver` has a back-end named
+  in its `BlockSolverConfig` solve the relaxation of its nodes, with its own
+  `Modification`, warm start and parameters: the continuous relaxation with
+  `intRelaxIntVars` 1 in the `ComputeConfig` of the back-end, the problem
+  itself with 0; nothing of the solve changes, hence a back-end that is not
+  driven as a `RelaxationSolver` solves exactly as before. The branchings
+  are `MILPRelaxationChange`, i.e., `AbstractChange` (`eChgLB`, `eChgUB`,
+  or `eFixX` on a variable whose type bounds it), which `apply()` applies
+  to the bounds of the column in the solver only, with no `Modification`,
+  when the back-end can write them there [see
+  `MILPSolver::write_col_bounds()`], and to the `Block` otherwise, an
+  integer variable needing then a `BoxConstraint` (or an `LBConstraint` and
+  an `UBConstraint`); the variable branched upon is chosen among the
   fractional integer ones by the `BranchingRule` of SMS++
   (`intBranchStrategy`, `intStrongCands`, `strStrongLog`,
-  `strBranchModel`), its children are given the nearer side first, with
-  the estimates of the pseudocosts with `intBranchEstimate`; the `State` is
-  that of the inner `Solver`, a node with all the integer variables within
-  `dblIntFeasTol` gives its solution rounded as a true one, and the bound is
-  the safe one of `intSafeBound` when the inner `Solver` computes it finite
+  `strBranchModel`), its children are given the nearer side
+  first, with the estimates of the pseudocosts with `intBranchEstimate`
+  (`strEstimateModel`); the `State` of a node is that of the back-end, with
+  the bounds of the branchings, and a node with all the integer variables
+  within `dblIntFeasTol` gives its solution rounded as a true one
 
 - `MILPSolverState`, the `State` of a `:MILPSolver` (registered in the
   factory): the status of each column and row, which `GRBMILPSolver` and
@@ -89,17 +94,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   gives none for a QP); `get_State()` returns `nullptr` when there is no
   basis, and `put_State()` gives the next solve its basis
 
-- `MILPSolver::get_col_solution()`, the primal solution by column with
-  nothing written in the `Block`, implemented by `GRBMILPSolver`,
-  `CPXMILPSolver`, `HiGHSMILPSolver`, `SCIPMILPSolver` and
-  `DAQPMILPSolver`, whose `get_var_solution()` is now it followed by
-  `write_var_solution()`
+- `MILPSolver::write_col_bounds()`, which writes the bounds of a column in
+  the solver only, with no `Modification`: `GRBMILPSolver`,
+  `CPXMILPSolver`, `HiGHSMILPSolver` and `SCIPMILPSolver` with their own
+  calls, the back-ends that change their data in place through the base
+  class [see `can_write_col_bounds()`]; these bounds are intersected with
+  those of the `Block` [see `get_problem_bounds()`], hence a later
+  `Modification` of a bound of the `Block` keeps them, and the
+  `MILPSolverState` carries them (`bnd_col`, `bnd_lb`, `bnd_ub`), the one
+  of `MILPSolver::get_State()` having only them
+
+- `MILPSolver::get_col_solution()`, the primal solution by column, read
+  with nothing written in the `Block` by `GRBMILPSolver`, `CPXMILPSolver`,
+  `HiGHSMILPSolver`, `SCIPMILPSolver` and `DAQPMILPSolver`, whose
+  `get_var_solution()` is now it followed by `write_var_solution()`, and by
+  the other back-ends written in the `Block` and read back
 
 - `intSafeBound` of `MILPSolver`: with it, `compute()` of a continuous
   problem (or one with `intRelaxIntVars`) computes out of the duals that
   `check_kkt()` reads a Lagrangian bound that does not depend on the
   tolerances of the back-end [see `get_safe_bound()`], - infinity when a
-  variable with an infinite bound has a reduced cost that is not 0
+  variable with an infinite bound has a reduced cost that is not 0; a finite
+  one is the `get_lb()` of a minimization (the `get_ub()` of a
+  maximization) of `GRBMILPSolver`, `CPXMILPSolver`, `HiGHSMILPSolver`,
+  `SCIPMILPSolver` and `DAQPMILPSolver`
 
 - `tools/install_milp_backends.sh`, which installs one back-end per call
   (`--backend=highs`, `scip` with PaPILO, `mosek`, `pips`, `daqp`,
@@ -155,6 +173,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   handler is set
 
 ### Changed
+
+- all the back-ends (`FASTQPAMILPSolver` included) derive from
+  `MILPRelaxationSolver` instead of `MILPSolver`, so that the int
+  parameters of their own start at `MILPRelaxationSolver::intLastAlgParMRS`
+  and the string ones at `strLastAlgParMRS`; a parameter keeps its name.
+  `FASTQPARelaxationSolver` redefines the methods of the `RelaxationSolver`
+  that it has from `MILPRelaxationSolver`, with the same nodes, Changes and
+  logs as before
 
 - the default of `intMaxThread` of `PIPSMILPSolver` stays 0, i.e., the
   OpenMP runtime as it is, now that the default of `Solver` is 1; the other
@@ -282,8 +308,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from a basis, calls optimal at a point that violates a linear row by more
   than 1e-5 (relative to the largest of 1 and its right-hand side): CPLEX
   does so on a QP with ranged rows, by the whole range, which made the
-  `MILPRelaxationSolver` of `tests/MILPSolver/ConvexMIQP` give a wrong
-  optimum on the instances with ranged rows
+  `BranchAndXSolver` on `CPXMILPSolver` of `tests/MILPSolver/ConvexMIQP`
+  give a wrong optimum on the instances with ranged rows
 
 - the `makefile` builds `FASTQPAMILPSolver`, whose object a second
   definition of `MILPSOBJ` left out

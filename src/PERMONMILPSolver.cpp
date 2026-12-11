@@ -235,10 +235,10 @@ SMSpp_insert_in_factory_cpp_0( PERMONMILPSolver );
 /*--------------------------------------------------------------------------*/
 
 PERMONMILPSolver::PERMONMILPSolver( void )
-    : MILPSolver() , d_pd( std::make_unique< PERMONData >() ) ,
+    : MILPRelaxationSolver() , d_pd( std::make_unique< PERMONData >() ) ,
       d_atol( PERMON_dflt_atol ) , d_rtol( PERMON_dflt_rtol )
 {
- MILPSolver::set_par( idx_type( dblKKTTol ) , PERMON_dflt_kkt_tol );
+ MILPRelaxationSolver::set_par( idx_type( dblKKTTol ) , PERMON_dflt_kkt_tol );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -774,7 +774,7 @@ void PERMONMILPSolver::set_par( idx_type par , int value )
    break;
   }
 
- MILPSolver::set_par( par , value );
+ MILPRelaxationSolver::set_par( par , value );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -790,7 +790,7 @@ void PERMONMILPSolver::set_par( idx_type par , double value )
    return;
   }
 
- MILPSolver::set_par( par , value );
+ MILPRelaxationSolver::set_par( par , value );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -800,7 +800,7 @@ int PERMONMILPSolver::get_dflt_int_par( idx_type par ) const
  if( par == intPERMONWarmStart )
   return( 1 );
 
- return( MILPSolver::get_dflt_int_par( par ) );
+ return( MILPRelaxationSolver::get_dflt_int_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -830,7 +830,7 @@ int PERMONMILPSolver::get_int_par( idx_type par ) const
    return( d_warm_start );
   }
 
- return( MILPSolver::get_int_par( par ) );
+ return( MILPRelaxationSolver::get_int_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -855,19 +855,19 @@ PERMONMILPSolver::int_par_str2idx( const std::string & name ) const
  auto it =
    std::find( PERMON_int_pars_str.begin() , PERMON_int_pars_str.end() , name );
  if( it != PERMON_int_pars_str.end() )
-  return( intLastAlgParMILP + ( it - PERMON_int_pars_str.begin() ) );
+  return( intLastAlgParMRS + ( it - PERMON_int_pars_str.begin() ) );
 
- return( MILPSolver::int_par_str2idx( name ) );
+ return( MILPRelaxationSolver::int_par_str2idx( name ) );
  }
 
 /*--------------------------------------------------------------------------*/
 
 const std::string & PERMONMILPSolver::int_par_idx2str( idx_type idx ) const
 {
- if( ( idx >= intLastAlgParMILP ) && ( idx < intLastAlgParPERMON ) )
-  return( PERMON_int_pars_str[ idx - intLastAlgParMILP ] );
+ if( ( idx >= intLastAlgParMRS ) && ( idx < intLastAlgParPERMON ) )
+  return( PERMON_int_pars_str[ idx - intLastAlgParMRS ] );
 
- return( MILPSolver::int_par_idx2str( idx ) );
+ return( MILPRelaxationSolver::int_par_idx2str( idx ) );
  }
 
 /*--------------------------------------------------------------------------*/

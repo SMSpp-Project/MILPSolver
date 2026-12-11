@@ -2,22 +2,23 @@
 /*----------------------- File MILPRelaxationSolver.h ----------------------*/
 /*--------------------------------------------------------------------------*/
 /** @file
- * Header file for the MILPRelaxationSolver class, a RelaxationSolver [see
- * ChangeSolver.h] that gives a branch-and-bound driver such as
- * BranchAndXSolver the continuous relaxation of the Block at each node,
- * solved by any :MILPSolver chosen by its name, and branches upon the
- * integer variables that are fractional in its solution; and for the
- * Change of its children, the class MILPRelaxationChange.
- *
- * \author Donato Meoli \n
- *         Dipartimento di Informatica \n
- *         Universita' di Pisa \n
+ * Header file for the MILPRelaxationSolver class, the base of the back-ends
+ * of MILPSolver that makes each of them a RelaxationSolver [see
+ * ChangeSolver.h]: a branch-and-bound driver such as BranchAndXSolver has
+ * the back-end solve the relaxation of the Block at each node, the
+ * continuous one if its ComputeConfig sets MILPSolver::intRelaxIntVars, and
+ * branch upon the integer variables that are fractional in its solution;
+ * and for the Change of its children, the class MILPRelaxationChange.
  *
  * \author Antonio Frangioni \n
  *         Dipartimento di Informatica \n
  *         Universita' di Pisa \n
  *
- * \copyright &copy; by Donato Meoli, Antonio Frangioni
+ * \author Donato Meoli \n
+ *         Dipartimento di Informatica \n
+ *         Universita' di Pisa \n
+ *
+ * \copyright &copy; by Antonio Frangioni, Donato Meoli
  */
 /*--------------------------------------------------------------------------*/
 /*----------------------------- DEFINITIONS --------------------------------*/
@@ -35,6 +36,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "AbstractChange.h"
@@ -104,70 +106,80 @@ class MILPRelaxationChange : public AbstractChange
 /*--------------------------------------------------------------------------*/
 /*--------------------------- GENERAL NOTES --------------------------------*/
 /*--------------------------------------------------------------------------*/
-/// the continuous relaxation of any :MILPSolver as a RelaxationSolver
-/** The MILPRelaxationSolver is the RelaxationSolver [see ChangeSolver.h] of
- * a branch-and-bound driver such as BranchAndXSolver whose node is the
- * continuous relaxation of the Block, solved by an inner :MILPSolver that
- * the MILPRelaxationSolver owns: the Solver of name strInnerSolverName,
- * created by the Solver factory, given the ComputeConfig of the file
- * strInnerSolverCfg [see set_par()]. The inner Solver has to solve the
- * relaxation, i.e., its ComputeConfig has to set MILPSolver::intRelaxIntVars
- * to 1, which compute() checks; nothing else of it is set by the
- * MILPRelaxationSolver, which is thus agnostic of the back-end.
+/// a MILPSolver as the RelaxationSolver of a branch-and-bound driver
+/** The MILPRelaxationSolver is the base of the back-ends of MILPSolver
+ * (GRBMILPSolver, CPXMILPSolver, HiGHSMILPSolver, SCIPMILPSolver,
+ * DAQPMILPSolver and all the others), which makes each of them a
+ * RelaxationSolver [see ChangeSolver.h], that a branch-and-bound driver such
+ * as BranchAndXSolver finds in its BlockSolverConfig, and a BranchEstimator
+ * [see BranchingRule.h]. The relaxation of a node is the problem that the
+ * back-end solves, with its own Modification, warm start and parameters:
+ * with MILPSolver::intRelaxIntVars == 1 in its ComputeConfig it is the
+ * continuous relaxation, which is the use the class is meant for, while
+ * with intRelaxIntVars == 0 the back-end solves the node to optimality, the
+ * relaxation being then the problem itself, whose solution is a true one.
+ * Nothing of the solve of the back-end is changed, hence a back-end that is
+ * not driven as a RelaxationSolver solves exactly as a MILPSolver; and a
+ * back-end can redefine the methods of the RelaxationSolver with features
+ * of its own.
  *
- * The inner Solver is attached to the Block of the MILPRelaxationSolver, and
- * not registered to it: it has the Modification that the
- * MILPRelaxationSolver receives [see add_Modification()], as the
- * BranchAndXSolver forwards to its inner Solver those it receives. A
- * branching is an AbstractChange [see MILPRelaxationChange] that apply()
- * applies to the Block, i.e., a change of the BoxConstraint, LBConstraint or
- * UBConstraint of an integer variable (AbstractChange::eChgLB and eChgUB),
- * whose Modification reaches the inner Solver as any other change of a
- * bound, or the fixing of an integer variable whose type alone bounds it
- * within the two integers around its value, a binary one, say
- * (AbstractChange::eFixX). Hence an integer variable with no such type needs
- * a BoxConstraint (one with infinite sides will do), or an LBConstraint and
- * an UBConstraint, which apply() changes; each RelaxationSolver of the driver
- * applies the Change, so that with two of them on the same Block the bound is
- * written twice, which does no harm.
+ * A branching is an AbstractChange [see MILPRelaxationChange] on an
+ * integer variable: a change of its lower or upper bound
+ * (AbstractChange::eChgLB and eChgUB), or its fixing (AbstractChange::eFixX)
+ * when its type alone bounds it within the two integers around its value, a
+ * binary one, say. If the back-end can write the bounds of a column in the
+ * solver only [see MILPSolver::write_col_bounds()], as GRBMILPSolver,
+ * CPXMILPSolver, HiGHSMILPSolver, SCIPMILPSolver and the back-ends that
+ * change their data in place do, apply() applies these Changes, as well as
+ * eUnfixX, to the bounds of the column in the solver, intersected with those
+ * of the Block, with no Modification and no change of the Block, as
+ * ChangeSolver::apply() allows; the undo Change is the one that
+ * AbstractChange::apply() would give, so that it brings back the same
+ * bounds whether it is applied in the solver or to the Block, and the
+ * bounds of the solver are carried by its State [see MILPSolverState].
+ * Otherwise apply() applies the Change to the Block, whose Modification
+ * reaches the back-end as any other change of a bound; then the bound of an
+ * integer variable whose type does not bound it is that of its
+ * BoxConstraint (one with infinite sides will do), or of its LBConstraint
+ * and UBConstraint, which branch() changes, and the same holds for any other
+ * Solver that the driver gives the Change to. Each RelaxationSolver of the
+ * driver applies the Change, so that with two of them on the same Block the
+ * bound is written twice, which does no harm.
  *
- * compute() solves the relaxation of the node, giving the inner Solver the
- * cutoffs it is given (dblUpCutOff and dblLwCutOff, which the driver sets to
- * the incumbent) and dblMaxTime, and returns its status; the bound is that of
- * the inner Solver (get_lb() for a minimization, get_ub() for a
- * maximization), or its safe bound when it computes one [see
- * MILPSolver::intSafeBound], which does not depend on its tolerances, and
- * the cutoff itself when the inner Solver returns kCutOff with a weaker
- * bound, since it has proven the relaxation beyond the cutoff. The
- * primal solution is read by column [see MILPSolver::get_col_solution()],
- * with nothing written in the Block. If every integer variable is within
- * the MILPSolver::dblIntFeasTol of the inner Solver of an integer, the node
- * has a true solution [see has_true_var_solution()], the solution itself,
- * whose value is that of the relaxation, and branch() returns no Change;
- * otherwise branch() returns the two children of the candidate that
- * intBranchStrategy chooses among the fractional integer variables, the
- * most fractional first [see BranchingRule], the one whose side is nearer
- * to the value of the variable first: the "down" child, \f$ x_j \leq
- * \lfloor \hat{x}_j \rfloor \f$, and the "up" one, \f$ x_j \geq \lceil
- * \hat{x}_j \rceil \f$. With intBranchEstimate the estimates of the two
- * children are given by branch_estimates(), in the same order.
+ * The bound of a node is that of the back-end, get_lb() for a minimization
+ * and get_ub() for a maximization, which after kCutOff is beyond the cutoff
+ * that the driver gives before each evaluation (dblUpCutOff or
+ * dblLwCutOff), and which GRBMILPSolver, CPXMILPSolver, HiGHSMILPSolver,
+ * SCIPMILPSolver and DAQPMILPSolver replace with the safe bound of
+ * MILPSolver::intSafeBound when they compute it. The primal solution is read
+ * by column [see MILPSolver::get_col_solution()] when it is first needed
+ * after compute(). If every integer variable is within the
+ * MILPSolver::dblIntFeasTol of an integer in the solution of a kOK solve,
+ * the node has a true solution [see has_true_var_solution()], the solution
+ * itself with its integer variables rounded, whose value is that of the
+ * relaxation, and branch() returns no Change; otherwise branch() returns the
+ * two children of the candidate that intBranchStrategy chooses among the
+ * fractional integer variables, the most fractional first [see
+ * BranchingRule], the one whose side is nearer to the value of the variable
+ * first: the "down" child, \f$ x_j \leq \lfloor \hat{x}_j \rfloor \f$, and
+ * the "up" one, \f$ x_j \geq \lceil \hat{x}_j \rceil \f$. With
+ * intBranchEstimate the estimates of the two children are given by
+ * branch_estimates(), in the same order.
  *
- * The State of the MILPRelaxationSolver is that of the inner Solver [see
- * get_State()], e.g., the basis of the last solve of GRBMILPSolver or
- * CPXMILPSolver, or the working set of DAQPMILPSolver [see
- * MILPSolverState]: the driver gives it back to a node whose father is not
- * the node last evaluated [see BranchAndXSolver::intNodeState], while down
- * the tree the inner Solver starts from its own last solve. GRBMILPSolver
- * and CPXMILPSolver start a QP from a basis only with the simplex method,
- * which their ComputeConfig has to ask for (Method 1 and CPXPARAM_QPMethod 2,
- * the dual simplex), since their default method for a QP does not use it.
- * Strong branching
- * starts each child from the State of the node, and leaves the inner Solver
- * with it afterwards. In a parallel exploration each worker has its own
- * MILPRelaxationSolver on its copy of the Block, hence its own inner
- * Solver. */
+ * The State of a node is that of the back-end [see MILPSolver::get_State()
+ * and MILPSolverState], e.g., the basis of the last solve of GRBMILPSolver
+ * or CPXMILPSolver, or the working set of DAQPMILPSolver: the driver gives
+ * it back to a node whose father is not the node last evaluated [see
+ * BranchAndXSolver::intNodeState], while down the tree the back-end starts
+ * from its own last solve. GRBMILPSolver and CPXMILPSolver start a QP from a
+ * basis only with the simplex method, which their ComputeConfig has to ask
+ * for (Method 1 and CPXPARAM_QPMethod 2, the dual simplex), since their
+ * default method for a QP does not use it. Strong branching starts each
+ * child from the State of the node, and leaves the back-end with it
+ * afterwards. In a parallel exploration each worker has its own back-end on
+ * its copy of the Block. */
 
-class MILPRelaxationSolver : public Solver , public RelaxationSolver ,
+class MILPRelaxationSolver : public MILPSolver , public RelaxationSolver ,
 			     public BranchEstimator
 {
 /*--------------------------------------------------------------------------*/
@@ -194,7 +206,7 @@ class MILPRelaxationSolver : public Solver , public RelaxationSolver ,
 
  /// public enum for the int algorithmic parameters
  /** Public enum describing the algorithmic parameters of int type that
-  * MILPRelaxationSolver has in addition to these of Solver:
+  * MILPRelaxationSolver has in addition to these of MILPSolver:
   *
   * - intBranchStrategy [eMostFractional]: how the variable to branch upon
   *   is chosen among the fractional integer ones [see branch_strategy]:
@@ -213,23 +225,15 @@ class MILPRelaxationSolver : public Solver , public RelaxationSolver ,
   *   of the children. */
 
  enum int_par_type_MRS {
-  intBranchStrategy = intLastAlgPar ,  ///< how the variable is chosen
-  intStrongCands ,                     ///< candidates of strong branching
-  intBranchEstimate ,                  ///< the estimates of the children
-  intLastMRSPar  ///< first allowed new int parameter for derived classes
+  intBranchStrategy = intLastAlgParMILP ,  ///< how the variable is chosen
+  intStrongCands ,                         ///< candidates of strong branching
+  intBranchEstimate ,                      ///< the estimates of the children
+  intLastAlgParMRS  ///< first allowed new int parameter for derived classes
   };
 
  /// public enum for the string algorithmic parameters
  /** Public enum describing the algorithmic parameters of string type that
-  * MILPRelaxationSolver has in addition to these of Solver:
-  *
-  * - strInnerSolverName [""]: the classname of the inner :MILPSolver,
-  *   which the Solver factory creates when the parameter is set; a name
-  *   that is not that of a :MILPSolver makes set_par() throw;
-  *
-  * - strInnerSolverCfg [""]: the file of the ComputeConfig of the inner
-  *   Solver, which it is given when the parameter is set, or when the inner
-  *   Solver is created; it has to set MILPSolver::intRelaxIntVars to 1;
+  * MILPRelaxationSolver has in addition to these of MILPSolver:
   *
   * - strStrongLog [""]: the file to which eStrongBranching appends the data
   *   of the candidates [see StrongBranching::write_log()], none if empty;
@@ -243,15 +247,13 @@ class MILPRelaxationSolver : public Solver , public RelaxationSolver ,
   *
   * The features of a candidate [see BranchingFeatures] are its value (also
   * as the second point), its position among the integer columns, and no
-  * cost; the id of a candidate is its column in the inner Solver. */
+  * cost; the id of a candidate is its column. */
 
  enum str_par_type_MRS {
-  strInnerSolverName = strLastAlgPar ,  ///< classname of the inner Solver
-  strInnerSolverCfg ,                   ///< its ComputeConfig
-  strStrongLog ,                        ///< the file of the strong branching
-  strBranchModel ,                      ///< the file of the model of eLearned
-  strEstimateModel ,                    ///< the priors of the pseudocosts
-  strLastMRSPar  ///< first allowed new string parameter for derived classes
+  strStrongLog = strLastAlgParMILP ,  ///< the file of the strong branching
+  strBranchModel ,                    ///< the file of the model of eLearned
+  strEstimateModel ,                  ///< the priors of the pseudocosts
+  strLastAlgParMRS  ///< first allowed new string parameter for derived classes
   };
 
 /** @} ---------------------------------------------------------------------*/
@@ -261,75 +263,27 @@ class MILPRelaxationSolver : public Solver , public RelaxationSolver ,
  * @{ */
 
  /// void constructor
- MILPRelaxationSolver( void ) : Solver() , RelaxationSolver() {}
+ MILPRelaxationSolver( void ) : MILPSolver() , RelaxationSolver() {}
 
- /// destructor: deletes the inner Solver
- ~MILPRelaxationSolver() override;
+ /// destructor: does nothing
+ ~MILPRelaxationSolver() override = default;
 
 /** @} ---------------------------------------------------------------------*/
 /*--------------------- DERIVED METHODS OF BASE CLASS ----------------------*/
 /*--------------------------------------------------------------------------*/
-/** @name Methods of Solver that are redefined
+/** @name Methods of MILPSolver that are redefined
  * @{ */
 
- /// sets the Block, and that of the inner Solver
+ /// sets the Block, forgetting the pseudocosts and the last node
  void set_Block( Block * block ) override;
 
- /// forwards the Modification to the inner Solver, if any
- void add_Modification( sp_Mod & mod ) override;
-
- /// the Modification that the inner Solver reads, all of them if none
- [[nodiscard]] Modification::ModConcern concerned_by( void ) const override {
-  return( f_inner ? f_inner->concerned_by()
-		  : Modification::ModConcern( Modification::eModAnything ) );
-  }
-
- /// solves the relaxation of the node [see the class comment]
- /** Throws std::logic_error if there is no inner Solver or no Block, and
-  * std::invalid_argument if the inner Solver does not have
-  * MILPSolver::intRelaxIntVars == 1. */
+ /// the compute() of MILPSolver, the solution then to be read
+ /** Besides MILPSolver::compute(), the bound of a child just after its
+  * father branched is recorded as an observation of the pseudocosts [see
+  * intBranchEstimate]; the solution is read when first needed [see
+  * has_true_var_solution() and branch()]. */
 
  int compute( bool changedvars = true ) override;
-
- /// the lower bound of the relaxation, as of the last compute()
- OFValue get_lb( void ) override { return( f_lb ); }
-
- /// the upper bound of the relaxation, as of the last compute()
- OFValue get_ub( void ) override { return( f_ub ); }
-
- /// the value of the solution of the relaxation
- OFValue get_var_value( void ) override { return( f_value ); }
-
- /// whether the last compute() has a solution of the relaxation
- [[nodiscard]] bool has_var_solution( void ) override {
-  return( ! f_x.empty() );
-  }
-
- /// writes the solution of the relaxation in the Block
- void get_var_solution( Configuration * solc = nullptr ) override;
-
- /// the iterations of the inner Solver in the last compute(), and in the
- /// strong branching that followed it
- [[nodiscard]] long get_elapsed_iterations( void ) const override {
-  return( f_iter );
-  }
-
- /// the State of the inner Solver, nullptr if none [see MILPSolverState]
- [[nodiscard]] State * get_State( void ) const override {
-  return( f_inner ? f_inner->get_State() : nullptr );
-  }
-
- /// gives the State to the inner Solver, for its next solve
- void put_State( const State & state ) override {
-  if( f_inner )
-   f_inner->put_State( state );
-  }
-
- /// gives the State to the inner Solver, for its next solve
- void put_State( State && state ) override {
-  if( f_inner )
-   f_inner->put_State( std::move( state ) );
-  }
 
 /** @} ---------------------------------------------------------------------*/
 /*------------------- METHODS FOR HANDLING THE PARAMETERS ------------------*/
@@ -337,31 +291,25 @@ class MILPRelaxationSolver : public Solver , public RelaxationSolver ,
 /** @name Handling the parameters
  * @{ */
 
- using Solver::set_par;  // keep the other set_par() visible
+ using MILPSolver::set_par;  // keep the other set_par() visible
 
  void set_par( idx_type par , int value ) override;
 
- /// besides setting it, gives dblMaxTime, dblUpCutOff and dblLwCutOff to
- /// the inner Solver
- void set_par( idx_type par , double value ) override;
-
- /// strInnerSolverName creates the inner Solver, strInnerSolverCfg gives it
- /// its ComputeConfig
  void set_par( idx_type par , std::string && value ) override;
 
  [[nodiscard]] idx_type get_num_int_par( void ) const override {
-  return( intLastMRSPar );
+  return( MILPSolver::get_num_int_par() + intLastAlgParMRS -
+	  intLastAlgParMILP );
   }
 
  [[nodiscard]] idx_type get_num_str_par( void ) const override {
-  return( strLastMRSPar );
+  return( MILPSolver::get_num_str_par() + strLastAlgParMRS -
+	  strLastAlgParMILP );
   }
 
  [[nodiscard]] int get_dflt_int_par( idx_type par ) const override;
 
  [[nodiscard]] int get_int_par( idx_type par ) const override;
-
- [[nodiscard]] double get_dbl_par( idx_type par ) const override;
 
  [[nodiscard]] const std::string & get_dflt_str_par( idx_type par )
   const override;
@@ -387,7 +335,8 @@ class MILPRelaxationSolver : public Solver , public RelaxationSolver ,
 /** @name Methods of the RelaxationSolver trait
  * @{ */
 
- /// applies the Change to the Block, and records a branching, if any
+ /// applies the Change in the solver or to the Block, and records a
+ /// branching, if any [see the class comment]
  Change * apply( Change * chg , bool doUndo = false ) override;
 
  /// the two children of the variable chosen [see the class comment]
@@ -404,23 +353,24 @@ class MILPRelaxationSolver : public Solver , public RelaxationSolver ,
 
  /// true if every integer variable is integer in the solution
  [[nodiscard]] bool has_true_var_solution( void ) override {
+  read_solution();
   return( f_integral );
   }
 
  /// the value of the true solution for a maximization, - infinity if none
  [[nodiscard]] OFValue get_true_lb( void ) override {
+  read_solution();
   return( f_integral ? f_value : - Inf< OFValue >() );
   }
 
  /// the value of the true solution for a minimization, + infinity if none
  [[nodiscard]] OFValue get_true_ub( void ) override {
+  read_solution();
   return( f_integral ? f_value : Inf< OFValue >() );
   }
 
- /// writes the true solution in the Variable of the Block
- void get_true_var_solution( Configuration * solc = nullptr ) override {
-  get_var_solution( solc );
-  }
+ /// writes the true solution, its integer variables rounded, in the Block
+ void get_true_var_solution( Configuration * solc = nullptr ) override;
 
  /// the Solution of the true solution, read from the Block under lock
  Solution * get_true_solution( Configuration * solc = nullptr ) override;
@@ -435,14 +385,35 @@ class MILPRelaxationSolver : public Solver , public RelaxationSolver ,
 /*-------------------------- PROTECTED METHODS -----------------------------*/
 /*--------------------------------------------------------------------------*/
 
- /// makes v_int_col and v_int_var out of the columns of the inner Solver
- void sync_columns( void );
+ /// reads the solution of the last compute(), if not read yet: f_x,
+ /// f_value, v_int_col, v_int_var and f_integral
+ void read_solution( void );
+
+ /// the bound of the node: get_lb() for a minimization, get_ub() for a
+ /// maximization
+ [[nodiscard]] double node_bound( void ) {
+  return( f_max ? get_ub() : get_lb() );
+  }
 
  /// the bounds of \p var in the node: those of its type, restricted by its
- /// BoxConstraint, LBConstraint, UBConstraint and fixing; \p con tells
- /// whether it has a Constraint of the lower and of the upper bound
- static std::array< double , 2 > node_bounds( const ColVariable & var ,
-					      std::array< bool , 2 > & con );
+ /// BoxConstraint, LBConstraint, UBConstraint, the bounds in the solver
+ /// only and its fixing; \p con tells whether it has a Constraint of the
+ /// lower and of the upper bound
+ [[nodiscard]] std::array< double , 2 > node_bounds(
+		   const ColVariable & var , std::array< bool , 2 > & con ) const;
+
+ /// applies \p chg in the solver, if it can, or to the Block
+ Change * apply_change( Change * chg , bool doUndo );
+
+ /// applies \p chg to the bounds in the solver only, if it is a Change of
+ /// the bounds of a column that the back-end can write there, giving its
+ /// undo in \p undo if \p doUndo; false, with nothing done, otherwise
+ bool apply_in_solver( Change * chg , bool doUndo , Change * & undo );
+
+ /// the side of \p var that AbstractChange::apply() changes, the upper one
+ /// if \p ub, i.e., that of its first BoxConstraint, or LBConstraint
+ /// (UBConstraint); infinite if there is none
+ static double change_side( const ColVariable & var , bool ub );
 
  /// the fraction of the integer variables fixed in the node
  [[nodiscard]] double fixed_fraction( void ) const;
@@ -451,9 +422,10 @@ class MILPRelaxationSolver : public Solver , public RelaxationSolver ,
  /// fractional first
  [[nodiscard]] std::vector< BranchCandidate > candidates( void ) const;
 
- /// the two children of the candidate, the "down" one first
+ /// the two children of the candidate, the "down" one first, whose father
+ /// has bound \p node
  [[nodiscard]] std::array< Change * , 2 > children(
-				    const BranchCandidate & bc ) const;
+				  const BranchCandidate & bc , double node );
 
  /// the bounds of the children of the candidates, for strong branching,
  /// each one solved from \p state, if any
@@ -465,18 +437,10 @@ class MILPRelaxationSolver : public Solver , public RelaxationSolver ,
 /*--------------------------- PROTECTED FIELDS -----------------------------*/
 /*--------------------------------------------------------------------------*/
 
- MILPSolver * f_inner = nullptr;  ///< the inner Solver, owned
- std::string f_inner_name;        ///< strInnerSolverName
- std::string f_inner_cfg;         ///< strInnerSolverCfg
-
  /// the choice of the variable and the estimates of the children
  BranchingRule f_rule;
 
- double f_max_time = Inf< double >();         ///< dblMaxTime
- double f_up_cutoff = Inf< double >();        ///< dblUpCutOff
- double f_lw_cutoff = - Inf< double >();      ///< dblLwCutOff
-
- // the integer columns of the inner Solver
+ // the integer columns
 
  /// the columns of the integer variables, in increasing order
  std::vector< int > v_int_col;
@@ -486,14 +450,12 @@ class MILPRelaxationSolver : public Solver , public RelaxationSolver ,
 
  // what the last compute() has found
 
- int f_status = kError;                    ///< its status
- bool f_max = false;                       ///< whether it is a maximization
- OFValue f_lb = - Inf< OFValue >();        ///< the lower bound
- OFValue f_ub = Inf< OFValue >();          ///< the upper bound
- OFValue f_value = 0;                      ///< the value of the solution
- std::vector< double > f_x;                ///< the solution, by column
- bool f_integral = false;                  ///< whether it is a true one
- long f_iter = 0;                          ///< the inner iterations
+ int f_status = kError;      ///< its status
+ bool f_max = false;         ///< whether it is a maximization
+ bool f_read = true;         ///< whether its solution has been read
+ OFValue f_value = 0;        ///< the value of the solution
+ std::vector< double > f_x;  ///< the solution, by column, if any
+ bool f_integral = false;    ///< whether it is a true one
 
  /// the branching of the Change applied last, whose child the next
  /// compute() solves [see MILPRelaxationChange]
@@ -502,18 +464,10 @@ class MILPRelaxationSolver : public Solver , public RelaxationSolver ,
  /// the estimates of the children of the last branch()
  std::vector< double > f_estimates;
 
-/*--------------------------------------------------------------------------*/
-/*---------------------------- PRIVATE PART --------------------------------*/
-/*--------------------------------------------------------------------------*/
-
- private:
-
- /// gives the inner Solver the ComputeConfig of strInnerSolverCfg
- void apply_inner_ComputeConfig( void );
-
-/*--------------------------------------------------------------------------*/
-
- SMSpp_insert_in_factory_h;
+ /// the variables fixed in the solver only, with the bounds in the solver
+ /// only that they had before, if any [see apply_in_solver()]
+ std::unordered_map< const ColVariable * ,
+		     std::optional< std::array< double , 2 > > > f_unfix;
 
 /*--------------------------------------------------------------------------*/
 

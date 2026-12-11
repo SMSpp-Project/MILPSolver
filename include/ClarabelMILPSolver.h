@@ -33,7 +33,7 @@
 #include <string>
 #include <vector>
 
-#include "MILPSolver.h"
+#include "MILPRelaxationSolver.h"
 
 /*--------------------------------------------------------------------------*/
 /*--------------------------- NAMESPACE ------------------------------------*/
@@ -105,7 +105,7 @@ namespace SMSpp_di_unipi_it
  *   certificates of the other :MILPSolver; neither is given when Clarabel
  *   only says that the problem is almost infeasible. */
 
-class ClarabelMILPSolver : public MILPSolver
+class ClarabelMILPSolver : public MILPRelaxationSolver
 {
 /*--------------------------------------------------------------------------*/
 /*----------------------- PUBLIC PART OF THE CLASS -------------------------*/
