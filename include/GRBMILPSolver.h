@@ -40,7 +40,7 @@
 
 #include <gurobi_c.h>
 
-#include "MILPSolver.h"
+#include "MILPRelaxationSolver.h"
 
 // Include the proper Gurobi parameter mapping
 #include <boost/preprocessor/cat.hpp>
@@ -115,7 +115,7 @@ namespace SMSpp_di_unipi_it {
  * defaults of the mapped parameters are those of the back-end, not those
  * of Solver. */
 
-class GRBMILPSolver : public MILPSolver {
+class GRBMILPSolver : public MILPRelaxationSolver {
 
 /*--------------------------------------------------------------------------*/
 /*----------------------- PUBLIC PART OF THE CLASS -------------------------*/
@@ -132,7 +132,7 @@ class GRBMILPSolver : public MILPSolver {
  /// enum for integer parameters
  enum int_par_type_GRBS {
   // note: intCutSepPar has moved to MILPSolver base (enum int_par_type_MILP)
-  intFirstGUROBIPar = intLastAlgParMILP ,  ///< first Gurobi int/long parameter
+  intFirstGUROBIPar = intLastAlgParMRS ,   ///< first Gurobi int/long parameter
   /// first allowed new int parameter for derived classes
   intLastAlgParGRBS = intFirstGUROBIPar + GRB_NUM_INT_PARS
   };
@@ -148,7 +148,7 @@ class GRBMILPSolver : public MILPSolver {
  /// enum for string parameters
  enum str_par_type_GRBS {
   /// first Gurobi string parameter
-  strFirstGUROBIPar = strLastAlgParMILP,
+  strFirstGUROBIPar = strLastAlgParMRS,
   /// first allowed new string parameter for derived classes
   strLastAlgParGRBS = strFirstGUROBIPar + GRB_NUM_STR_PARS
   };
@@ -655,6 +655,11 @@ void add_mip_starts(
 
  /// handles a bound (OneVarConstraint) Modification
  void bound_modification( const OneVarConstraintMod * mod ) override;
+
+ /// writes the bounds of the column of \p var in the solver only
+ bool write_col_bounds( const ColVariable & var ) override;
+
+ bool can_write_col_bounds( void ) override { return( true ); }
 
  /// handles a Function Modification applied to the Objective
  void objective_function_modification( const FunctionMod * mod ) override;

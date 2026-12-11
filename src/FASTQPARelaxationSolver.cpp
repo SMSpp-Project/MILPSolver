@@ -119,7 +119,7 @@ void FASTQPARelaxationSolverState::serialize( netCDF::NcGroup & group ) const
 /*--------------------------------------------------------------------------*/
 
 FASTQPARelaxationSolver::FASTQPARelaxationSolver( void )
- : FASTQPAMILPSolver() , RelaxationSolver()
+ : FASTQPAMILPSolver()
 { }
 
 /*--------------------------------------------------------------------------*/

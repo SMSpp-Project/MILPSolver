@@ -126,7 +126,7 @@ HighsInt below( const std::vector< HighsInt > & del , HighsInt i )
 /*--------------------------------------------------------------------------*/
 
 HiGHSMILPSolver::HiGHSMILPSolver( void ) :
- MILPSolver() , highs( nullptr ) , f_callback_set( false ) ,
+ MILPRelaxationSolver() , highs( nullptr ) , f_callback_set( false ) ,
  UpCutOff( Inf< double >() ) , LwCutOff( - Inf< double >() ) ,
  n_free_slacks( 0 )
 {
@@ -482,17 +482,18 @@ State * HiGHSMILPSolver::get_State( void ) const
  if( ( q_hessian_nnz > 0 ) ||
      ( Highs_getIntInfoValue( highs , "basis_validity" , & validity ) !=
        kHighsStatusOk ) || ( validity != kHighsBasisValidityValid ) )
-  return( nullptr );
+  return( MILPSolver::get_State() );
 
  std::vector< HighsInt > cb( Highs_getNumCol( highs ) );
  std::vector< HighsInt > rb( Highs_getNumRow( highs ) );
  if( Highs_getBasis( highs , cb.data() , rb.data() ) != kHighsStatusOk )
-  return( nullptr );
+  return( MILPSolver::get_State() );
 
  auto st = new MILPSolverState();
  st->solver = classname();
  st->col_stat.assign( cb.begin() , cb.end() );
  st->row_stat.assign( rb.begin() , rb.end() );
+ get_col_bounds( *st );
  return( st );
  }
 
@@ -504,6 +505,7 @@ void HiGHSMILPSolver::put_State( const State & state )
  if( ( ! st ) || ( st->solver != classname() ) )
   return;
 
+ put_col_bounds( *st );
  f_col_basis.assign( st->col_stat.begin() , st->col_stat.end() );
  f_row_basis.assign( st->row_stat.begin() , st->row_stat.end() );
  }
@@ -1575,7 +1577,7 @@ Solver::OFValue HiGHSMILPSolver::get_lb( void )
               "HiGHSMILPSolver::get_lb: Objective type not yet defined" ) );
   }
 
- return( lower_bound );
+ return( safe_bound_or( lower_bound , true ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -1651,7 +1653,7 @@ Solver::OFValue HiGHSMILPSolver::get_ub( void )
               "HiGHSMILPSolver::get_ub: Objective type not yet defined" ) );
   }
 
- return( upper_bound );
+ return( safe_bound_or( upper_bound , false ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2160,6 +2162,20 @@ void HiGHSMILPSolver::bound_modification( const OneVarConstraintMod * mod )
               "invalid type of OneVarConstraintMod" ) );
   }
  }  // end( HiGHSMILPSolver::bound_modification )
+
+/*--------------------------------------------------------------------------*/
+
+bool HiGHSMILPSolver::write_col_bounds( const ColVariable & var )
+{
+ auto vi = index_of_variable( & var );
+ if( vi == Inf< int >() )
+  return( false );
+ if( var.is_fixed() )  // the fixed value wins [see var_modification()]
+  return( true );
+ auto bd = HiGHSMILPSolver::get_problem_bounds( var );
+ Highs_changeColBounds( highs , vi , bd[ 0 ] , bd[ 1 ] );
+ return( true );
+ }
 
 /*--------------------------------------------------------------------------*/
 
@@ -3743,7 +3759,7 @@ void HiGHSMILPSolver::set_par( idx_type par , int value )
    //     " not correctly converted in HiGHS" ) );
   
 
- MILPSolver::set_par( par, value );
+ MILPRelaxationSolver::set_par( par, value );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -3773,7 +3789,7 @@ void HiGHSMILPSolver::set_par( idx_type par , double value )
   return;
   }
 
- MILPSolver::set_par( par , value );
+ MILPRelaxationSolver::set_par( par , value );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -3793,7 +3809,7 @@ void HiGHSMILPSolver::set_par( idx_type par , std::string && value )
   return;
   }
 
- MILPSolver::set_par( par, std::move( value ) );
+ MILPRelaxationSolver::set_par( par, std::move( value ) );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -3849,8 +3865,8 @@ void HiGHSMILPSolver::set_par( idx_type par ,
 /*--------------------------------------------------------------------------*/
 
 Solver::idx_type HiGHSMILPSolver::get_num_int_par( void ) const {
- return( MILPSolver::get_num_int_par()
-	 + intLastAlgParHiGHS - intLastAlgParMILP );
+ return( MILPRelaxationSolver::get_num_int_par()
+	 + intLastAlgParHiGHS - intLastAlgParMRS );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -3863,8 +3879,8 @@ Solver::idx_type HiGHSMILPSolver::get_num_dbl_par( void ) const {
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
 
 Solver::idx_type HiGHSMILPSolver::get_num_str_par( void ) const {
- return( MILPSolver::get_num_str_par()
-	 + strLastAlgParHiGHS - strLastAlgParMILP );
+ return( MILPRelaxationSolver::get_num_str_par()
+	 + strLastAlgParHiGHS - strLastAlgParMRS );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -3909,7 +3925,7 @@ int HiGHSMILPSolver::get_dflt_int_par( idx_type par ) const
    return( default_value );
   }
 
- return( MILPSolver::get_dflt_int_par( par ) );
+ return( MILPRelaxationSolver::get_dflt_int_par( par ) );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -3980,7 +3996,7 @@ const std::string & HiGHSMILPSolver::get_dflt_str_par( idx_type par ) const
   return( default_value[ i ] );
   }
 
- return( MILPSolver::get_dflt_str_par( par ) );
+ return( MILPRelaxationSolver::get_dflt_str_par( par ) );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -4035,7 +4051,7 @@ int HiGHSMILPSolver::get_int_par( idx_type par ) const
    return( value );
   }
 
- return( MILPSolver::get_int_par( par ) );
+ return( MILPRelaxationSolver::get_int_par( par ) );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -4071,7 +4087,7 @@ const std::string & HiGHSMILPSolver::get_str_par( idx_type par ) const
   return( value );
   }
 
- return( MILPSolver::get_str_par( par ) );
+ return( MILPRelaxationSolver::get_str_par( par ) );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
@@ -4106,7 +4122,7 @@ Solver::idx_type HiGHSMILPSolver::int_par_str2idx(
  /* In HiGHSMILPSolver::*_par_str2idx() methods we check with MILPSolver
     first */
 
- idx_type idx = MILPSolver::int_par_str2idx( name );
+ idx_type idx = MILPRelaxationSolver::int_par_str2idx( name );
  if( idx < Inf< idx_type >() )
   return( idx );
 
@@ -4143,7 +4159,7 @@ const std::string & HiGHSMILPSolver::int_par_idx2str( idx_type idx ) const
   return( par_name );
   }
 
- return( MILPSolver::int_par_idx2str( idx ) );
+ return( MILPRelaxationSolver::int_par_idx2str( idx ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -4199,7 +4215,7 @@ Solver::idx_type HiGHSMILPSolver::str_par_str2idx( const std::string & name )
  /* In HiGHSMILPSolver::*_par_str2idx() methods we check with MILPSolver
     first */
 
- idx_type idx = MILPSolver::str_par_str2idx( name );
+ idx_type idx = MILPRelaxationSolver::str_par_str2idx( name );
  if( idx < Inf< idx_type >() )
   return( idx );
 
@@ -4233,7 +4249,7 @@ const std::string & HiGHSMILPSolver::str_par_idx2str( idx_type idx ) const
   return( par_name );
   }
 
- return( MILPSolver::str_par_idx2str( idx ) );
+ return( MILPRelaxationSolver::str_par_idx2str( idx ) );
  }
 
 /*--------------------------------------------------------------------------*/

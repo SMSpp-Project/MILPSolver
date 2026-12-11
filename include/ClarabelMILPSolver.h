@@ -33,7 +33,7 @@
 #include <string>
 #include <vector>
 
-#include "MILPSolver.h"
+#include "MILPRelaxationSolver.h"
 
 /*--------------------------------------------------------------------------*/
 /*--------------------------- NAMESPACE ------------------------------------*/
@@ -110,7 +110,7 @@ namespace SMSpp_di_unipi_it
  * objectives", Math. Program. Comput. 18(4), 2026, 1279-1361,
  * doi:10.1007/s12532-026-00320-7. */
 
-class ClarabelMILPSolver : public MILPSolver
+class ClarabelMILPSolver : public MILPRelaxationSolver
 {
 /*--------------------------------------------------------------------------*/
 /*----------------------- PUBLIC PART OF THE CLASS -------------------------*/
