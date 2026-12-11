@@ -428,6 +428,13 @@ singular (HiGHS ends it at a finite point, DAQP at its iteration limit):
 feasible point and a direction of recession along which the objective
 decreases and the Hessian vanishes, checked on the problem.
 
+SCIP built without LAPACK proves convex a separable quadratic objective
+only: `SCIPMILPSolver` gives it a non-separable convex one on at most 1000
+variables as a sum of squares, with gradient cuts that bound its LP
+relaxation [see the documentation of `SCIPMILPSolver`]. SCIP (9.2.1)
+does not find an unbounded convex QP unbounded: it stops at the time
+limit with the lower bound -inf.
+
 
 ## Getting help
 

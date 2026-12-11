@@ -241,6 +241,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and a direction of recession `d` along which the objective decreases
   with `H d = 0` are found and checked
 
+- `SCIPMILPSolver` solves convex MIQPs whose Hessian is not diagonal, or
+  whose variables are unbounded: with no LAPACK SCIP took the products of
+  the objective for nonconvex terms, and its LP relaxation was unbounded,
+  so that it branched with no end and stopped at the time limit with no
+  bound. A non-separable Hessian on at most `QObjCutMaxVars` (1000)
+  variables is given to SCIP as a sum of squares from its
+  eigen-decomposition, which SCIP proves convex, and gradient cuts at the
+  minimum of the objective on the range of the Hessian and around it bound
+  the LP relaxation.
+
 - `HiGHSMILPSolver` takes as solved an LP that HiGHS leaves Unknown, or
   calls optimal with a primal solution that is not feasible, if its dual
   solution is feasible and its primal one violates no row and no bound by
