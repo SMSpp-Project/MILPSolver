@@ -36,7 +36,12 @@
 
 #include "MILPSolver.h"
 
+#include <array>
+#include <map>
+#include <tuple>
 #include <unordered_map>
+
+#include <Eigen/Dense>
 
 #include <scip/scip.h>
 #include <objscip/objscip.h>
@@ -81,6 +86,42 @@ class SCIPMILPSolver_CutOff;  // the event handler of the cutoffs
  * Besides the configuration parameters already present in MILPSolver,
  * the user can include in the configuration all the parameters
  * supported by SCIP (See https://www.scipopt.org/doc/html/PARAMETERS.php).
+ *
+ * SCIP has no quadratic objective: min c' x + x' Q x is solved as min c' x
+ * + z with the nonlinear constraint z >= x' Q x, which SCIP enforces by
+ * gradient cuts at the solutions of its LP relaxation if it knows that the
+ * constraint is convex. With no LAPACK SCIP proves convex a separable Q,
+ * not a non-separable one, whose products it takes for nonconvex terms
+ * and branches on (spatial branch-and-bound), and where some variables are
+ * unbounded its LP relaxation is unbounded until it has the right cuts, so
+ * that SCIP, which has no point at which to make them, branches on the
+ * unbounded variables with no end. Hence, when Q is positive semidefinite
+ * (negative in a maximization):
+ *
+ * - a non-separable Q on at most QObjCutMaxVars variables is given to
+ *   SCIP as the sum of squares z >= sum_k l_k ( u_k' x )^2 of its
+ *   eigenvalues l_k > 0 and eigenvectors u_k, which SCIP proves convex
+ *   (the powers of sums are not expanded, expr/pow/expandmaxexponent
+ *   being set to 1), in place of z >= x' Q x;
+ *
+ * - SCIP is also given the gradient cuts z >= 2 p' Q x - p' Q p at the
+ *   point x0 = - Q^+ c / 2 where c' x + x' Q x is least on the range of Q
+ *   and at x0 +- s u / sqrt( l ) for each eigenvalue l > 0 of Q, its
+ *   eigenvector u (of a diagonal Q, those of the variables with an
+ *   infinite bound only) and s in QObjCutScales: with them c' x + z is
+ *   bounded below, the LP relaxation of a problem whose kernel directions
+ *   are bounded by the rows only in combination with the others is
+ *   bounded, the cuts far from x0 having steep slopes, and the cuts of
+ *   SCIP are made at points close to the optimum.
+ *
+ * Both are made again before a solve after the Objective has changed; a
+ * non-separable Q on more variables gets neither. SCIP (9.2.1) does not
+ * find an unbounded convex QP unbounded: it stops at the time limit with
+ * the lower bound - inf. Of course, the gradient cuts are an outer
+ * approximation that SCIP refines node by node, while a QP solver bounds
+ * each node by its QP relaxation: on MIQPs with some 30 variables, half
+ * of them integer or more, SCIP may stop at the time limit with a gap of
+ * a few percent where GUROBI and CPLEX need less than a second.
  */
 
 class SCIPMILPSolver : public MILPSolver
@@ -94,6 +135,20 @@ class SCIPMILPSolver : public MILPSolver
 /*--------------------------------------------------------------------------*/
 /*---------------------------- PUBLIC TYPES --------------------------------*/
 /*--------------------------------------------------------------------------*/
+
+ /// the most variables of a non-separable Q given as a sum of squares
+ /** The sum of squares and the cuts of a non-separable Q need the
+  * eigenvalues of its dense matrix on the variables it has, which cost the
+  * cube of their number [see the class]; a separable one needs none. */
+ static constexpr int QObjCutMaxVars = 1000;
+
+ /// the distances from x0 of the gradient cuts of a quadratic objective
+ /** Each eigenvalue l > 0 of Q, with eigenvector u, gives the gradient cuts
+  * at x0 +- s u / sqrt( l ) for each s here, where the objective exceeds
+  * its value at x0 by s^2 [see the class]; farther cuts (s = 1000) make
+  * the sub-SCIP of the heuristic RINS of SCIP 9.2.1 fail on some MIQPs,
+  * pushing a bound of a variable to infinity. */
+ static constexpr std::array< double , 2 > QObjCutScales = { 1 , 30 };
 
  /// Types of integer parameters
  enum int_par_type_SCPS {
@@ -593,6 +648,12 @@ class SCIPMILPSolver : public MILPSolver
  /// problem is convex, which is then done before the next solve
  bool f_check_convex{};
 
+ /// the linear constraints that bound the objective [see the class]
+ std::vector< SCIP_CONS * > obj_cut_cons;
+
+ /// obj_aux_con as a sum of squares, in its place [see QObjCutMaxVars]
+ SCIP_CONS * obj_eig_con{};
+
  double UpCutOff;  ///< externally set upper cutoff to terminate
  double LwCutOff;  ///< externally set lower cutoff to terminate
 
@@ -793,8 +854,34 @@ void generate_qcon_lincoeff( std::vector< SCIP_VAR * > & lidx ,
 /** Tells SCIP whether the problem is convex (constraints/nonlinear/
  *  assumeconvex), i.e., whether the only nonlinear constraint is the
  *  auxiliary one of a quadratic objective and it is convex [see
- *  f_check_convex]. */
+ *  f_check_convex], and if it is gives it obj_cut_cons and obj_eig_con
+ *  [see the class]. */
  void set_assume_convex( void );
+
+/** Gives SCIP obj_cut_cons, and obj_eig_con if M is not diagonal, for the
+ *  convex quadratic objective whose quadratic part has the entries terms,
+ *  ( i , j , M_ij ) with M positive semidefinite, on the variables of pos,
+ *  each with its index in M, separable if M is diagonal; tol is the least
+ *  positive eigenvalue of M [see the class]. */
+ void make_qobj_cut(
+		const std::vector< std::tuple< int , int , double > > & terms ,
+		const std::map< SCIP_VAR * , int > & pos , bool separable ,
+		double tol );
+
+/** Gives SCIP obj_eig_con, the sum of squares of the eigen-decomposition
+ *  es of M on the variables var, and takes obj_aux_con out of the problem;
+ *  s is 1 in a minimization and -1 in a maximization [see the class]. */
+ void make_qobj_eig(
+		const Eigen::SelfAdjointEigenSolver< Eigen::MatrixXd > & es ,
+		const std::vector< SCIP_VAR * > & var , double s );
+
+/** Takes obj_cut_cons and obj_eig_con out of the problem, and puts back
+ *  obj_aux_con if obj_eig_con was in its place. */
+ void drop_qobj_cons( void );
+
+/** Puts obj_aux_con in the problem, or takes it out keeping it as the
+ *  record of the quadratic objective. */
+ void set_aux_con_active( bool active );
 
 /*--------------------------------------------------------------------------*/
 /*---------------------- METHODS FOR ADDING A CALLBACK ---------------------*/
