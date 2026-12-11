@@ -185,6 +185,10 @@ class SCIPMILPSolver : public MILPSolver
  /// writes the current solution in the Block
  void get_var_solution( Configuration * solc = nullptr ) override;
 
+ /// the primal solution of the last compute(), by column [see
+ /// MILPSolver::get_col_solution()]
+ void get_col_solution( std::vector< double > & x ) override;
+
  /// writes a given solution vector in the Block
  /** Implementation of get_var_solution(9 taking the values of the solution
   * to be written in the Block out of a std::vector< double > at least as

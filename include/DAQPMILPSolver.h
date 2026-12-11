@@ -221,6 +221,28 @@ class DAQPMILPSolver : public MILPSolver
 
  void get_var_solution( Configuration * solc = nullptr ) override;
 
+ /// the primal solution of the last compute(), by column [see
+ /// MILPSolver::get_col_solution()]
+ void get_col_solution( std::vector< double > & x ) override;
+
+ /// the working set of the last solve
+ /** A MILPSolverState whose statuses are the senses of DAQP (active, at
+  * the upper side) of the columns and then of the rows of MILPSolver, in
+  * col_stat, with row_stat empty; nullptr if no solve has been done. */
+
+ [[nodiscard]] State * get_State( void ) const override;
+
+ /// the working set the next solve starts from
+ /** A MILPSolverState of a DAQPMILPSolver of the same columns and rows,
+  * which the next solve starts from as from the working set of a previous
+  * solve; DAQP is then set up again, i.e., its factorization is made from
+  * scratch. Any other State is ignored. */
+
+ void put_State( const State & state ) override;
+
+ /// as put_State( const State & ), moving the statuses
+ void put_State( State && state ) override;
+
  /// returns true if a dual solution is available
 
  bool has_dual_solution( void ) override;

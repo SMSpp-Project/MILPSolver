@@ -69,6 +69,54 @@ using namespace SMSpp_di_unipi_it;
 
 SMSpp_insert_in_factory_cpp_0( MILPSolver );
 
+SMSpp_insert_in_factory_cpp_0( MILPSolverState );
+
+/*--------------------------------------------------------------------------*/
+/*----------------------- METHODS OF MILPSolverState -----------------------*/
+/*--------------------------------------------------------------------------*/
+
+void MILPSolverState::deserialize( const netCDF::NcGroup & group )
+{
+ auto sa = group.getAtt( "MILPS_Solver" );
+ if( sa.isNull() )
+  throw( std::logic_error( "MILPSolverState::deserialize: MILPS_Solver not "
+			   "found" ) );
+ sa.getValues( solver );
+
+ auto read = [ & group ]( const char * dim , const char * var ,
+			  std::vector< int > & v ) {
+  v.clear();
+  auto d = group.getDim( dim );
+  if( d.isNull() || ( d.getSize() == 0 ) )
+   return;
+  auto nv = group.getVar( var );
+  if( nv.isNull() )
+   throw( std::logic_error( std::string( "MILPSolverState::deserialize: " )
+			    + var + " not found" ) );
+  v.resize( d.getSize() );
+  nv.getVar( v.data() );
+  };
+ read( "MILPS_NumCol" , "MILPS_ColStat" , col_stat );
+ read( "MILPS_NumRow" , "MILPS_RowStat" , row_stat );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MILPSolverState::serialize( netCDF::NcGroup & group ) const
+{
+ State::serialize( group );
+
+ group.putAtt( "MILPS_Solver" , solver );
+ auto write = [ & group ]( const char * dim , const char * var ,
+			   const std::vector< int > & v ) {
+  auto d = group.addDim( dim , v.size() );
+  if( ! v.empty() )
+   group.addVar( var , netCDF::NcInt() , d ).putVar( v.data() );
+  };
+ write( "MILPS_NumCol" , "MILPS_ColStat" , col_stat );
+ write( "MILPS_NumRow" , "MILPS_RowStat" , row_stat );
+ }
+
 /*--------------------------------------------------------------------------*/
 /*----------------------------- FUNCTIONS ----------------------------------*/
 /*--------------------------------------------------------------------------*/
@@ -937,6 +985,21 @@ double MILPSolver::check_kkt( void )
  for( auto gj : z )
   gnorm = std::max( gnorm , std::abs( gj ) );
 
+ // the safe bound [see intSafeBound]: zb = g - A' pi with the multipliers
+ // that point to an infinite side set to 0, and lb = f( x ) - g' x plus the
+ // minimum of pi' A x on the rows, all of it as a minimization
+ std::vector< double > zb;
+ double lb = 0;
+ if( safe_bound ) {
+  zb = z;
+  lb = sgn * fx;
+  for( std::size_t j = 0 ; j < cols.size() ; ++j ) {
+   auto jj = index_of_variable( cols[ j ] );
+   if( ( jj >= 0 ) && ( jj < numcols ) )
+    lb -= z[ jj ] * cols[ j ]->get_value();
+   }
+  }
+
  try {
   get_dual_solution( nullptr );
   }
@@ -960,10 +1023,17 @@ double MILPSolver::check_kkt( void )
   else
    rd = std::max( rd , std::abs( pi ) );
   auto lf = static_cast< LinearFunction * >( rows[ i ]->get_function() );
+  const bool bounded = safe_bound && std::isfinite( side );
+  if( bounded )  // the side is that of the activity, constant included
+   lb += pi * ( side - lf->get_constant_term() );
   for( const auto & [ var , a ] : lf->get_v_var() ) {
    auto j = index_of_variable( var );
-   if( ( j >= 0 ) && ( j < numcols ) )
-    z[ j ] -= pi * a * variable_weight( var , rows[ i ] );
+   if( ( j >= 0 ) && ( j < numcols ) ) {
+    const double d = pi * a * variable_weight( var , rows[ i ] );
+    z[ j ] -= d;
+    if( bounded )
+     zb[ j ] -= d;
+    }
    }
   }
 
@@ -981,6 +1051,18 @@ double MILPSolver::check_kkt( void )
 
  kkt_residuals[ 1 ] = rd / std::max( 1.0 , gnorm );
  kkt_residuals[ 2 ] = gap / scale( fx );
+
+ if( safe_bound ) {
+  for( std::size_t j = 0 ; ( j < cols.size() ) && ( lb > - Inf< double >() ) ;
+       ++j ) {
+   auto jj = index_of_variable( cols[ j ] );
+   if( ( jj < 0 ) || ( jj >= numcols ) || ( zb[ jj ] == 0 ) )
+    continue;
+   const double bound = zb[ jj ] > 0 ? bnd[ j ][ 0 ] : bnd[ j ][ 1 ];
+   lb = std::isfinite( bound ) ? lb + zb[ jj ] * bound : - Inf< double >();
+   }
+  f_safe_bound = sgn * lb;
+  }
 
  return( std::max( { kkt_residuals[ 0 ] , kkt_residuals[ 1 ] ,
 		     kkt_residuals[ 2 ] } ) );
@@ -2252,6 +2334,15 @@ void MILPSolver::progress( double incumbent , double bound , long nodes )
 /*----------------------------- MODIFICATIONS ------------------------------*/
 /*--------------------------------------------------------------------------*/
 
+void MILPSolver::get_col_solution( std::vector< double > & x )
+{
+ x.clear();
+ throw( std::logic_error( "MILPSolver::get_col_solution: not implemented "
+			  "by " + classname() ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 int MILPSolver::compute( bool changedvars )
 {
  lock();  // lock the Solver mutex
@@ -2269,7 +2360,7 @@ int MILPSolver::compute( bool changedvars )
  // Otherwise the Block is only read_lock()-ed for the duration of
  // process_modifications
  const bool may_separate = ( CutSepPar > 0 ) || ( relax_int_vars == 2 ) ||
-                           ( kkt_tol > 0 );
+                           ( kkt_tol > 0 ) || safe_bound;
 
  bool owned = f_Block->is_owned_by( f_id );
  if( ! owned ) {
@@ -2364,9 +2455,13 @@ int MILPSolver::compute( bool changedvars )
 
  // the check of the optimality conditions [see dblKKTTol] - - - - - - - - -
  // a solution that the back-end may have got wrong is checked in any case
+ // (and the safe bound [see intSafeBound], out of the same duals)
  kkt_residuals.fill( std::numeric_limits< double >::quiet_NaN() );
+ f_safe_bound = std::numeric_limits< double >::quiet_NaN();
  const double ktol = std::max( kkt_tol , check_tol );
- if( ( ktol > 0 ) && ( sts == kOK ) && ( check_kkt() > ktol ) ) {
+ const double kres = ( ( ( ktol > 0 ) || safe_bound ) && ( sts == kOK ) ) ?
+                     check_kkt() : 0;
+ if( ( ktol > 0 ) && ( kres > ktol ) ) {
   if( f_log && ( log_verbosity >= 1 ) ) {
    static const char * what[] = { "primal residual" , "dual residual" ,
 				  "gap" };
@@ -4312,6 +4407,10 @@ void MILPSolver::set_par( idx_type par , int value )
   free_ws = ( value != 0 );
   return;
   }
+ if( par == intSafeBound ) {
+  safe_bound = ( value != 0 );
+  return;
+  }
  if( par == intHomogeneousDirection )  // accepted, and of no effect
   return;
 
@@ -4434,6 +4533,9 @@ int MILPSolver::get_dflt_int_par( idx_type par ) const
  if( par == intFreeWorkspace )
   return( 0 );
 
+ if( par == intSafeBound )
+  return( 0 );
+
  if( par == intHomogeneousDirection )
   return( 1 );
 
@@ -4515,6 +4617,9 @@ int MILPSolver::get_int_par( idx_type par ) const
 
  if( par == intFreeWorkspace )
   return( free_ws );
+
+ if( par == intSafeBound )
+  return( safe_bound );
 
  if( par == intHomogeneousDirection )
   return( 1 );
@@ -4600,6 +4705,9 @@ Solver::idx_type MILPSolver::int_par_str2idx( const std::string & name ) const
  if( name == "intFreeWorkspace" )
   return( intFreeWorkspace );
 
+ if( name == "intSafeBound" )
+  return( intSafeBound );
+
  return( CDASolver::int_par_str2idx( name ) );
  }
 
@@ -4617,7 +4725,8 @@ const std::string & MILPSolver::int_par_idx2str( idx_type idx ) const
   "intMaxCutPasses" ,
   "intHomogeneousDirection" ,
   "intIPMFallback" ,
-  "intFreeWorkspace" };
+  "intFreeWorkspace" ,
+  "intSafeBound" };
  if( idx == intThrowReducedCostException )
   return( pars[ 0 ] );
 
@@ -4647,6 +4756,9 @@ const std::string & MILPSolver::int_par_idx2str( idx_type idx ) const
 
  if( idx == intFreeWorkspace )
   return( pars[ 9 ] );
+
+ if( idx == intSafeBound )
+  return( pars[ 10 ] );
 
  return( CDASolver::int_par_idx2str( idx ) );
  }

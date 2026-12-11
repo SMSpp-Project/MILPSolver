@@ -470,6 +470,66 @@ bool HiGHSMILPSolver::ipm_on_lp( void )
 
 /*--------------------------------------------------------------------------*/
 
+State * HiGHSMILPSolver::get_State( void ) const
+{
+ HighsInt validity = 0;
+ if( ( q_hessian_nnz > 0 ) ||
+     ( Highs_getIntInfoValue( highs , "basis_validity" , & validity ) !=
+       kHighsStatusOk ) || ( validity != kHighsBasisValidityValid ) )
+  return( nullptr );
+
+ std::vector< HighsInt > cb( Highs_getNumCol( highs ) );
+ std::vector< HighsInt > rb( Highs_getNumRow( highs ) );
+ if( Highs_getBasis( highs , cb.data() , rb.data() ) != kHighsStatusOk )
+  return( nullptr );
+
+ auto st = new MILPSolverState();
+ st->solver = classname();
+ st->col_stat.assign( cb.begin() , cb.end() );
+ st->row_stat.assign( rb.begin() , rb.end() );
+ return( st );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void HiGHSMILPSolver::put_State( const State & state )
+{
+ auto st = dynamic_cast< const MILPSolverState * >( & state );
+ if( ( ! st ) || ( st->solver != classname() ) )
+  return;
+
+ f_col_basis.assign( st->col_stat.begin() , st->col_stat.end() );
+ f_row_basis.assign( st->row_stat.begin() , st->row_stat.end() );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void HiGHSMILPSolver::put_State( State && state )
+{
+ put_State( static_cast< const State & >( state ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void HiGHSMILPSolver::restore_basis( void )
+{
+ auto cb = std::move( f_col_basis );
+ auto rb = std::move( f_row_basis );
+ f_col_basis.clear();
+ f_row_basis.clear();
+
+ if( cb.empty() || ( q_hessian_nnz > 0 ) ||
+     ( HighsInt( cb.size() ) != Highs_getNumCol( highs ) ) ||
+     ( HighsInt( rb.size() ) != Highs_getNumRow( highs ) ) )
+  return;
+
+ // a basis HiGHS refuses leaves it with its own, which is all there is to
+ // do about it
+ Highs_setBasis( highs , cb.data() , rb.data() );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 void HiGHSMILPSolver::bind_free_rows( void )
 {
  const HighsInt nrow = Highs_getNumRow( highs );
@@ -695,6 +755,8 @@ int HiGHSMILPSolver::guts_of_compute( void )
  // [see bind_free_rows()]
  if( ipx_misplaces_free_rows && ipm_on_lp() )
   bind_free_rows();
+
+ restore_basis();
 
  f_lp_cutoff_stop = false;
  f_roundoff_optimum = false;
@@ -1327,26 +1389,34 @@ Solver::OFValue HiGHSMILPSolver::get_var_value( void )
 
 /*--------------------------------------------------------------------------*/
 
-void HiGHSMILPSolver::get_var_solution( Configuration * solc )
+void HiGHSMILPSolver::get_col_solution( std::vector< double > & x )
 {
  // sized as the model of HiGHS, which may have the slacks of the free rows
  // after the columns of the Block [see bind_free_rows()]
- std::vector< double > col_value( Highs_getNumCol( highs ) );
- std::vector< double > col_dual( col_value.size() );
+ x.resize( Highs_getNumCol( highs ) );
+ std::vector< double > col_dual( x.size() );
  std::vector< double > row_value( Highs_getNumRow( highs ) );
  std::vector< double > row_dual( row_value.size() );
 
  int status;
- status = Highs_getSolution( highs , col_value.data() , col_dual.data() ,
+ status = Highs_getSolution( highs , x.data() , col_dual.data() ,
                             row_value.data() , row_dual.data() );
 
  if( status == kHighsStatusError )
   throw( std::runtime_error(
-             "HiGHSMILPSolver::get_var_solution: "
+             "HiGHSMILPSolver::get_col_solution: "
              "an error occurred in Highs_getSolution()" ) );
 
- col_value.resize( numcols );
- MILPSolver::write_var_solution( col_value , solc );
+ x.resize( numcols );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void HiGHSMILPSolver::get_var_solution( Configuration * solc )
+{
+ std::vector< double > x;
+ get_col_solution( x );
+ MILPSolver::write_var_solution( x , solc );
  }
 
 /*--------------------------------------------------------------------------*/

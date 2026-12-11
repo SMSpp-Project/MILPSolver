@@ -185,6 +185,30 @@ class GRBMILPSolver : public MILPSolver {
  /// writes the current solution in the Block
  void get_var_solution( Configuration * solc = nullptr ) override;
 
+ /// the primal solution of the last compute(), by column [see
+ /// MILPSolver::get_col_solution()]
+ void get_col_solution( std::vector< double > & x ) override;
+
+ /// the basis of the last optimal solve of a continuous model
+ /** A MILPSolverState with the VBasis of the variables and the CBasis of the
+  * linear constraints of the model of GUROBI (auxiliary variables
+  * included), nullptr if the last solve has not ended optimal with a basis
+  * (say, a MIP, or a barrier without crossover). */
+
+ [[nodiscard]] State * get_State( void ) const override;
+
+ /// the basis the next solve of a continuous model starts from
+ /** A MILPSolverState of a GRBMILPSolver, which the next solve gives
+  * GUROBI whatever has changed since the last one [see restore_basis()];
+  * any other State is ignored. A basis is only used by the simplex method:
+  * on a QP, whose default method is the barrier, Method has to be 0 or 1
+  * for it to matter. */
+
+ void put_State( const State & state ) override;
+
+ /// as put_State( const State & ), moving the statuses
+ void put_State( State && state ) override;
+
  /// writes a given solution vector in the Block
  /** Implementation of get_var_solution() taking the values of the solution
   * to be written in the Block out of a std::vector< double > at least as
@@ -875,7 +899,8 @@ void add_mip_starts(
   * its lower bound, which is how GUROBI warm starts after the same change
   * to a model it has kept; a deletion of rows or columns drops the basis,
   * and so does a model with fewer rows or columns than it, which starts
-  * cold. */
+  * cold. A basis given by put_State() is given back whatever has changed
+  * [see f_basis_given]. */
 
  void restore_basis( void );
 
@@ -1034,6 +1059,13 @@ void add_mip_starts(
 
  /// true if free_workspace() has replaced the model since the last solve
  bool f_basis_lost = false;
+
+ /// true if the basis has been given by put_State() since the last solve
+ /**< Such a basis is that of another node of a search (say, the father of
+  * the node of the next solve, after a jump of the exploration), from which
+  * the next solve has to start whatever has changed, rather than from the
+  * state GUROBI has kept of the last solve [see restore_basis()]. */
+ bool f_basis_given = false;
 
  /// true if the quadratic objective has changed since the last solve
  bool f_q_changed = false;

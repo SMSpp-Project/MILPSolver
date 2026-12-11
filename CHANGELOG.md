@@ -63,6 +63,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   solvers on the same problem in the `GlobalInformation`, under
   `FASTQPARelaxationSolver::str_FQDepthData`
 
+- `MILPRelaxationSolver`, a `RelaxationSolver` and `BranchEstimator`
+  (registered in the factory) whose node is the continuous relaxation of the
+  `Block` solved by an inner `:MILPSolver` that it owns, created by the
+  factory out of `strInnerSolverName` and given the `ComputeConfig` of
+  `strInnerSolverCfg`, which must set `intRelaxIntVars` to 1; the
+  branchings are `MILPRelaxationChange`, i.e., `AbstractChange` (`eChgLB`,
+  `eChgUB`, or `eFixX` on a variable whose type bounds it) applied to the
+  `Block`, whose `Modification` reach the inner `Solver`, so that an integer
+  variable needs a `BoxConstraint` (or an `LBConstraint` and an
+  `UBConstraint`); the variable branched upon is chosen among the
+  fractional integer ones by the `BranchingRule` of SMS++
+  (`intBranchStrategy`, `intStrongCands`, `strStrongLog`,
+  `strBranchModel`), its children are given the nearer side first, with
+  the estimates of the pseudocosts with `intBranchEstimate`; the `State` is
+  that of the inner `Solver`, a node with all the integer variables within
+  `dblIntFeasTol` gives its solution rounded as a true one, and the bound is
+  the safe one of `intSafeBound` when the inner `Solver` computes it finite
+
+- `MILPSolverState`, the `State` of a `:MILPSolver` (registered in the
+  factory): the status of each column and row, which `GRBMILPSolver` and
+  `CPXMILPSolver` give as their basis, `DAQPMILPSolver` as its working set
+  and `HiGHSMILPSolver` as its basis for an LP (HiGHS starts a QP from a
+  basis only together with a primal point feasible for the new bounds, so it
+  gives none for a QP); `get_State()` returns `nullptr` when there is no
+  basis, and `put_State()` gives the next solve its basis
+
+- `MILPSolver::get_col_solution()`, the primal solution by column with
+  nothing written in the `Block`, implemented by `GRBMILPSolver`,
+  `CPXMILPSolver`, `HiGHSMILPSolver`, `SCIPMILPSolver` and
+  `DAQPMILPSolver`, whose `get_var_solution()` is now it followed by
+  `write_var_solution()`
+
+- `intSafeBound` of `MILPSolver`: with it, `compute()` of a continuous
+  problem (or one with `intRelaxIntVars`) computes out of the duals that
+  `check_kkt()` reads a Lagrangian bound that does not depend on the
+  tolerances of the back-end [see `get_safe_bound()`], - infinity when a
+  variable with an infinite bound has a reduced cost that is not 0
+
 - `tools/install_milp_backends.sh`, which installs one back-end per call
   (`--backend=highs`, `scip` with PaPILO, `mosek`, `pips`, `daqp`,
   `qpoases`, `proxsuite`, `piqp`, `osqp`, `qpmad`, `hpipm` with BLASFEO,
@@ -240,6 +278,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   deletions of columns effective, could change: the row was added on the
   wrong columns
 
+- `CPXMILPSolver` solves again from no basis a QP that the simplex, started
+  from a basis, calls optimal at a point that violates a linear row by more
+  than 1e-5 (relative to the largest of 1 and its right-hand side): CPLEX
+  does so on a QP with ranged rows, by the whole range, which made the
+  `MILPRelaxationSolver` of `tests/MILPSolver/ConvexMIQP` give a wrong
+  optimum on the instances with ranged rows
+
 - the `makefile` builds `FASTQPAMILPSolver`, whose object a second
   definition of `MILPSOBJ` left out
 
@@ -272,7 +317,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Lagrangian dual of the `HQPDistBlock` of `random 5` in the
   `batch-generated` of `tests/HQPBlock` stall in a sequence of null steps
   and stop with `kLowPrecision`. A coefficient of the linear objective is
-  written only if it changes.
+  written only if it changes. A basis given by `put_State()` is given to
+  the next solve whatever has changed.
 
 - `HiGHSMILPSolver` no longer returns `kOK` for an LP that HiGHS calls
   optimal with a solution that is not primal feasible, for which

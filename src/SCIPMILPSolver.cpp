@@ -812,11 +812,12 @@ Solver::OFValue SCIPMILPSolver::get_var_value( void )
 
 /*--------------------------------------------------------------------------*/
 
-void SCIPMILPSolver::get_var_solution( Configuration * solc )
+void SCIPMILPSolver::get_col_solution( std::vector< double > & x )
 {
+ x.clear();
  if( f_kept.valid ) {
   if( f_kept.has_sol )
-   MILPSolver::write_var_solution( f_kept.x , solc );
+   x = f_kept.x;
   return;
   }
 
@@ -824,16 +825,23 @@ void SCIPMILPSolver::get_var_solution( Configuration * solc )
  if( ! sol )
   return;
 
- std::vector< double > x( numcols );
+ x.resize( numcols );
  SCIP_RETCODE status = SCIPgetSolVals( scip , sol , numcols ,
 				       vars.data() , x.data() );
  if( status != SCIP_OKAY )
   throw( std::runtime_error(
-             "SCIPMILPSolver::get_var_solution: "
+             "SCIPMILPSolver::get_col_solution: "
              "unable to get the SCIP solution values" ) );
+ }
 
+/*--------------------------------------------------------------------------*/
+
+void SCIPMILPSolver::get_var_solution( Configuration * solc )
+{
+ std::vector< double > x;
+ get_col_solution( x );
  MILPSolver::write_var_solution( x , solc );
- } 
+ }
 
 /*--------------------------------------------------------------------------*/
 

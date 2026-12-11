@@ -380,6 +380,59 @@ bool DAQPMILPSolver::rows_feasible( void )
 
 /*--------------------------------------------------------------------------*/
 
+State * DAQPMILPSolver::get_State( void ) const
+{
+ auto st = new MILPSolverState();
+ st->solver = classname();
+ if( d_has_work ) {  // as free_workspace() takes it
+  const int nc = d_dq.pos.size();
+  st->col_stat.assign( nc + d_dq.rpos.size() , 0 );
+  for( int k = 0 ; k < d_work.m ; ++k )
+   st->col_stat[ ( k < d_work.n ) ? d_dq.col[ k ]
+		                  : nc + d_dq.row[ k - d_work.n ] ] =
+    d_work.sense[ k ];
+  }
+ else
+  if( d_ws_n == numcols )
+   st->col_stat = d_ws;
+
+ if( st->col_stat.empty() ) {
+  delete st;
+  return( nullptr );
+  }
+ return( st );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void DAQPMILPSolver::put_State( const State & state )
+{
+ auto st = dynamic_cast< const MILPSolverState * >( & state );
+ if( ( ! st ) || ( st->solver != classname() ) ||
+     ( st->col_stat.size() != std::size_t( numcols + numrows ) ) )
+  return;
+
+ free_workspace();  // which would otherwise overwrite d_ws
+ d_ws = st->col_stat;
+ d_ws_n = numcols;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void DAQPMILPSolver::put_State( State && state )
+{
+ auto st = dynamic_cast< MILPSolverState * >( & state );
+ if( ( ! st ) || ( st->solver != classname() ) ||
+     ( st->col_stat.size() != std::size_t( numcols + numrows ) ) )
+  return;
+
+ free_workspace();  // which would otherwise overwrite d_ws
+ d_ws = std::move( st->col_stat );
+ d_ws_n = numcols;
+ }
+
+/*--------------------------------------------------------------------------*/
+
 void DAQPMILPSolver::free_workspace( void )
 {
  if( ! d_has_work )
@@ -458,13 +511,22 @@ Solver::OFValue DAQPMILPSolver::get_var_value( void )
 
 /*--------------------------------------------------------------------------*/
 
-void DAQPMILPSolver::get_var_solution( Configuration * solc )
+void DAQPMILPSolver::get_col_solution( std::vector< double > & x )
 {
  if( ! solved() )
-  throw( std::logic_error( "DAQPMILPSolver::get_var_solution: "
+  throw( std::logic_error( "DAQPMILPSolver::get_col_solution: "
 			   "no solution available" ) );
 
- MILPSolver::write_var_solution( dense_qp_x( d_dq , d_x.data() ) , solc );
+ x = dense_qp_x( d_dq , d_x.data() );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void DAQPMILPSolver::get_var_solution( Configuration * solc )
+{
+ std::vector< double > x;
+ get_col_solution( x );
+ MILPSolver::write_var_solution( x , solc );
  }
 
 /*--------------------------------------------------------------------------*/

@@ -423,7 +423,7 @@ void GRBMILPSolver::clear_problem( unsigned int what )
  f_kept = KeptSolution();
  f_vbasis.clear();
  f_cbasis.clear();
- f_basis_lost = f_q_changed = f_lin_changed = false;
+ f_basis_given = f_basis_lost = f_q_changed = f_lin_changed = false;
  }
 
  /*--------------------------------------------------------------------------*/
@@ -773,10 +773,51 @@ void GRBMILPSolver::free_workspace( void )
 
 /*--------------------------------------------------------------------------*/
 
+State * GRBMILPSolver::get_State( void ) const
+{
+ if( f_vbasis.empty() )
+  return( nullptr );
+
+ auto st = new MILPSolverState();
+ st->solver = classname();
+ st->col_stat = f_vbasis;
+ st->row_stat = f_cbasis;
+ return( st );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void GRBMILPSolver::put_State( const State & state )
+{
+ auto st = dynamic_cast< const MILPSolverState * >( & state );
+ if( ( ! st ) || ( st->solver != classname() ) || st->col_stat.empty() )
+  return;
+
+ f_vbasis = st->col_stat;
+ f_cbasis = st->row_stat;
+ f_basis_given = true;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void GRBMILPSolver::put_State( State && state )
+{
+ auto st = dynamic_cast< MILPSolverState * >( & state );
+ if( ( ! st ) || ( st->solver != classname() ) || st->col_stat.empty() )
+  return;
+
+ f_vbasis = std::move( st->col_stat );
+ f_cbasis = std::move( st->row_stat );
+ f_basis_given = true;
+ }
+
+/*--------------------------------------------------------------------------*/
+
 void GRBMILPSolver::restore_basis( void )
 {
- const bool give = f_basis_lost || ( f_q_changed && ( ! f_lin_changed ) );
- f_basis_lost = f_q_changed = f_lin_changed = false;
+ const bool give = f_basis_given || f_basis_lost ||
+                   ( f_q_changed && ( ! f_lin_changed ) );
+ f_basis_given = f_basis_lost = f_q_changed = f_lin_changed = false;
 
  if( f_vbasis.empty() )
   return;
@@ -2257,17 +2298,17 @@ Solver::OFValue GRBMILPSolver::get_var_value( void )
 
 /*--------------------------------------------------------------------------*/
 
-void GRBMILPSolver::get_var_solution( Configuration * solc )
+void GRBMILPSolver::get_col_solution( std::vector< double > & x )
 {
  int n_ranged_con = map_rng_con_aux_var.size();
  int n_aux_quad_var = grb_idx_aux_qvar.size();
  int tot_grb_vars = numcols + n_ranged_con + n_aux_quad_var;
- std::vector< double > x( numcols , 0 );
+ x.assign( numcols , 0 );
  std::vector< double > x_grb( tot_grb_vars, 0 );
 
  if( sol_dbl_attrarray( GRB_DBL_ATTR_X , 0 , tot_grb_vars , x_grb.data() ) )
   throw( std::runtime_error(
-             "GRBMILPSolver::get_var_solution: "
+             "GRBMILPSolver::get_col_solution: "
              "unable to get the solution with GRB_DBL_ATTR_X" ) );
 
  if( tot_grb_vars == numcols ) { // there are no auxiliary variables in Gurobi.
@@ -2298,7 +2339,14 @@ void GRBMILPSolver::get_var_solution( Configuration * solc )
     }
    }
   }
+ }
 
+/*--------------------------------------------------------------------------*/
+
+void GRBMILPSolver::get_var_solution( Configuration * solc )
+{
+ std::vector< double > x;
+ get_col_solution( x );
  MILPSolver::write_var_solution( x , solc );
  }
 

@@ -101,6 +101,86 @@
 namespace SMSpp_di_unipi_it
 {
 /*--------------------------------------------------------------------------*/
+/*------------------------- CLASS MILPSolverState --------------------------*/
+/*--------------------------------------------------------------------------*/
+/// the statuses of the columns and of the rows of a back-end of MILPSolver
+/** The State that a :MILPSolver gives [see MILPSolver::get_State()] so that
+ * a solve of a problem with the same columns and rows (the same one with
+ * other bounds, say, or a copy of it) starts where its last solve ended: the
+ * basis of a simplex method (GRBMILPSolver, CPXMILPSolver, HiGHSMILPSolver
+ * on an LP), or the working set of an active-set method (DAQPMILPSolver),
+ * one status per column and one per row of the model of the back-end, in
+ * its own codes. The State is only good for the back-end that has given
+ * it, whose classname() it carries, and the back-ends ignore any other. */
+
+class MILPSolverState : public State
+{
+/*--------------------------------------------------------------------------*/
+/*----------------------- PUBLIC PART OF THE CLASS -------------------------*/
+/*--------------------------------------------------------------------------*/
+
+ public:
+
+/*--------------------------------------------------------------------------*/
+/*------------- CONSTRUCTING AND DESTRUCTING THE STATE ---------------------*/
+/*--------------------------------------------------------------------------*/
+
+ /// constructor: an empty State, to be filled or deserialize()-d
+ MILPSolverState( void ) : State() {}
+
+ /// destructor: does nothing
+ ~MILPSolverState() override = default;
+
+/*--------------------------------------------------------------------------*/
+/*-------- METHODS DESCRIBING THE BEHAVIOR OF THE STATE --------------------*/
+/*--------------------------------------------------------------------------*/
+
+ /// read the State from the given netCDF::NcGroup
+ /** The format is that of serialize(). */
+
+ void deserialize( const netCDF::NcGroup & group ) override;
+
+ /// write the State into the given netCDF::NcGroup
+ /** Besides what State::serialize() writes, the group has the attribute
+  * "MILPS_Solver" with the classname() of the back-end, the dimensions
+  * "MILPS_NumCol" and "MILPS_NumRow" and the variables "MILPS_ColStat",
+  * indexed over the first, and "MILPS_RowStat", indexed over the second,
+  * both of type netCDF::NcInt, with the statuses (a variable whose
+  * dimension is 0 is not there). */
+
+ void serialize( netCDF::NcGroup & group ) const override;
+
+/*--------------------------------------------------------------------------*/
+/*---------------------------- PUBLIC FIELDS -------------------------------*/
+/*--------------------------------------------------------------------------*/
+
+ std::string solver;           ///< the classname() of the back-end
+ std::vector< int > col_stat;  ///< the statuses of the columns
+ std::vector< int > row_stat;  ///< the statuses of the rows
+
+/*--------------------------------------------------------------------------*/
+/*--------------------- PROTECTED PART OF THE CLASS ------------------------*/
+/*--------------------------------------------------------------------------*/
+
+ protected:
+
+ /// print a short description of the State
+ void print( std::ostream & output ) const override {
+  output << "MILPSolverState [" << this << "] of " << solver << " with "
+	 << col_stat.size() << " columns and " << row_stat.size() << " rows";
+  }
+
+/*--------------------------------------------------------------------------*/
+/*---------------------- PRIVATE PART OF THE CLASS -------------------------*/
+/*--------------------------------------------------------------------------*/
+
+ private:
+
+ SMSpp_insert_in_factory_h;
+
+ };  // end( class( MILPSolverState ) )
+
+/*--------------------------------------------------------------------------*/
 /*------------------------- CLASS MILPSolver -------------------------------*/
 /*--------------------------------------------------------------------------*/
 /*--------------------------- GENERAL NOTES --------------------------------*/
@@ -300,6 +380,32 @@ class MILPSolver : public CDASolver
    * iterations. The other Solvers ignore it. The default is 0, i.e., the
    * back-end keeps all it has. */
   intFreeWorkspace ,
+  /// whether a safe bound is computed out of the duals [see get_safe_bound()]
+  /**< If nonzero, whenever the solve of a continuous problem (or one with
+   * intRelaxIntVars != 0) with linear rows and an Objective whose Function
+   * is a convex C05Function returns kOK, compute() writes the solution and
+   * the duals in the Block, as for dblKKTTol, and computes out of them a
+   * lower bound on the optimal value of a minimization (an upper one of a
+   * maximization) that does not depend on the tolerances of the back-end.
+   * For the problem written as \f$ \min \{ f(x) : l \leq A x \leq u ,
+   * \underline{x} \leq x \leq \overline{x} \} \f$, with \f$ \hat{x} \f$
+   * the solution, \f$ g = \nabla f( \hat{x} ) \f$, \f$ \pi \f$ the
+   * multipliers of the rows of dblKKTTol, each one set to 0 if its sign
+   * points to an infinite side, and \f$ z = g - A^\top \pi \f$, the
+   * convexity of f gives, for any feasible x,
+   * \f[
+   *  f( x ) \geq f( \hat{x} ) - g^\top \hat{x} + \sum_i \min \{ \pi_i
+   *  l_i , \pi_i u_i \} + \sum_j \min \{ z_j \underline{x}_j , z_j
+   *  \overline{x}_j \}
+   * \f]
+   * whatever \f$ \hat{x} \f$ and \f$ \pi \f$ are, a term with a zero
+   * multiplier being 0; the bound is therefore valid however inexact the
+   * solution is, up to the rounding of these sums, and it is \f$ - \infty
+   * \f$ as soon as a \f$ z_j \neq 0 \f$ points to an infinite bound, which
+   * happens on any variable with no bound on one side (integer or not)
+   * unless \f$ z_j \f$ is exactly 0. The default is 0, i.e., no bound is
+   * computed and the Block is not written. */
+  intSafeBound ,
   intLastAlgParMILP  ///< 1st allowed new int parameter for derived classes
   };
 
@@ -1144,6 +1250,33 @@ class MILPSolver : public CDASolver
  [[nodiscard]] const std::array< double , 3 > & get_kkt_residuals( void )
   const { return( kkt_residuals ); }
 
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// the safe bound of the last compute() [see intSafeBound]
+ /** A lower bound on the optimal value of a minimization (an upper one of a
+  * maximization) computed out of the solution and the duals of the last
+  * compute() as intSafeBound says, - infinity (+ infinity) if a multiplier
+  * of a bound points to an infinite one, NaN if it was not computed
+  * (intSafeBound is 0, the solve did not return kOK, or the problem is not
+  * one for which it is computed). */
+
+ [[nodiscard]] double get_safe_bound( void ) const { return( f_safe_bound ); }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// the primal solution of the last compute(), by column
+ /** Writes in \p x the value of each column in the solution, in the
+  * natural format of write_var_solution(), i.e., x[ i ] is the value of the
+  * ColVariable of the i-th column [see variable_with_index()]; with no
+  * solution it throws as get_var_solution() does. Unlike
+  * get_var_solution(), nothing is written in the Block, so that a caller
+  * that only reads the values (say, to choose a variable to branch upon)
+  * needs no lock on it. The base
+  * class throws std::logic_error: GRBMILPSolver, CPXMILPSolver,
+  * HiGHSMILPSolver, SCIPMILPSolver and DAQPMILPSolver implement it, and
+  * their get_var_solution() is this method followed by
+  * write_var_solution(). */
+
+ virtual void get_col_solution( std::vector< double > & x );
+
 /** @} ---------------------------------------------------------------------*/
 /*------------------- METHODS FOR HANDLING THE PARAMETERS ------------------*/
 /*--------------------------------------------------------------------------*/
@@ -1793,6 +1926,12 @@ class MILPSolver : public CDASolver
  /// whether the memory of the back-end is freed (see intFreeWorkspace)
  bool free_ws = false;
 
+ /// whether the safe bound is computed (see intSafeBound)
+ bool safe_bound = false;
+
+ /// the safe bound of the last compute() [see get_safe_bound()]
+ double f_safe_bound = std::numeric_limits< double >::quiet_NaN();
+
  /// objective coefficient removal tolerance (see dblObjRemovalTol)
  double obj_removal_tol = 1e-12;
 
@@ -1968,7 +2107,8 @@ class MILPSolver : public CDASolver
  /// gets both bounds for the given variable in the problem
  /// checks the optimality conditions of the solution [see dblKKTTol]
  /** Writes the solution in the Block, measures the residuals in
-  * #kkt_residuals and returns the largest of them. */
+  * #kkt_residuals and returns the largest of them; with intSafeBound, it
+  * also computes #f_safe_bound out of the same duals. */
 
  double check_kkt( void );
 

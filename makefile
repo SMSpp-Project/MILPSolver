@@ -245,17 +245,19 @@ endif
 
 # macros to be exported - - - - - - - - - - - - - - - - - - - - - - - - - - -
 
-# FASTQPAMILPSolver and FASTQPARelaxationSolver need no external solver,
-# hence they are always built
+# FASTQPAMILPSolver, FASTQPARelaxationSolver and MILPRelaxationSolver need
+# no external solver, hence they are always built
 MILPSOBJ = $(MILPSSDR)/obj/MILPSolver.o \
 	$(MILPSSDR)/obj/FASTQPAMILPSolver.o \
-	$(MILPSSDR)/obj/FASTQPARelaxationSolver.o
+	$(MILPSSDR)/obj/FASTQPARelaxationSolver.o \
+	$(MILPSSDR)/obj/MILPRelaxationSolver.o
 
 MILPSINC = -I$(MILPSSDR)/include
 
 MILPSH = $(MILPSSDR)/include/MILPSolver.h \
 	$(MILPSSDR)/include/FASTQPAMILPSolver.h \
-	$(MILPSSDR)/include/FASTQPARelaxationSolver.h
+	$(MILPSSDR)/include/FASTQPARelaxationSolver.h \
+	$(MILPSSDR)/include/MILPRelaxationSolver.h
 
 ifneq ($(CPLEX_PRESENT),)
     MILPSOBJ += $(MILPSSDR)/obj/CPXMILPSolver.o
@@ -415,6 +417,13 @@ $(MILPSSDR)/obj/FASTQPARelaxationSolver.o: \
 	$(MILPSSDR)/include/FASTQPAMILPSolver.h \
 	$(MILPSSDR)/include/MILPSolver.h $(SMS++OBJ)
 	$(CC) -c $(MILPSSDR)/src/FASTQPARelaxationSolver.cpp -o $@ \
+	-I$(MILPSSDR)/include $(SMS++INC) $(SW)
+
+$(MILPSSDR)/obj/MILPRelaxationSolver.o: \
+	$(MILPSSDR)/src/MILPRelaxationSolver.cpp \
+	$(MILPSSDR)/include/MILPRelaxationSolver.h \
+	$(MILPSSDR)/include/MILPSolver.h $(SMS++OBJ)
+	$(CC) -c $(MILPSSDR)/src/MILPRelaxationSolver.cpp -o $@ \
 	-I$(MILPSSDR)/include $(SMS++INC) $(SW)
 
 $(MILPSSDR)/obj/CPXMILPSolver.o: $(MILPSSDR)/src/CPXMILPSolver.cpp \

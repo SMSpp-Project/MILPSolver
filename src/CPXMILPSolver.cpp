@@ -671,6 +671,22 @@ int CPXMILPSolver::guts_of_compute( void )
  else
   sol_status = decode_lqp_status( stat );
 
+ // the simplex of a QP with ranged rows started from a basis may end at a
+ // point it calls optimal that violates a ranged row by its range: such a
+ // QP is solved again from no basis
+ if( is_qp && ( sol_status == kOK ) && ( max_row_violation() > 1e-5 ) ) {
+  int advance = 1;
+  CPXgetintparam( env , CPXPARAM_Advance , & advance );
+  CPXsetintparam( env , CPXPARAM_Advance , 0 );
+  const int status2 = optimize_ipm_fallback( is_qp );
+  CPXsetintparam( env , CPXPARAM_Advance , advance );
+  if( status2 ) {
+   sol_status = decode_cpx_error( status2 );
+   return( sol_status );
+   }
+  sol_status = decode_lqp_status( sol_stat() );
+  }
+
  // with intFreeWorkspace, an LP optimal or stopped by the cutoff, whose
  // solution is all in x, pi and dj, does without the memory CPLEX keeps
  // after a solve until the next one
@@ -682,6 +698,42 @@ int CPXMILPSolver::guts_of_compute( void )
  return( sol_status );
 
  }  // end( CPXMILPSolver::guts_of_compute )
+
+/*--------------------------------------------------------------------------*/
+
+double CPXMILPSolver::max_row_violation( void ) const
+{
+ const int r = CPXgetnumrows( env , lp );
+ if( r <= 0 )
+  return( 0 );
+
+ std::vector< double > ax( r ) , rhs( r ) , rng( r );
+ std::vector< char > sense( r );
+ if( CPXgetax( env , lp , ax.data() , 0 , r - 1 ) ||
+     CPXgetrhs( env , lp , rhs.data() , 0 , r - 1 ) ||
+     CPXgetsense( env , lp , sense.data() , 0 , r - 1 ) ||
+     CPXgetrngval( env , lp , rng.data() , 0 , r - 1 ) )
+  return( 0 );
+
+ double viol = 0;
+ for( int i = 0 ; i < r ; ++i ) {
+  double lo = - CPX_INFBOUND;
+  double hi = CPX_INFBOUND;
+  switch( sense[ i ] ) {
+   case( 'L' ): hi = rhs[ i ]; break;
+   case( 'G' ): lo = rhs[ i ]; break;
+   case( 'E' ): lo = hi = rhs[ i ]; break;
+   case( 'R' ): lo = std::min( rhs[ i ] , rhs[ i ] + rng[ i ] );
+                hi = std::max( rhs[ i ] , rhs[ i ] + rng[ i ] );
+                break;
+   }
+  const double v = std::max( lo - ax[ i ] , ax[ i ] - hi );
+  if( v > 0 )
+   viol = std::max( viol , v / std::max( 1.0 , std::abs( rhs[ i ] ) ) );
+  }
+ return( viol );
+
+ }  // end( CPXMILPSolver::max_row_violation )
 
 /*--------------------------------------------------------------------------*/
 
@@ -758,6 +810,57 @@ void CPXMILPSolver::free_workspace( void )
  f_rstat = std::move( rstat );
 
  }  // end( CPXMILPSolver::free_workspace )
+
+/*--------------------------------------------------------------------------*/
+
+State * CPXMILPSolver::get_State( void ) const
+{
+ auto st = std::make_unique< MILPSolverState >();
+ st->solver = classname();
+ if( ( ! f_cstat.empty() ) || ( ! f_rstat.empty() ) ) {
+  st->col_stat = f_cstat;
+  st->row_stat = f_rstat;
+  return( st.release() );
+  }
+
+ int method , type , pfeas , dfeas;
+ if( ( ! lp ) ||
+     CPXsolninfo( env , lp , & method , & type , & pfeas , & dfeas ) ||
+     ( type != CPX_BASIC_SOLN ) )
+  return( nullptr );
+
+ st->col_stat.resize( CPXgetnumcols( env , lp ) );
+ st->row_stat.resize( CPXgetnumrows( env , lp ) );
+ if( CPXgetbase( env , lp ,
+		 st->col_stat.empty() ? nullptr : st->col_stat.data() ,
+		 st->row_stat.empty() ? nullptr : st->row_stat.data() ) )
+  return( nullptr );
+ return( st.release() );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void CPXMILPSolver::put_State( const State & state )
+{
+ auto st = dynamic_cast< const MILPSolverState * >( & state );
+ if( ( ! st ) || ( st->solver != classname() ) )
+  return;
+
+ f_cstat = st->col_stat;
+ f_rstat = st->row_stat;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void CPXMILPSolver::put_State( State && state )
+{
+ auto st = dynamic_cast< MILPSolverState * >( & state );
+ if( ( ! st ) || ( st->solver != classname() ) )
+  return;
+
+ f_cstat = std::move( st->col_stat );
+ f_rstat = std::move( st->row_stat );
+ }
 
 /*--------------------------------------------------------------------------*/
 
@@ -1863,9 +1966,9 @@ Solver::OFValue CPXMILPSolver::get_var_value( void )
 
 /*--------------------------------------------------------------------------*/
 
-void CPXMILPSolver::get_var_solution( Configuration * solc )
+void CPXMILPSolver::get_col_solution( std::vector< double > & x )
 {
- std::vector< double > x( numcols, 0 );
+ x.assign( numcols , 0 );
  if( numquadrows > 0 ) {
   // if we have a QCP model, we need also to retrieve the objective values of
   // auxiliary variables
@@ -1891,10 +1994,17 @@ void CPXMILPSolver::get_var_solution( Configuration * solc )
  else {
   if( sol_x( x.data() , 0 , numcols - 1 ) )
     throw( std::runtime_error(
-               "CPXMILPSolver::get_var_solution: "
+               "CPXMILPSolver::get_col_solution: "
                "unable to get the solution with CPXgetx()" ) );
  }
+ }
 
+/*--------------------------------------------------------------------------*/
+
+void CPXMILPSolver::get_var_solution( Configuration * solc )
+{
+ std::vector< double > x;
+ get_col_solution( x );
  MILPSolver::write_var_solution( x , solc );
  }
 
