@@ -622,6 +622,24 @@ void add_mip_starts(
  int guts_of_compute( void ) override;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// answers compute() from the optimal basis of the last solve, if it can
+ /** The last solve of an LP that has ended optimal has left its solution,
+  * its basis and the bounds it was solved with [see keep_basis()]. The
+  * nonbasic variables whose bounds have changed since are moved to their
+  * new bound, on the side of their status, which keeps the basis dual
+  * feasible if the bound is finite and the sign of the reduced cost is that
+  * of the side; the basic ones then move by the solution of one system with
+  * the factorization HiGHS has (Highs_getBasisSolve()), whose right-hand
+  * side is the delta of the bounds. If all basic variables are within their
+  * bounds up to primal_feasibility_tolerance, the new solution is optimal,
+  * its value is the last one plus the costs times the moves, and it
+  * becomes the one kept; otherwise its value is the dual bound of the basis
+  * [see intCertifyBasis]. HiGHS itself is not called: the solution is read
+  * from what is kept until the next solve. */
+
+ int certify_bounds( void ) override;
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// the dual bound of a model stopped by a limit, \p none if there is none
  /** Returns the dual bound HiGHS has reached when a limit stopped it on a
   * MIP, i.e., the bound of the search, which is a lower bound for a
@@ -946,6 +964,27 @@ void add_mip_starts(
  double LwCutOff;  ///< externally set lower cutoff to terminate
 
  int n_free_slacks;  ///< slack columns of the free rows in HiGHS
+
+ /// what the last optimal solve of an LP has left [see certify_bounds()]
+ struct BasisCert {
+  bool ready = false;            ///< the fields below are valid
+  double obj = 0;                ///< the value of HiGHS, without constant
+  std::vector< double > col_value , col_dual , row_value , row_dual;
+  std::vector< double > col_lower , col_upper , row_lower , row_upper;
+  std::vector< double > col_cost;
+  std::vector< HighsInt > col_status , row_status;
+  std::vector< HighsInt > basic;  ///< the basic variables, as HiGHS has them
+  };
+
+ BasisCert f_cert;  ///< the basis certify_bounds() works from
+
+ /// what the last compute() has got from f_cert
+ /** 0 nothing, i.e., the results are those of HiGHS, 1 the optimal
+  * solution kept in f_cert, 2 the dual bound f_cert_bound of the kept
+  * basis, the dual solution being the kept one. */
+ int f_cert_answer = 0;
+
+ double f_cert_bound = 0;  ///< the bound of f_cert_answer == 2
  
 /*--------------------------------------------------------------------------*/
 /*---------------------- PRIVATE PART OF THE CLASS -------------------------*/
@@ -1003,6 +1042,16 @@ void add_mip_starts(
 
  /// calls Highs_run(), sizing again the scheduler of HiGHS if needed
  int run_highs( void );
+
+ /// keeps the solution and the basis of an optimal LP [see BasisCert]
+ /** Called at the end of guts_of_compute() when intCertifyBasis is
+  * positive: f_cert is filled if the model is an LP with no slack of free
+  * rows, solved to optimality by the simplex, with a valid basis and a
+  * factorization of it, and emptied otherwise. */
+ void keep_basis( int m_status );
+
+ /// the value of the solution or the bound that f_cert has given
+ OFValue certified_value( bool lower ) const;
 
  /// solves the LP again by the primal simplex, from scratch, no presolve
  /** Solves the LP once more by the primal simplex, without the basis of

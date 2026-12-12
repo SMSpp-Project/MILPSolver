@@ -85,6 +85,14 @@ Three testers for the `MILPSolver` module, each registered as a separate
   across warm re-solves after changes of sides, bounds and costs, an
   infeasible solve and a solve with no change.
 
+- `test_certify_basis` verifies that each `:MILPSolver` of
+  `LPPar-certify.txt` with `intCertifyBasis`, along 300 changes of the
+  sides of the rows and of the bounds of the columns of a small LP, in a
+  minimization and a maximization, returns either the optimal value of the
+  reference with a feasible solution of that value, or, when a cutoff is
+  set before the optimum, `kCutOff` with a valid bound, and that
+  `HiGHSMILPSolver` answers some of the changes without solving.
+
 - `test_partial_solution` verifies that each `:MILPSolver` of the build
   writes, with a `SimpleConfiguration< std::vector< int > >` given to
   `get_var_solution()` and `get_dual_solution()`, only the part of the

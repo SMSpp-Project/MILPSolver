@@ -93,6 +93,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   at each new incumbent and each node solved; nothing is done when no
   handler is set
 
+- `intCertifyBasis`, a new parameter of `MILPSolver`, 0 by default: if
+  positive, a `compute()` of an LP whose last solve ended optimal, and whose
+  `Modification` since have changed only the sides of the rows and the
+  bounds of the columns, first moves the nonbasic variables to their new
+  bounds and the basic ones by one solve with the factorization of the
+  back-end; if the basis is still primal feasible it returns `kOK` with
+  that solution, its value and the duals of the last solve, without
+  running the back-end, and otherwise the value of the basic solution is a
+  valid bound, which gives `kCutOff` when it reaches `dblUpCutOff`
+  (`dblLwCutOff` when maximizing); at most that many `compute()` in a row
+  are answered so. `MILPSolver::certify_bounds()` is the hook, which
+  `HiGHSMILPSolver` implements with `Highs_getBasisSolve()`, and
+  `get_num_certified()` and `get_num_solved()` count the `compute()`
+  answered so and those that ran the back-end; `test_certify_basis` checks
+  both answers against a solve from scratch
+
 ### Changed
 
 - the default of `intMaxThread` of `PIPSMILPSolver` stays 0, i.e., the

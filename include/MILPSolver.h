@@ -300,6 +300,33 @@ class MILPSolver : public CDASolver
    * iterations. The other Solvers ignore it. The default is 0, i.e., the
    * back-end keeps all it has. */
   intFreeWorkspace ,
+  /// at most this many compute() in a row answered by the last optimal basis
+  /**< If positive, a compute() on a continuous problem whose last solve has
+   * ended optimal, and whose Modification since have changed nothing but
+   * the sides of the rows and the bounds of the columns (the fixing of a
+   * Variable included), first tries to certify the optimal basis of that
+   * solve under the new bounds, without running the back-end [see
+   * certify_bounds()]. The basis stays dual feasible, the costs and the
+   * matrix being the same; with \f$ x_N \f$ the nonbasic variables at their
+   * new bounds, one solve with the factorization the back-end already has
+   * gives the new values \f$ x_B = B^{-1} ( b - N x_N ) \f$ of the basic
+   * ones, on the delta of the bounds only. If they are within their bounds
+   * (up to the primal feasibility tolerance of the back-end) the basis is
+   * still optimal, and compute() returns kOK with its solution and its
+   * value, the duals being those of the last solve. If not, the value
+   * \f$ c x \f$ of the basic solution is still that of the dual solution of
+   * the basis, hence a valid lower bound for a minimization (an upper one
+   * for a maximization): if it reaches dblUpCutOff (dblLwCutOff when
+   * maximizing) compute() returns kCutOff, get_lb() (get_ub()) gives the
+   * bound and the dual solution is that of the basis, still feasible;
+   * otherwise the back-end solves the problem as usual, from that basis.
+   * The value is the number of compute() in a row that may be answered in
+   * this way, after which the back-end solves the problem anyway, so that
+   * the rounding of the updates does not pile up. HiGHSMILPSolver
+   * implements it, the others solve as usual whatever the value is [see
+   * get_num_certified() and get_num_solved()]. The default is 0, i.e.,
+   * never. */
+  intCertifyBasis ,
   intLastAlgParMILP  ///< 1st allowed new int parameter for derived classes
   };
 
@@ -1095,6 +1122,27 @@ class MILPSolver : public CDASolver
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// the compute() answered without running the back-end
+ /** The number of compute(), since the Solver was constructed, that the
+  * optimal basis of the last solve has answered [see intCertifyBasis]:
+  * those that returned kOK with the certified solution and those that
+  * returned kCutOff with the bound of its dual solution. */
+
+ [[nodiscard]] long get_num_certified( void ) const {
+  return( f_num_certified );
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// the compute() that ran the back-end
+ /** The number of compute(), since the Solver was constructed, that have
+  * given the problem to the back-end, i.e., all those that the optimal
+  * basis of the last solve has not answered [see get_num_certified()]. */
+
+ [[nodiscard]] long get_num_solved( void ) const {
+  return( f_num_solved );
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// the events of MILPSolver, on top of those of ThinComputeInterface
 
  enum event_type_MILPS {
@@ -1471,6 +1519,21 @@ class MILPSolver : public CDASolver
  virtual int guts_of_compute( void ) { return( kOK ); }
 
 /*--------------------------------------------------------------------------*/
+ /// answers compute() from the optimal basis of the last solve, if it can
+ /** Called by MILPSolver::compute() in place of guts_of_compute() when
+  * intCertifyBasis allows it and the Modification processed since the last
+  * compute() have changed nothing but the sides of the rows and the bounds
+  * of the columns; the derived class still checks that its last solve has
+  * left an optimal basis of the problem as it is now, but for the bounds.
+  * It returns kOK if that basis is optimal under the new bounds, kCutOff
+  * if the value of its dual solution reaches the cutoff, both with the
+  * results available as after guts_of_compute(), and kUnEval if it has
+  * answered nothing, in which case compute() calls guts_of_compute(). The
+  * default returns kUnEval. */
+
+ virtual int certify_bounds( void ) { return( kUnEval ); }
+
+/*--------------------------------------------------------------------------*/
  /// scatter a LinearFunction into a CSR row of (index, value) buffers
  /** Iterate over the (variable, coefficient) pairs of \p lf and push,
   * into the back of \p out_ind / \p out_val, the (back-end column
@@ -1793,6 +1856,21 @@ class MILPSolver : public CDASolver
  /// whether the memory of the back-end is freed (see intFreeWorkspace)
  bool free_ws = false;
 
+ /// compute() in a row the last optimal basis may answer (intCertifyBasis)
+ int certify_basis = 0;
+
+ /// compute() in a row answered so far by certify_bounds()
+ int f_cert_run = 0;
+
+ /// no Modification but of bounds since the last compute()
+ bool f_bounds_only = false;
+
+ /// compute() answered by certify_bounds() [see get_num_certified()]
+ long f_num_certified = 0;
+
+ /// compute() that ran the back-end [see get_num_solved()]
+ long f_num_solved = 0;
+
  /// objective coefficient removal tolerance (see dblObjRemovalTol)
  double obj_removal_tol = 1e-12;
 
@@ -2044,6 +2122,15 @@ class MILPSolver : public CDASolver
 
  /// processes all the pending modifications
  void process_modifications( void );
+
+ /// whether \p mod changes nothing but sides of rows and bounds of columns
+ /** True if what \p mod says it changes [see Modification::changes()], or
+  * each Modification of it if it is a GroupModification, is at most the
+  * data of the Variable (their bounds, sign or fixing) and the sides of the
+  * Constraint (relaxing or enforcing them included) [see intCertifyBasis];
+  * a physical Modification that says nothing of the model is not read by
+  * this Solver, and passes. */
+ static bool bounds_only( const Modification * mod );
 
  /// whether a pending Modification makes the problem be loaded again whole
  /** If this returns true, process_modifications() does not change the

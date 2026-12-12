@@ -1,0 +1,35 @@
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - LPPar-certify.txt - - - - - - - - - - - - - -
+#
+# A txt description of a BlockSolverConfig for the LPs of
+# test_certify_basis.cpp: the first :MILPSolver the build has is the
+# reference, the others answer from the optimal basis of their last solve
+# when they can [see LPCfg-certify.txt]
+#
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# BlockSolverConfig - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+BlockSolverConfig     # exact type of the Configuration object
+
+1  # the BlockSolverConfig is a "differential" one: values are being set
+
+4  # number of (the names of) Solver in this BlockSolverConfig
+
+# now all the names of the Solver - - - - - - - - - - - - - - - - - - - - - -
+HiGHSMILPSolver      # name of Solver, if it is in the build
+HiGHSMILPSolver      # name of Solver, if it is in the build
+GRBMILPSolver        # name of Solver, if it is in the build
+CPXMILPSolver        # name of Solver, if it is in the build
+
+4  # number of ComputeConfig in this BlockSolverConfig
+
+# now all the ComputeConfig, one per Solver in the same order
+*LPCfg-all.txt       # HiGHSMILPSolver, the reference
+*LPCfg-certify.txt   # HiGHSMILPSolver, answering from the last basis
+*LPCfg-certify.txt   # GRBMILPSolver, which solves anyway
+*LPCfg-certify.txt   # CPXMILPSolver, which solves anyway
+
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - END LPPar-certify.txt - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

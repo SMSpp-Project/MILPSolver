@@ -178,6 +178,13 @@ add_milp_test(test_dynamic test_dynamic.cpp)
 add_batch_test(test_dynamic batch-dynamic)
 add_batch_test(test_dynamic batch-dynamic-L)
 
+# ----- test_certify_basis -------------------------------------------------- #
+
+add_milp_test(test_certify_basis test_certify_basis.cpp)
+add_test(NAME test_certify_basis
+         COMMAND test_certify_basis
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
 # ----- labels and the status of a test that has nothing to do -------------- #
 
 # The label lets the module CI select exactly the tests exercising this module

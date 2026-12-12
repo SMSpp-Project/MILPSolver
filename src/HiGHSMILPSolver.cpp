@@ -160,6 +160,9 @@ void HiGHSMILPSolver::clear_problem( unsigned int what )
 {
  MILPSolver::clear_problem( 0 );
 
+ f_cert.ready = false;
+ f_cert_answer = 0;
+
  Highs_clearModel(highs);
  n_free_slacks = 0;
  col_cost.clear();
@@ -173,6 +176,9 @@ void HiGHSMILPSolver::clear_problem( unsigned int what )
 void HiGHSMILPSolver::load_problem( void )
 {
  MILPSolver::load_problem();
+
+ f_cert.ready = false;
+ f_cert_answer = 0;
 
  q_hessian.clear();
  q_hessian_nnz = 0;
@@ -599,6 +605,8 @@ int HiGHSMILPSolver::guts_of_compute( void )
  // (when intRelaxIntVars == 2) are all handled by MILPSolver::compute().
  // This method is only responsible for the actual HiGHS call.
 
+ f_cert_answer = 0;  // the results are those of HiGHS
+
  // the changes to the Hessian made by the Modification are passed in one go
  pass_hessian( "guts_of_compute" );
 
@@ -997,6 +1005,12 @@ int HiGHSMILPSolver::guts_of_compute( void )
    sol_status = kLowPrecision;
   else
    sol_status = decode_model_status( m_status );
+
+ if( certify_basis > 0 )
+  keep_basis( m_status );
+ else
+  f_cert.ready = false;
+
  return( sol_status );
 
  }  // end( HiGHSMILPSolver::guts_of_compute )
@@ -1049,6 +1063,276 @@ void HiGHSMILPSolver::reset_lp_cutoff( void )
  Highs_setStringOptionValue( highs , "presolve" , f_saved_presolve.c_str() );
 
  }  // end( HiGHSMILPSolver::reset_lp_cutoff )
+
+/*--------------------------------------------------------------------------*/
+
+void HiGHSMILPSolver::keep_basis( int m_status )
+{
+ f_cert.ready = false;
+ if( ( sol_status != kOK ) || ( m_status != kHighsModelStatusOptimal ) ||
+     f_roundoff_optimum || ( ( int_vars > 0 ) && ( relax_int_vars == 0 ) ) ||
+     ( q_hessian_nnz > 0 ) || ( numquadrows > 0 ) || ( n_free_slacks > 0 ) ||
+     ipm_on_lp() )
+  return;
+
+ HighsInt pss = kHighsSolutionStatusNone;
+ HighsInt dss = kHighsSolutionStatusNone;
+ HighsInt validity = kHighsBasisValidityInvalid;
+ Highs_getIntInfoValue( highs , "primal_solution_status" , & pss );
+ Highs_getIntInfoValue( highs , "dual_solution_status" , & dss );
+ Highs_getIntInfoValue( highs , "basis_validity" , & validity );
+ if( ( pss != kHighsSolutionStatusFeasible ) ||
+     ( dss != kHighsSolutionStatusFeasible ) ||
+     ( validity != kHighsBasisValidityValid ) )
+  return;
+
+ const HighsInt nc = Highs_getNumCol( highs );
+ const HighsInt nr = Highs_getNumRow( highs );
+ auto & c = f_cert;
+ c.col_value.resize( nc );
+ c.col_dual.resize( nc );
+ c.col_lower.resize( nc );
+ c.col_upper.resize( nc );
+ c.col_cost.resize( nc );
+ c.col_status.resize( nc );
+ c.row_value.resize( nr );
+ c.row_dual.resize( nr );
+ c.row_lower.resize( nr );
+ c.row_upper.resize( nr );
+ c.row_status.resize( nr );
+ c.basic.resize( nr );
+
+ HighsInt num , nz;
+ if( nc )
+  Highs_getColsByRange( highs , 0 , nc - 1 , & num , c.col_cost.data() ,
+                        c.col_lower.data() , c.col_upper.data() , & nz ,
+                        nullptr , nullptr , nullptr );
+ if( nr )
+  Highs_getRowsByRange( highs , 0 , nr - 1 , & num , c.row_lower.data() ,
+                        c.row_upper.data() , & nz , nullptr , nullptr ,
+                        nullptr );
+
+ // the basic variables come with a factorization of the basis, which HiGHS
+ // makes here if its last solve has not left one
+ if( ( Highs_getSolution( highs , c.col_value.data() , c.col_dual.data() ,
+                          c.row_value.data() , c.row_dual.data() )
+       != kHighsStatusOk ) ||
+     ( Highs_getBasis( highs , c.col_status.data() , c.row_status.data() )
+       != kHighsStatusOk ) ||
+     ( nr && ( Highs_getBasicVariables( highs , c.basic.data() )
+               != kHighsStatusOk ) ) )
+  return;
+
+ c.obj = Highs_getObjectiveValue( highs );
+ c.ready = true;
+
+ }  // end( HiGHSMILPSolver::keep_basis )
+
+/*--------------------------------------------------------------------------*/
+
+int HiGHSMILPSolver::certify_bounds( void )
+{
+ f_cert_answer = 0;
+ auto & c = f_cert;
+ if( ! c.ready )
+  return( kUnEval );
+
+ const HighsInt nc = Highs_getNumCol( highs );
+ const HighsInt nr = Highs_getNumRow( highs );
+ if( ( HighsInt( c.col_value.size() ) != nc ) ||
+     ( HighsInt( c.row_value.size() ) != nr ) || ( n_free_slacks > 0 ) ||
+     ( q_hessian_nnz > 0 ) || ( numquadrows > 0 ) ||
+     ( ( int_vars > 0 ) && ( relax_int_vars == 0 ) ) || ipm_on_lp() ) {
+  c.ready = false;  // not the problem whose basis is kept
+  return( kUnEval );
+  }
+
+ // the bounds now
+ std::vector< double > cl( nc ) , cu( nc ) , rl( nr ) , ru( nr );
+ HighsInt num , nz;
+ if( nc )
+  Highs_getColsByRange( highs , 0 , nc - 1 , & num , nullptr , cl.data() ,
+                        cu.data() , & nz , nullptr , nullptr , nullptr );
+ if( nr )
+  Highs_getRowsByRange( highs , 0 , nr - 1 , & num , rl.data() , ru.data() ,
+                        & nz , nullptr , nullptr , nullptr );
+
+ const double inf = Highs_getInfinity( highs );
+ double ptol = 0;
+ double dtol = 0;
+ Highs_getDoubleOptionValue( highs , "primal_feasibility_tolerance" , & ptol );
+ Highs_getDoubleOptionValue( highs , "dual_feasibility_tolerance" , & dtol );
+ HighsInt sense = kHighsObjSenseMinimize;
+ Highs_getObjectiveSense( highs , & sense );
+ const double sgn = ( sense == kHighsObjSenseMinimize ) ? 1 : -1;
+
+ // the value of a nonbasic variable at its new bounds, NaN if the basis is
+ // no longer dual feasible with it: the bound on the side of its status is
+ // finite, and its reduced cost d has the sign of that side
+ const double nan = std::numeric_limits< double >::quiet_NaN();
+ auto at_bound = [ & ]( HighsInt st , double d , double l , double u ) {
+  switch( st ) {
+   case( kHighsBasisStatusLower ):
+    return( ( l > - inf ) && ( ( l == u ) || ( sgn * d >= - dtol ) ) ? l
+                                                                    : nan );
+   case( kHighsBasisStatusUpper ):
+    return( ( u < inf ) && ( ( l == u ) || ( sgn * d <= dtol ) ) ? u : nan );
+   case( kHighsBasisStatusZero ):
+    return( ( l <= 0 ) && ( u >= 0 ) && ( std::abs( d ) <= dtol ) ? 0.0
+                                                                   : nan );
+   default:
+    return( nan );
+   }
+  };
+
+ // the moves of the nonbasic variables; those of the basic ones solve
+ // B dx_B = - N dx_N, i.e., in the basis of HiGHS, whose logical of row i
+ // is - ( A x )_i, a right-hand side of dr_i on each nonbasic row i and of
+ // - A_j dx_j for each nonbasic column j
+ std::vector< double > rhs( nr , 0 );
+ std::vector< HighsInt > cmoved , rmoved;
+ std::vector< double > cmove , rvalue;
+ double dobj = 0;
+
+ for( HighsInt j = 0 ; j < nc ; ++j ) {
+  if( ( ( cl[ j ] == c.col_lower[ j ] ) && ( cu[ j ] == c.col_upper[ j ] ) )
+      || ( c.col_status[ j ] == kHighsBasisStatusBasic ) )
+   continue;
+  const double v = at_bound( c.col_status[ j ] , c.col_dual[ j ] , cl[ j ] ,
+                             cu[ j ] );
+  if( std::isnan( v ) )
+   return( kUnEval );
+  if( v != c.col_value[ j ] ) {
+   cmoved.push_back( j );
+   cmove.push_back( v - c.col_value[ j ] );
+   dobj += c.col_cost[ j ] * cmove.back();
+   }
+  }
+
+ for( HighsInt i = 0 ; i < nr ; ++i ) {
+  if( ( ( rl[ i ] == c.row_lower[ i ] ) && ( ru[ i ] == c.row_upper[ i ] ) )
+      || ( c.row_status[ i ] == kHighsBasisStatusBasic ) )
+   continue;
+  const double v = at_bound( c.row_status[ i ] , c.row_dual[ i ] , rl[ i ] ,
+                             ru[ i ] );
+  if( std::isnan( v ) )
+   return( kUnEval );
+  if( v != c.row_value[ i ] ) {
+   rmoved.push_back( i );
+   rvalue.push_back( v );
+   rhs[ i ] += v - c.row_value[ i ];
+   }
+  }
+
+ if( ! cmoved.empty() ) {
+  const HighsInt k = cmoved.size();
+  std::vector< HighsInt > start( k );
+  Highs_getColsBySet( highs , k , cmoved.data() , & num , nullptr , nullptr ,
+                      nullptr , & nz , start.data() , nullptr , nullptr );
+  std::vector< HighsInt > index( nz );
+  std::vector< double > value( nz );
+  Highs_getColsBySet( highs , k , cmoved.data() , & num , nullptr , nullptr ,
+                      nullptr , & nz , start.data() , index.data() ,
+                      value.data() );
+  for( HighsInt h = 0 ; h < k ; ++h ) {
+   const HighsInt end = ( h + 1 < k ) ? start[ h + 1 ] : nz;
+   for( HighsInt e = start[ h ] ; e < end ; ++e )
+    rhs[ index[ e ] ] -= value[ e ] * cmove[ h ];
+   }
+  }
+
+ // the indices of the nonzeros of the solution are not asked for: HiGHS
+ // (1.16.1 at least) writes them wrongly when the solve has not tracked them
+ std::vector< double > w( nr , 0 );
+ if( std::any_of( rhs.begin() , rhs.end() ,
+                  []( double r ) { return( r != 0 ); } ) ) {
+  HighsInt wnz = 0;
+  if( Highs_getBasisSolve( highs , rhs.data() , w.data() , & wnz , nullptr )
+      != kHighsStatusOk ) {
+   c.ready = false;  // no factorization at hand
+   return( kUnEval );
+   }
+  }
+
+ // the basic variables that move or whose bounds have changed, which have
+ // to be within their bounds; the others are as the last solve left them
+ std::vector< std::pair< HighsInt , double > > bvalue;
+ bool feasible = true;
+ for( HighsInt k = 0 ; k < nr ; ++k ) {
+  const HighsInt var = c.basic[ k ];
+  double v , l , u;
+  bool changed;
+  if( var >= 0 ) {
+   v = c.col_value[ var ] + w[ k ];
+   l = cl[ var ];
+   u = cu[ var ];
+   changed = ( l != c.col_lower[ var ] ) || ( u != c.col_upper[ var ] );
+   dobj += c.col_cost[ var ] * w[ k ];
+   }
+  else {
+   const HighsInt i = - var - 1;
+   v = c.row_value[ i ] - w[ k ];
+   l = rl[ i ];
+   u = ru[ i ];
+   changed = ( l != c.row_lower[ i ] ) || ( u != c.row_upper[ i ] );
+   }
+  if( ( w[ k ] == 0 ) && ( ! changed ) )
+   continue;
+  if( ( v < l - ptol ) || ( v > u + ptol ) )
+   feasible = false;
+  bvalue.emplace_back( var , v );
+  }
+
+ f_lp_cutoff_stop = false;
+ f_roundoff_optimum = false;
+
+ if( feasible ) {  // still optimal: the new solution is the one kept
+  for( std::size_t h = 0 ; h < cmoved.size() ; ++h )
+   c.col_value[ cmoved[ h ] ] += cmove[ h ];
+  for( std::size_t h = 0 ; h < rmoved.size() ; ++h )
+   c.row_value[ rmoved[ h ] ] = rvalue[ h ];
+  for( const auto & [ var , v ] : bvalue )
+   if( var >= 0 )
+    c.col_value[ var ] = v;
+   else
+    c.row_value[ - var - 1 ] = v;
+  c.col_lower.swap( cl );
+  c.col_upper.swap( cu );
+  c.row_lower.swap( rl );
+  c.row_upper.swap( ru );
+  c.obj += dobj;
+  f_cert_answer = 1;
+  return( sol_status = kOK );
+  }
+
+ // the value of the basic solution is the one of the dual solution of the
+ // basis, a bound that may reach the cutoff
+ const double bound = c.obj + dobj + constant_value;
+ if( ( sgn > 0 ) ? ( bound >= UpCutOff ) : ( bound <= LwCutOff ) ) {
+  f_cert_answer = 2;
+  f_cert_bound = bound;
+  return( sol_status = kCutOff );
+  }
+
+ return( kUnEval );
+
+ }  // end( HiGHSMILPSolver::certify_bounds )
+
+/*--------------------------------------------------------------------------*/
+
+Solver::OFValue HiGHSMILPSolver::certified_value( bool lower ) const
+{
+ if( f_cert_answer == 1 )
+  return( f_cert.obj + constant_value );
+
+ HighsInt sense = kHighsObjSenseMinimize;
+ Highs_getObjectiveSense( highs , & sense );
+ const bool min = ( sense == kHighsObjSenseMinimize );
+ if( lower )
+  return( min ? f_cert_bound : - Inf< OFValue >() );
+ return( min ? Inf< OFValue >() : f_cert_bound );
+
+ }  // end( HiGHSMILPSolver::certified_value )
 
 /*--------------------------------------------------------------------------*/
 
@@ -1147,6 +1431,9 @@ Solver::OFValue HiGHSMILPSolver::stopped_dual_bound( OFValue none )
 
 Solver::OFValue HiGHSMILPSolver::get_lb( void )
 {
+ if( f_cert_answer )  // answered by the kept basis [see certify_bounds()]
+  return( certified_value( true ) );
+
  OFValue lower_bound = 0;
  int sense;
  Highs_getObjectiveSense( highs , &sense );
@@ -1218,6 +1505,9 @@ Solver::OFValue HiGHSMILPSolver::get_lb( void )
 
 Solver::OFValue HiGHSMILPSolver::get_ub( void )
 {
+ if( f_cert_answer )  // answered by the kept basis [see certify_bounds()]
+  return( certified_value( false ) );
+
  OFValue upper_bound = 0;
  int sense;
  Highs_getObjectiveSense( highs , &sense );
@@ -1291,6 +1581,9 @@ Solver::OFValue HiGHSMILPSolver::get_ub( void )
 
 bool HiGHSMILPSolver::has_var_solution( void )
 {
+ if( f_cert_answer )  // the kept solution, if it is optimal
+  return( f_cert_answer == 1 );
+
  int sol_status , status;
  status = Highs_getIntInfoValue( highs , "primal_solution_status" ,
 				 &sol_status );
@@ -1329,6 +1622,13 @@ Solver::OFValue HiGHSMILPSolver::get_var_value( void )
 
 void HiGHSMILPSolver::get_var_solution( Configuration * solc )
 {
+ if( f_cert_answer ) {  // the kept solution [see certify_bounds()]
+  std::vector< double > x( f_cert.col_value.begin() ,
+                           f_cert.col_value.begin() + numcols );
+  MILPSolver::write_var_solution( x , solc );
+  return;
+  }
+
  // sized as the model of HiGHS, which may have the slacks of the free rows
  // after the columns of the Block [see bind_free_rows()]
  std::vector< double > col_value( Highs_getNumCol( highs ) );
@@ -1353,6 +1653,9 @@ void HiGHSMILPSolver::get_var_solution( Configuration * solc )
 
 bool HiGHSMILPSolver::has_var_direction( void )
 {
+ if( f_cert_answer )  // the basis is dual feasible
+  return( false );
+
  int has_primal_ray = 0;
  
  Highs_getPrimalRay( highs , & has_primal_ray , nullptr );
@@ -1381,7 +1684,10 @@ void HiGHSMILPSolver::get_var_direction( Configuration * dirc )
 /*--------------------------------------------------------------------------*/
 
 bool HiGHSMILPSolver::has_dual_solution( void )
-{ 
+{
+ if( f_cert_answer )  // the duals of the kept basis, still feasible
+  return( true );
+
  int dual_sol_status;
  Highs_getIntInfoValue( highs , "dual_solution_status" , & dual_sol_status );
  
@@ -1405,6 +1711,9 @@ bool HiGHSMILPSolver::has_dual_solution( void )
 
 bool HiGHSMILPSolver::is_dual_feasible( void )
 {
+ if( f_cert_answer )  // the duals of the kept basis, still feasible
+  return( true );
+
  int dual_sol_status;
  Highs_getIntInfoValue( highs , "dual_solution_status" , & dual_sol_status );
  
@@ -1428,6 +1737,15 @@ bool HiGHSMILPSolver::is_dual_feasible( void )
 
 void HiGHSMILPSolver::get_dual_solution( Configuration * solc )
 {
+ if( f_cert_answer ) {  // the duals of the kept basis [see certify_bounds()]
+  std::vector< double > pi( f_cert.row_dual.begin() ,
+                            f_cert.row_dual.begin() + numrows );
+  std::vector< double > rc( f_cert.col_dual.begin() ,
+                            f_cert.col_dual.begin() + numcols );
+  MILPSolver::write_dual_solution( pi , rc , solc );
+  return;
+  }
+
  // sized as the model of HiGHS [see get_var_solution()]
  std::vector< double > col_value( Highs_getNumCol( highs ) );
  std::vector< double > col_dual( col_value.size() ); // == dj
@@ -1454,6 +1772,9 @@ void HiGHSMILPSolver::get_dual_solution( Configuration * solc )
 
 bool HiGHSMILPSolver::has_dual_direction( void )
 {
+ if( f_cert_answer )  // the basis is dual feasible
+  return( false );
+
  HighsInt has_dual_ray;
  Highs_getDualRay( highs , & has_dual_ray , nullptr );
  // after the interior point method HiGHS proves the infeasibility with no

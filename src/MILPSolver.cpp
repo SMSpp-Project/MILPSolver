@@ -116,6 +116,8 @@ void MILPSolver::set_Block( Block * block )
 
 void MILPSolver::clear_problem( unsigned int what )
 {
+ f_bounds_only = false;  // no basis of the problem that comes next
+
  // clear() keeps the capacity, i.e., a second copy of the model next to the
  // one of the back-end for as long as the Solver lives: it is given back,
  // unless the vectors are about to be filled again [see load_problem()]
@@ -166,6 +168,8 @@ void MILPSolver::clear_problem( unsigned int what )
 
 void MILPSolver::load_problem( void )
 {
+ f_bounds_only = false;  // no basis of this problem yet
+
  // the columns and rows of the problem loaded before, by address, for
  // previous_column_index() and previous_row_index(); the addresses are only
  // compared, never followed, since the Block may have deleted them
@@ -2306,7 +2310,22 @@ int MILPSolver::compute( bool changedvars )
 		 std::numeric_limits< double >::quiet_NaN() , -1 , 0 };
   f_progress_start = std::chrono::steady_clock::now();
   }
- int sts = guts_of_compute();
+
+ // the optimal basis of the last solve answers first, if only bounds have
+ // changed since [see intCertifyBasis]
+ int sts = kUnEval;
+ if( ( certify_basis > 0 ) && f_bounds_only && ( relax_int_vars != 2 ) &&
+     ( f_cert_run < certify_basis ) )
+  sts = certify_bounds();
+ if( sts == kUnEval ) {
+  sts = guts_of_compute();
+  ++f_num_solved;
+  f_cert_run = 0;
+  }
+ else {
+  ++f_num_certified;
+  ++f_cert_run;
+  }
 
  // a run that the callback interrupted at a cutoff stopped where it was asked
  // to [see dblUpCutOff and dblLwCutOff in Solver.h], which is no error
@@ -2380,6 +2399,9 @@ int MILPSolver::compute( bool changedvars )
   sts = kError;
   }
 
+ // the back-end has now the problem it has last solved
+ f_bounds_only = true;
+
  if( ( ! owned ) && may_separate )
   f_Block->unlock( f_id );       // release the write lock at the end
 
@@ -2401,13 +2423,16 @@ void MILPSolver::process_modifications( void )
  // loaded again whole as soon as a Modification changes more than data
  // that it updates in place [see modification_in_place()]
  if( reload_on_modification() ) {
-  while( auto mod = pop() )
+  while( auto mod = pop() ) {
+   if( ! bounds_only( mod.get() ) )
+    f_bounds_only = false;
    if( ! modification_in_place( mod.get() ) ) {
     f_reset = false;
     load_problem();
     mod_clear();
     break;
     }
+   }
   return;
   }
 
@@ -2424,6 +2449,8 @@ void MILPSolver::process_modifications( void )
  for( ; ; )                 // process all the Modification loop
   if( auto mod = pop() ) {  // get next Modification, if any
    auto pmod = mod.get();   // down to regular Modification *
+   if( f_bounds_only && ( ! bounds_only( pmod ) ) )
+    f_bounds_only = false;  // the last basis is no longer dual feasible
    if( auto wmod = memo_cast< const BlockWeightMod * >( pmod ) ) {
     if( ! is_excluded( const_cast< Block * >( wmod->get_Block() ) ) )
      weights.push_back( mod );
@@ -2512,6 +2539,30 @@ void MILPSolver::process_modifications( void )
  #endif
 
  }  // end( MILPSolver::process_modifications )
+
+/*--------------------------------------------------------------------------*/
+
+bool MILPSolver::bounds_only( const Modification * mod )
+{
+ if( auto gm = memo_cast< const GroupModification * >( mod ) ) {
+  for( const auto & submod : gm->sub_Modifications() )
+   if( ! bounds_only( submod.get() ) )
+    return( false );
+  return( true );
+  }
+
+ // what it says it changes of the model: the data of the Variable (bounds,
+ // sign, fixing) and the sides of the Constraint at most; a physical
+ // Modification that says nothing of the model is not read by this Solver
+ const auto c = mod->changes();
+ return( ( ! Modification::changes_integrality( c ) ) &&
+         ( ! Modification::changes_structure( c ) ) &&
+         ( ! Modification::changes_objective( c ) ) &&
+         ( ( ! Modification::changes_constraints( c ) ) ||
+           Modification::changes_only_sides( Modification::ModConcern(
+                                   c & ~ Modification::eModVarData ) ) ) );
+
+ }  // end( MILPSolver::bounds_only )
 
 /*--------------------------------------------------------------------------*/
 
@@ -4312,6 +4363,10 @@ void MILPSolver::set_par( idx_type par , int value )
   free_ws = ( value != 0 );
   return;
   }
+ if( par == intCertifyBasis ) {
+  certify_basis = std::max( value , 0 );
+  return;
+  }
  if( par == intHomogeneousDirection )  // accepted, and of no effect
   return;
 
@@ -4434,6 +4489,9 @@ int MILPSolver::get_dflt_int_par( idx_type par ) const
  if( par == intFreeWorkspace )
   return( 0 );
 
+ if( par == intCertifyBasis )
+  return( 0 );
+
  if( par == intHomogeneousDirection )
   return( 1 );
 
@@ -4515,6 +4573,9 @@ int MILPSolver::get_int_par( idx_type par ) const
 
  if( par == intFreeWorkspace )
   return( free_ws );
+
+ if( par == intCertifyBasis )
+  return( certify_basis );
 
  if( par == intHomogeneousDirection )
   return( 1 );
@@ -4600,6 +4661,9 @@ Solver::idx_type MILPSolver::int_par_str2idx( const std::string & name ) const
  if( name == "intFreeWorkspace" )
   return( intFreeWorkspace );
 
+ if( name == "intCertifyBasis" )
+  return( intCertifyBasis );
+
  return( CDASolver::int_par_str2idx( name ) );
  }
 
@@ -4617,7 +4681,8 @@ const std::string & MILPSolver::int_par_idx2str( idx_type idx ) const
   "intMaxCutPasses" ,
   "intHomogeneousDirection" ,
   "intIPMFallback" ,
-  "intFreeWorkspace" };
+  "intFreeWorkspace" ,
+  "intCertifyBasis" };
  if( idx == intThrowReducedCostException )
   return( pars[ 0 ] );
 
@@ -4647,6 +4712,9 @@ const std::string & MILPSolver::int_par_idx2str( idx_type idx ) const
 
  if( idx == intFreeWorkspace )
   return( pars[ 9 ] );
+
+ if( idx == intCertifyBasis )
+  return( pars[ 10 ] );
 
  return( CDASolver::int_par_idx2str( idx ) );
  }

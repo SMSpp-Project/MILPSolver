@@ -147,6 +147,15 @@ the solution are measured on the `Block` after each solve, and a solution
 that exceeds the tolerance is reported as `kError` (only the primal residual
 is measured on a MIP, or when the back-end gives no duals).
 
+A sequence of LPs that differ only in the sides of the rows and in the
+bounds of the columns, as the relaxations of a search that moves from one
+state to the next, can be answered without running the back-end: with the
+parameter `intCertifyBasis` positive, the optimal basis of the last solve
+is checked under the new bounds by one solve with the factorization the
+back-end has, and if it is still primal feasible `compute()` returns its
+solution and value at once (`HiGHSMILPSolver` only, the others solve as
+usual).
+
 Recent versions of every underlying solver are supported via a mechanism
 that auto-generates the `*_defs.h` and `*_maps.h` files for the version
 found on the system, both with CMake and with the makefiles (see below
