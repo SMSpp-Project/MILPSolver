@@ -1123,6 +1123,12 @@ void HiGHSMILPSolver::keep_basis( int m_status )
                != kHighsStatusOk ) ) )
   return;
 
+ // the factorization HiGHS has is that of this basis
+ for( auto var : c.basic )
+  if( ( var >= 0 ? c.col_status[ var ] : c.row_status[ - var - 1 ] ) !=
+      kHighsBasisStatusBasic )
+   return;
+
  c.obj = Highs_getObjectiveValue( highs );
  c.ready = true;
 
