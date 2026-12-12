@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `FASTQPAMILPSolver`, a `:MILPSolver` for strictly convex MIQPs with linear
+- `FASTQPAMILPSolver`, a `:MILPSolver` for convex MIQPs with linear
   constraints that needs no external solver: a depth-first branch-and-bound
   that fixes the integer variables one at a time in a fixed order, the
   children of a node by increasing distance from the value of the relaxation
@@ -22,10 +22,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   FAST-QPA from the multipliers of the father and pruned as soon as an
   iterate reaches the incumbent. The bounds of the continuous variables are
   rows, those of the integer ones restrict the children (or are rows with
-  `intFQIntBoundsAsRows`); a Hessian that is not positive definite makes
-  `compute()` return `kError`. The dual solution is that of the leaf of the
+  `intFQIntBoundsAsRows`). A singular Hessian (`intFQProx`) is shifted by
+  `E_jj (x_j - l_j)(x_j - u_j)`, not larger than the objective within the
+  bounds, so that the bounds of the nodes stay valid: on the bounded integer
+  variables whose pivot is not positive (`dblFQIntShift`), fixed first, the
+  term is a constant that is taken out of the bound once they are fixed,
+  and on the continuous variables (`dblFQProx`), all of them with no
+  integer variable and the bounded ones otherwise, whose leaves are then
+  solved by proximal-point iterations (`intFQMaxProxIter`, `dblFQProxTol`),
+  which recognise an unbounded problem by a direction of recession checked
+  as a certificate; `compute()` returns `kError` on a Hessian singular on
+  unbounded integer variables, or on unbounded continuous ones when there
+  are integer variables. The dual solution is that of the leaf of the
   incumbent, i.e., of the QP with the integer variables fixed to their
-  values in it
+  values in it. FAST-QPA is meant for few rows: a problem whose nodes have
+  a dual with many rows, degenerate (e.g., the dual master problem of a
+  bundle method with hundreds of cuts), is out of its reach, while the
+  primal master problems are solved
 
 - `tools/install_milp_backends.sh`, which installs one back-end per call
   (`--backend=highs`, `scip` with PaPILO, `mosek`, `pips`, `daqp`,
@@ -208,6 +221,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `GRBMILPSolver` counts the auxiliary column of a new ranged row before it
+  takes the indices of the row, which the column, by making the pending
+  deletions of columns effective, could change: the row was added on the
+  wrong columns
+
 - `HiGHSMILPSolver` takes as solved an LP that HiGHS leaves Unknown, or
   calls optimal with a primal solution that is not feasible, if its dual
   solution is feasible and its primal one violates no row and no bound by
@@ -226,11 +244,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   basis away, and the solve from scratch that followed took 54000 simplex
   iterations.
 
-- `GRBMILPSolver` gives each solve of a continuous model the basis of the
-  previous optimal one: after a change of the quadratic objective alone,
-  made by `GRBaddqpterms()`, GUROBI could start the next solve of a QP from
-  scratch, which on the master problem of a bundle method with a large t
-  took a million simplex iterations instead of a hundred.
+- `GRBMILPSolver` gives a solve of a continuous model the basis of the
+  previous optimal one when the quadratic objective is all that has changed
+  since: after such a change, made by `GRBaddqpterms()`, GUROBI could start
+  the next solve of a QP from scratch, which on the master problem of a
+  bundle method with a large t took a million simplex iterations instead of
+  a hundred. After any other change GUROBI starts from its own state, since
+  on a degenerate QP the statuses alone lead to another optimum within the
+  tolerances: given after every change, they made the bundle method of the
+  Lagrangian dual of the `HQPDistBlock` of `random 5` in the
+  `batch-generated` of `tests/HQPBlock` stall in a sequence of null steps
+  and stop with `kLowPrecision`. A coefficient of the linear objective is
+  written only if it changes.
 
 - `HiGHSMILPSolver` no longer returns `kOK` for an LP that HiGHS calls
   optimal with a solution that is not primal feasible, for which

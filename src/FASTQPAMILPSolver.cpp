@@ -3,7 +3,7 @@
 /*--------------------------------------------------------------------------*/
 /** @file
  * Implementation of the FASTQPAMILPSolver class, which implements the
- * MILPSolver interface for strictly convex Mixed-Integer Quadratic Programs
+ * MILPSolver interface for convex Mixed-Integer Quadratic Programs
  * with linear constraints by a depth-first branch-and-bound whose nodes are
  * bounded by the dual of their continuous relaxation, solved by the
  * feasible active-set method FAST-QPA.
@@ -43,15 +43,16 @@ using namespace SMSpp_di_unipi_it;
 /*-------------------------------- CONSTANTS -------------------------------*/
 /*--------------------------------------------------------------------------*/
 
-static const std::array< std::string , 5 > FQ_int_pars_str = {
+static const std::array< std::string , 7 > FQ_int_pars_str = {
  "intFQWarmStart" , "intFQEarlyPrune" , "intFQIntBoundsAsRows" ,
  "intFQMaxQPIter" ,
- "intFQPostSolve"
+ "intFQPostSolve" , "intFQProx" , "intFQMaxProxIter"
  };
 
-static const std::array< std::string , 7 > FQ_dbl_pars_str = {
+static const std::array< std::string , 10 > FQ_dbl_pars_str = {
  "dblFQOptTol" , "dblFQPostOptTol" , "dblFQEpsFactor" , "dblFQDelta" ,
- "dblFQGamma" ,  "dblFQEta" ,        "dblFQPDTol"
+ "dblFQGamma" ,  "dblFQEta" ,        "dblFQPDTol" ,     "dblFQProx" ,
+ "dblFQProxTol" , "dblFQIntShift"
  };
 
 // a lower bound at least this large is taken as infinite: the dual of the
@@ -67,6 +68,24 @@ static constexpr double FQ_LAM_BIG = 1e6;
 // how far from an integer the bound of an integer variable can be
 
 static constexpr double FQ_INT_TOL = 1e-9;
+
+// the relative tolerance of the certificate of unboundedness, as that of
+// the certificate of infeasibility [see infeasible()]
+
+static constexpr double FQ_REC_TOL = 1e-9;
+
+// the relative change of the displacement of the proximal-point iterations
+// under which, for FQ_REC_STEPS iterations, it is checked to be a direction
+// of recession
+
+static constexpr double FQ_REC_SETTLE = 1e-6;
+
+static constexpr int FQ_REC_STEPS = 3;
+
+// the relative rounding of the value of the dual, under which a change of
+// it is not seen by the sufficient decrease of the line search
+
+static constexpr double FQ_ROUND = 1e-14;
 
 /*--------------------------------------------------------------------------*/
 /*-------------------------------- FUNCTIONS -------------------------------*/
@@ -303,86 +322,288 @@ void FASTQPAMILPSolver::convert( void )
 
 /*--------------------------------------------------------------------------*/
 
+bool FASTQPAMILPSolver::regularize( void )
+{
+ const int n = f_n;
+ const int n1 = f_n1;
+ const int nc = n - n1;
+
+ f_E.assign( n , 0 );
+ f_ctr.assign( n , 0 );
+ f_K = 0;
+ f_nD = 0;
+ f_prox = false;
+ f_bound_ok = true;
+
+ double maxd = 0;
+ for( int j = 0 ; j < n ; ++j )
+  maxd = std::max( maxd , f_Q[ std::size_t( j ) * n + j ] );
+ f_qs = std::max( maxd , 1.0 );
+
+ // the bounds of the internal column k
+ auto lo = [ & ]( int k ) {
+  return( k < n1 ? f_ilo[ k ] : lb[ f_perm[ k ] ] );
+  };
+ auto hi = [ & ]( int k ) {
+  return( k < n1 ? f_ihi[ k ] : ub[ f_perm[ k ] ] );
+  };
+ auto bounded = [ & ]( int k ) {
+  return( is_finite( lo( k ) ) && is_finite( hi( k ) ) );
+  };
+
+ // the order of the factorization: the continuous variables, then the
+ // integer ones with an infinite bound, then the others, so that a shift
+ // of the integer variables goes on the bounded ones
+ std::vector< int > ord;
+ ord.reserve( n );
+ for( int k = n1 ; k < n ; ++k )
+  ord.push_back( k );
+ for( int k = 0 ; k < n1 ; ++k )
+  if( ! bounded( k ) )
+   ord.push_back( k );
+ for( int k = 0 ; k < n1 ; ++k )
+  if( bounded( k ) )
+   ord.push_back( k );
+
+ // the Cholesky factorization of Q + E in that order: the position of the
+ // first pivot that is not positive, or n; with shift, such a pivot of a
+ // bounded integer variable is shifted rather than refused
+ std::vector< double > L( std::size_t( n ) * n , 0 );
+ auto factor = [ & ]( bool shift ) {
+  for( int p = 0 ; p < n ; ++p ) {
+   const int j = ord[ p ];
+   double * lp = L.data() + std::size_t( p ) * n;
+   double d = f_Q[ std::size_t( j ) * n + j ] + f_E[ j ];
+   for( int q = 0 ; q < p ; ++q )
+    d -= lp[ q ] * lp[ q ];
+   if( ( ! ( d > f_pd_tol * maxd ) ) || ( ! ( d > 0 ) ) ) {
+    if( ! ( shift && ( j < n1 ) && bounded( j ) ) )
+     return( p );
+    f_E[ j ] += f_int_shift * f_qs - d;
+    d = f_int_shift * f_qs;
+    }
+   const double ljj = std::sqrt( d );
+   lp[ p ] = ljj;
+   for( int i = p + 1 ; i < n ; ++i ) {
+    double * li = L.data() + std::size_t( i ) * n;
+    double v = f_Q[ std::size_t( ord[ i ] ) * n + j ];
+    for( int q = 0 ; q < p ; ++q )
+     v -= li[ q ] * lp[ q ];
+    li[ p ] = v / ljj;
+    }
+   }
+  return( n );
+  };
+
+ auto refuse = [ & ]( const char * why ) {
+  if( f_log && ( log_verbosity > 0 ) )
+   *f_log << "FASTQPAMILPSolver: the quadratic part of the Objective is "
+	  << why << std::endl;
+  return( false );
+  };
+
+ int p = factor( false );
+ if( p < n ) {
+  if( ! f_fq_prox )
+   return( refuse( "not positive definite" ) );
+
+  // a singular block of the continuous variables: the proximal term on all
+  // of them, or on the bounded ones if there are integer variables
+  if( p < nc )
+   for( int k = n1 ; k < n ; ++k )
+    if( ( n1 == 0 ) || bounded( k ) ) {
+     f_E[ k ] = f_prox_rel * f_qs;
+     f_prox = true;
+     }
+
+  p = factor( true );
+  if( p < nc )
+   return( refuse( "singular on unbounded continuous variables" ) );
+  if( p < n )
+   return( refuse( "singular on unbounded integer variables" ) );
+
+  // the term E_jj ( x_j - l_j ) ( x_j - u_j ) is E_jj x_j^2 - 2 E_jj ctr_j
+  // x_j + E_jj l_j u_j, ctr_j being the middle of the bounds, and that of
+  // an unbounded variable is E_jj x_j^2
+  for( int k = 0 ; k < n ; ++k )
+   if( f_E[ k ] > 0 ) {
+    if( bounded( k ) ) {
+     f_ctr[ k ] = ( lo( k ) + hi( k ) ) / 2;
+     f_K += f_E[ k ] * lo( k ) * hi( k );
+     }
+    else
+     f_bound_ok = false;
+    }
+
+  // the shifted integer variables first, each group in its order
+  std::vector< int > no;
+  no.reserve( n );
+  for( int k = 0 ; k < n1 ; ++k )
+   if( f_E[ k ] > 0 )
+    no.push_back( k );
+  f_nD = no.size();
+  if( f_nD > 0 ) {
+   for( int k = 0 ; k < n1 ; ++k )
+    if( ! ( f_E[ k ] > 0 ) )
+     no.push_back( k );
+   for( int k = n1 ; k < n ; ++k )
+    no.push_back( k );
+
+   auto permute = [ & ]( auto & v , int len ) {
+    const auto w = v;
+    for( int k = 0 ; k < len ; ++k )
+     v[ k ] = w[ no[ k ] ];
+    };
+   permute( f_perm , n );
+   permute( f_c , n );
+   permute( f_E , n );
+   permute( f_ctr , n );
+   permute( f_ilo , n1 );
+   permute( f_ihi , n1 );
+
+   const auto Q = f_Q;
+   for( int i = 0 ; i < n ; ++i )
+    for( int j = 0 ; j < n ; ++j )
+     f_Q[ std::size_t( i ) * n + j ] =
+       Q[ std::size_t( no[ i ] ) * n + no[ j ] ];
+
+   std::vector< double > a( n );
+   for( int r = 0 ; r < f_m ; ++r ) {
+    double * ar = f_A.data() + std::size_t( r ) * n;
+    std::copy( ar , ar + n , a.begin() );
+    for( int k = 0 ; k < n ; ++k )
+     ar[ k ] = a[ no[ k ] ];
+    }
+   }
+  }
+
+ f_Qs = f_Q;
+ f_cs.resize( n );
+ for( int k = 0 ; k < n ; ++k ) {
+  f_Qs[ std::size_t( k ) * n + k ] += f_E[ k ];
+  f_cs[ k ] = f_c[ k ] - 2 * f_E[ k ] * f_ctr[ k ];
+  }
+
+ return( true );
+
+ }  // end( FASTQPAMILPSolver::regularize )
+
+/*--------------------------------------------------------------------------*/
+
+bool FASTQPAMILPSolver::block_inverse( int l , std::vector< double > & Qi )
+ const
+{
+ const int n = f_n;
+ const int k = n - l;
+ auto Qs = [ & ]( int i , int j ) {
+  return( f_Qs[ std::size_t( l + i ) * n + l + j ] );
+  };
+
+ // the Cholesky factor L of the block, which must be positive definite
+ double maxd = 0;
+ for( int j = 0 ; j < k ; ++j )
+  maxd = std::max( maxd , Qs( j , j ) );
+
+ std::vector< double > L( std::size_t( k ) * k , 0 );
+ for( int j = 0 ; j < k ; ++j ) {
+  double d = Qs( j , j );
+  for( int h = 0 ; h < j ; ++h )
+   d -= L[ std::size_t( j ) * k + h ] * L[ std::size_t( j ) * k + h ];
+  if( ( ! ( d > f_pd_tol * maxd ) ) || ( ! ( d > 0 ) ) )
+   return( false );
+  const double ljj = std::sqrt( d );
+  L[ std::size_t( j ) * k + j ] = ljj;
+  for( int i = j + 1 ; i < k ; ++i ) {
+   double v = Qs( i , j );
+   for( int h = 0 ; h < j ; ++h )
+    v -= L[ std::size_t( i ) * k + h ] * L[ std::size_t( j ) * k + h ];
+   L[ std::size_t( i ) * k + j ] = v / ljj;
+   }
+  }
+
+ // the inverse L^{-T} L^{-1}, column by column
+ Qi.assign( std::size_t( k ) * k , 0 );
+ std::vector< double > w( k );
+ for( int c = 0 ; c < k ; ++c ) {
+  for( int i = 0 ; i < k ; ++i ) {  // L w = e_c
+   double v = ( i == c ) ? 1 : 0;
+   for( int h = 0 ; h < i ; ++h )
+    v -= L[ std::size_t( i ) * k + h ] * w[ h ];
+   w[ i ] = v / L[ std::size_t( i ) * k + i ];
+   }
+  for( int i = k - 1 ; i >= 0 ; --i ) {  // L' w = w
+   double v = w[ i ];
+   for( int h = i + 1 ; h < k ; ++h )
+    v -= L[ std::size_t( h ) * k + i ] * w[ h ];
+   w[ i ] = v / L[ std::size_t( i ) * k + i ];
+   }
+  for( int i = 0 ; i < k ; ++i )
+   Qi[ std::size_t( i ) * k + c ] = w[ i ];
+  }
+
+ return( true );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void FASTQPAMILPSolver::dual_hessian( int l ,
+				      const std::vector< double > & Qi ,
+				      std::vector< double > & Qt ) const
+{
+ const int n = f_n;
+ const int m = f_m;
+ const int k = n - l;
+
+ std::vector< double > T( std::size_t( k ) * m , 0 );  // Qi A_l'
+ for( int i = 0 ; i < k ; ++i )
+  for( int r = 0 ; r < m ; ++r ) {
+   const double * a = f_A.data() + std::size_t( r ) * n + l;
+   double v = 0;
+   for( int j = 0 ; j < k ; ++j )
+    v += Qi[ std::size_t( i ) * k + j ] * a[ j ];
+   T[ std::size_t( i ) * m + r ] = v;
+   }
+
+ Qt.assign( std::size_t( m ) * m , 0 );
+ for( int r = 0 ; r < m ; ++r ) {
+  const double * a = f_A.data() + std::size_t( r ) * n + l;
+  for( int t = r ; t < m ; ++t ) {
+   double v = 0;
+   for( int i = 0 ; i < k ; ++i )
+    v += a[ i ] * T[ std::size_t( i ) * m + t ];
+   Qt[ std::size_t( r ) * m + t ] = Qt[ std::size_t( t ) * m + r ] = v / 4;
+   }
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+
 bool FASTQPAMILPSolver::preprocess( void )
 {
  const int n = f_n;
  const int m = f_m;
  const int n1 = f_n1;
 
- // the Cholesky factor L of Q, which must be positive definite
- double maxd = 0;
- for( int j = 0 ; j < n ; ++j )
-  maxd = std::max( maxd , f_Q[ std::size_t( j ) * n + j ] );
+ // ( Q + E )^{-1}, which must be positive definite
+ std::vector< double > Qi;
+ if( ! block_inverse( 0 , Qi ) )
+  return( false );
 
- std::vector< double > L( std::size_t( n ) * n , 0 );
- for( int j = 0 ; j < n ; ++j ) {
-  double d = f_Q[ std::size_t( j ) * n + j ];
-  for( int k = 0 ; k < j ; ++k )
-   d -= L[ std::size_t( j ) * n + k ] * L[ std::size_t( j ) * n + k ];
-  if( ( ! ( d > f_pd_tol * maxd ) ) || ( ! ( d > 0 ) ) )
-   return( false );
-  const double ljj = std::sqrt( d );
-  L[ std::size_t( j ) * n + j ] = ljj;
-  for( int i = j + 1 ; i < n ; ++i ) {
-   double v = f_Q[ std::size_t( i ) * n + j ];
-   for( int k = 0 ; k < j ; ++k )
-    v -= L[ std::size_t( i ) * n + k ] * L[ std::size_t( j ) * n + k ];
-   L[ std::size_t( i ) * n + j ] = v / ljj;
-   }
-  }
-
- // Q^{-1} = L^{-T} L^{-1}, column by column
- std::vector< double > Qi( std::size_t( n ) * n , 0 );
- {
-  std::vector< double > w( n );
-  for( int c = 0 ; c < n ; ++c ) {
-   for( int i = 0 ; i < n ; ++i ) {  // L w = e_c
-    double v = ( i == c ) ? 1 : 0;
-    for( int k = 0 ; k < i ; ++k )
-     v -= L[ std::size_t( i ) * n + k ] * w[ k ];
-    w[ i ] = v / L[ std::size_t( i ) * n + i ];
-    }
-   for( int i = n - 1 ; i >= 0 ; --i ) {  // L' w = w
-    double v = w[ i ];
-    for( int k = i + 1 ; k < n ; ++k )
-     v -= L[ std::size_t( k ) * n + i ] * w[ k ];
-    w[ i ] = v / L[ std::size_t( i ) * n + i ];
-    }
-   for( int i = 0 ; i < n ; ++i )
-    Qi[ std::size_t( i ) * n + c ] = w[ i ];
-   }
-  }
-
- // the minimum with no row, - Q^{-1} c / 2, and its value c' x / 2
+ // the minimum with no row, - ( Q + E )^{-1} c / 2, and its value c' x / 2
+ // plus the constant of the shift
  f_xroot.assign( n , 0 );
- f_froot = 0;
+ f_froot = f_K;
  for( int i = 0 ; i < n ; ++i ) {
   double v = 0;
   for( int j = 0 ; j < n ; ++j )
-   v += Qi[ std::size_t( i ) * n + j ] * f_c[ j ];
+   v += Qi[ std::size_t( i ) * n + j ] * f_cs[ j ];
   f_xroot[ i ] = -v / 2;
-  f_froot += f_c[ i ] * f_xroot[ i ] / 2;
+  f_froot += f_cs[ i ] * f_xroot[ i ] / 2;
   }
 
- // the Hessian of the dual of the root, A Q^{-1} A' / 4
- std::vector< double > Qt( std::size_t( m ) * m , 0 );
- {
-  std::vector< double > T( std::size_t( n ) * m , 0 );  // Q^{-1} A'
-  for( int i = 0 ; i < n ; ++i )
-   for( int r = 0 ; r < m ; ++r ) {
-    double v = 0;
-    for( int j = 0 ; j < n ; ++j )
-     v += Qi[ std::size_t( i ) * n + j ] * f_A[ std::size_t( r ) * n + j ];
-    T[ std::size_t( i ) * m + r ] = v;
-    }
-  for( int r = 0 ; r < m ; ++r )
-   for( int t = r ; t < m ; ++t ) {
-    double v = 0;
-    for( int i = 0 ; i < n ; ++i )
-     v += f_A[ std::size_t( r ) * n + i ] * T[ std::size_t( i ) * m + t ];
-    Qt[ std::size_t( r ) * m + t ] = Qt[ std::size_t( t ) * m + r ] = v / 4;
-    }
-  }
+ // the Hessian of the dual of the root, A ( Q + E )^{-1} A' / 4
+ std::vector< double > Qt;
+ dual_hessian( 0 , Qi , Qt );
 
  // the last column of each row
  std::vector< int > last( m , -1 );
@@ -400,9 +621,18 @@ bool FASTQPAMILPSolver::preprocess( void )
  f_lmax.assign( n1 + 1 , 0 );
  f_eps.assign( n1 + 1 , 1 );
 
- // the depths l = 0 ... n1 - 1, Qi being Q_l^{-1}, of size k = n - l
+ // the depths l = 0 ... n1 - 1, Qi being ( Q + E )_l^{-1}, of size k = n - l
  for( int l = 0 ; l <= n1 ; ++l ) {
   const int k = n - l;
+
+  // past the shifted integer variables, and at the leaves if continuous
+  // variables are shifted, the data are computed afresh rather than by
+  // Schur complements, which have accumulated the errors of Q + E
+  if( ( l > 0 ) && ( ( l == f_nD ) || ( f_prox && ( l == n1 ) ) ) ) {
+   if( ! block_inverse( l , Qi ) )
+    return( false );
+   dual_hessian( l , Qi , Qt );
+   }
 
   // a row on fixed variables alone has an exactly zero row of the Hessian,
   // which the downdates only leave tiny: the dual must see it unbounded
@@ -760,7 +990,12 @@ int FASTQPAMILPSolver::fast_qpa( int l , const double * ct , double qcut ,
    for( int h = 0 ; h < nN ; ++h )
     xn[ N[ h ] ] = std::max( 0.0 , xt[ N[ h ] ] + alpha * d[ h ] );
    qn = eval_dual( l , ct , xn , gn );
-   if( qn <= qt + f_gamma * alpha * gd ) {
+   // a decrease within the rounding of the value accepts the unit step,
+   // which may change the active set, the only progress left near the
+   // optimum of a badly conditioned dual
+   if( ( qn <= qt + f_gamma * alpha * gd ) ||
+       ( ( j == 0 ) &&
+	 ( qn <= qt + FQ_ROUND * std::max( 1.0 , std::abs( qt ) ) ) ) ) {
     accepted = true;
     break;
     }
@@ -927,17 +1162,19 @@ double FASTQPAMILPSolver::prune_eps( double ub ) const
 
 /*--------------------------------------------------------------------------*/
 
-bool FASTQPAMILPSolver::solve_leaf( const std::vector< double > & fix ,
-				    std::vector< double > & lam , double tol ,
-				    std::vector< double > & x )
+int FASTQPAMILPSolver::prox_leaf( const std::vector< double > & fix ,
+				  std::vector< double > & lam ,
+				  std::vector< char > & act , bool use_act ,
+				  double tol , std::vector< double > & x ,
+				  bool from_x )
 {
  const int n = f_n;
  const int n1 = f_n1;
  const int m = f_m;
  const int k = n - n1;
 
- // the linear term of the free variables, c_j + 2 sum_i Q_ji r_i, and
- // the minimum with no row y = - Q_{n1}^{-1} c / 2
+ // the linear term of the free variables, c_j + 2 sum_i Q_ji r_i, and the
+ // right-hand sides of the rows after the fixings
  std::vector< double > cb( k );
  for( int j = 0 ; j < k ; ++j ) {
   const double * row = f_Q.data() + std::size_t( n1 + j ) * n;
@@ -947,51 +1184,174 @@ bool FASTQPAMILPSolver::solve_leaf( const std::vector< double > & fix ,
   cb[ j ] = v;
   }
 
- x.assign( n , 0 );
- for( int i = 0 ; i < n1 ; ++i )
-  x[ i ] = fix[ i ];
- for( int j = 0 ; j < k ; ++j ) {
-  double v = 0;
-  for( int t = 0 ; t < k ; ++t )
-   v += f_Qil[ std::size_t( j ) * k + t ] * cb[ t ];
-  x[ n1 + j ] = -v / 2;
-  }
-
- std::vector< double > ct( m );
+ std::vector< double > bf( m );
  for( int r = 0 ; r < m ; ++r ) {
   const double * a = f_A.data() + std::size_t( r ) * n;
-  double v = 0;
-  for( int j = 0 ; j < n ; ++j )
-   v += a[ j ] * x[ j ];
-  ct[ r ] = f_b[ r ] - v;
+  double v = f_b[ r ];
+  for( int i = 0 ; i < n1 ; ++i )
+   v -= a[ i ] * fix[ i ];
+  bf[ r ] = v;
   }
 
- std::vector< char > act( m , 0 );
- std::vector< double > g( m );
- double qv;
+ // the centre of the proximal term
+ std::vector< double > xc( k );
+ for( int j = 0 ; j < k ; ++j )
+  xc[ j ] = from_x ? x[ n1 + j ] : f_ctr[ n1 + j ];
+ x.resize( n );
+ for( int i = 0 ; i < n1 ; ++i )
+  x[ i ] = fix[ i ];
+
  lam.resize( m , 0 );
- const int res = fast_qpa( n1 , ct.data() , -Inf< double >() , tol ,
-			   lam.data() ,
-			   act.data() , false , g.data() , qv ,
-			   Inf< double >() );
- if( ( res == 1 ) ||
-     ( res == 3 && pg_norm( lam.data() , g.data() , m ) > f_feas_tol ) )
+ act.resize( m , 0 );
+ std::vector< double > cs( k ) , xh( k ) , xn( k ) , dx( k ) , dxp( k , 0 );
+ std::vector< double > ct( m ) , g( m );
+ const int maxit = f_prox ? f_max_prox_iter : 1;
+ // with the multipliers fixed, the iterates would move by the same step
+ // along the kernel forever: the dual is solved to a tolerance below that
+ // of the stationarity, which its projected gradient bounds
+ const double ptol = f_prox ? std::min( tol , f_prox_tol / 2 ) : tol;
+ int settled = 0;
+ bool feasible = false;
+
+ for( int it = 0 ; it < maxit ; ++it ) {
+  // the minimum with no row of f + sum_j E_jj ( x_j - xc_j )^2, whose
+  // linear term is cb - 2 E xc, and the right-hand sides of its dual
+  for( int j = 0 ; j < k ; ++j )
+   cs[ j ] = cb[ j ] - 2 * f_E[ n1 + j ] * xc[ j ];
+  for( int j = 0 ; j < k ; ++j ) {
+   const double * row = f_Qil.data() + std::size_t( j ) * k;
+   double v = 0;
+   for( int t = 0 ; t < k ; ++t )
+    v += row[ t ] * cs[ t ];
+   xh[ j ] = -v / 2;
+   }
+  for( int r = 0 ; r < m ; ++r ) {
+   const double * a = f_A.data() + std::size_t( r ) * n + n1;
+   double v = 0;
+   for( int j = 0 ; j < k ; ++j )
+    v += a[ j ] * xh[ j ];
+   ct[ r ] = bf[ r ] - v;
+   }
+
+  if( f_prox )
+   ++f_prox_it;
+  double qv;
+  int res = fast_qpa( n1 , ct.data() , -Inf< double >() , ptol ,
+		      lam.data() , act.data() , use_act , g.data() , qv ,
+		      Inf< double >() );
+  // the multipliers of the previous iteration may be a start from which
+  // FAST-QPA stalls: once more from 0
+  if( ( res >= 2 ) && use_act ) {
+   std::fill( lam.begin() , lam.end() , 0 );
+   res = fast_qpa( n1 , ct.data() , -Inf< double >() , ptol , lam.data() ,
+		   act.data() , false , g.data() , qv , Inf< double >() );
+   }
+  use_act = true;
+  if( ( res == 1 ) ||
+      ( res == 3 && pg_norm( lam.data() , g.data() , m ) > f_feas_tol ) )
+   return( 3 );
+
+  // the gradient of the dual is the slack of the rows
+  feasible = true;
+  for( int r = 0 ; r < m ; ++r )
+   if( g[ r ] < -f_feas_tol * f_bsc[ r ] ) {
+    feasible = false;
+    break;
+    }
+
+  for( int j = 0 ; j < k ; ++j ) {
+   const double * w = f_Wl.data() + std::size_t( j ) * m;
+   double v = xh[ j ];
+   for( int r = 0 ; r < m ; ++r )
+    v += w[ r ] * lam[ r ];
+   xn[ j ] = v;
+   }
+  std::copy( xn.begin() , xn.end() , x.begin() + n1 );
+
+  if( ! f_prox )
+   return( feasible ? 0 : 3 );
+
+  // the stationarity of f is violated by 2 E ( xc - xn ) alone, to be
+  // compared with its gradient 2 Q xn + cb
+  double res_d = 0;
+  double dmax = 0;
+  double gmax = 0;
+  for( int j = 0 ; j < k ; ++j ) {
+   dx[ j ] = xn[ j ] - xc[ j ];
+   res_d = std::max( res_d , 2 * f_E[ n1 + j ] * std::abs( dx[ j ] ) );
+   dmax = std::max( dmax , std::abs( dx[ j ] ) );
+   const double * row = f_Q.data() + std::size_t( n1 + j ) * n + n1;
+   double v = cb[ j ];
+   for( int t = 0 ; t < k ; ++t )
+    v += 2 * row[ t ] * xn[ t ];
+   gmax = std::max( gmax , std::abs( v ) );
+   }
+  if( feasible && ( res_d <= f_prox_tol * std::max( 1.0 , gmax ) ) )
+   return( 0 );
+
+  // a displacement that no longer changes may be a direction of recession
+  if( dmax > 0 ) {
+   double dd = 0;
+   for( int j = 0 ; j < k ; ++j )
+    dd = std::max( dd , std::abs( dx[ j ] - dxp[ j ] ) );
+   settled = ( dd <= FQ_REC_SETTLE * dmax ) ? settled + 1 : 0;
+   if( ( settled >= FQ_REC_STEPS ) && recession( cb , dx ) )
+    return( 1 );
+   }
+
+  dxp.swap( dx );
+  xc.swap( xn );
+  }
+
+ return( feasible ? 2 : 3 );
+
+ }  // end( FASTQPAMILPSolver::prox_leaf )
+
+/*--------------------------------------------------------------------------*/
+
+bool FASTQPAMILPSolver::recession( const std::vector< double > & cb ,
+				   const std::vector< double > & u ) const
+{
+ // u / || u ||_inf must have Q u = 0 , A u <= 0 and cb' u < 0 on the
+ // continuous variables, within tolerances relative to the data
+ const int n = f_n;
+ const int n1 = f_n1;
+ const int k = n - n1;
+
+ double um = 0;
+ for( int j = 0 ; j < k ; ++j )
+  um = std::max( um , std::abs( u[ j ] ) );
+ if( ! ( um > 0 ) )
   return( false );
 
- // the gradient of the dual is the slack of the rows
- for( int r = 0 ; r < m ; ++r )
-  if( g[ r ] < -f_feas_tol * f_bsc[ r ] )
-   return( false );
-
  for( int j = 0 ; j < k ; ++j ) {
-  const double * w = f_Wl.data() + std::size_t( j ) * m;
+  const double * row = f_Q.data() + std::size_t( n1 + j ) * n + n1;
   double v = 0;
-  for( int r = 0 ; r < m ; ++r )
-   v += w[ r ] * lam[ r ];
-  x[ n1 + j ] += v;
+  for( int t = 0 ; t < k ; ++t )
+   v += row[ t ] * u[ t ];
+  if( std::abs( v ) > FQ_REC_TOL * f_qs * um )
+   return( false );
   }
 
- return( true );
+ for( int r = 0 ; r < f_m ; ++r ) {
+  const double * a = f_A.data() + std::size_t( r ) * n + n1;
+  double v = 0;
+  double am = 0;
+  for( int j = 0 ; j < k ; ++j ) {
+   v += a[ j ] * u[ j ];
+   am = std::max( am , std::abs( a[ j ] ) );
+   }
+  if( v > FQ_REC_TOL * std::max( 1.0 , am ) * um )
+   return( false );
+  }
+
+ double cu = 0;
+ double cm = 0;
+ for( int j = 0 ; j < k ; ++j ) {
+  cu += cb[ j ] * u[ j ];
+  cm = std::max( cm , std::abs( cb[ j ] ) );
+  }
+ return( cu < -FQ_REC_TOL * std::max( 1.0 , cm ) * um );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -1008,14 +1368,18 @@ int FASTQPAMILPSolver::guts_of_compute( void )
  f_has_sol = false;
  f_UB = Inf< double >();
  f_LB = -Inf< double >();
- f_nodes = f_qp_it = f_root_it = 0;
+ f_nodes = f_qp_it = f_root_it = f_prox_it = 0;
  f_x.clear();
 
  if( f_dirty ) {
   convert();
+  f_reg = regularize();
   f_dirty = false;
   f_prep = false;
   }
+
+ if( ! f_reg )
+  return( f_status = kError );
 
  if( ! f_prep ) {
   f_pd = preprocess();
@@ -1071,6 +1435,7 @@ int FASTQPAMILPSolver::guts_of_compute( void )
  for( int l = 0 ; l <= n1 ; ++l )
   xh[ l ].resize( n - l );
  std::vector< double > fu( n1 + 1 );  // the value of the minimum, no row
+ std::vector< double > corr( n1 + 1 );  // the constant of the shift in fu
  std::vector< double > LB( n1 + 1 );  // the lower bound
  std::vector< double > v( n1 + 1 );   // the value of the branching variable
  std::vector< double > dn( n1 + 1 );  // the next child below v
@@ -1089,20 +1454,27 @@ int FASTQPAMILPSolver::guts_of_compute( void )
 
  // the evaluation of the node at depth cl, whose data are set: returns its
  // lower bound, after having made it the incumbent if it is a leaf whose
- // solution is better than that
+ // solution is better than that; lbu is the bound with the constant of the
+ // shift of the variable fixed last, by which a side may be closed
  bool accepted = false;
  bool postponed = false;
- long unsolved = 0;  // number of leaves neither pruned nor solved
+ bool unbounded = false;
+ long unsolved = 0;    // number of leaves neither pruned nor solved
+ long prox_stops = 0;  // number of leaves stopped by intFQMaxProxIter
+ double lbu = 0;
  auto eval = [ & ]( int cl , bool use_act , bool capped ) -> double {
   ++f_nodes;
   accepted = postponed = false;
+  lbu = Inf< double >();
   for( int r = 0 ; r < m ; ++r )
    ct[ r ] = f_b[ r ] - Axh[ cl ][ r ];
+  const double cp = ( cl > 0 ) ? corr[ cl - 1 ] : 0;
 
   if( ( cl == n1 ) && ( n1 == n ) ) {  // a leaf with no free variable
    for( int r = 0 ; r < m ; ++r )
     if( ct[ r ] < -f_feas_tol * f_bsc[ r ] )
      return( Inf< double >() );
+   lbu = fu[ cl ] - cp;
    if( fu[ cl ] < UB ) {
     xleaf.assign( fix.begin() , fix.end() );
     const double val = value_of( xleaf );
@@ -1112,12 +1484,15 @@ int FASTQPAMILPSolver::guts_of_compute( void )
      f_has_sol = accepted = true;
      }
     }
-   return( fu[ cl ] );
+   return( fu[ cl ] - corr[ cl ] );
    }
 
   const bool leaf = ( cl == n1 );
   const double cutv = cut();
-  const double qcut = fu[ cl ] - ( f_early_prune ? cutv : FQ_BIG );
+  // the bound of the node is fu - qv - corr, which reaches the cutoff when
+  // qv <= qcut; with no valid bound only an unbounded dual is cut
+  const double qcut = fu[ cl ] - ( ( f_early_prune && f_bound_ok )
+				   ? cutv + corr[ cl ] : FQ_BIG );
   const double tol = leaf ? std::min( f_opt_tol , f_feas_tol ) : f_opt_tol;
   // with no incumbent, a dual that does not converge quickly may be an
   // unbounded one, which no cutoff stops: its node is postponed
@@ -1145,15 +1520,52 @@ int FASTQPAMILPSolver::guts_of_compute( void )
 	FQ_LAM_BIG ) &&
       infeasible( cl , ct.data() , xh[ cl ].data() , lam[ cl ].data() ) )
    return( Inf< double >() );
-  const double lb = fu[ cl ] - qv;
-  if( lb >= FQ_BIG )
+  const double lbE = fu[ cl ] - qv;  // the bound of the shifted objective
+  if( lbE >= FQ_BIG )
    return( Inf< double >() );
+  const double lb = f_bound_ok ? lbE - corr[ cl ] : -Inf< double >();
+  lbu = f_bound_ok ? lbE - cp : -Inf< double >();
   if( capped && ( ( res == 2 ) || ( res == 4 ) ) && ( lb < cutv ) ) {
    postponed = true;
    return( lb );
    }
   if( ( res == 1 ) || ( lb >= cutv ) || ( ! leaf ) )
    return( lb );
+
+  // a leaf with shifted continuous variables: the proximal-point
+  // iterations from the solution of its relaxation, which is the first
+  if( f_prox ) {
+   for( int i = 0 ; i < n1 ; ++i )
+    xleaf[ i ] = fix[ i ];
+   for( int j = 0 ; j < n - n1 ; ++j ) {
+    const double * w = f_Wl.data() + std::size_t( j ) * m;
+    double x = xh[ cl ][ j ];
+    for( int r = 0 ; r < m ; ++r )
+     x += w[ r ] * lam[ cl ][ r ];
+    xleaf[ n1 + j ] = x;
+    }
+   const int pr = prox_leaf( fix , lam[ cl ] , act[ cl ] , true , tol ,
+			     xleaf , true );
+   if( ( pr == 1 ) && ( n1 == 0 ) ) {
+    unbounded = true;
+    return( -Inf< double >() );
+    }
+   if( ( pr == 1 ) || ( pr == 3 ) ) {
+    ++unsolved;
+    return( lb );
+    }
+   if( pr == 2 )
+    ++prox_stops;
+   const double val = value_of( xleaf );
+   if( val < UB ) {
+    UB = val;
+    xbest = xleaf;
+    best_fix.assign( fix.begin() , fix.end() );
+    best_lam = lam[ cl ];
+    f_has_sol = accepted = true;
+    }
+   return( pr == 0 ? val : lb );
+   }
 
   // a leaf: the gradient of the dual is the slack of the rows; a leaf whose
   // dual is not solved and whose primal solution is not feasible is left
@@ -1253,6 +1665,9 @@ int FASTQPAMILPSolver::guts_of_compute( void )
   for( int i = 0 ; i < m ; ++i )
    Axh[ l + 1 ][ i ] = Axh[ l ][ i ] + alpha * f_Az[ l ][ i ];
   fu[ l + 1 ] = fu[ l ] + alpha * alpha * f_s[ l ];
+  corr[ l + 1 ] = corr[ l ];
+  if( l < f_nD )  // E_ll ( r - l_l ) ( r - u_l ), the term of x_l = r
+   corr[ l + 1 ] += f_E[ l ] * ( r - f_ilo[ l ] ) * ( r - f_ihi[ l ] );
   fix[ l ] = r;
   };
 
@@ -1278,6 +1693,7 @@ int FASTQPAMILPSolver::guts_of_compute( void )
   Axh[ 0 ][ r ] = s;
   }
  fu[ 0 ] = f_froot;
+ corr[ 0 ] = 0;
 
  double LBmin = Inf< double >();  // the least bound of the pruned nodes
  int stop = kOK;
@@ -1347,17 +1763,21 @@ int FASTQPAMILPSolver::guts_of_compute( void )
     continue;
     }
 
+   // by convexity, the outer siblings of a child whose bound reaches the
+   // incumbent, or of a leaf that is the incumbent, are no better; with a
+   // shift, the bound is lbu, and a leaf may not be the minimum of f
+   const bool exact = ( lvl >= f_nD ) && ( ! f_prox );
    if( cl == n1 ) {
     LBmin = std::min( LBmin , lbc );
-    if( accepted || ( lbc >= cut() ) )
+    if( ( accepted && exact ) || ( lbu >= cut() ) )
      close_side( lvl );
     continue;
     }
 
-   // by convexity, all the outer siblings of a pruned child are pruned
    if( lbc >= cut() ) {
     LBmin = std::min( LBmin , lbc );
-    close_side( lvl );
+    if( lbu >= cut() )
+     close_side( lvl );
     continue;
     }
 
@@ -1371,6 +1791,14 @@ int FASTQPAMILPSolver::guts_of_compute( void )
  // the root
  const double lbroot = eval( 0 , false , false );
  f_root_it = f_qp_it;
+ if( unbounded ) {
+  f_LB = f_UB = -Inf< double >();
+  if( f_log && ( log_verbosity > 0 ) )
+   *f_log << "FASTQPAMILPSolver: status " << kUnbounded << ", "
+	  << f_prox_it << " proximal-point iterations, rows " << m
+	  << ", time " << elapsed() << std::endl;
+  return( f_status = kUnbounded );
+  }
  if( n1 == 0 )
   LBmin = lbroot;
  else if( lbroot >= cut() )
@@ -1415,12 +1843,15 @@ int FASTQPAMILPSolver::guts_of_compute( void )
  else
   lvl = -1;
 
- // the leaf of the incumbent, solved again from scratch
+ // the leaf of the incumbent, solved again from scratch (the
+ // proximal-point iterations from its solution)
  f_lam = best_lam;
  if( f_has_sol && f_post_solve && ( n1 < n ) ) {
-  std::vector< double > x;
+  std::vector< double > x( xbest );
   auto lm = best_lam;
-  if( solve_leaf( best_fix , lm , f_post_opt_tol , x ) ) {
+  std::vector< char > ac( m , 0 );
+  if( prox_leaf( best_fix , lm , ac , false , f_post_opt_tol , x ,
+		 true ) == 0 ) {
    const double val = value_of( x );
    if( val <= UB + prune_eps( UB ) ) {
     UB = val;
@@ -1444,10 +1875,11 @@ int FASTQPAMILPSolver::guts_of_compute( void )
 	   : LBmin;
 
  // with the whole tree explored, the bound may still leave a gap if some
- // leaf has not been solved
+ // leaf has not been solved, or has been stopped by intFQMaxProxIter
  if( ( lvl < 0 ) && ( stop == kOK ) ) {
   if( f_has_sol )
-   stop = ( f_LB >= UB - prune_eps( UB ) ) ? int( kOK ) : int( kLowPrecision );
+   stop = ( f_LB >= UB - prune_eps( UB ) ) ? int( kOK )
+	  : ( prox_stops > 0 ) ? int( kStopIter ) : int( kLowPrecision );
   else if( unsolved > 0 )
    stop = kError;
   else
@@ -1457,8 +1889,9 @@ int FASTQPAMILPSolver::guts_of_compute( void )
  if( f_log && ( log_verbosity > 0 ) )
   *f_log << "FASTQPAMILPSolver: status " << stop << ", nodes " << f_nodes
 	 << ", FAST-QPA iterations " << f_qp_it << " (root " << f_root_it
-	 << "), rows " << m << ", integer variables " << n1 << " of " << n
-	 << ", time " << elapsed() << std::endl;
+	 << "), proximal-point iterations " << f_prox_it << ", rows " << m
+	 << ", integer variables " << n1 << " of " << n << " ("
+	 << f_nD << " shifted), time " << elapsed() << std::endl;
 
  return( f_status = stop );
 
@@ -1595,6 +2028,15 @@ void FASTQPAMILPSolver::set_par( idx_type par , int value )
   case( intFQPostSolve ):
    f_post_solve = bool( value );
    return;
+  case( intFQProx ):
+   if( bool( value ) != f_fq_prox ) {
+    f_fq_prox = bool( value );
+    f_dirty = true;
+    }
+   return;
+  case( intFQMaxProxIter ):
+   f_max_prox_iter = std::max( value , 1 );
+   return;
   }
 
  MILPSolver::set_par( par , value );
@@ -1652,7 +2094,24 @@ void FASTQPAMILPSolver::set_par( idx_type par , double value )
    value = std::max( value , 0.0 );
    if( value != f_pd_tol ) {
     f_pd_tol = value;
-    f_prep = false;
+    f_dirty = true;  // the shift depends on it
+    }
+   return;
+  case( dblFQProx ):
+   value = std::max( value , 1e-12 );
+   if( value != f_prox_rel ) {
+    f_prox_rel = value;
+    f_dirty = true;
+    }
+   return;
+  case( dblFQProxTol ):
+   f_prox_tol = std::max( value , 1e-16 );
+   return;
+  case( dblFQIntShift ):
+   value = std::max( value , 1e-12 );
+   if( value != f_int_shift ) {
+    f_int_shift = value;
+    f_dirty = true;
     }
    return;
   }
@@ -1675,6 +2134,10 @@ int FASTQPAMILPSolver::get_dflt_int_par( idx_type par ) const
    return( 1000 );
   case( intFQPostSolve ):
    return( 1 );
+  case( intFQProx ):
+   return( 1 );
+  case( intFQMaxProxIter ):
+   return( 100000 );
   }
 
  return( MILPSolver::get_dflt_int_par( par ) );
@@ -1703,6 +2166,12 @@ double FASTQPAMILPSolver::get_dflt_dbl_par( idx_type par ) const
    return( 1e-9 );
   case( dblFQPDTol ):
    return( 1e-12 );
+  case( dblFQProx ):
+   return( 1e-2 );
+  case( dblFQProxTol ):
+   return( 1e-9 );
+  case( dblFQIntShift ):
+   return( 0.1 );
   }
 
  return( MILPSolver::get_dflt_dbl_par( par ) );
@@ -1727,6 +2196,10 @@ int FASTQPAMILPSolver::get_int_par( idx_type par ) const
    return( f_max_qp_iter );
   case( intFQPostSolve ):
    return( f_post_solve );
+  case( intFQProx ):
+   return( f_fq_prox );
+  case( intFQMaxProxIter ):
+   return( f_max_prox_iter );
   }
 
  return( MILPSolver::get_int_par( par ) );
@@ -1763,6 +2236,12 @@ double FASTQPAMILPSolver::get_dbl_par( idx_type par ) const
    return( f_eta );
   case( dblFQPDTol ):
    return( f_pd_tol );
+  case( dblFQProx ):
+   return( f_prox_rel );
+  case( dblFQProxTol ):
+   return( f_prox_tol );
+  case( dblFQIntShift ):
+   return( f_int_shift );
   }
 
  return( MILPSolver::get_dbl_par( par ) );
