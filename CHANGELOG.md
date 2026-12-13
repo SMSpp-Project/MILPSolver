@@ -228,6 +228,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `MILPSolver` writes a row whose lhs is above its rhs as an equality at
+  its rhs and records it, and `compute()` returns `kInfeasible` without
+  calling the back-end as long as there is one, with no solution: in the
+  format of sense, rhs and range such a row read as the row with the two
+  sides swapped, so that DAQP, qpOASES, Clarabel, OSQP, PIQP, ProxQP and
+  HPIPM, and GUROBI and CPLEX on the rows of a problem loaded so, solved it
+  as feasible (on the master problem of a bundle method with the level
+  below the global lower bound, two sides of the same row, they returned a
+  step violating the level). `CPXMILPSolver`, which did so on its own for
+  the rows changed or added only, uses it, and no longer unlocks its mutex
+  twice on such a problem
+
+- `DAQPMILPSolver` returns `kInfeasible` on a problem with a bound whose
+  lower side is above the upper one, which DAQP, solving from the working
+  set of the previous solve, could end optimal at a point violating one of
+  the two sides
+
 - `GRBMILPSolver` counts the auxiliary column of a new ranged row before it
   takes the indices of the row, which the column, by making the pending
   deletions of columns effective, could change: the row was added on the

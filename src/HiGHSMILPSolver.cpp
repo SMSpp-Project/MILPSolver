@@ -1587,6 +1587,9 @@ Solver::OFValue HiGHSMILPSolver::get_ub( void )
 
 bool HiGHSMILPSolver::has_var_solution( void )
 {
+ if( stopped_on_inverted_rows() )  // [see MILPSolver::compute()]
+  return( false );
+
  if( f_cert_answer )  // the kept solution, if it is optimal
   return( f_cert_answer == 1 );
 
@@ -1691,6 +1694,9 @@ void HiGHSMILPSolver::get_var_direction( Configuration * dirc )
 
 bool HiGHSMILPSolver::has_dual_solution( void )
 {
+ if( stopped_on_inverted_rows() )  // [see MILPSolver::compute()]
+  return( false );
+
  if( f_cert_answer )  // the duals of the kept basis, still feasible
   return( true );
 

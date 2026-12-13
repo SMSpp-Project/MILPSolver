@@ -606,6 +606,8 @@ void PIPSMILPSolver::get_var_solution( Configuration * solc )
 
 bool PIPSMILPSolver::has_dual_solution( void )
 {
+ if( stopped_on_inverted_rows() )  // [see MILPSolver::compute()]
+  return( false );
  return( pips_interface &&
 	 ( ( sol_status == kOK ) || ( sol_status == kLowPrecision ) ) );
 }
