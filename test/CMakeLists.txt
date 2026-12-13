@@ -137,6 +137,13 @@ add_test(NAME test_free_workspace
          COMMAND test_free_workspace
          WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
+# ----- test_daqp_reuse ----------------------------------------------------- #
+
+add_milp_test(test_daqp_reuse test_daqp_reuse.cpp)
+add_test(NAME test_daqp_reuse
+         COMMAND test_daqp_reuse
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
 # ----- test_partial_solution ----------------------------------------------- #
 
 add_milp_test(test_partial_solution test_partial_solution.cpp)

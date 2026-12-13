@@ -93,7 +93,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   at each new incumbent and each node solved; nothing is done when no
   handler is set
 
+- `DAQPMILPSolver::get_setup_counts()`, the numbers of the workspaces of
+  DAQP set up from scratch, of the new problems given to the workspace
+  already set up (keeping the factorization of the working set or
+  factorizing it again), of those set up from scratch because the
+  workspace has parts the reuse does not carry over, and of the changes in
+  place
+
+- `intLogVerb` of `DAQPMILPSolver`: with >= 1, a line after each solve
+  with its status, its iterations and the counts of `get_setup_counts()`
+  since the solve before
+
 ### Changed
+
+- `DAQPMILPSolver` gives a new problem (loaded again after a Modification,
+  or whose columns or rows have changed in place) with the same columns,
+  Hessian and sense as the one DAQP is set up on to the workspace already
+  set up, instead of setting DAQP up again: its rows are those of the old
+  problem still there, in their order, followed by the new ones; if the
+  constraints of the working set are the same, with the same coefficients
+  and fixed or not as before, their factorization is kept and only the new
+  rows and those whose coefficients change are transformed, so that each
+  row that a separation adds (e.g., a cut) costs a product with the factor of
+  the Hessian; otherwise the working set is factorized again from the
+  constraints a new setup would start from, the factor of the Hessian
+  being kept. `MILPSolver::refresh_dense_qp()` accepts the rows of a
+  `DenseQP` in any order
 
 - the default of `intMaxThread` of `PIPSMILPSolver` stays 0, i.e., the
   OpenMP runtime as it is, now that the default of `Solver` is 1; the other

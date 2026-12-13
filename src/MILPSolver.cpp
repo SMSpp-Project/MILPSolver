@@ -2086,12 +2086,18 @@ bool MILPSolver::refresh_dense_qp( DenseQP & qp ) const
  if( f_changed & kSense )  // H changes sign
   return( false );
 
+ // the same columns, in the same order, and the same rows, in any order
+ // (a back-end may have put them in an order of its own)
  DenseQP lay;
  lay.inf = qp.inf;
  std::vector< double > shift , rl , ru;
  dense_qp_layout( lay , shift , rl , ru );
- if( ( lay.pos != qp.pos ) || ( lay.rpos != qp.rpos ) )
+ if( ( lay.pos != qp.pos ) || ( lay.rpos.size() != qp.rpos.size() ) ||
+     ( lay.m != qp.m ) )
   return( false );
+ for( std::size_t i = 0 ; i < lay.rpos.size() ; ++i )
+  if( ( lay.rpos[ i ] >= 0 ) != ( qp.rpos[ i ] >= 0 ) )
+   return( false );
 
  qp.xfix = std::move( lay.xfix );
  dense_qp_vectors( qp , shift , rl , ru , false );

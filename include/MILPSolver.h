@@ -1419,11 +1419,12 @@ class MILPSolver : public CDASolver
  /** Writes again f, fconst, lb, ub, rl and ru of \p qp, made by
   * make_dense_qp() on the problem loaded, out of the data changed in place
   * since then [see updates_in_place()], in O( nonzeros + columns + rows ),
-  * leaving H and A as they are. Returns false, changing nothing, if the
-  * columns or the rows in \p qp would not be the same (e.g., a column
-  * becomes fixed or stops being so, a row has both sides infinite or stops
-  * having them) or if the sense of the Objective has changed: \p qp is
-  * then to be made again. */
+  * leaving H and A as they are; the rows of \p qp may have been put in
+  * any order (row, rpos, A, rl and ru together). Returns false, changing
+  * nothing, if the columns or the rows in \p qp would not be the same
+  * (e.g., a column becomes fixed or stops being so, a row has both sides
+  * infinite or stops having them) or if the sense of the Objective has
+  * changed: \p qp is then to be made again. */
 
  bool refresh_dense_qp( DenseQP & qp ) const;
 

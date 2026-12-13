@@ -78,6 +78,12 @@ Three testers for the `MILPSolver` module, each registered as a separate
   reaches and to give the optimal value otherwise, and a second solve with
   a cutoff after a first one has to give either, and not throw.
 
+- `test_daqp_reuse` verifies that a `DAQPMILPSolver` that gives each new
+  problem to its workspace already set up solves it as one that sets DAQP
+  up again (`QPPar-reuse.txt`), after rows added, a row outside the working
+  set removed or changed, a row of the working set changed and a new
+  Hessian, and that the counts it logs are those of each change.
+
 - `test_free_workspace` verifies that every `:MILPSolver` of
   `LPPar-ws.txt` that the build has, those that may free after a solve the
   memory that their back-end keeps and the next solve does not need being
