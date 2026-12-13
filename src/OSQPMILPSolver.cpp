@@ -611,6 +611,8 @@ Solver::OFValue OSQPMILPSolver::get_ub( void )
 
 bool OSQPMILPSolver::has_var_solution( void )
 {
+ if( stopped_on_inverted_rows() )  // [see MILPSolver::compute()]
+  return( false );
  return( has_solution() );
  }
 
@@ -640,6 +642,8 @@ void OSQPMILPSolver::get_var_solution( Configuration * solc )
 
 bool OSQPMILPSolver::has_dual_solution( void )
 {
+ if( stopped_on_inverted_rows() )  // [see MILPSolver::compute()]
+  return( false );
  return( has_solution() );
  }
 

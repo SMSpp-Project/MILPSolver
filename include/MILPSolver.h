@@ -1337,6 +1337,34 @@ class MILPSolver : public CDASolver
  double variable_weight( const Variable * var , const Constraint * con ) const;
 
 /*--------------------------------------------------------------------------*/
+ /// records whether the row \p con has its lhs above its rhs
+ /** A row whose lhs is above its rhs, and is not relaxed, makes the problem
+  * infeasible, but in the format of sense, rhs and rngval it would read as
+  * the row with the two sides swapped: it is written as an equality at its
+  * rhs and recorded in f_inverted_rows, out of which it goes as soon as its
+  * sides are no longer inverted, and compute() returns kInfeasible without
+  * calling guts_of_compute() as long as there is one. The set is only
+  * looked up when \p con is inverted or the set is not empty. */
+
+ void track_inverted_row( const FRowConstraint * con ) {
+  if( ( ! con->is_relaxed() ) && ( con->get_lhs() > con->get_rhs() ) )
+   f_inverted_rows.insert( con );
+  else
+   if( ! f_inverted_rows.empty() )
+    f_inverted_rows.erase( con );
+  }
+
+/*--------------------------------------------------------------------------*/
+ /// true if the last compute() found a row with its lhs above its rhs
+ /** Then it has returned kInfeasible without calling guts_of_compute(), and
+  * no solution is there, whatever the back-end kept from the solve before
+  * [see track_inverted_row()]. */
+
+ [[nodiscard]] bool stopped_on_inverted_rows( void ) const {
+  return( f_inverted_stop );
+  }
+
+/*--------------------------------------------------------------------------*/
  /// the sides of a row of the problem loaded
  /** Writes in \p lo and \p hi the lower and the upper side of the row
   * \p i, out of sense, rhs and rngval, - Inf< double >() and Inf< double >()
@@ -1732,8 +1760,17 @@ class MILPSolver : public CDASolver
   * array. If the row is not ranged, the rngval array entry is ignored.
   * If rngval[ i ] > 0, then row i activity is in
   * [ rhs[ i ] , rhs[ i ] + rngval[ i ] ], while if rngval[ i ] <= 0 then
-  * row i activity is in [ rhs[ i ] + rngval[ i ] , rhs[ i ] ] */
+  * row i activity is in [ rhs[ i ] + rngval[ i ] , rhs[ i ] ]. A row whose
+  * lhs is above its rhs is not ranged, but an equality at its rhs [see
+  * track_inverted_row()]. */
  std::vector< double > rngval;
+
+ /// the FRowConstraint whose lhs is above their rhs [see
+ /// track_inverted_row()]
+ std::unordered_set< const FRowConstraint * > f_inverted_rows;
+
+ /// true if the last compute() stopped on f_inverted_rows
+ bool f_inverted_stop = false;
 
  /** An array of length at least numrows containing the sense of each
   * constraint in the constraint matrix. */

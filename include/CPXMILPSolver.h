@@ -674,8 +674,8 @@ class CPXMILPSolver : public MILPSolver {
  /// batch-adds a sequence of new dynamic FRowConstraints
  /** All the rows go in one CPXaddrows(), in the order of \p cons, and the
   * ranges of the ranged ones in one CPXchgrngval() after it; a row with
-  * \f$ lhs > rhs \f$ is added as an equality at its rhs and recorded in
-  * f_inverted_rows. */
+  * \f$ lhs > rhs \f$ is added as an equality at its rhs [see
+  * MILPSolver::track_inverted_row()]. */
 
  void add_dynamic_constraints(
           const std::vector< const FRowConstraint * > & cons ) override;
@@ -1057,18 +1057,6 @@ class CPXMILPSolver : public MILPSolver {
  double evaluate_dual_qcon( Index row ,
                             const std::vector< double > & x_sol );
 
- /// FRowConstraints with \f$ lhs > rhs \f$ in their current state
- /** CPLEX encodes a ranged row with \f$ \mathit{rngval} =
-  *  \mathit{rhs} - \mathit{lhs} \f$. When \f$ \mathit{rngval} < 0 \f$
-  *  (i.e. \f$ \mathit{lhs} > \mathit{rhs} \f$), CPLEX silently re-interprets
-  *  the row as the swapped interval
-  *  \f$ [\mathit{rhs}, \mathit{lhs}] \f$, masking the intended
-  *  infeasibility. To preserve the SMS++ semantics we detect this case in
-  *  const_modification() / add_dynamic_constraint(), encode the row in
-  *  CPLEX as a feasible equality at \f$ \mathit{rhs} \f$, and record the
-  *  affected FRowConstraint here. compute() short-circuits to
-  *  kInfeasible if this set is non-empty. */
- std::unordered_set< const FRowConstraint * > f_inverted_rows;
 
 /*--------------------------------------------------------------------------*/
 

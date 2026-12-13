@@ -496,6 +496,8 @@ Solver::OFValue ClarabelMILPSolver::get_ub( void )
 
 bool ClarabelMILPSolver::has_var_solution( void )
 {
+ if( stopped_on_inverted_rows() )  // [see MILPSolver::compute()]
+  return( false );
  return( solved() );
  }
 
@@ -521,6 +523,8 @@ void ClarabelMILPSolver::get_var_solution( Configuration * solc )
 
 bool ClarabelMILPSolver::has_dual_solution( void )
 {
+ if( stopped_on_inverted_rows() )  // [see MILPSolver::compute()]
+  return( false );
  return( solved() );
  }
 

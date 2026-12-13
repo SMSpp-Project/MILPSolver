@@ -373,7 +373,9 @@ class FASTQPAMILPSolver : public MILPSolver
 
  /// true if there is an incumbent, whose leaf gives the dual solution
 
- bool has_dual_solution( void ) override { return( f_has_sol ); }
+ bool has_dual_solution( void ) override {
+  return( f_has_sol && ( ! stopped_on_inverted_rows() ) );
+  }
 
  /// writes the dual solution of the leaf of the incumbent in the Block
  /** The dual solution is that of the continuous QP of the leaf of the

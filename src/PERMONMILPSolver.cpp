@@ -693,6 +693,8 @@ Solver::OFValue PERMONMILPSolver::get_ub( void )
 
 bool PERMONMILPSolver::has_var_solution( void )
 {
+ if( stopped_on_inverted_rows() )  // [see MILPSolver::compute()]
+  return( false );
  return( solved() );
  }
 
@@ -718,6 +720,8 @@ void PERMONMILPSolver::get_var_solution( Configuration * solc )
 
 bool PERMONMILPSolver::has_dual_solution( void )
 {
+ if( stopped_on_inverted_rows() )  // [see MILPSolver::compute()]
+  return( false );
  return( solved() );
  }
 

@@ -1291,6 +1291,8 @@ Solver::OFValue HiGHSMILPSolver::get_ub( void )
 
 bool HiGHSMILPSolver::has_var_solution( void )
 {
+ if( stopped_on_inverted_rows() )  // [see MILPSolver::compute()]
+  return( false );
  int sol_status , status;
  status = Highs_getIntInfoValue( highs , "primal_solution_status" ,
 				 &sol_status );
@@ -1382,6 +1384,8 @@ void HiGHSMILPSolver::get_var_direction( Configuration * dirc )
 
 bool HiGHSMILPSolver::has_dual_solution( void )
 { 
+ if( stopped_on_inverted_rows() )  // [see MILPSolver::compute()]
+  return( false );
  int dual_sol_status;
  Highs_getIntInfoValue( highs , "dual_solution_status" , & dual_sol_status );
  

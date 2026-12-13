@@ -2224,6 +2224,8 @@ Solver::OFValue GRBMILPSolver::get_ub( void )
 
 bool GRBMILPSolver::has_var_solution( void )
 {
+ if( stopped_on_inverted_rows() )  // [see MILPSolver::compute()]
+  return( false );
  int n_solution;
  int status = sol_int_attr( GRB_INT_ATTR_SOLCOUNT , & n_solution );
 
@@ -2407,6 +2409,8 @@ void GRBMILPSolver::get_var_direction( Configuration * dirc )
 
 bool GRBMILPSolver::has_dual_solution( void )
 {
+ if( stopped_on_inverted_rows() )  // [see MILPSolver::compute()]
+  return( false );
  int isMIP = 1;
  GRBgetintattr( updated_model() , GRB_INT_ATTR_IS_MIP , &isMIP );
 
