@@ -184,6 +184,7 @@ void MILPSolver::load_problem( void )
 
  // Clean any left-up structures, keeping their memory for the new ones
  clear_problem( 31 );
+ f_inverted_rows.clear();
  f_changed = kAll;
 
  // all the dynamic Constraint of the Block are read as rows, those of the
@@ -1574,14 +1575,17 @@ void MILPSolver::read_row_sides( const FRowConstraint & con , int row )
  auto con_lhs = con.get_lhs();
  auto con_rhs = con.get_rhs();
  rngval[ row ] = 0;
+ track_inverted_row( & con );
 
  if( con.is_relaxed() ) {  // a relaxed constraint becomes: function >= -Inf
   sense[ row ] = 'L';
   rhs[ row ] = Inf< double >();
   }
  else
-  if( con_lhs == con_rhs ) {
-   // LHS <= function <= RHS, with LHS = RHS becomes: function = RHS
+  if( con_lhs >= con_rhs ) {
+   // LHS <= function <= RHS, with LHS = RHS becomes: function = RHS, and so
+   // does it with LHS > RHS, which f_inverted_rows records
+   // [see track_inverted_row()]
    sense[ row ] = 'E';
    rhs[ row ] = con_rhs;
    }
@@ -2306,7 +2310,10 @@ int MILPSolver::compute( bool changedvars )
 		 std::numeric_limits< double >::quiet_NaN() , -1 , 0 };
   f_progress_start = std::chrono::steady_clock::now();
   }
- int sts = guts_of_compute();
+ // a row with its lhs above its rhs needs no back-end to be infeasible
+ // [see track_inverted_row()]
+ f_inverted_stop = ! f_inverted_rows.empty();
+ int sts = f_inverted_stop ? ( sol_status = kInfeasible ) : guts_of_compute();
 
  // a run that the callback interrupted at a cutoff stopped where it was asked
  // to [see dblUpCutOff and dblLwCutOff in Solver.h], which is no error
@@ -2742,12 +2749,18 @@ void MILPSolver::guts_of_process_modifications( const p_Mod mod )
   return;
   }
 
+ // whether the row has its lhs above its rhs is followed here, for the
+ // back-ends that read the change on their own as well
  if( auto tmod = memo_cast< const RowConstraintMod * >( mod ) ) {
+  if( auto con = memo_cast< const FRowConstraint * >( tmod->constraint() ) )
+   track_inverted_row( con );
   const_modification( tmod );
   return;
   }
 
  if( auto cm = memo_cast< const ConstraintMod * >( mod ) ) {
+  if( auto con = memo_cast< const FRowConstraint * >( cm->constraint() ) )
+   track_inverted_row( con );
   const_modification( cm );
   return;
   }
@@ -3124,6 +3137,9 @@ void MILPSolver::flush_batch( void )
  if( ! f_brmods.empty() ) {
   auto rmods = std::move( f_brmods );
   f_brmods.clear();
+  for( auto mod : rmods )  // as guts_of_process_modifications() does
+   if( auto con = memo_cast< const FRowConstraint * >( mod->constraint() ) )
+    track_inverted_row( con );
   if( ! change_sides( rmods ) )
    for( auto mod : rmods )
     guts_of_process_modifications( const_cast< RowConstraintMod * >( mod ) );
@@ -3395,49 +3411,13 @@ void MILPSolver::const_modification( const ConstraintMod * mod )
  if( ! con )  // non-FRowConstraint Mods are silently ignored
   return;
 
- int idx = index_of_constraint( con );
-
- RowConstraint::RHSValue con_lhs = NAN;
- RowConstraint::RHSValue con_rhs = NAN;
-
  switch( mod->type() ) {
   case( ConstraintMod::eRelaxConst ):
-   sense[ idx ] = 'G';
-   rhs[ idx ] = -Inf< double >();
-   rngval[ idx ] = 0;
-   break;
-
   case( ConstraintMod::eEnforceConst ):
   case( RowConstraintMod::eChgLHS ):
   case( RowConstraintMod::eChgRHS ):
   case( RowConstraintMod::eChgBTS ):
-
-   con_lhs = con->get_lhs();
-   con_rhs = con->get_rhs();
-
-   if( con_lhs == con_rhs ) {
-    sense[ idx ] = 'E';
-    rhs[ idx ] = con_rhs;
-    rngval[ idx ] = 0;
-    }
-   else
-    if( con_lhs == -Inf< double >() ) {
-     sense[ idx ] = 'L';
-     rhs[ idx ] = con_rhs;
-     rngval[ idx ] = 0;
-     }
-    else
-     if( con_rhs == Inf< double >() ) {
-      sense[ idx ] = 'G';
-      rhs[ idx ] = con_lhs;
-      rngval[ idx ] = 0;
-      }
-     else {
-      sense[ idx ] = 'R';
-      rhs[ idx ] = con_lhs;
-      rngval[ idx ] = con_rhs - con_lhs;
-      }
-
+   read_row_sides( *con , index_of_constraint( con ) );
    break;
   default:
    throw( std::invalid_argument(
@@ -3902,6 +3882,7 @@ void MILPSolver::register_dynamic_constraints(
  for( auto * con : cons ) {
   dcon_to_idx.emplace_back( con , numrows++ );
   idx_to_dcon.emplace_back( con );
+  track_inverted_row( con );
 
   // update the vectors (if any)
   if( rhs.empty() )
@@ -3909,7 +3890,7 @@ void MILPSolver::register_dynamic_constraints(
 
   auto con_lhs = con->get_lhs();
   auto con_rhs = con->get_rhs();
-  if( con_lhs == con_rhs ) {
+  if( con_lhs >= con_rhs ) {  // also LHS > RHS [see track_inverted_row()]
    sense.emplace_back( 'E' );
    rhs.emplace_back( con_rhs );
    rngval.emplace_back( 0 );
@@ -4140,6 +4121,10 @@ void MILPSolver::forget_dynamic_constraints(
 
  // update the counter
  numrows -= int( del.size() );
+
+ if( ! f_inverted_rows.empty() )
+  for( auto * con : cons )
+   f_inverted_rows.erase( con );
 
  // update the vectors, if any
  if( ! rhs.empty() ) {

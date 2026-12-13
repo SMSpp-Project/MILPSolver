@@ -780,6 +780,8 @@ Solver::OFValue SCIPMILPSolver::get_ub( void )
 
 bool SCIPMILPSolver::has_var_solution( void )
 {
+ if( stopped_on_inverted_rows() )  // [see MILPSolver::compute()]
+  return( false );
  switch( sol_status ) {
   case( kOK ):
   case( kCutOff ):
@@ -865,6 +867,8 @@ void SCIPMILPSolver::get_var_direction( Configuration * dirc )
 
 bool SCIPMILPSolver::has_dual_solution( void )
 {
+ if( stopped_on_inverted_rows() )  // [see MILPSolver::compute()]
+  return( false );
  SCIP_Bool has_dual_solution;
 
  // Get verbosity of the  Solver

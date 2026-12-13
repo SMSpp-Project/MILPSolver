@@ -513,6 +513,8 @@ Solver::OFValue PIQPMILPSolver::get_ub( void )
 
 bool PIQPMILPSolver::has_var_solution( void )
 {
+ if( stopped_on_inverted_rows() )  // [see MILPSolver::compute()]
+  return( false );
  return( solved() );
  }
 
@@ -539,6 +541,8 @@ void PIQPMILPSolver::get_var_solution( Configuration * solc )
 
 bool PIQPMILPSolver::has_dual_solution( void )
 {
+ if( stopped_on_inverted_rows() )  // [see MILPSolver::compute()]
+  return( false );
  return( solved() );
  }
 

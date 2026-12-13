@@ -1929,6 +1929,8 @@ Solver::OFValue FASTQPAMILPSolver::get_ub( void )
 
 bool FASTQPAMILPSolver::has_var_solution( void )
 {
+ if( stopped_on_inverted_rows() )  // [see MILPSolver::compute()]
+  return( false );
  return( f_has_sol );
  }
 

@@ -375,6 +375,8 @@ Solver::OFValue QuadProgMILPSolver::get_ub( void )
 
 bool QuadProgMILPSolver::has_var_solution( void )
 {
+ if( stopped_on_inverted_rows() )  // [see MILPSolver::compute()]
+  return( false );
  return( solved() );
  }
 
@@ -400,6 +402,8 @@ void QuadProgMILPSolver::get_var_solution( Configuration * solc )
 
 bool QuadProgMILPSolver::has_dual_solution( void )
 {
+ if( stopped_on_inverted_rows() )  // [see MILPSolver::compute()]
+  return( false );
  return( solved() );
  }
 

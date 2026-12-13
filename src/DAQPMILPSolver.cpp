@@ -218,6 +218,17 @@ int DAQPMILPSolver::guts_of_compute( void )
   f_changed = 0;
   }
 
+ // a bound whose lower side is above the upper one makes the problem
+ // infeasible, and so would a row, were it not an equality already [see
+ // MILPSolver::track_inverted_row()]: DAQP sees it in a solve from scratch,
+ // but a solve from the working set of the previous one after
+ // daqp_update_ldp() may end optimal at a point violating one of the sides
+ for( int i = 0 ; i < d_n ; ++i )
+  if( d_bl[ i ] > d_bu[ i ] ) {
+   d_exitflag = DAQP_EXIT_INFEASIBLE;
+   return( sol_status = decode_exitflag( d_exitflag ) );
+   }
+
  // a solve started from the working set of the previous one may end
  // unbounded or infeasible on a problem that a solve from scratch finds
  // optimal (DAQP 0.11 after one iteration, on a master problem of a
@@ -446,6 +457,8 @@ Solver::OFValue DAQPMILPSolver::get_ub( void )
 
 bool DAQPMILPSolver::has_var_solution( void )
 {
+ if( stopped_on_inverted_rows() )  // [see MILPSolver::compute()]
+  return( false );
  return( solved() );
  }
 
@@ -471,6 +484,8 @@ void DAQPMILPSolver::get_var_solution( Configuration * solc )
 
 bool DAQPMILPSolver::has_dual_solution( void )
 {
+ if( stopped_on_inverted_rows() )  // [see MILPSolver::compute()]
+  return( false );
  return( solved() );
  }
 
