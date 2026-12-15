@@ -269,6 +269,13 @@ void MILPSolver::load_problem( void )
  // pool as well
  clear_cut_pool();
 
+ // the ConeConstraint are read again, each one in a new slot, and what the
+ // queue had recorded about them is of no use any more
+ clear_cone_queue();
+ v_cone.clear();
+ m_cone_slot.clear();
+ v_cone_free.clear();
+
  numrows = 0;
  numcols = 0;
  static_vars = 0;
@@ -359,6 +366,13 @@ void MILPSolver::load_problem( void )
    if( group->elements_are< OneVarConstraint >() )
     continue;
 
+   // a ConeConstraint is not a row: the back-end loads it on its own
+   if( group->elements_are< ConeConstraint >() ) {
+    group->for_each_as< ConeConstraint >( [ this ]( ConeConstraint & c ) {
+      v_cone.push_back( & c ); } );
+    continue;
+    }
+
    throw( std::invalid_argument(
               "MILPSolver::load_problem: static constraint is neither "
               "FRowConstraint nor OneVarConstraint" ) );
@@ -382,6 +396,13 @@ void MILPSolver::load_problem( void )
    // if it's not FRowConstraint, accept any OneVarConstraint silently
    if( group->elements_are< OneVarConstraint >() )
     continue;
+
+   // a ConeConstraint is not a row: the back-end loads it on its own
+   if( group->elements_are< ConeConstraint >() ) {
+    group->for_each_as< ConeConstraint >( [ this ]( ConeConstraint & c ) {
+      v_cone.push_back( & c ); } );
+    continue;
+    }
 
    throw( std::invalid_argument(
               "MILPSolver::load_problem: dynamic constraint is neither "
@@ -465,6 +486,22 @@ void MILPSolver::load_problem( void )
 
   ++num_block;
   }
+
+ // the ConeConstraint the back-end does not take are refused before
+ // anything is given to it
+ try {
+  for( auto c : v_cone )
+   check_cone( *c , "MILPSolver::load_problem" );
+  }
+ catch( ... ) {
+  v_cone.clear();
+  if( ! owned )
+   f_Block->read_unlock();
+  throw;
+  }
+ m_cone_slot.reserve( v_cone.size() );
+ for( int i = 0 ; i < int( v_cone.size() ) ; ++i )
+  m_cone_slot.emplace( v_cone[ i ] , i );
 
  DEBUG_LOG( "Number of blocks      = " << num_block << std::endl );
  DEBUG_LOG( "numrows (constraints) = " << numrows << " (S:" << static_cons
@@ -993,6 +1030,18 @@ double MILPSolver::check_kkt( void )
 			    rows[ i ]->get_rhs() ) );
   }
 
+ // the enforced ConeConstraint, by their violation relative to the size of
+ // F x + g, since an absolute one may well be beyond the tolerance of the
+ // back-end on a correct solution (e.g., t of the order of e^{a^T x + b} in
+ // an exponential cone)
+ std::vector< ConeConstraint * > cones;
+ for( auto c : v_cone )
+  if( c && ( ! c->is_relaxed() ) ) {
+   cones.push_back( c );
+   c->compute();
+   rp = std::max( rp , double( c->rel_viol() ) );
+   }
+
  kkt_residuals[ 0 ] = rp;
 
  // the dual part needs the duals and a differentiable Objective - - - - - - -
@@ -1031,9 +1080,12 @@ double MILPSolver::check_kkt( void )
  // the safe bound [see intSafeBound]: zb = g - A' pi with the multipliers
  // that point to an infinite side set to 0, and lb = f( x ) - g' x plus the
  // minimum of pi' A x on the rows, all of it as a minimization
+ // not computed with an enforced ConeConstraint, whose multiplier would
+ // need to be in K^* and enter the bound with its d^T g
+ const bool bound_it = safe_bound && cones.empty();
  std::vector< double > zb;
  double lb = 0;
- if( safe_bound ) {
+ if( bound_it ) {
   zb = z;
   lb = sgn * fx;
   for( std::size_t j = 0 ; j < cols.size() ; ++j ) {
@@ -1066,7 +1118,7 @@ double MILPSolver::check_kkt( void )
   else
    rd = std::max( rd , std::abs( pi ) );
   auto lf = static_cast< LinearFunction * >( rows[ i ]->get_function() );
-  const bool bounded = safe_bound && std::isfinite( side );
+  const bool bounded = bound_it && std::isfinite( side );
   if( bounded )  // the side is that of the activity, constant included
    lb += pi * ( side - lf->get_constant_term() );
   for( const auto & [ var , a ] : lf->get_v_var() ) {
@@ -1078,6 +1130,29 @@ double MILPSolver::check_kkt( void )
      zb[ j ] -= d;
     }
    }
+  }
+
+ // the multipliers of the ConeConstraint, a = - sgn d in K^* as pi is for
+ // a row [see VectorConeConstraint::set_dual()], with a^T ( F x + g ) in
+ // the gap; whether a is in K^* is not checked
+ for( auto c : cones ) {
+  auto vc = memo_cast< const VectorConeConstraint * >( c );
+  if( ( ! vc ) || vc->get_dual().empty() )
+   continue;
+  const auto & d = vc->get_dual();
+  const auto & vars = c->get_variables();
+  std::vector< double > y( c->get_constant_term() );
+  y.resize( c->get_dimension() , 0 );
+  for( const auto & t : c->get_terms() ) {
+   y[ t.row ] += t.coeff * vars[ t.var ]->get_value();
+   auto j = index_of_variable( vars[ t.var ] );
+   if( ( j >= 0 ) && ( j < numcols ) )
+    z[ j ] += sgn * d[ t.row ] * t.coeff;
+   }
+  double ay = 0;
+  for( Index i = 0 ; i < y.size() ; ++i )
+   ay -= sgn * d[ i ] * y[ i ];
+  gap += std::abs( ay );
   }
 
  // the multipliers of the bounds
@@ -1095,7 +1170,7 @@ double MILPSolver::check_kkt( void )
  kkt_residuals[ 1 ] = rd / std::max( 1.0 , gnorm );
  kkt_residuals[ 2 ] = gap / scale( fx );
 
- if( safe_bound ) {
+ if( bound_it ) {
   for( std::size_t j = 0 ; ( j < cols.size() ) && ( lb > - Inf< double >() ) ;
        ++j ) {
    auto jj = index_of_variable( cols[ j ] );
@@ -2053,6 +2128,16 @@ void MILPSolver::weight_modification( const BlockWeightMod * mod )
        if( col == Inf< int >() )
         return;
        for( auto * i : var.active_stuff() ) {
+        // a weight of the Variable is not supported in a ConeConstraint
+        // [see check_cone()]
+        if( auto cone = cast_active< ConeConstraint >( i ) ) {
+         if( is_mine( cone->get_Block() ) &&
+             ( variable_weight( & var , cone ) != 1 ) )
+          throw( std::invalid_argument( "MILPSolver::weight_modification: "
+           "a weight of the Variable [see Block::set_variable_weight()] in "
+           "a ConeConstraint is not supported" ) );
+         continue;
+         }
         auto row = cast_active< FRowConstraint >( i );
         if( ( ! row ) || ( ! is_mine( row->get_Block() ) ) ||
             below( row->get_Block() ) )
@@ -2747,6 +2832,12 @@ void MILPSolver::process_modifications( void )
    if( ! f_reset )
     guts_of_process_modifications( pmod );  // process the Modification
 
+   // the ConeConstraint it removed are owned by it [see f_crmv]
+   if( f_cone_rmv ) {
+    f_cone_rmv = false;
+    f_cheld.push_back( mod );
+    }
+
    if( f_reset ) {
     f_reset = false;
     load_problem();         // reload everything
@@ -2764,13 +2855,25 @@ void MILPSolver::process_modifications( void )
     mod_clear();
     break;
     }
+   bool reloaded = false;
    for( const auto & mod : weights ) {
     weight_modification( static_cast< const BlockWeightMod * >( mod.get() ) );
     if( f_reset ) {
      f_reset = false;
      load_problem();        // reload everything
      mod_clear();
+     reloaded = true;
      break;
+     }
+    }
+
+   // the ConeConstraint are read once the whole queue has been processed
+   if( ! reloaded ) {
+    flush_cones();
+    if( f_reset ) {
+     f_reset = false;
+     load_problem();
+     mod_clear();
      }
     }
    break;                   // all done
@@ -2822,7 +2925,8 @@ bool MILPSolver::modification_in_place( const Modification * mod )
  auto bm = memo_cast< const OneVarConstraintMod * >( mod );
  auto row = cm ? memo_cast< const FRowConstraint * >( cm->constraint() )
                : nullptr;
- if( cm && ( ! bm ) && ( ! row ) )
+ if( cm && ( ! bm ) && ( ! row ) &&
+     ( ! memo_cast< const ConeConstraint * >( cm->constraint() ) ) )
   return( true );
 
  // nor any kind that MILPSolver does not act upon
@@ -2992,6 +3096,14 @@ void MILPSolver::guts_of_process_modifications( const p_Mod mod )
   if( ( ! nonlinear_row_sides_in_place() ) &&
       nonlinear_row( cm->constraint() ) ) {
    f_reset = true;
+   return;
+   }
+
+ // a change, a relaxation or an enforcement of a ConeConstraint is only
+ // recorded, its data being read at the end of the queue
+ if( auto cm = memo_cast< const ConstraintMod * >( mod ) )
+  if( auto cone = memo_cast< const ConeConstraint * >( cm->constraint() ) ) {
+   cone_modification( cone );
    return;
    }
 
@@ -3184,8 +3296,13 @@ bool MILPSolver::process_group_modification( const GroupModification * gmod )
   int nstruct = 0;
   for( const auto & submod : gmod->sub_Modifications() ) {
    auto psub = submod.get();
-   if( memo_cast< const BlockModAD * >( psub ) )
+   if( auto ad = memo_cast< const BlockModAD * >( psub ) ) {
+    // the ConeConstraint added or removed are not columns: the group goes
+    // one Modification at a time, so that dynamic_modification() sees them
+    if( is_cone_mod( ad ) )
+     return( false );
     ++nstruct;
+    }
    else
     if( ! memo_cast< const FunctionModVars * >( psub ) )
      return( false );
@@ -4073,6 +4190,36 @@ void MILPSolver::dynamic_modification( const BlockModAD * mod )
   return;
   }
 
+ // ConeConstraint added or removed: the added ones are refused here if the
+ // back-end does not take them, and loaded at the end of the queue; the
+ // removed ones leave the back-end and their slot now, so that an added one
+ // can take it, and are kept in f_crmv until the end of the queue
+ if( is_cone_mod( mod ) ) {
+  std::vector< Constraint * > els;
+  mod->get_elements( els );
+  if( mod->is_added() ) {
+   for( auto c : els )
+    check_cone( *static_cast< ConeConstraint * >( c ) ,
+		"MILPSolver::dynamic_modification" );
+   for( auto c : els )
+    f_cadd.push_back( static_cast< ConeConstraint * >( c ) );
+   return;
+   }
+  for( auto c : els ) {
+   auto cone = static_cast< ConeConstraint * >( c );
+   f_crmv.insert( cone );
+   if( auto it = m_cone_slot.find( cone ) ; it != m_cone_slot.end() ) {
+    const int slot = it->second;
+    release_cone( slot );
+    m_cone_slot.erase( it );
+    v_cone[ slot ] = nullptr;
+    v_cone_free.push_back( slot );
+    }
+   }
+  f_cone_rmv = true;
+  return;
+  }
+
  // all that has remained to do is to deal with OneVarConstraint
  // we deal with this using the base class BlockModAD, which is *not*
  // template, to be able to deal with all derived classes from
@@ -4107,6 +4254,168 @@ void MILPSolver::dynamic_modification( const BlockModAD * mod )
             "unknown type of BlockModAD" ) );
 
  }  // end( MILPSolver::dynamic_modification )
+
+/*--------------------------------------------------------------------------*/
+
+bool MILPSolver::is_cone_mod( const BlockModAD * mod )
+{
+ if( mod->is_variable() )
+  return( false );
+ std::vector< Constraint * > els;
+ mod->get_elements( els );
+ return( ( ! els.empty() ) &&
+	 memo_cast< const ConeConstraint * >( els.front() ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MILPSolver::check_cone( const ConeConstraint & c ,
+			     const char * where ) const
+{
+ const auto k = c.get_dimension();
+ if( ! c.valid_dimension( k ) )
+  throw( std::invalid_argument( std::string( where ) +
+   ": a ConeConstraint has dimension " + std::to_string( k ) +
+   ", not valid for the " + c.cone_name() ) );
+
+ if( ! supports_cone( c ) )
+  throw( std::invalid_argument( std::string( where ) + ": " + classname() +
+   " does not support the " + c.cone_name() + " of dimension " +
+   std::to_string( k ) ) );
+
+ if( f_var_weighted )
+  for( auto v : c.get_variables() )
+   if( variable_weight( v , & c ) != 1 )
+    throw( std::invalid_argument( std::string( where ) + ": a weight of "
+     "the Variable [see Block::set_variable_weight()] in a ConeConstraint "
+     "is not supported" ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MILPSolver::cone_modification( const ConeConstraint * cone )
+{
+ f_cchg.insert( const_cast< ConeConstraint * >( cone ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MILPSolver::flush_cones( void )
+{
+ // the ConeConstraint added and not removed take a slot, a free one first
+ std::vector< int > added;
+ for( auto c : f_cadd ) {
+  if( f_crmv.count( c ) || m_cone_slot.count( c ) )
+   continue;
+  int slot;
+  if( v_cone_free.empty() ) {
+   slot = int( v_cone.size() );
+   v_cone.push_back( c );
+   }
+  else {
+   slot = v_cone_free.back();
+   v_cone_free.pop_back();
+   v_cone[ slot ] = c;
+   }
+  m_cone_slot.emplace( c , slot );
+  added.push_back( slot );
+  }
+ std::sort( added.begin() , added.end() );
+
+ // the changed ones that have a slot and were not just added; one without a
+ // slot was changed before its addition, or was not of the problem
+ std::vector< int > changed;
+ for( auto c : f_cchg ) {
+  if( f_crmv.count( c ) )
+   continue;
+  const int slot = cone_slot( c );
+  if( ( slot >= 0 ) &&
+      ( ! std::binary_search( added.begin() , added.end() , slot ) ) )
+   changed.push_back( slot );
+  }
+ std::sort( changed.begin() , changed.end() );
+
+ if( ! added.empty() )
+  add_cones( added );
+ if( ! changed.empty() )
+  change_cones( changed );
+
+ clear_cone_queue();
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MILPSolver::clear_cone_queue( void )
+{
+ f_cadd.clear();
+ f_cchg.clear();
+ f_crmv.clear();
+ f_cheld.clear();  // the removed ConeConstraint may now be deleted
+ f_cone_rmv = false;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MILPSolver::add_cones( const std::vector< int > & slots )
+{
+ throw( std::logic_error( "MILPSolver::add_cones: " + classname() +
+			  " does not take ConeConstraint" ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MILPSolver::change_cones( const std::vector< int > & slots )
+{
+ throw( std::logic_error( "MILPSolver::change_cones: " + classname() +
+			  " does not take ConeConstraint" ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MILPSolver::release_cone( int slot )
+{
+ throw( std::logic_error( "MILPSolver::release_cone: " + classname() +
+			  " does not take ConeConstraint" ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MILPSolver::cone_map( int slot , std::vector< int > & beg ,
+			   std::vector< int > & ind ,
+			   std::vector< double > & val ,
+			   std::vector< double > & g ) const
+{
+ const auto c = v_cone[ slot ];
+ const Index k = c->get_dimension();
+ const auto & vars = c->get_variables();
+ const auto & terms = c->get_terms();
+
+ std::vector< int > col( vars.size() );
+ for( Index i = 0 ; i < vars.size() ; ++i ) {
+  col[ i ] = index_of_variable( vars[ i ] );
+  if( ( col[ i ] < 0 ) || ( col[ i ] >= numcols ) )
+   throw( std::logic_error( "MILPSolver::cone_map: a Variable of a "
+			    "ConeConstraint has no column" ) );
+  }
+
+ // the terms by row, in the order they come within each row
+ beg.assign( k + 1 , 0 );
+ for( const auto & t : terms )
+  ++beg[ t.row + 1 ];
+ for( Index i = 0 ; i < k ; ++i )
+  beg[ i + 1 ] += beg[ i ];
+ ind.resize( terms.size() );
+ val.resize( terms.size() );
+ std::vector< int > pos( beg.begin() , beg.end() - 1 );
+ for( const auto & t : terms ) {
+  const int p = pos[ t.row ]++;
+  ind[ p ] = col[ t.var ];
+  val[ p ] = t.coeff;
+  }
+
+ g.assign( c->get_constant_term().begin() , c->get_constant_term().end() );
+ g.resize( k , 0 );
+ }
 
 /*--------------------------------------------------------------------------*/
 
@@ -5082,8 +5391,10 @@ void MILPSolver::check_status( void )
     continue;
     }
 
-   // if it's not FRowConstraint, accept any OneVarConstraint silently
-   if( group->elements_are< OneVarConstraint >() )
+   // if it's not FRowConstraint, accept any OneVarConstraint silently, and
+   // any ConeConstraint, which is not a row
+   if( group->elements_are< OneVarConstraint >() ||
+       group->elements_are< ConeConstraint >() )
     continue;
 
    throw( std::invalid_argument(
@@ -5100,8 +5411,10 @@ void MILPSolver::check_status( void )
     continue;
     }
 
-   // if it's not FRowConstraint, accept any OneVarConstraint silently
-   if( group->elements_are< OneVarConstraint >() )
+   // if it's not FRowConstraint, accept any OneVarConstraint silently, and
+   // any ConeConstraint, which is not a row
+   if( group->elements_are< OneVarConstraint >() ||
+       group->elements_are< ConeConstraint >() )
     continue;
 
    throw( std::invalid_argument(

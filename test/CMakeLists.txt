@@ -81,6 +81,13 @@ add_test(NAME test_farkas
          COMMAND test_farkas
          WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
+# ----- test_cone ----------------------------------------------------------- #
+
+add_milp_test(test_cone test_cone.cpp)
+add_test(NAME test_cone
+         COMMAND test_cone
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
 # ----- test_groups --------------------------------------------------------- #
 
 add_milp_test(test_groups test_groups.cpp)

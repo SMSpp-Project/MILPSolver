@@ -53,6 +53,8 @@
 
 #include <ColVariable.h>
 
+#include <ConeConstraint.h>
+
 #include <FRealObjective.h>
 
 #include <FRowConstraint.h>
@@ -1285,6 +1287,23 @@ class MILPSolver : public CDASolver
  [[nodiscard]] double get_safe_bound( void ) const { return( f_safe_bound ); }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// whether the back-end takes the ConeConstraint \p c
+ /** A ConeConstraint [see ConeConstraint.h] is not a row of the matrix:
+  * a back-end that takes it loads F x + g in K as a conic constraint of its
+  * own, and this method tells whether it takes \p c, in its kind and in its
+  * dimension. The base class takes none, and load_problem() and the
+  * addition of a ConeConstraint to a loaded problem throw
+  * std::invalid_argument, before changing anything, on a ConeConstraint
+  * that the back-end does not take; a cone is never dropped silently. The
+  * same happens on a ConeConstraint whose dimension is not valid for its
+  * cone and on one whose Variable have a weight [see variable_weight()]
+  * other than 1. */
+
+ [[nodiscard]] virtual bool supports_cone( const ConeConstraint & c ) const {
+  return( false );
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// the primal solution of the last compute(), by column
  /** Writes in \p x the value of each column in the solution, in the
   * natural format of write_var_solution(), i.e., x[ i ] is the value of the
@@ -1823,6 +1842,36 @@ class MILPSolver : public CDASolver
  std::vector< const VariableMod * > f_bvmods;
  std::vector< const FRowConstraint * > f_brows;
  std::vector< sp_Mod > f_held;
+
+ /// the ConeConstraint of the problem, by slot [see cone_slot()]
+ /** A slot is the index of a ConeConstraint for the back-end; the slot of
+  * a removed ConeConstraint is nullptr and goes in #v_cone_free, to be
+  * taken by the next ConeConstraint added. */
+ std::vector< ConeConstraint * > v_cone;
+
+ /// the slot of each ConeConstraint of the problem
+ std::unordered_map< const ConeConstraint * , int > m_cone_slot;
+
+ /// the free slots of #v_cone
+ std::vector< int > v_cone_free;
+
+ /// the ConeConstraint added by the queue being processed
+ std::vector< ConeConstraint * > f_cadd;
+
+ /// the ConeConstraint changed, relaxed or enforced by the queue
+ std::unordered_set< ConeConstraint * > f_cchg;
+
+ /// the ConeConstraint removed by the queue
+ /** They are owned by their BlockModRmv, which the entries of #f_cheld keep
+  * alive until the end of the queue, so that their addresses cannot be
+  * taken by a new ConeConstraint meanwhile. */
+ std::unordered_set< const ConeConstraint * > f_crmv;
+
+ /// the entries of the queue containing a removal of ConeConstraint
+ std::vector< sp_Mod > f_cheld;
+
+ /// whether the last Modification processed removed ConeConstraint
+ bool f_cone_rmv = false;
 
  /// the bounds of a variable beyond the one in svar_to_bound/dvar_to_bound
  std::unordered_map< const ColVariable * ,
@@ -2649,6 +2698,78 @@ class MILPSolver : public CDASolver
 
  /// handles a dynamic modification
  virtual void dynamic_modification( const BlockModAD * mod );
+
+ /// handles a change, a relaxation or an enforcement of a ConeConstraint
+ /** The ConeConstraint is recorded in #f_cchg, whatever the Modification:
+  * its data are read at the end of the queue [see flush_cones()]. */
+ void cone_modification( const ConeConstraint * cone );
+
+ /// throws if the back-end does not take the ConeConstraint \p c
+ /** Throws std::invalid_argument, with \p where in the message, if the
+  * dimension of \p c is not valid for its cone, if supports_cone() is
+  * false, or if a Variable of \p c has a weight other than 1. */
+ void check_cone( const ConeConstraint & c , const char * where ) const;
+
+ /// whether \p mod adds or removes ConeConstraint
+ [[nodiscard]] static bool is_cone_mod( const BlockModAD * mod );
+
+ /// whether the problem has a ConeConstraint
+ [[nodiscard]] bool has_cones( void ) const {
+  return( m_cone_slot.size() + f_cadd.size() > 0 );
+  }
+
+ /// gives the ConeConstraint of the queue to the back-end
+ /** Called at the end of the queue of the Modification, if the problem has
+  * not been loaded again while processing it: the ConeConstraint added and
+  * not removed take a slot and are passed to add_cones(), then those
+  * changed, relaxed or enforced, that have a slot and were not just added,
+  * are passed to change_cones(); then the structures of the queue are
+  * emptied and the removed ConeConstraint are released. */
+ void flush_cones( void );
+
+ /// empties the structures of the queue and releases the removed cones
+ void clear_cone_queue( void );
+
+ /// loads the ConeConstraint in the slots \p slots
+ /** The ConeConstraint in the slots of \p slots, in increasing order, are
+  * new for the back-end, which loads them [see cone_map()], with the free
+  * domain if they are relaxed. A slot may have been used by a removed
+  * ConeConstraint [see release_cone()]. load_problem() fills the slots
+  * [ 0 , v_cone.size() ) and calls no hook: the load_problem() of a
+  * back-end that takes ConeConstraint gives them all to this method once
+  * its own problem is loaded. The method of the base class throws
+  * std::logic_error, since supports_cone() is false for any cone. */
+ virtual void add_cones( const std::vector< int > & slots );
+
+ /// loads again the data of the ConeConstraint in the slots \p slots
+ /** The rows of F, g, the parameter of the cone and whether it is relaxed
+  * may have changed. The method of the base class throws
+  * std::logic_error. */
+ virtual void change_cones( const std::vector< int > & slots );
+
+ /// releases the slot \p slot of a removed ConeConstraint
+ /** Called when the BlockModRmv is processed, before the slot is freed: the
+  * back-end makes the conic constraint of the slot void (e.g., by giving
+  * it the free domain), and may reuse it for the next ConeConstraint given
+  * to add_cones() in the same slot. The ConeConstraint is still alive, but
+  * its data are not to be read. The method of the base class throws
+  * std::logic_error. */
+ virtual void release_cone( int slot );
+
+ /// the affine map of the ConeConstraint in the slot \p slot
+ /** Writes the k rows of F in CSR form, row i being in [ beg[ i ] ,
+  * beg[ i + 1 ] ) of \p ind (the columns) and \p val, the weights of the
+  * Variable not being applied [see check_cone()], and g in \p g, always
+  * of size k. Throws std::logic_error if a Variable has no column. */
+ void cone_map( int slot , std::vector< int > & beg ,
+                std::vector< int > & ind , std::vector< double > & val ,
+                std::vector< double > & g ) const;
+
+ /// the slot of the ConeConstraint \p c, or -1 if it has none
+ [[nodiscard]] int cone_slot( const ConeConstraint * c ) const {
+  auto it = m_cone_slot.find( c );
+  return( it == m_cone_slot.end() ? -1 : it->second );
+  }
 
  /// handles a change of the weights of a Block [see BlockWeightMod]
  /** The Objective of the problem, and its constant, are built again when
