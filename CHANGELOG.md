@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The `ConeConstraint` of SMS++ (the second-order, rotated second-order,
+  exponential and power cones) in `MOSEKMILPSolver` and
+  `ClarabelMILPSolver`, static or dynamic, with the dual of each cone
+  written in it (`VectorConeConstraint::set_dual()`) by
+  `get_dual_solution()` and `get_dual_direction()`, and checked with the
+  rows by `dblKKTTol`. `MILPSolver::supports_cone()` says whether a class
+  takes a given cone, and every other class refuses a `Block` holding one,
+  or a cone added to it, with `std::invalid_argument` naming the cone, as
+  it does a cone of a dimension not valid for it or on a weighted
+  `Variable`. MOSEK takes no quadratic part of the objective together with
+  cones: a separable one is written as one more column and one rotated cone,
+  changed in place, and a non-separable one, as quadratic rows with cones,
+  is refused. Tested by `test_cone`.
+
 - `FASTQPAMILPSolver`, a `:MILPSolver` for convex MIQPs with linear
   constraints that needs no external solver: a depth-first branch-and-bound
   that fixes the integer variables one at a time in a fixed order, the

@@ -27,6 +27,10 @@
 
 #include <array>
 
+#include <map>
+
+#include <tuple>
+
 #include <mutex>
 
 #include <mosek.h>
@@ -281,7 +285,17 @@ class MOSEKMILPSolver : public MILPRelaxationSolver {
  void clear_problem( unsigned int what ) override;
 
  /// loads the problem into the task of MOSEK
+ /** A ConeConstraint is an affine conic constraint of MOSEK, one per
+  * ConeConstraint, whose affine expressions are rows of the matrix F of
+  * the task. MOSEK takes no quadratic row together with them, and such a
+  * problem is refused with std::invalid_argument before anything reaches
+  * the task. */
  void load_problem( void ) override;
+
+ /// MOSEK takes the four cones of ConeConstraint, in any valid dimension
+ [[nodiscard]] bool supports_cone( const ConeConstraint & c ) const override {
+  return( c.get_cone_kind() < ConeConstraint::eConeKindLast );
+  }
 
  /// returns the number of nodes used to solve a MIP
  [[nodiscard]] int get_explored_nodes( void ) const override;
@@ -572,6 +586,24 @@ class MOSEKMILPSolver : public MILPRelaxationSolver {
  /// removes a single dynamic bound (OneVarConstraint)
  void remove_dynamic_bound( const OneVarConstraint * con ) override;
 
+ /// refuses a ConeConstraint added to a problem with quadratic rows
+ void dynamic_modification( const BlockModAD * mod ) override;
+
+ /// appends the ConeConstraint as affine conic constraints of the task
+ /** An affine conic constraint and the rows of F of a removed
+  * ConeConstraint are reused first [see release_cone()], new ones being
+  * appended in one call. */
+ void add_cones( const std::vector< int > & slots ) override;
+
+ /// writes again F, g and the domain of the affine conic constraints
+ void change_cones( const std::vector< int > & slots ) override;
+
+ /// makes the affine conic constraint of a removed ConeConstraint void
+ /** MOSEK cannot delete affine conic constraints nor rows of F: the
+  * constraint gets the free domain, its rows of F are emptied and their g
+  * zeroed, and both are kept for the next ConeConstraint added. */
+ void release_cone( int slot ) override;
+
 /** @} ---------------------------------------------------------------------*/
  /// the name of the MOSEK parameter a Solver integer parameter is mapped on
  /** Returns the empty string if there is none. */
@@ -661,6 +693,48 @@ class MOSEKMILPSolver : public MILPRelaxationSolver {
 
 /** @} ---------------------------------------------------------------------*/
 
+ /** @name The affine conic constraints of the ConeConstraint
+  *
+  * The task keeps every affine conic constraint (ACC) and every row of F
+  * (AFE) ever appended, since MOSEK cannot delete them, and so does it with
+  * the domains: those not used by a ConeConstraint are free, and are reused
+  * before appending new ones, so that the task is bounded by the largest
+  * number of ConeConstraint ever loaded at once.
+  * @{ */
+
+ std::vector< MSKint64t > v_slot_acc;  ///< the ACC of each slot, or -1
+
+ /// the rows of F of each ACC of the task
+ std::vector< std::vector< MSKint64t > > v_acc_afe;
+
+ std::vector< MSKint64t > v_free_acc;  ///< the ACC not used by a cone
+
+ std::vector< MSKint64t > v_free_afe;  ///< the rows of F not used
+
+ /// the domain of each ( kind , dimension , parameter ) used so far
+ std::map< std::tuple< int , MSKint64t , double > , MSKint64t > m_domain;
+
+ /// the free domain of each dimension used so far
+ std::map< MSKint64t , MSKint64t > m_free_domain;
+
+ /* MOSEK takes no quadratic Objective together with ACC: with a
+  * ConeConstraint, the diagonal quadratic part sum_j q_j x_j^2 of the
+  * Objective is written as one more column tau, with cost s (1 for a
+  * minimization, -1 for a maximization) and the last of the task, and one
+  * rotated cone ( tau , 1/2 , sqrt( s q_1 ) x_1 , ... ), i.e., tau >=
+  * sum_j s q_j x_j^2, over the support of the quadratic part [see
+  * load_problem()]. q_hessian is kept as without tau, and pass_hessian()
+  * writes the entries of the cone instead of the Hessian. */
+
+ int f_tau = -1;                     ///< the column of tau, -1 if none
+ MSKint64t f_tau_acc = -1;           ///< the ACC of tau
+ std::vector< MSKint64t > f_tau_afe; ///< its rows: tau, 1/2, the support
+ std::vector< int > f_tau_supp;      ///< the support, by column
+ std::vector< int > f_tau_pos;       ///< position of a column in it, or -1
+ int f_tau_neg = 0;                  ///< the j with s q_j < 0
+
+/** @} ---------------------------------------------------------------------*/
+
  double UpCutOff;  ///< externally set upper cutoff to terminate
  double LwCutOff;  ///< externally set lower cutoff to terminate
 
@@ -675,6 +749,35 @@ class MOSEKMILPSolver : public MILPRelaxationSolver {
 
  /// the SMS++ status of the last solve, out of what MOSEK has returned
  int decode_status( MSKrescodee r , MSKrescodee trm );
+
+ /// the domain of MOSEK of the cone \p c, the free one if \p c is relaxed
+ MSKint64t cone_domain( const ConeConstraint & c );
+
+ /// makes every ACC of the task void and free [see release_cone()]
+ void release_all_cones( void );
+
+ /// \p k rows of F, free ones first, then appended, in \p rows
+ void take_afes( MSKint64t k , std::vector< MSKint64t > & rows );
+
+ /// an ACC of the task with \p k rows and the domain \p dom
+ /** A free ACC is reused first, a new one appended otherwise. */
+ MSKint64t take_acc( MSKint64t dom , const std::vector< MSKint64t > & rows );
+
+ /// the column tau and its cone, if the problem needs them [see f_tau]
+ void load_tau( void );
+
+ /// writes the entries of the support in the cone of tau
+ void pass_tau( void );
+
+ /// writes the ConeConstraint of \p slots in the task
+ /** \p fresh tells that they have no ACC yet [see add_cones()]. */
+ void put_cones( const std::vector< int > & slots , bool fresh );
+
+ /// writes the duals of the ConeConstraint, of a solution or a certificate
+ /** Writes - doty in each enforced ConeConstraint and zero in a relaxed
+  * one; if \p dj is not nullptr, subtracts F^T doty from it and returns
+  * g^T doty, which a certificate of infeasibility needs. */
+ double get_cone_duals( std::vector< double > * dj );
 
  /// the solution status of f_soltype, MSK_SOL_STA_UNKNOWN if undefined
  MSKsolstae solution_status( void ) const;
