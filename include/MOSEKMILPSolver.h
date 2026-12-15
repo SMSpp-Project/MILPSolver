@@ -115,7 +115,12 @@ namespace SMSpp_di_unipi_it {
  * with no certificate and no solution is kError. On the master problems of
  * a bundle that are unbounded, a stall of the second kind is avoided by
  * relaxing the tolerance of the certificates of a QP
- * (MSK_DPAR_INTPNT_QO_TOL_INFEAS, e.g., 1e-8).
+ * (MSK_DPAR_INTPNT_QO_TOL_INFEAS, e.g., 1e-8). A problem with a
+ * ConeConstraint, or with quadratic rows, is solved by the conic interior
+ * point, whose tolerances are the MSK_DPAR_INTPNT_CO_TOL_* ones, the
+ * MSK_DPAR_INTPNT_QO_TOL_* being ignored; on small conic problems that the
+ * presolve leaves nearly empty, the interior point may stall, which
+ * MSK_IPAR_PRESOLVE_USE = MSK_PRESOLVE_MODE_OFF avoids.
  *
  * Besides the parameters of MILPSolver, the user can include in the
  * configuration all the parameters of MOSEK, with their symbolic names (say,
@@ -139,7 +144,8 @@ namespace SMSpp_di_unipi_it {
  * - dblAbsAcc     = MSK_DPAR_MIO_TOL_ABS_GAP
  * - dblFAccSol    = the primal feasibility tolerances of all the algorithms
  *                   of MOSEK, MSK_DPAR_INTPNT_TOL_PFEAS,
- *                   MSK_DPAR_INTPNT_QO_TOL_PFEAS, MSK_DPAR_BASIS_TOL_X and
+ *                   MSK_DPAR_INTPNT_QO_TOL_PFEAS,
+ *                   MSK_DPAR_INTPNT_CO_TOL_PFEAS, MSK_DPAR_BASIS_TOL_X and
  *                   MSK_DPAR_MIO_TOL_FEAS, the first giving the value read
  * - dblIntFeasTol = MSK_DPAR_MIO_TOL_ABS_RELAX_INT
  *

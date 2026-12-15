@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cones: a separable one is written as one more column and one rotated cone,
   changed in place, and a non-separable one, as quadratic rows with cones,
   is refused. Tested by `test_cone`.
+- `dblFAccSol` of `MOSEKMILPSolver` sets also the primal feasibility
+  tolerance of the conic interior point (`MSK_DPAR_INTPNT_CO_TOL_PFEAS`),
+  which solves the problems with cones or quadratic rows.
 
 - `FASTQPAMILPSolver`, a `:MILPSolver` for convex MIQPs with linear
   constraints that needs no external solver: a depth-first branch-and-bound
