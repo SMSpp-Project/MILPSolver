@@ -64,7 +64,10 @@ Currently available derived classes are:
 - `MOSEKMILPSolver`, providing the interface with the commercial
   [MOSEK](https://www.mosek.com) (LP, convex QP and convex QCQP problems,
   i.e., with linear or convex quadratic constraints, and their
-  mixed-integer versions, no semi-continuous variables)
+  mixed-integer versions, no semi-continuous variables; the
+  `ConeConstraint` of the four cones of SMS++, with no quadratic row and
+  with a separable quadratic objective, which is given to MOSEK as one more
+  rotated cone)
 
 - `PIPSMILPSolver`, providing the interface with the open-source parallel
   interior-point solver
@@ -112,8 +115,9 @@ Currently available derived classes are:
 
 - `ClarabelMILPSolver`, providing the interface with the open-source
   interior-point solver [Clarabel](https://clarabel.org) (convex QP and LP
-  problems with linear constraints, sparse, no integer variables, with the
-  unbounded rays and the Farkas certificates of infeasible problems)
+  problems with linear constraints and the `ConeConstraint` of the four
+  cones of SMS++, sparse, no integer variables, with the unbounded rays and
+  the Farkas certificates of infeasible problems)
 
 - `ProxQPMILPSolver`, providing the interface with the open-source proximal
   augmented Lagrangian solver ProxQP of
