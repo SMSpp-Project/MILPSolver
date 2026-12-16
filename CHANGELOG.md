@@ -237,6 +237,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `PERMONMILPSolver` solves the master problems that it declared divergent
+  at once and those whose Hessian is zero: its divergence test, turned off
+  by a divergence tolerance of `PETSC_MAX_REAL`, is `rnorm >= divtol ||b||`,
+  always true when b = 0 (e.g., the primal master of the level
+  stabilization with no linear part), and is now turned off by an infinite
+  tolerance; SMALXE takes its penalty as a multiple of the largest
+  eigenvalue of the Hessian, zero in a Linear Program (e.g., the primal
+  master of the trust region), with which it failed an assertion of
+  PermonQP (`qp_inner->parent == qp`), and is now given 1 as that
+  eigenvalue
+
 - a problem that a `:MILPSolver` refuses when it is loaded (quadratic rows,
   or integer variables not relaxed, in the convex QP back-ends) is loaded
   again by the next `compute()`, through the protected `refuse()` that

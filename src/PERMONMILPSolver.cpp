@@ -530,18 +530,26 @@ int PERMONMILPSolver::guts_of_compute( void )
   PetscCall( QPSCreate( PETSC_COMM_SELF , &pd.qps ) );
   PetscCall( QPSSetQP( pd.qps , pd.qp ) );
   PetscCall( QPSSetFromOptions( pd.qps ) );
+  // SMALXE takes its penalty and the parameter of its multiplier update as
+  // multiples of the largest eigenvalue of the Hessian, and with a zero one
+  // (a Linear Program) the penalty is zero and the set up fails; the scale
+  // is then 1
+  if( pd.Hs.nonZeros() == 0 )
+   PetscCall( QPSSMALXESetOperatorMaxEigenvalue( pd.qps , 1 ) );
   // the tolerances, given again after the set up, which gives those of the
   // method (the inner solver of SMALXE takes the first ones); no divergence
   // test, which stops a solve whose first residual is small (e.g., one
   // started from a nearly optimal point) as soon as a later one is some
-  // orders of magnitude larger
+  // orders of magnitude larger: the test is rnorm >= divtol * || b ||,
+  // which with a finite divtol is always true if b = 0 (e.g., the primal
+  // master of the level stabilization with no linear part), and never with
+  // an infinite one, whose product with 0 is NaN
   const PetscInt maxit =
     d_max_iter < Inf< int >() ? d_max_iter : PERMON_dflt_max_iter;
-  PetscCall(
-    QPSSetTolerances( pd.qps , d_rtol , d_atol , PETSC_MAX_REAL , maxit ) );
+  const PetscReal nodiv = Inf< PetscReal >();
+  PetscCall( QPSSetTolerances( pd.qps , d_rtol , d_atol , nodiv , maxit ) );
   PetscCall( QPSSetUp( pd.qps ) );
-  PetscCall(
-    QPSSetTolerances( pd.qps , d_rtol , d_atol , PETSC_MAX_REAL , maxit ) );
+  PetscCall( QPSSetTolerances( pd.qps , d_rtol , d_atol , nodiv , maxit ) );
   PetscFunctionReturn( PETSC_SUCCESS );
   };
 
