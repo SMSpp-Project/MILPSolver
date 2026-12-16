@@ -220,7 +220,12 @@ class MILPSolver : public CDASolver
    *   LP solve, the Block's generate_dynamic_constraints() is called and,
    *   if any new dynamic Constraint is added, the LP is re-solved; the
    *   loop terminates when no new constraint is generated or
-   *   intMaxCutPasses rounds have been performed. This mode does *not*
+   *   intMaxCutPasses rounds have been performed. A solve that ends with
+   *   kLowPrecision (a solution with no proof of optimality) goes on with
+   *   the loop as a kOK one does, its solution being the point to
+   *   separate, and the loop returns the status of its last solve; how
+   *   small a violation is still cut is up to the separator of the Block
+   *   (e.g., its BlockConfig). This mode does *not*
    *   install the MIP cut callback (which would not fire on a pure LP
    *   solve) and is therefore the only one suitable for getting the LP
    *   relaxation value of a Block with non-trivial dynamic constraints
@@ -950,8 +955,9 @@ class MILPSolver : public CDASolver
   *   into the Block Variable (via get_var_solution()),
   *   generate_dynamic_constraints() is called on the Block, and the
   *   resulting new Modification (if any) is processed before the next
-  *   guts_of_compute() iteration. The loop terminates when no new
-  *   Modification is produced or intMaxCutPasses rounds have been done.
+  *   guts_of_compute() iteration, also after a solve that returned
+  *   kLowPrecision. The loop terminates when no new Modification is
+  *   produced or intMaxCutPasses rounds have been done.
   *
   * A MIP solve that the callback of a derived class interrupts because
   * the incumbent or the bound of the search has reached dblUpCutOff or

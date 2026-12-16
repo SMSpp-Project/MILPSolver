@@ -2336,7 +2336,11 @@ int MILPSolver::compute( bool changedvars )
   // save and restore precision so we don't perturb the caller's stream
   auto savprec = ( log_verb >= 2 ) ? f_log->precision() : std::streamsize( 0 );
 
-  for( int pass = 1 ; ( sts == kOK ) && ( pass < max_cut_passes ) ; ++pass ) {
+  // a solve that gives a solution with no proof of optimality goes on as
+  // an optimal one: its solution is still the point to separate
+  for( int pass = 1 ;
+       ( ( sts == kOK ) || ( sts == kLowPrecision ) ) &&
+       ( pass < max_cut_passes ) ; ++pass ) {
    // write the LP solution into the Block Variable (so the separator can
    // see the right point); get_var_solution() with a nullptr Configuration
    // is the existing public API to do this

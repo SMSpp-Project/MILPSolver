@@ -237,6 +237,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- the LP cut separation loop of `intRelaxIntVars == 2` goes on after a
+  solve that ends with `kLowPrecision`, separating its solution as that of
+  a `kOK` one: before, it stopped there with the violated Constraint still
+  out of the model, e.g., at each Master Problem that the barrier of
+  `GRBMILPSolver` solves without a proof of optimality
+
 - `MILPSolver` writes a row whose lhs is above its rhs as an equality at
   its rhs and records it, and `compute()` returns `kInfeasible` without
   calling the back-end as long as there is one, with no solution: in the
