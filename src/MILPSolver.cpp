@@ -493,11 +493,11 @@ void MILPSolver::load_problem( void )
   for( auto c : v_cone )
    check_cone( *c , "MILPSolver::load_problem" );
   }
- catch( ... ) {
+ catch( const std::invalid_argument & e ) {
   v_cone.clear();
   if( ! owned )
    f_Block->read_unlock();
-  throw;
+  refuse( e.what() );
   }
  m_cone_slot.reserve( v_cone.size() );
  for( int i = 0 ; i < int( v_cone.size() ) ; ++i )
