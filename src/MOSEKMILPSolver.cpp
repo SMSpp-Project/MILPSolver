@@ -232,6 +232,8 @@ void MOSEKMILPSolver::clear_problem( unsigned int what )
  f_tau_supp.clear();
  f_tau_pos.clear();
  f_tau_neg = 0;
+ f_tau_q.clear();
+ f_tau_r = 1;
 
  q_hessian.clear();
  q_hessian_nnz = 0;
@@ -459,6 +461,7 @@ int MOSEKMILPSolver::guts_of_compute( void )
 
  // the changes to the quadratic objective go to MOSEK in one go
  pass_hessian();
+ scale_tau();
 
  // the cone of tau holds only for a convex objective, which MOSEK would
  // otherwise check [see f_tau]: one that is not is never solved as another
@@ -2675,6 +2678,8 @@ void MOSEKMILPSolver::load_tau( void )
  f_tau_acc = -1;
  f_tau_afe.clear();
  f_tau_neg = 0;
+ f_tau_q.clear();
+ f_tau_r = 1;
  if( f_tau < 0 )
   return;
 
@@ -2738,11 +2743,44 @@ void MOSEKMILPSolver::pass_tau( void )
    ++f_tau_neg;
   val[ i ] = std::sqrt( std::max( 0.0 , q[ i ] ) );
   }
+ f_tau_q = q;
 
  if( n > 0 )
   check( MSK_putafefentrylist( task , n , f_tau_afe.data() + 2 ,
 			       f_tau_supp.data() , val.data() ) ,
 	 "pass_tau" );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MOSEKMILPSolver::scale_tau( void )
+{
+ if( ( f_tau < 0 ) || ( f_tau_afe.size() < 2 ) )
+  return;
+
+ // sum_j s q_j x_j^2 at the values of the ColVariable in the Block
+ double est = 0;
+ for( std::size_t i = 0 ; i < f_tau_supp.size() ; ++i )
+  if( i < f_tau_q.size() )
+   if( auto var = variable_with_index( f_tau_supp[ i ] ) ) {
+    const double x = var->get_value();
+    if( std::isfinite( x ) )
+     est += std::max( 0.0 , f_tau_q[ i ] ) * x * x;
+    }
+
+ const double r = ( est > 0 ) ? std::sqrt( 2 * est ) : 1;
+ if( ( r < 4 * f_tau_r ) && ( r > f_tau_r / 4 ) )
+  return;
+
+ // ( tau / r , r / 2 , ... ): 2 ( tau / r ) ( r / 2 ) = tau
+ f_tau_r = r;
+ const MSKint32t col = f_tau;
+ const double inv = 1 / r;
+ const double half = r / 2;
+ check( MSK_putafefentrylist( task , 1 , f_tau_afe.data() , & col ,
+			      & inv ) , "scale_tau" );
+ check( MSK_putafeglist( task , 1 , f_tau_afe.data() + 1 , & half ) ,
+	"scale_tau" );
  }
 
 /*--------------------------------------------------------------------------*/
