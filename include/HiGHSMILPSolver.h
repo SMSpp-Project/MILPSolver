@@ -128,10 +128,14 @@ namespace SMSpp_di_unipi_it {
  * - a QP whose outcome is neither optimal nor a definite answer (infeasible,
  *   unbounded, time limit) is solved again from scratch, which is what gets
  *   the active set out of a stall, and if it is still not solved with the
- *   interior point ("solver" = "ipm"), which HiGHS has for QPs from 1.16
- *   on and which solves some QPs that the active set of 1.16.1 ends with a
- *   solution that is not optimal (an earlier HiGHS runs the active set
- *   again), then with the larger regularizations QPRegularization and
+ *   other kind of QP solver of HiGHS: the interior point ("solver" =
+ *   "ipm"), which HiGHS has for QPs from 1.16 on and which solves some QPs
+ *   that the active set of 1.16.1 ends with a solution that is not optimal
+ *   (an earlier HiGHS runs the active set again), if the configuration
+ *   asks for the active set, and the active set ("qpasm") if it asks for
+ *   an interior point ("ipm" or "hipo"), which ends some masters of a
+ *   bundle with a level with no definite status; then with the larger
+ *   regularizations QPRegularization and
  *   QPRetryRegularization of the Hessian in turn, and last with the
  *   regularization of the configuration and primal_feasibility_tolerance
  *   raised to QPFeasTol, after which all go back to what they were, the
