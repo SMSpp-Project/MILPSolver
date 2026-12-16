@@ -107,13 +107,13 @@ void QPOASESMILPSolver::load_problem( void )
  d_qp_solved = qp_solved;
 
  if( numquadrows > 0 )
-  throw( std::invalid_argument( "QPOASESMILPSolver::load_problem: "
-				"quadratic constraints are not supported" ) );
+  refuse( "QPOASESMILPSolver::load_problem: "
+	  "quadratic constraints are not supported" );
 
  if( ( int_vars > 0 ) && ( relax_int_vars == 0 ) )
-  throw( std::invalid_argument( "QPOASESMILPSolver::load_problem: integer "
-				"variables are only supported if relaxed "
-				"(intRelaxIntVars)" ) );
+  refuse( "QPOASESMILPSolver::load_problem: integer "
+	  "variables are only supported if relaxed "
+	  "(intRelaxIntVars)" );
 
  make_data( true );
  f_changed = 0;

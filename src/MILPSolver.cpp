@@ -166,6 +166,8 @@ void MILPSolver::clear_problem( unsigned int what )
 
 void MILPSolver::load_problem( void )
 {
+ load_refused = false;  // a new problem, which has not been refused yet
+
  // the columns and rows of the problem loaded before, by address, for
  // previous_column_index() and previous_row_index(); the addresses are only
  // compared, never followed, since the Block may have deleted them
@@ -2293,7 +2295,26 @@ int MILPSolver::compute( bool changedvars )
                                ) );
   }
 
- MILPSolver::process_modifications();
+ // a problem refused before [see refuse()] is loaded again, rather than
+ // solving what had been loaded of it: a parameter (say, intRelaxIntVars)
+ // may have changed since, and if not it is refused again; if the load, or
+ // a Modification, throws, the locks are given back before the exception
+ // leaves
+ try {
+  if( load_refused )
+   load_problem();
+  MILPSolver::process_modifications();
+  }
+ catch( ... ) {
+  if( ! owned ) {
+   if( may_separate )
+    f_Block->unlock( f_id );
+   else
+    f_Block->read_unlock();
+   }
+  unlock();
+  throw;
+  }
 
  // the pool is kept out of the model only if this solve gives it back
  if( ! cut_pool_enforced() )

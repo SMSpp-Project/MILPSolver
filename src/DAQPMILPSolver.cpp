@@ -108,15 +108,15 @@ void DAQPMILPSolver::load_problem( void )
 
  if( numquadrows > 0 ) {
   free_workspace();
-  throw( std::invalid_argument( "DAQPMILPSolver::load_problem: "
-				"quadratic constraints are not supported" ) );
+  refuse( "DAQPMILPSolver::load_problem: "
+	  "quadratic constraints are not supported" );
   }
 
  if( ( int_vars > 0 ) && ( relax_int_vars == 0 ) ) {
   free_workspace();
-  throw( std::invalid_argument( "DAQPMILPSolver::load_problem: integer "
-				"variables are only supported if relaxed "
-				"(intRelaxIntVars)" ) );
+  refuse( "DAQPMILPSolver::load_problem: integer "
+	  "variables are only supported if relaxed "
+	  "(intRelaxIntVars)" );
   }
 
  DenseQP qp;

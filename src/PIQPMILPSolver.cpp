@@ -156,13 +156,13 @@ void PIQPMILPSolver::load_problem( void )
  free_solver();
 
  if( numquadrows > 0 )
-  throw( std::invalid_argument( "PIQPMILPSolver::load_problem: "
-				"quadratic constraints are not supported" ) );
+  refuse( "PIQPMILPSolver::load_problem: "
+	  "quadratic constraints are not supported" );
 
  if( ( int_vars > 0 ) && ( relax_int_vars == 0 ) )
-  throw( std::invalid_argument( "PIQPMILPSolver::load_problem: integer "
-				"variables are only supported if relaxed "
-				"(intRelaxIntVars)" ) );
+  refuse( "PIQPMILPSolver::load_problem: integer "
+	  "variables are only supported if relaxed "
+	  "(intRelaxIntVars)" );
 
  make_data();
  f_changed = 0;

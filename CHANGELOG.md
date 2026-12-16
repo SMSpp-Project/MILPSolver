@@ -237,6 +237,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- a problem that a `:MILPSolver` refuses when it is loaded (quadratic rows,
+  or integer variables not relaxed, in the convex QP back-ends) is loaded
+  again by the next `compute()`, through the protected `refuse()` that
+  these back-ends call, and so refused again unless a Modification or a
+  parameter has made it acceptable: before, that `compute()` solved what
+  had been loaded, i.e., the problem without its quadratic rows or its
+  continuous relaxation, with status `kOK` in `ClarabelMILPSolver`,
+  `DAQPMILPSolver`, `OSQPMILPSolver`, `PIQPMILPSolver`, `ProxQPMILPSolver`
+  and `QPOASESMILPSolver`, and `HPIPMMILPSolver`, `QPMADMILPSolver`,
+  `QuadProgMILPSolver` and `PIPSMILPSolver` crashed in the engine; also, the locks of the Solver
+  and of the Block are given back when the load throws; `test_qp` checks
+  both the second refusal and the relaxed problem taken afterwards
+
 - the LP cut separation loop of `intRelaxIntVars == 2` goes on after a
   solve that ends with `kLowPrecision`, separating its solution as that of
   a `kOK` one: before, it stopped there with the violated Constraint still

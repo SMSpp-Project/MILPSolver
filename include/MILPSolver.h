@@ -85,6 +85,8 @@
 
 #include <span>
 
+#include <stdexcept>
+
 #include <type_traits>
 
 #include <typeinfo>
@@ -1282,6 +1284,20 @@ class MILPSolver : public CDASolver
 /*------------------------- PROTECTED METHODS ------------------------------*/
 /*--------------------------------------------------------------------------*/
 
+ /// refuses the problem being loaded, throwing E( what )
+ /** To be called by load_problem() of a derived class on a problem that its
+  * engine does not take (e.g., quadratic rows, or integer Variable that are
+  * not relaxed): the next compute() loads the problem again, rather than
+  * solving what had been loaded of it, so that it is refused again unless
+  * something (a Modification, or a parameter such as intRelaxIntVars) has
+  * made it acceptable since. */
+
+ template< class E = std::invalid_argument >
+ [[noreturn]] void refuse( const std::string & what ) {
+  load_refused = true;
+  throw( E( what ) );
+  }
+
  /// true if eProgress has a handler, i.e., if progress() is to be called
 
  [[nodiscard]] bool follows_progress( void ) const {
@@ -1842,6 +1858,9 @@ class MILPSolver : public CDASolver
 
  /// tolerance of the check of the optimality conditions (see dblKKTTol)
  double kkt_tol = 0;
+
+ /// whether the problem loaded last was refused [see refuse()]
+ bool load_refused = false;
 
  /// tolerance of the check of a solution that the back-end may have got wrong
  /** Cleared by compute() before guts_of_compute(), and set by a derived

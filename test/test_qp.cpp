@@ -69,7 +69,9 @@
  * with 77 if none of them is; a name on the command line restricts the run
  * to that Solver. A Solver is run on each case it is meant to handle, and on
  * each of the others it has to refuse the model cleanly, by an exception or
- * by a status not below kError, rather than give a wrong answer. A Solver
+ * by a status not below kError, rather than give a wrong answer, and again
+ * at a second compute() with no change in between; a MIQP refused when it
+ * is loaded has to be solved, relaxed, once intRelaxIntVars is set. A Solver
  * that does not give the duals of a case is not a failure, but one whose
  * duals are wrong is. SCIPMILPSolver solves a QP through the outer
  * approximation of an auxiliary constraint, which leaves the value exact to
@@ -348,7 +350,7 @@ static bool close( double a , double b )
  * the answer is wrong otherwise, whatever it is. */
 
 static bool refused( const std::string & name , const std::string & what ,
-		     Solver * s , Block * b )
+		     Solver * s , Block * b , std::string * reason = nullptr )
 {
  double value;
  std::string why;
@@ -357,8 +359,16 @@ static bool refused( const std::string & name , const std::string & what ,
 	    << " -> KO" << std::endl;
   return( false );
   }
+ if( std::string why2 ; run( s , b , false , value , why2 ) ) {
+  std::cout << name << ", " << what << ": refused (" << why
+	    << "), but solved at the next compute(), value = " << value
+	    << " -> KO" << std::endl;
+  return( false );
+  }
  std::cout << name << ", " << what << ": refused (" << why << ") -> OK"
 	   << std::endl;
+ if( reason )
+  *reason = why;
  return( true );
  }
 
@@ -620,8 +630,25 @@ static int test_miqp( const Ability & ab )
  auto s = new_solver( ab.name );
  int failures = 0;
 
- if( ! ab.miqp )
-  failures += ! refused( ab.name , "MIQP" , s , block );
+ if( ! ab.miqp ) {
+  std::string why;
+  failures += ! refused( ab.name , "MIQP" , s , block , & why );
+  // refused by load_problem(), which compute() calls again, the problem is
+  // taken once relaxed, without any Modification, and its value is at most
+  // that of the MIQP; intRelaxIntVars is otherwise read when the problem is
+  // loaded, so nothing is asked of a refusal that comes from elsewhere
+  if( why.find( "::load_problem:" ) != std::string::npos ) {
+   s->set_par( s->int_par_str2idx( "intRelaxIntVars" ) , 1 );
+   double value;
+   why.clear();
+   const bool ok = run( s , block , false , value , why ) &&
+                   ( value <= -1.29 + Eps );
+   std::cout << ab.name << ", MIQP relaxed: " << ( why.empty() ?
+                "value = " + std::to_string( value ) : why )
+	     << ( ok ? " -> OK" : " -> KO" ) << std::endl;
+   failures += ! ok;
+   }
+  }
  else {
   double value;
   std::string why;

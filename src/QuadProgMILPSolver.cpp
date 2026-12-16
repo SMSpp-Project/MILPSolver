@@ -87,13 +87,13 @@ void QuadProgMILPSolver::load_problem( void )
  MILPSolver::load_problem();
 
  if( numquadrows > 0 )
-  throw( std::invalid_argument( "QuadProgMILPSolver::load_problem: "
-				"quadratic constraints are not supported" ) );
+  refuse( "QuadProgMILPSolver::load_problem: "
+	  "quadratic constraints are not supported" );
 
  if( ( int_vars > 0 ) && ( relax_int_vars == 0 ) )
-  throw( std::invalid_argument( "QuadProgMILPSolver::load_problem: integer "
-				"variables are only supported if relaxed "
-				"(intRelaxIntVars)" ) );
+  refuse( "QuadProgMILPSolver::load_problem: integer "
+	  "variables are only supported if relaxed "
+	  "(intRelaxIntVars)" );
 
  make_data();
  f_changed = 0;

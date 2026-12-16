@@ -139,13 +139,13 @@ void ProxQPMILPSolver::load_problem( void )
  d_ws_backend = ws_backend;
 
  if( numquadrows > 0 )
-  throw( std::invalid_argument( "ProxQPMILPSolver::load_problem: "
-				"quadratic constraints are not supported" ) );
+  refuse( "ProxQPMILPSolver::load_problem: "
+	  "quadratic constraints are not supported" );
 
  if( ( int_vars > 0 ) && ( relax_int_vars == 0 ) )
-  throw( std::invalid_argument( "ProxQPMILPSolver::load_problem: integer "
-				"variables are only supported if relaxed "
-				"(intRelaxIntVars)" ) );
+  refuse( "ProxQPMILPSolver::load_problem: integer "
+	  "variables are only supported if relaxed "
+	  "(intRelaxIntVars)" );
 
  make_data();
  f_changed = 0;
