@@ -252,13 +252,13 @@ void MOSEKMILPSolver::load_problem( void )
  // the problems MOSEKMILPSolver does not take are refused before anything
  // reaches the task
  if( ( numquadrows > 0 ) && ( ! v_cone.empty() ) )
-  throw( std::invalid_argument( "MOSEKMILPSolver::load_problem: quadratic "
-   "rows together with ConeConstraint are not supported by MOSEK, use the "
-   "cone form of the Block" ) );
+  refuse( "MOSEKMILPSolver::load_problem: quadratic rows together with "
+	  "ConeConstraint are not supported by MOSEK, use the cone form of "
+	  "the Block" );
  if( ( ! v_cone.empty() ) && ( ! ndq_objective.empty() ) )
-  throw( std::invalid_argument( "MOSEKMILPSolver::load_problem: a "
-   "non-diagonal quadratic Objective together with ConeConstraint is not "
-   "supported by MOSEK" ) );
+  refuse( "MOSEKMILPSolver::load_problem: a non-diagonal quadratic "
+	  "Objective together with ConeConstraint is not supported by "
+	  "MOSEK" );
 
  // with ConeConstraint, the support of the quadratic part of the Objective:
  // the columns of the Variable of each DQuadFunction or QuadFunction, zero
