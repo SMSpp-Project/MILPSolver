@@ -730,7 +730,13 @@ class MOSEKMILPSolver : public MILPRelaxationSolver {
   * rotated cone ( tau , 1/2 , sqrt( s q_1 ) x_1 , ... ), i.e., tau >=
   * sum_j s q_j x_j^2, over the support of the quadratic part [see
   * load_problem()]. q_hessian is kept as without tau, and pass_hessian()
-  * writes the entries of the cone instead of the Hessian. */
+  * writes the entries of the cone instead of the Hessian. The cone is
+  * written balanced, as ( tau / r , r / 2 , ... ), which is the same set,
+  * with r = sqrt( 2 sum_j s q_j x_j^2 ) at the values of the ColVariable
+  * in the Block before each solve, i.e., at the previous solution in a
+  * sequence of solves, so that the first two entries have about the same
+  * size: with r = 1 and a large tau (say, 1e5) the interior point of MOSEK
+  * may stall [see scale_tau()]. */
 
  int f_tau = -1;                     ///< the column of tau, -1 if none
  MSKint64t f_tau_acc = -1;           ///< the ACC of tau
@@ -738,6 +744,8 @@ class MOSEKMILPSolver : public MILPRelaxationSolver {
  std::vector< int > f_tau_supp;      ///< the support, by column
  std::vector< int > f_tau_pos;       ///< position of a column in it, or -1
  int f_tau_neg = 0;                  ///< the j with s q_j < 0
+ std::vector< double > f_tau_q;      ///< s q_j, by position in the support
+ double f_tau_r = 1;                 ///< the balance r of the cone of tau
 
 /** @} ---------------------------------------------------------------------*/
 
@@ -774,6 +782,11 @@ class MOSEKMILPSolver : public MILPRelaxationSolver {
 
  /// writes the entries of the support in the cone of tau
  void pass_tau( void );
+
+ /// balances the cone of tau at the values of the ColVariable [see f_tau]
+ /** r changes only if it moves by more than a factor 4, so that a sequence
+  * of close solves keeps the task as it is. */
+ void scale_tau( void );
 
  /// writes the ConeConstraint of \p slots in the task
  /** \p fresh tells that they have no ACC yet [see add_cones()]. */

@@ -108,7 +108,8 @@ static bool check_optimum( CDASolver * solver , const ColVariable * x ,
 {
  bool ok = true;
  solver->get_var_solution();
- if( std::abs( solver->get_var_value() - opt ) > Eps ) {
+ if( std::abs( solver->get_var_value() - opt ) >
+     Eps * std::max( 1.0 , std::abs( opt ) ) ) {
   std::cout << "value " << solver->get_var_value() << " != " << opt << " ";
   ok = false;
   }
@@ -300,9 +301,10 @@ static bool solve( bool dynamic , bool max , const std::string & solver_name )
 /*--------------------------------------------------------------------------*/
 /// solves the program with q ( x0^2 + x1^2 ) added to the Objective
 /** The cone is in a static group, and the optimum is at the same point,
- * with value 2 q + sqrt( 2 ) and the same dual of the cone; q is 1, then 2,
- * changed in the Objective, then -1, which makes the Objective nonconvex
- * and must not give kOK. A :MILPSolver that does not take the cone must
+ * with value 2 q + sqrt( 2 ) and the same dual of the cone; q is 1, then 2
+ * and 1e4, changed in the Objective (the last one moving the balance of the
+ * cone of MOSEK [see MOSEKMILPSolver::scale_tau()]), then -1, which makes
+ * the Objective nonconvex and must not give kOK. A :MILPSolver that does not take the cone must
  * refuse it, as in solve(). */
 
 static bool solve_quadratic( bool max , const std::string & solver_name )
@@ -375,6 +377,10 @@ static bool solve_quadratic( bool max , const std::string & solver_name )
    f->modify_term( i , 0 , 2 * s );
   ok = solve_and_check( solver , x , t , max , cone , "with q = 2" ,
 			s * ( 4 + sq2 ) ) && ok;
+  for( Index i = 0 ; i < 2 ; ++i )
+   f->modify_term( i , 0 , 1e4 * s );
+  ok = solve_and_check( solver , x , t , max , cone , "with q = 1e4" ,
+			s * ( 2e4 + sq2 ) ) && ok;
   for( Index i = 0 ; i < 2 ; ++i )
    f->modify_term( i , 0 , - s );
   if( solver->compute( false ) == Solver::kOK ) {
