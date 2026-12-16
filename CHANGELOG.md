@@ -237,6 +237,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `HiGHSMILPSolver` tries again a QP that the interior point of HiGHS
+  (`solver` `ipm` or `hipo`) has not solved with the active set (`qpasm`),
+  instead of with the interior point once more, and its message names the
+  QP solvers it has tried, instead of the active set alone.
+
 - a problem that a `:MILPSolver` refuses when it is loaded (quadratic rows,
   or integer variables not relaxed, in the convex QP back-ends) is loaded
   again by the next `compute()`, through the protected `refuse()` that

@@ -1021,10 +1021,14 @@ int HiGHSMILPSolver::guts_of_compute( void )
           ( status == kHighsModelStatusTimeLimit ) );
   };
  //
- // the attempt after the one from scratch is made with the interior point
- // ("solver" = "ipm"), which HiGHS (from 1.16 on) has for QPs and which
- // solves some that the active set ends with a solution that is not
- // optimal, and the last one has the regularization of the configuration
+ // the attempt after the one from scratch is made with the other kind of
+ // QP solver of HiGHS: the interior point ("solver" = "ipm"), which HiGHS
+ // (from 1.16 on) has for QPs and which solves some that the active set
+ // ends with a solution that is not optimal, if the configuration asks for
+ // the active set (or lets HiGHS choose), and the active set ("qpasm")
+ // if it asks for an interior point ("ipm" or "hipo"), whose status on
+ // some masters of a bundle with a level is neither optimal nor any other
+ // answer; the last one has the regularization of the configuration
  // and the primal feasibility tolerance QPFeasTol: the active set (up to
  // 1.15.1 at least) ends some QPs at a point that violates a row by more
  // than the tolerance, which HiGHS calls a solve error; its solution is
@@ -1037,9 +1041,12 @@ int HiGHSMILPSolver::guts_of_compute( void )
   Highs_getDoubleOptionValue( highs , "primal_feasibility_tolerance" ,
 			      & ptol );
   Highs_getStringOptionValue( highs , "solver" , solver_option.data() );
+  const std::string asked = solver_option.data();
+  const char * other = ( ( asked == "ipm" ) || ( asked == "hipo" ) ) ?
+                       "qpasm" : "ipm";
   struct attempt { double r , pt; const char * solver; };
   std::vector< attempt > attempts = { { reg , ptol , solver_option.data() } ,
-				      { reg , ptol , "ipm" } };
+				      { reg , ptol , other } };
   for( double r : { QPRegularization , QPRetryRegularization } )
    if( r > attempts.back().r )
     attempts.push_back( { r , ptol , solver_option.data() } );
@@ -1100,15 +1107,20 @@ int HiGHSMILPSolver::guts_of_compute( void )
                              : kHighsModelStatusUnknown;
   }
 
- if( qp_help && ( ! definite( m_status ) ) )
+ if( qp_help && ( ! definite( m_status ) ) ) {
+  std::array< char , kHighsMaximumStringLength > solver_option = {};
+  Highs_getStringOptionValue( highs , "solver" , solver_option.data() );
+  const std::string asked = solver_option.data();
+  const bool interior = ( asked == "ipm" ) || ( asked == "hipo" );
   throw( std::runtime_error(
-    "HiGHSMILPSolver::guts_of_compute: the active set QP solver of HiGHS "
-    "has not solved a convex QP, neither from scratch nor with a larger "
-    "regularization of the Hessian or feasibility tolerance; solve it "
-    "with another "
-    "Solver (e.g., GRBMILPSolver or CPXMILPSolver), or, if it is the "
-    "master problem of a bundle, use a stabilization whose master is a "
-    "linear program (the trust region, intMPStbl 4)" ) );
+    "HiGHSMILPSolver::guts_of_compute: the QP solvers of HiGHS (" +
+    asked + ( interior ? " and the active set" : " and the interior point" )
+    + ") have not solved a convex QP, neither from scratch nor with a "
+    "larger regularization of the Hessian or feasibility tolerance; solve "
+    "it with another Solver (e.g., GRBMILPSolver or CPXMILPSolver), or, if "
+    "it is the master problem of a bundle, use a stabilization whose "
+    "master is a linear program (the trust region, intMPStbl 4)" ) );
+  }
 
  // An LP that is neither solved nor proved anything is solved once more
  // with the other algorithm, the simplex if an interior point was asked for
