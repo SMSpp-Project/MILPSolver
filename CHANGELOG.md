@@ -20,7 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it does a cone of a dimension not valid for it or on a weighted
   `Variable`. MOSEK takes no quadratic part of the objective together with
   cones: a separable one is written as one more column and one rotated cone,
-  changed in place, and a non-separable one, as quadratic rows with cones,
+  changed in place and balanced at the values of the `ColVariable`s before
+  each solve, and a non-separable one, as quadratic rows with cones,
   is refused. Tested by `test_cone`.
 - `dblFAccSol` of `MOSEKMILPSolver` sets also the primal feasibility
   tolerance of the conic interior point (`MSK_DPAR_INTPNT_CO_TOL_PFEAS`),
