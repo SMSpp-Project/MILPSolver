@@ -366,6 +366,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   problem of the trust region with 10000 variables has), and HPIPM then
   wrote out of the memory it was given
 
+- `tools/install_milp_backends.ps1` runs the installers of SCIP, MOSEK and
+  Gurobi unattended and stops when one of them fails: before, they waited
+  for a click, and a run where nobody clicks (a CI job) never ended.
+
 - `PERMONMILPSolver` solves the master problems that it declared divergent
   at once and those whose Hessian is zero: its divergence test, turned off
   by a divergence tolerance of `PETSC_MAX_REAL`, is `rnorm >= divtol ||b||`,
