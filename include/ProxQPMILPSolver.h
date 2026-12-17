@@ -124,7 +124,12 @@ namespace SMSpp_di_unipi_it
  *   Variable; no Farkas certificate is given for a primal infeasible
  *   problem, as the one of the sparse backend of ProxQP 0.7 is not one of
  *   the problem as given (the dense backend does not tell such a problem
- *   from one it cannot solve, and stops at its iteration limit). */
+ *   from one it cannot solve, and stops at its iteration limit).
+ *
+ * The method of ProxQP is described in A. Bambade, S. El-Kazdadi,
+ * A. Taylor, J. Carpentier, "PROX-QP: yet another quadratic programming
+ * solver for robotics and beyond", Robotics: Science and Systems XVIII,
+ * 2022, doi:10.15607/RSS.2022.XVIII.040. */
 
 class ProxQPMILPSolver : public MILPSolver
 {

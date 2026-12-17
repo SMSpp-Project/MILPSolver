@@ -122,6 +122,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- the Doxygen of `CPXMILPSolver`, `GRBMILPSolver`, `HiGHSMILPSolver` and
+  `SCIPMILPSolver` lists the parameter of the engine onto which each
+  parameter of `Solver` is mapped (as `MOSEKMILPSolver` already did), that
+  their defaults are those of the engine, and how a parameter of the engine
+  is given by its name in the `ComputeConfig` and which of the two names
+  wins; that of `intUseCustomNames`, `intSingleBound`, `strProblemName`,
+  `strOutputFile`, `add_mip_starts()` and of `intComputeDuals` of
+  `SCIPMILPSolver` (with what it switches off in SCIP) says what they do
+- the header of each back-end cites the paper that describes its engine
+
 - `DAQPMILPSolver` gives a new problem (loaded again after a Modification,
   or whose columns or rows have changed in place) with the same columns,
   Hessian and sense as the one DAQP is set up on to the workspace already
@@ -263,6 +273,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   master of the trust region), with which it failed an assertion of
   PermonQP (`qp_inner->parent == qp`), and is now given 1 as that
   eigenvalue
+
+- `SCIPMILPSolver` maps `dblRelAcc` and `dblAbsAcc` onto the relative and
+  absolute gaps at which SCIP stops (`limits/gap`, `limits/absgap`), as the
+  other back-ends do with their MIP gaps and as `Solver` defines them,
+  rather than onto the feasibility tolerances `numerics/feastol`,
+  `numerics/dualfeastol` and `numerics/epsilon`, while `dblRAccSol` and
+  `dblAAccSol`, which were mapped onto those gaps, are ignored, SCIP having
+  no pool of solutions selected by their gap; a value of `dblMaxTime`,
+  `dblRelAcc`, `dblAbsAcc` or `dblFAccSol` out of the range of its SCIP
+  parameter (e.g., an infinite gap, or a `dblFAccSol` of 0) is taken as
+  the nearest end of the range, instead of aborting
+- the Doxygen of `HiGHSMILPSolver` says that bits 0-1 of `intCutSepPar`
+  make a MIP solve throw and that the bits above 2 are not read, not that
+  they ask for user cuts and their aggressiveness; that of `CPXMILPSolver`,
+  `GRBMILPSolver` and `HiGHSMILPSolver` no longer says that the class adds a
+  parameter of the reduced costs
+- the Doxygen of `intConsModification`, `strWarmStartSolution` and
+  `strWarmStartVariables` says that they are accepted and of no effect,
+  rather than describing an option and a warm start from files that no
+  `:MILPSolver` has; that of `intThrowReducedCostException` says when
+  `write_dual_solution()` throws; that of `dblIntFeasTol` says that its
+  default is that of the back-end
 
 - a problem that a `:MILPSolver` refuses when it is loaded (quadratic rows,
   or integer variables not relaxed, in the convex QP back-ends) is loaded

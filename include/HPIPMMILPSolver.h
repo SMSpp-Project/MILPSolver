@@ -90,7 +90,12 @@ namespace SMSpp_di_unipi_it
  *
  * - no unbounded ray or infeasibility certificate is provided, i.e., the
  *   has_var_direction() / has_dual_direction() interface of CDASolver is
- *   not implemented. */
+ *   not implemented.
+ *
+ * The method of HPIPM is described in G. Frison, M. Diehl, "HPIPM: a
+ * high-performance quadratic programming framework for model predictive
+ * control", IFAC-PapersOnLine 53(2), 2020, 6563-6569,
+ * doi:10.1016/j.ifacol.2020.12.073. */
 
 class HPIPMMILPSolver : public MILPSolver
 {

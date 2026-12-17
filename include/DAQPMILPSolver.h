@@ -122,7 +122,12 @@ namespace SMSpp_di_unipi_it
  *
  * - no unbounded ray or infeasibility certificate is provided, i.e., the
  *   has_var_direction() / has_dual_direction() interface of CDASolver is
- *   not implemented. */
+ *   not implemented.
+ *
+ * The method of DAQP is described in D. Arnström, A. Bemporad, D. Axehill,
+ * "A dual active-set solver for embedded quadratic programming using
+ * recursive LDL^T updates", IEEE Trans. Automat. Control 67(8), 2022,
+ * 4362-4369, doi:10.1109/TAC.2022.3176430. */
 
 class DAQPMILPSolver : public MILPSolver
 {

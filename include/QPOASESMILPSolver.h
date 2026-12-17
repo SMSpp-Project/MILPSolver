@@ -113,7 +113,12 @@ namespace SMSpp_di_unipi_it
  *
  * - no unbounded ray or infeasibility certificate is provided, i.e., the
  *   has_var_direction() / has_dual_direction() interface of CDASolver is
- *   not implemented. */
+ *   not implemented.
+ *
+ * The method of qpOASES is described in H. J. Ferreau, C. Kirches,
+ * A. Potschka, H. G. Bock, M. Diehl, "qpOASES: a parametric active-set
+ * algorithm for quadratic programming", Math. Program. Comput. 6(4), 2014,
+ * 327-363, doi:10.1007/s12532-014-0071-1. */
 
 class QPOASESMILPSolver : public MILPSolver
 {

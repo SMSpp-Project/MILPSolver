@@ -78,10 +78,48 @@ class SCIPMILPSolver_CutOff;  // the event handler of the cutoffs
  * the values of the variables from SCIP, saves them into the Block
  * variables and evaluates the objective function.
  *
- * Besides the configuration parameters already present in MILPSolver,
- * the user can include in the configuration all the parameters
- * supported by SCIP (See https://www.scipopt.org/doc/html/PARAMETERS.php).
- */
+ * Besides the parameters of MILPSolver, the user can include in the
+ * configuration all the parameters of SCIP, under their names in SCIP,
+ * e.g., limits/time or presolving/maxrounds (see
+ * https://www.scipopt.org/doc/html/PARAMETERS.php), a bool, int or long
+ * one being an int parameter of SMS++ and a real one a double. The
+ * parameters of Solver that SCIP has a counterpart of are mapped onto it:
+ *
+ * - intMaxIter    = limits/nodes, the nodes of the branch-and-bound, hence
+ *                   of no effect on an LP
+ * - intMaxSol     = limits/solutions, which stops the search once that many
+ *                   feasible solutions have been found
+ * - intLogVerb    = display/verblevel (0 to 5)
+ * - dblMaxTime    = limits/time
+ * - dblRelAcc     = limits/gap, the relative gap
+ *                   \f$ | ub - lb | / \min\{ | ub | , | lb | \} \f$ at
+ *                   which SCIP stops, as the MIP gap of the other back-ends
+ * - dblAbsAcc     = limits/absgap, the absolute gap at which SCIP stops
+ * - dblFAccSol    = numerics/feastol, the feasibility tolerance of the rows,
+ *                   of the bounds and of the integrality
+ *
+ * each value of the double ones out of the range of its SCIP parameter being
+ * taken as the nearest end of the range (e.g., an infinite dblAbsAcc as the
+ * largest absgap), while the int ones are passed as they are; intMaxThread,
+ * dblIntFeasTol (SCIP has a single feasibility tolerance, see dblFAccSol),
+ * dblRAccSol and dblAAccSol (SCIP has no pool of solutions selected by their
+ * gap) are ignored, while dblUpCutOff and dblLwCutOff stop a MIP solve from
+ * the callback as soon as the bound or the incumbent of the search reaches
+ * them, and are not checked on an LP.
+ *
+ * A parameter of the back-end and the parameter of Solver mapped onto it
+ * are the same parameter: whichever of the two names is set last in the
+ * ComputeConfig (its parameters are set in the order they are written, the
+ * int ones before the double ones) gives the value. A name that is neither
+ * one of SMS++ nor one of the back-end makes set_ComputeConfig() throw
+ * std::invalid_argument, unless the ComputeConfig is "relaxed". All the
+ * defaults of the mapped parameters are those of the back-end, not those
+ * of Solver.
+ *
+ * SCIP is described in T. Achterberg, "Constraint integer programming",
+ * PhD thesis, TU Berlin, 2007, doi:10.14279/depositonce-1634, and its
+ * current version in S. Bolusani et al., "The SCIP Optimization Suite
+ * 9.0", arXiv:2402.17702, 2024. */
 
 class SCIPMILPSolver : public MILPSolver
 {
@@ -98,7 +136,18 @@ class SCIPMILPSolver : public MILPSolver
  /// Types of integer parameters
  enum int_par_type_SCPS {
   // note: intCutSepPar has moved to MILPSolver base (enum int_par_type_MILP)
-  // parameter used to tell SCIP if it needs to compute dual values
+  /// whether the dual solution of a continuous problem is asked for
+  /**< SCIP gives the dual values of an LP only if what it solves is the LP
+   * itself, not a presolved or a reduced one: has_dual_solution() throws
+   * std::runtime_error unless this parameter has been set to a nonzero
+   * value. Setting it, whatever the value, also switches off in SCIP the
+   * presolve (presolving emphasis off), the propagation
+   * (propagating/maxroundsroot and propagating/maxrounds 0), the primal
+   * heuristics (heuristics emphasis off), the dual reductions
+   * (misc/allowstrongdualreds and misc/allowweakdualreds false) and the
+   * solutions kept from the previous solve (limits/maxorigsol 0), which
+   * stay off until they are set again by their names, or to their defaults
+   * by a ComputeConfig that is not differential. The default is 0. */
   intComputeDuals = intLastAlgParMILP ,
   /// First SCIP int/long parameter
   intFirstSCIPPar ,
@@ -307,10 +356,15 @@ class SCIPMILPSolver : public MILPSolver
   *   bit 2 : 1 (+4) if separation of lazy constraints is performed each time
   *           a feasible solution is generated
   *
+  *   the higher bits are not read; the separation is done by a constraint
+  *   handler of SCIP, which separates the LP solutions of the nodes (bits
+  *   0-1) and checks and enforces the feasible ones (bit 2).
+  *
   *   See vintCutSepCfgInd for properly setting Configurations for the
-  *   corresponding calls to generate_dynamic_constraint(). */
+  *   corresponding calls to generate_dynamic_constraint().
+  *
+  * - intComputeDuals [0]: see the enum. */
 
- /// sets an integer parameter with the given value
  void set_par( idx_type par , int value ) override;
 
  /// sets a double parameter with the given value

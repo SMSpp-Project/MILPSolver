@@ -104,7 +104,13 @@ namespace SMSpp_di_unipi_it
  *
  * - the PIPS options are process-global, hence shared by all the
  *   PIPSMILPSolver instances in the same process; see the parameter
- *   handling methods for details. */
+ *   handling methods for details.
+ *
+ * The method of PIPS-IPM++ is described in D. Rehfeldt, H. Hobbie,
+ * D. Schönheit, T. Koch, D. Möst, A. Gleixner, "A massively parallel
+ * interior-point solver for LPs with generalized arrowhead structure, and
+ * applications to energy system models", European J. Oper. Res. 296(1),
+ * 2022, 60-71, doi:10.1016/j.ejor.2021.06.063. */
 
 class PIPSMILPSolver : public MILPSolver
 {

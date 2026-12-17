@@ -2324,25 +2324,24 @@ void SCIPMILPSolver::set_par( idx_type par , double value )
                                  SCIPparamGetRealMax( p ) ) ) );
    return;
    }
-  case( dblRelAcc ):
-   SCIP_CALL_ABORT( SCIPsetRealParam( scip , "numerics/feastol" , value ) );
-   SCIP_CALL_ABORT( SCIPsetRealParam( scip , "numerics/dualfeastol" ,
-                                      value ) );
-   return;
+  case( dblRelAcc ):  // the gaps of Solver are the stopping gaps of SCIP
   case( dblAbsAcc ):
-   SCIP_CALL_ABORT( SCIPsetRealParam( scip , "numerics/epsilon" , value ) );
+  case( dblFAccSol ): {
+   // a value out of the range of the parameter (an infinite gap, say) is
+   // taken as the nearest end of the range, which SCIP would refuse
+   const char * name = par == dblRelAcc ? "limits/gap" :
+                       par == dblAbsAcc ? "limits/absgap" :
+                                          "numerics/feastol";
+   auto p = SCIPgetParam( scip , name );
+   SCIP_CALL_ABORT( SCIPsetRealParam( scip , name ,
+                     std::clamp( value , SCIPparamGetRealMin( p ) ,
+                                 SCIPparamGetRealMax( p ) ) ) );
    return;
+   }
   case( dblUpCutOff ): UpCutOff = value; return;
   case( dblLwCutOff ): LwCutOff = value; return;
-  case( dblRAccSol ):
-   SCIP_CALL_ABORT( SCIPsetRealParam( scip , "limits/gap" , value ) );
-   return;
-  case( dblAAccSol ):
-   SCIP_CALL_ABORT( SCIPsetRealParam( scip , "limits/absgap" , value ) );
-   return;
-  case( dblFAccSol ):
-   SCIP_CALL_ABORT( SCIPsetRealParam( scip , "numerics/feastol" , value ) );
-   return;
+  case( dblRAccSol ):  // SCIP keeps no pool of solutions by their gap
+  case( dblAAccSol ): return;
   }
 
  // SCIP parameters
@@ -2541,19 +2540,15 @@ double SCIPMILPSolver::get_dbl_par( idx_type par ) const
    SCIP_CALL_ABORT( SCIPgetRealParam( scip , "limits/time" , & value ) );
    return( value );
   case( dblRelAcc ):
-   SCIP_CALL_ABORT( SCIPgetRealParam( scip , "numerics/feastol" , & value ) );
+   SCIP_CALL_ABORT( SCIPgetRealParam( scip , "limits/gap" , & value ) );
    return( value );
   case( dblAbsAcc ):
-   SCIP_CALL_ABORT( SCIPgetRealParam( scip , "numerics/epsilon" , & value ) );
+   SCIP_CALL_ABORT( SCIPgetRealParam( scip , "limits/absgap" , & value ) );
    return( value );
   case( dblUpCutOff ): return( UpCutOff );
   case( dblLwCutOff ): return( LwCutOff );
   case( dblRAccSol ):
-   SCIP_CALL_ABORT( SCIPgetRealParam( scip , "limits/gap" , & value ) );
-   return( value );
-  case( dblAAccSol ):
-   SCIP_CALL_ABORT( SCIPgetRealParam( scip , "limits/absgap" , & value ) );
-   return( value );
+  case( dblAAccSol ): return( Inf< double >() );
   case( dblFAccSol ):
    SCIP_CALL_ABORT( SCIPgetRealParam( scip , "numerics/feastol" , & value ) );
    return( value );
@@ -2687,19 +2682,15 @@ double SCIPMILPSolver::get_dflt_dbl_par( idx_type par ) const
    param = SCIPgetParam( scip , "limits/time" );
    return( SCIPparamGetRealDefault( param ) );
   case( dblRelAcc ):
-   param = SCIPgetParam( scip , "numerics/feastol" );
+   param = SCIPgetParam( scip , "limits/gap" );
    return( SCIPparamGetRealDefault( param ) );
   case( dblAbsAcc ):
-   param = SCIPgetParam( scip , "numerics/epsilon" );
+   param = SCIPgetParam( scip , "limits/absgap" );
    return( SCIPparamGetRealDefault( param ) );
   case( dblUpCutOff ): return( Inf< double >() );
   case( dblLwCutOff ): return( -Inf< double >() );
   case( dblRAccSol ):
-   param = SCIPgetParam( scip , "limits/gap" );
-   return( SCIPparamGetRealDefault( param ) );
-  case( dblAAccSol ):
-   param = SCIPgetParam( scip , "limits/absgap" );
-   return( SCIPparamGetRealDefault( param ) );
+  case( dblAAccSol ): return( Inf< double >() );
   case( dblFAccSol ):
    param = SCIPgetParam( scip , "numerics/feastol" );
    return( SCIPparamGetRealDefault( param ) );
