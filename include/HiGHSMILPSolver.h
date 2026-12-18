@@ -77,14 +77,41 @@ namespace SMSpp_di_unipi_it {
  * get_var_solution() retrieves the values of the variables from HiGHS, saves
  * them into the Block variables and evaluates the objective function.
  *
- * Besides the configuration parameters already present in MILPSolver,
- * this class adds one int parameter that specifies if an exception must be
- * thrown if there is inconsistency when storing a reduced cost
- * (See set_par( idx_type, int )).
- * Moreover, the user can include in the configuration all the options
- * supported by Highs_setIntOptionValue(), Highs_setDoubleOptionValue(),
- * Highs_setStringOptionValue() and Highs_setBoolOptionValue
- * (See HiGHS List of options on HiGHS Documentation for all of them).
+ * Besides the parameters of MILPSolver, the user can include in the
+ * configuration all the options supported by Highs_setIntOptionValue(),
+ * Highs_setDoubleOptionValue(), Highs_setStringOptionValue() and
+ * Highs_setBoolOptionValue(), under their names in HiGHS, e.g., threads,
+ * solver or mip_rel_gap (see the list of options in the documentation of
+ * HiGHS for all of them), a bool option being an int parameter. The
+ * parameters of Solver that HiGHS has a counterpart of are mapped onto it:
+ *
+ * - intMaxIter    = mip_max_nodes, the nodes of the branch-and-bound, hence
+ *                   of no effect on an LP
+ * - intMaxSol     = mip_max_improving_sols, which stops the search once that
+ *                   many improving solutions have been found
+ * - intMaxThread  = threads
+ * - intLogVerb    = output_flag
+ * - dblMaxTime    = time_limit
+ * - dblRelAcc     = mip_rel_gap
+ * - dblAbsAcc     = mip_abs_gap
+ * - dblFAccSol    = primal_feasibility_tolerance
+ * - dblIntFeasTol = mip_feasibility_tolerance
+ *
+ * while dblRAccSol and dblAAccSol, which HiGHS has no counterpart of, are
+ * ignored, dblUpCutOff and dblLwCutOff stop a MIP solve from the callback
+ * as soon as the bound or the incumbent of the search reaches them, and on
+ * an LP to be minimized dblUpCutOff, which the dual simplex certifies, is
+ * given to HiGHS as its objective_bound [see set_lp_cutoff()].
+ *
+ * A parameter of the back-end and the parameter of Solver mapped onto it
+ * are the same parameter: whichever of the two names is set last in the
+ * ComputeConfig (its parameters are set in the order they are written, the
+ * int ones before the double ones) gives the value. A name that is neither
+ * one of SMS++ nor one of the back-end makes set_ComputeConfig() throw
+ * std::invalid_argument, unless the ComputeConfig is "relaxed". All the
+ * defaults of the mapped parameters are those of the back-end, not those
+ * of Solver.
+ *
  *
  * The active set QP solver of HiGHS (up to 1.15.1 at least) declares
  * non-convex some convex QPs, e.g., the master problem of a proximal bundle,
@@ -148,7 +175,11 @@ namespace SMSpp_di_unipi_it {
  * of its value), is taken as solved: the absolute tolerance of HiGHS cannot
  * be met on rows whose sides are, say, 1e+10, where the rounding of the
  * activity alone exceeds it, and HiGHS calls such an LP Unknown although
- * its solution is optimal up to the rounding [see RoundoffTol]. */
+ * its solution is optimal up to the rounding [see RoundoffTol].
+ *
+ * The dual simplex of HiGHS is described in Q. Huangfu, J. A. J. Hall,
+ * "Parallelizing the dual revised simplex method", Math. Program. Comput.
+ * 10(1), 2018, 119-142, doi:10.1007/s12532-017-0130-5. */
 
 class HiGHSMILPSolver : public MILPSolver {
 
@@ -367,22 +398,19 @@ void add_mip_starts(
   * parameters of MILPSolver that HiGHSMILPSolver actually "listens to" and all
   * parameters supported by HiGHS:
   *
-  * - intCutSepPar [0]: coded bit-wise, indicate if and when separation of
-  *                     either user cuts or lazy constraints is performed:
+  * - intCutSepPar [0]: coded bit-wise; only bit 2 is supported:
   *
-  *   bit 0 : 1 (+1) if separation of user cuts is performed at the root
-  *           node only
+  *   bit 0-1: if either is set, a MIP solve throws std::runtime_error, since
+  *            the callback of HiGHS cannot give user cuts to the
+  *            branch-and-bound
   *
-  *   bit 1 : 1 (+2) if separation of user cuts is performed at every other
-  *           node except the root one
+  *   bit 2 : 1 (+4) if the Block separates lazy constraints at each
+  *           improving solution found by HiGHS; the callback of HiGHS
+  *           cannot give them to the engine either, hence the solution
+  *           of the solve may violate them, and a warning is printed on
+  *           std::cerr when any is found
   *
-  *   bit 2 : 1 (+4) if separation of lazy constraints is performed each time
-  *           a feasible solution is generated
-  *
-  *   bit 3-4: encode user cuts aggressiveness settings:
-  *            0 (+0) for moderate cut generation.
-  *            1 (+8) for aggressive cut generation.
-  *            2 (+16) for very aggressive cut generation.
+  *   the higher bits are not read.
   *
   *   See vintCutSepCfgInd for properly setting Configurations for the
   *   corresponding calls to generate_dynamic_constraint(). */

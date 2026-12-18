@@ -199,9 +199,24 @@ class MILPSolver : public CDASolver
 
  /// enum for int parameters
  enum int_par_type_MILP {
-  /// throws exception if there is inconsistency when storing a reduced cost
+  /// whether a reduced cost that cannot be written is an error
+  /**< The reduced cost of a column is written as the dual of one of its
+   * OneVarConstraint [see write_dual_solution()]. If this is nonzero,
+   * write_dual_solution() throws std::logic_error when it cannot be: a
+   * fixed column with a nonzero value and no OneVarConstraint whose two
+   * sides are that value, or a column that is not fixed, has no
+   * OneVarConstraint and has a finite nonzero bound; with 0, that reduced
+   * cost is lost. The default is 1. */
   intThrowReducedCostException = intLastParCDAS ,
-  intUseCustomNames , ///< use custom names for rows/columns
+  /// whether the rows and the columns are given names in the back-end
+  /**< If nonzero, load_problem() makes a name for each row and each column
+   * (out of the name of the group of Constraint or of Variable it comes
+   * from, and of its position in it) and gives it to the back-end, so that
+   * the file of strOutputFile and the log of the back-end can be read; this
+   * costs some memory and time when the problem is loaded, which 0 saves.
+   * CPXMILPSolver, GRBMILPSolver, SCIPMILPSolver, HiGHSMILPSolver and
+   * MOSEKMILPSolver use it, the others ignore it. The default is 1. */
+  intUseCustomNames ,
   /// Relax [M]ILP by removing integrality constraints for integer variables
   /**< Controls how the integrality of integer Variable is treated. Three
    * semantics are supported:
@@ -234,9 +249,18 @@ class MILPSolver : public CDASolver
    *   when the underlying Solver does not natively support user-cut
    *   separation on continuous problems. */
   intRelaxIntVars ,
-  intSingleBound , // Force that at maximum one OneVarConstraint can be
-                   // associated to a single variable
-  intConsModification , // Enable/Disable constraint modifications
+  /// whether a column may have at most one OneVarConstraint
+  /**< If nonzero, a column with more than one active OneVarConstraint makes
+   * load_problem() throw std::logic_error, and so does a new
+   * OneVarConstraint on a column that already has one; with 0, the bounds
+   * given to the back-end are the intersection of all the active ones. It
+   * is a check of the model, of no effect on the solve. The default is 0. */
+  intSingleBound ,
+  /// accepted and of no effect
+  /**< Every :MILPSolver processes the Modification of the rows; the
+   * parameter is accepted only so that the configurations that set it are
+   * not refused. The default is 1. */
+  intConsModification ,
   /// parameter for deciding if/when cut separation is done
   /**< If > 0, the Solver may perform user-cut and/or lazy-constraint
    * separation during compute(), calling generate_dynamic_constraints()
@@ -263,7 +287,9 @@ class MILPSolver : public CDASolver
    * iterations performed by the base compute() when intRelaxIntVars == 2.
    * Defaults to 1000. Increase if the separator is known to require very
    * many passes to converge; reduce to limit the time spent in the
-   * separation loop when fast (possibly weaker) bounds are acceptable. */
+   * separation loop when fast (possibly weaker) bounds are acceptable.
+   * Since the count includes the first solve, 1 means that no Constraint
+   * is separated. */
   intMaxCutPasses ,
   /// no longer of any effect, the multipliers of a dual direction are - A' y
   /**< get_dual_direction() writes as the multipliers of the columns those
@@ -399,7 +425,9 @@ class MILPSolver : public CDASolver
    * and its default. A Solver whose back-end has no such tolerance, e.g.
    * SCIPMILPSolver, which has a single feasibility tolerance for the rows
    * and for the integrality, keeps the value and does nothing with it, and
-   * so do the Solver of continuous problems. The default is 1e-5. */
+   * so do the Solver of continuous problems. The default is that of the
+   * back-end where there is one (1e-5 for CPLEX, GUROBI and MOSEK, 1e-6
+   * for HiGHS), and 1e-5 otherwise. */
   dblIntFeasTol ,
   /// First allowed new double parameter for derived classes
   dblLastAlgParMILP
@@ -407,10 +435,25 @@ class MILPSolver : public CDASolver
 
  /// enum for string parameters
  enum str_par_type_MILP {
-  strProblemName = strLastParCDAS ,  ///< problem name
-  strOutputFile ,                    ///< output filename
-  strWarmStartSolution ,             ///< warm start solution filename
-  strWarmStartVariables ,            ///< warm start variables filename
+  /// the name of the problem in the back-end, "MILPSolver_prob" by default
+  strProblemName = strLastParCDAS ,
+  /// the file the problem is written to, "" (none) by default
+  /**< If not empty, each solve of the back-end first writes the problem it
+   * is about to solve in this file, in the format that the back-end infers
+   * from the extension (e.g., .lp or .mps); the file is written again at
+   * each solve, hence it holds the last one, e.g., the last pass of the
+   * loop of intRelaxIntVars == 2. HiGHSMILPSolver drops what follows the
+   * first '.' of the name and writes an .lp file, SCIPMILPSolver writes a
+   * .cip file for a problem with quadratic terms, MOSEKMILPSolver always
+   * writes the LP format. */
+  strOutputFile ,
+  /// accepted and of no effect
+  /**< The value is kept [see get_str_par()] and never read: no :MILPSolver
+   * reads a warm start from a file. A starting point of a MIP can be given
+   * by add_mip_starts(). The default is "". */
+  strWarmStartSolution ,
+  /// accepted and of no effect, as strWarmStartSolution
+  strWarmStartVariables ,
   strLastAlgParMILP  ///< 1st allowed new string parameter for derived classes
   };
 
@@ -711,14 +754,14 @@ class MILPSolver : public CDASolver
   return( 0 );
   }
 
- /**
- * Adds multiple MIP starts to a MIP problem. This function allows the
- * solver to receive multiple sets of starting values by providing vectors of
- * variable indices and corresponding values for each start.
- *
- * NOTE: Partial solutions are allowed. In such cases, the solver will attempt
- * to infer values for the unspecified variables.
- */
+ /// gives the back-end starting solutions of a MIP
+ /** Each start k is given by varidxs[ k ], the indices of the columns of
+  * the problem in the order of index_of_variable(), and varvalues[ k ],
+  * their values; a start may give only some of the columns, the back-end
+  * completing it if it can. The starts are given to the back-end at once,
+  * and they act on its next MIP solve. CPXMILPSolver, GRBMILPSolver and
+  * SCIPMILPSolver implement it, HiGHSMILPSolver and MOSEKMILPSolver with
+  * the first start only, the others throw std::runtime_error. */
  virtual void add_mip_starts(
   std::vector< std::vector< int > > varidxs ,
   std::vector< std::vector< double > > varvalues ) {
@@ -1988,14 +2031,10 @@ class MILPSolver : public CDASolver
   * should be reconstructed from scratch. */
  bool f_reset = false;
 
-  /* if true, modification on constraints are enabled. This parameter can
-  *  be useful when dealing with quadratic constraint, where Modification
-  * from some Solver (e.g. CPLEX) are not allowed. */
+ /// the value of intConsModification, which nothing reads
  bool cons_modification = true;
 
- /** This variable indicates whether an exception must be thrown if there is
- * an inconsistency when a reduced cost is being stored during a call to
- * get_dual_solution() or get_dual_direction(). */
+ /// the value of intThrowReducedCostException
  bool throw_reduced_cost_exception;
 
  /** The value the dual objective takes along the unbounded dual direction
@@ -2044,40 +2083,9 @@ class MILPSolver : public CDASolver
  int static_cons{};        ///< Number of static constraints
  int static_quadcons{};    ///< Number of static quadratic constraints
 
- /** Warm start structures used by the solver.
- *
- * These fields store the initial solution data that can be provided to
- * the solver. As described in Solver.h, each warm start is represented
- * as a tuple: (Solution*, std::vector<AbstractPath>).
- *
- * Since multiple warm starts may be supplied, two vectors are maintained:
- * - v_warmstart_sol: stores the Solution* instances
- * - v_warmstart_vars: stores the AbstractPath vectors
- *
- * @note A single std::vector<AbstractPath> can be shared across multiple
- * Solution * instances. To track this association, a std::vector<int>
- * (matching the length of v_warmstart_sol) is used to record which
- * :AbstractPath vector is referenced by each Solution *.
- *
- * Currently, warm starts can be provided in two ways:
- *
- * 1. **Programmatically**, by storing the necessary data structures
- *    directly in the Solver instance using the methods `add_warm_start()`
- *    or `add_warm_starts()`.
- *
- * 2. **Via input files**, using two files of type `eWarmStartFile` and
- *    `eSolutionFile`. The corresponding filenames can be set using the
- *    string parameters:
- *      - "strWarmStartVariables" — path to the file defining set of variables
- *      for which we would like to provide a warm start.
- *      - "strWarmStartSolution"  — path to the file containing the
- *      warm start solution (i.e. initial values for the specified set of
- *      variables).
- *
- *    If a filename follows the format "filename[idx]", only the indexed
- *    structure within the file will be used. Without an explicit index
- *    the loader picks the first structure in the file.
- */
+ /// the values of strWarmStartVariables and strWarmStartSolution
+ /**< Kept only so that get_str_par() gives back what set_par() was given:
+  * no :MILPSolver reads them. */
 
  std::string warmstart_variables; // warm start variables filename
  std::string warmstart_solution;  // warm start solution filename
