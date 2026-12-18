@@ -137,6 +137,13 @@ add_test(NAME test_free_workspace
          COMMAND test_free_workspace
          WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
+# ----- test_daqp_reuse ----------------------------------------------------- #
+
+add_milp_test(test_daqp_reuse test_daqp_reuse.cpp)
+add_test(NAME test_daqp_reuse
+         COMMAND test_daqp_reuse
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
 # ----- test_partial_solution ----------------------------------------------- #
 
 add_milp_test(test_partial_solution test_partial_solution.cpp)
@@ -177,6 +184,13 @@ add_test(NAME test_optimal_infeasible
 add_milp_test(test_dynamic test_dynamic.cpp)
 add_batch_test(test_dynamic batch-dynamic)
 add_batch_test(test_dynamic batch-dynamic-L)
+
+# ----- test_certify_basis -------------------------------------------------- #
+
+add_milp_test(test_certify_basis test_certify_basis.cpp)
+add_test(NAME test_certify_basis
+         COMMAND test_certify_basis
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
 # ----- labels and the status of a test that has nothing to do -------------- #
 

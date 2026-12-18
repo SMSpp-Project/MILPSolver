@@ -148,8 +148,8 @@ void FASTQPAMILPSolver::load_problem( void )
  MILPSolver::load_problem();
 
  if( numquadrows > 0 )
-  throw( std::invalid_argument( "FASTQPAMILPSolver::load_problem: "
-				"quadratic constraints are not supported" ) );
+  refuse( "FASTQPAMILPSolver::load_problem: "
+	  "quadratic constraints are not supported" );
 
  f_dirty = true;
  f_prep = false;
@@ -395,7 +395,7 @@ bool FASTQPAMILPSolver::regularize( void )
   return( n );
   };
 
- auto refuse = [ & ]( const char * why ) {
+ auto unusable = [ & ]( const char * why ) {
   if( f_log && ( log_verbosity > 0 ) )
    *f_log << "FASTQPAMILPSolver: the quadratic part of the Objective is "
 	  << why << std::endl;
@@ -405,7 +405,7 @@ bool FASTQPAMILPSolver::regularize( void )
  int p = factor( false );
  if( p < n ) {
   if( ! f_fq_prox )
-   return( refuse( "not positive definite" ) );
+   return( unusable( "not positive definite" ) );
 
   // a singular block of the continuous variables: the proximal term on all
   // of them, or on the bounded ones if there are integer variables
@@ -418,9 +418,9 @@ bool FASTQPAMILPSolver::regularize( void )
 
   p = factor( true );
   if( p < nc )
-   return( refuse( "singular on unbounded continuous variables" ) );
+   return( unusable( "singular on unbounded continuous variables" ) );
   if( p < n )
-   return( refuse( "singular on unbounded integer variables" ) );
+   return( unusable( "singular on unbounded integer variables" ) );
 
   // the term E_jj ( x_j - l_j ) ( x_j - u_j ) is E_jj x_j^2 - 2 E_jj ctr_j
   // x_j + E_jj l_j u_j, ctr_j being the middle of the bounds, and that of
@@ -1929,6 +1929,8 @@ Solver::OFValue FASTQPAMILPSolver::get_ub( void )
 
 bool FASTQPAMILPSolver::has_var_solution( void )
 {
+ if( stopped_on_inverted_rows() )  // [see MILPSolver::compute()]
+  return( false );
  return( f_has_sol );
  }
 

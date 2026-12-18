@@ -103,7 +103,12 @@ namespace SMSpp_di_unipi_it
  *   A' z = 0, b' z < 0 and z in the dual cone of K, which
  *   get_dual_direction() writes in the Constraint with the sign of the
  *   certificates of the other :MILPSolver; neither is given when Clarabel
- *   only says that the problem is almost infeasible. */
+ *   only says that the problem is almost infeasible.
+ *
+ * The method of Clarabel is described in P. J. Goulart, Y. Chen,
+ * "Clarabel: an interior-point solver for conic programs with quadratic
+ * objectives", Math. Program. Comput. 18(4), 2026, 1279-1361,
+ * doi:10.1007/s12532-026-00320-7. */
 
 class ClarabelMILPSolver : public MILPSolver
 {

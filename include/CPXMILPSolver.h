@@ -81,13 +81,41 @@ namespace SMSpp_di_unipi_it {
  * get_var_solution() retrieves the values of the variables from CPLEX, saves
  * them into the Block variables and evaluates the objective function.
  *
- * Besides the configuration parameters already present in MILPSolver,
- * this class adds one int parameter that specifies if an exception must be
- * thrown if there is inconsistency when storing a reduced cost
- * (See set_par( idx_type, int )).
- * Moreover, the user can include in the configuration all the parameters
- * supported by CPXsetintparam(), CPXsetdblparam() and CPXsetstrparam()
- * (See the CPLEX Callable Library reference manual for all of them). */
+ * Besides the parameters of MILPSolver, the user can include in the
+ * configuration all the parameters supported by CPXsetintparam() (and
+ * CPXsetlongparam()), CPXsetdblparam() and CPXsetstrparam(), under the
+ * names that CPXgetparamnum() knows, e.g., CPXPARAM_Threads or
+ * CPXPARAM_Preprocessing_Presolve (see the CPLEX Callable Library
+ * reference manual for all of them). The parameters of Solver that CPLEX
+ * has a counterpart of are mapped onto it:
+ *
+ * - intMaxIter    = CPXPARAM_MIP_Limits_Nodes, the nodes of the
+ *                   branch-and-bound, hence of no effect on an LP
+ * - intMaxSol     = CPXPARAM_MIP_Pool_Capacity
+ * - intMaxThread  = CPXPARAM_Threads
+ * - intLogVerb    = CPXPARAM_ScreenOutput
+ * - dblMaxTime    = CPXPARAM_TimeLimit
+ * - dblRelAcc     = CPXPARAM_MIP_Tolerances_MIPGap
+ * - dblAbsAcc     = CPXPARAM_MIP_Tolerances_AbsMIPGap
+ * - dblRAccSol    = CPXPARAM_MIP_Pool_RelGap
+ * - dblAAccSol    = CPXPARAM_MIP_Pool_AbsGap
+ * - dblFAccSol    = CPXPARAM_Simplex_Tolerances_Feasibility
+ * - dblIntFeasTol = CPXPARAM_MIP_Tolerances_Integrality
+ *
+ * while dblUpCutOff and dblLwCutOff stop a MIP solve from the callback as
+ * soon as the bound or the incumbent of the search reaches them, and on an
+ * LP the one the dual simplex certifies is given to CPLEX as the limit on
+ * its objective [see set_lp_cutoff()]. The solutions of the pool of CPLEX
+ * are not read back: only the best one is written in the Block.
+ *
+ * A parameter of the back-end and the parameter of Solver mapped onto it
+ * are the same parameter: whichever of the two names is set last in the
+ * ComputeConfig (its parameters are set in the order they are written, the
+ * int ones before the double ones) gives the value. A name that is neither
+ * one of SMS++ nor one of the back-end makes set_ComputeConfig() throw
+ * std::invalid_argument, unless the ComputeConfig is "relaxed". All the
+ * defaults of the mapped parameters are those of the back-end, not those
+ * of Solver. */
 
 class CPXMILPSolver : public MILPSolver {
 
@@ -674,8 +702,8 @@ class CPXMILPSolver : public MILPSolver {
  /// batch-adds a sequence of new dynamic FRowConstraints
  /** All the rows go in one CPXaddrows(), in the order of \p cons, and the
   * ranges of the ranged ones in one CPXchgrngval() after it; a row with
-  * \f$ lhs > rhs \f$ is added as an equality at its rhs and recorded in
-  * f_inverted_rows. */
+  * \f$ lhs > rhs \f$ is added as an equality at its rhs [see
+  * MILPSolver::track_inverted_row()]. */
 
  void add_dynamic_constraints(
           const std::vector< const FRowConstraint * > & cons ) override;
@@ -1057,18 +1085,6 @@ class CPXMILPSolver : public MILPSolver {
  double evaluate_dual_qcon( Index row ,
                             const std::vector< double > & x_sol );
 
- /// FRowConstraints with \f$ lhs > rhs \f$ in their current state
- /** CPLEX encodes a ranged row with \f$ \mathit{rngval} =
-  *  \mathit{rhs} - \mathit{lhs} \f$. When \f$ \mathit{rngval} < 0 \f$
-  *  (i.e. \f$ \mathit{lhs} > \mathit{rhs} \f$), CPLEX silently re-interprets
-  *  the row as the swapped interval
-  *  \f$ [\mathit{rhs}, \mathit{lhs}] \f$, masking the intended
-  *  infeasibility. To preserve the SMS++ semantics we detect this case in
-  *  const_modification() / add_dynamic_constraint(), encode the row in
-  *  CPLEX as a feasible equality at \f$ \mathit{rhs} \f$, and record the
-  *  affected FRowConstraint here. compute() short-circuits to
-  *  kInfeasible if this set is non-empty. */
- std::unordered_set< const FRowConstraint * > f_inverted_rows;
 
 /*--------------------------------------------------------------------------*/
 

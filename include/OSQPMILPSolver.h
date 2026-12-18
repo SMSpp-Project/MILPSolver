@@ -119,7 +119,12 @@ namespace SMSpp_di_unipi_it
  *   writes in the Constraint with the sign of the certificates of the
  *   other :MILPSolver; neither is given for the inaccurate infeasibility
  *   statuses of OSQP, nor when the infeasibility of crossing sides is seen
- *   before OSQP is called. */
+ *   before OSQP is called.
+ *
+ * The method of OSQP is described in B. Stellato, G. Banjac, P. Goulart,
+ * A. Bemporad, S. Boyd, "OSQP: an operator splitting solver for quadratic
+ * programs", Math. Program. Comput. 12(4), 2020, 637-672,
+ * doi:10.1007/s12532-020-00179-2. */
 
 class OSQPMILPSolver : public MILPSolver
 {

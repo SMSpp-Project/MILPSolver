@@ -123,7 +123,12 @@ namespace SMSpp_di_unipi_it
  *
  * - PETSc is initialized (sequential, on PETSC_COMM_SELF) the first time a
  *   problem is solved, unless the program has already done it, and it is
- *   never finalized. */
+ *   never finalized.
+ *
+ * PermonQP is described in V. Hapla, D. Horák, L. Pospíšil, M. Čermák,
+ * A. Vašatová, R. Sojka, "Solving contact mechanics problems with PERMON",
+ * Lecture Notes in Computer Science 9611, Springer, 2016, 101-115,
+ * doi:10.1007/978-3-319-40361-8_7. */
 
 class PERMONMILPSolver : public MILPSolver
 {

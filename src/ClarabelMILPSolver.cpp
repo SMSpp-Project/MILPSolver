@@ -162,13 +162,13 @@ void ClarabelMILPSolver::load_problem( void )
  MILPSolver::load_problem();
 
  if( numquadrows > 0 )
-  throw( std::invalid_argument( "ClarabelMILPSolver::load_problem: "
-				"quadratic constraints are not supported" ) );
+  refuse( "ClarabelMILPSolver::load_problem: "
+	  "quadratic constraints are not supported" );
 
  if( ( int_vars > 0 ) && ( relax_int_vars == 0 ) )
-  throw( std::invalid_argument( "ClarabelMILPSolver::load_problem: integer "
-				"variables are only supported if relaxed "
-				"(intRelaxIntVars)" ) );
+  refuse( "ClarabelMILPSolver::load_problem: integer "
+	  "variables are only supported if relaxed "
+	  "(intRelaxIntVars)" );
 
  make_data();
  f_changed = 0;
@@ -496,6 +496,8 @@ Solver::OFValue ClarabelMILPSolver::get_ub( void )
 
 bool ClarabelMILPSolver::has_var_solution( void )
 {
+ if( stopped_on_inverted_rows() )  // [see MILPSolver::compute()]
+  return( false );
  return( solved() );
  }
 
@@ -521,6 +523,8 @@ void ClarabelMILPSolver::get_var_solution( Configuration * solc )
 
 bool ClarabelMILPSolver::has_dual_solution( void )
 {
+ if( stopped_on_inverted_rows() )  // [see MILPSolver::compute()]
+  return( false );
  return( solved() );
  }
 

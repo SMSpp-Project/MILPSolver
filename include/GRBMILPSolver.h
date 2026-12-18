@@ -79,13 +79,41 @@ namespace SMSpp_di_unipi_it {
  * get_var_solution() retrieves the values of the variables from Gurobi, saves
  * them into the Block variables and evaluates the objective function.
  *
- * Besides the configuration parameters already present in MILPSolver,
- * this class adds one int parameter that specifies if an exception must be
- * thrown if there is inconsistency when storing a reduced cost
- * (See set_par( idx_type, int )).
- * Moreover, the user can include in the configuration all the parameters
- * supported by GRBsetintparam(), GRBsetdblparam() and GRBsetstrparam()
- * (See the Gurobi Callable Library reference manual for all of them). */
+ * Besides the parameters of MILPSolver, the user can include in the
+ * configuration all the parameters supported by GRBsetintparam(),
+ * GRBsetdblparam() and GRBsetstrparam(), under their names in GUROBI, e.g.,
+ * Method, Threads or BarConvTol (see the Gurobi reference manual for all of
+ * them). The parameters of Solver that GUROBI has a counterpart of are
+ * mapped onto it:
+ *
+ * - intMaxIter    = NodeLimit, the nodes of the branch-and-bound, hence of
+ *                   no effect on an LP
+ * - intMaxSol     = SolutionLimit, which stops the search once that many
+ *                   feasible solutions have been found
+ * - intMaxThread  = Threads
+ * - intLogVerb    = LogToConsole
+ * - dblMaxTime    = TimeLimit
+ * - dblRelAcc     = MIPGap
+ * - dblAbsAcc     = MIPGapAbs
+ * - dblRAccSol    = PoolGap
+ * - dblAAccSol    = PoolGapAbs
+ * - dblFAccSol    = FeasibilityTol
+ * - dblIntFeasTol = IntFeasTol
+ *
+ * while dblUpCutOff and dblLwCutOff stop a MIP solve from the callback as
+ * soon as the bound or the incumbent of the search reaches them, and on an
+ * LP the one the dual simplex certifies is given to GUROBI as its Cutoff
+ * [see set_lp_cutoff()]. The solutions of the pool of GUROBI are not read
+ * back: only the best one is written in the Block.
+ *
+ * A parameter of the back-end and the parameter of Solver mapped onto it
+ * are the same parameter: whichever of the two names is set last in the
+ * ComputeConfig (its parameters are set in the order they are written, the
+ * int ones before the double ones) gives the value. A name that is neither
+ * one of SMS++ nor one of the back-end makes set_ComputeConfig() throw
+ * std::invalid_argument, unless the ComputeConfig is "relaxed". All the
+ * defaults of the mapped parameters are those of the back-end, not those
+ * of Solver. */
 
 class GRBMILPSolver : public MILPSolver {
 

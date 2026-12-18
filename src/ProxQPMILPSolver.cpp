@@ -139,13 +139,13 @@ void ProxQPMILPSolver::load_problem( void )
  d_ws_backend = ws_backend;
 
  if( numquadrows > 0 )
-  throw( std::invalid_argument( "ProxQPMILPSolver::load_problem: "
-				"quadratic constraints are not supported" ) );
+  refuse( "ProxQPMILPSolver::load_problem: "
+	  "quadratic constraints are not supported" );
 
  if( ( int_vars > 0 ) && ( relax_int_vars == 0 ) )
-  throw( std::invalid_argument( "ProxQPMILPSolver::load_problem: integer "
-				"variables are only supported if relaxed "
-				"(intRelaxIntVars)" ) );
+  refuse( "ProxQPMILPSolver::load_problem: integer "
+	  "variables are only supported if relaxed "
+	  "(intRelaxIntVars)" );
 
  make_data();
  f_changed = 0;
@@ -573,6 +573,8 @@ Solver::OFValue ProxQPMILPSolver::get_ub( void )
 
 bool ProxQPMILPSolver::has_var_solution( void )
 {
+ if( stopped_on_inverted_rows() )  // [see MILPSolver::compute()]
+  return( false );
  return( solved() );
  }
 
@@ -599,6 +601,8 @@ void ProxQPMILPSolver::get_var_solution( Configuration * solc )
 
 bool ProxQPMILPSolver::has_dual_solution( void )
 {
+ if( stopped_on_inverted_rows() )  // [see MILPSolver::compute()]
+  return( false );
  return( solved() );
  }
 

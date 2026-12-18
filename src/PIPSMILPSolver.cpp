@@ -173,14 +173,14 @@ void PIPSMILPSolver::load_problem( void )
  MILPSolver::load_problem();
 
  if( numquadrows > 0 )
-  throw( std::runtime_error( "PIPSMILPSolver::load_problem: PIPS-IPM++ "
-			     "cannot solve quadratically constrained models"
-			     ) );
+  refuse< std::runtime_error >( "PIPSMILPSolver::load_problem: PIPS-IPM++ "
+				"cannot solve quadratically constrained "
+				"models" );
 
  if( int_vars > 0 )
-  throw( std::runtime_error( "PIPSMILPSolver::load_problem: only continuous "
-	  "models can be solved, but integer variables are present; set "
-	  "intRelaxIntVars to solve the continuous relaxation" ) );
+  refuse< std::runtime_error >( "PIPSMILPSolver::load_problem: only "
+	  "continuous models can be solved, but integer variables are present; "
+	  "set intRelaxIntVars to solve the continuous relaxation" );
 
  /* Each node of the PIPS tree stores the elements (Variable and Constraint)
   * belonging to it; the callbacks then extract the portion of the base class
@@ -209,8 +209,8 @@ void PIPSMILPSolver::load_problem( void )
  nodes_subtrees.shrink_to_fit();
 
  if( n_nodes == 1 )
-  throw( std::runtime_error( "PIPSMILPSolver::load_problem: the Block needs "
-	  "at least one nested Block" ) );
+  refuse< std::runtime_error >( "PIPSMILPSolver::load_problem: the Block "
+	  "needs at least one nested Block" );
 
  DEBUG_LOG( "Number of blocks      = " << n_blocks << std::endl );
  DEBUG_LOG( "Number of nodes      = " << n_nodes << std::endl );
@@ -359,9 +359,9 @@ void PIPSMILPSolver::build_hessian( void )
    throw( std::logic_error( "PIPSMILPSolver::build_hessian: a column of "
 			    "the objective is in no node" ) );
   if( id1 != id2 )
-   throw( std::runtime_error( "PIPSMILPSolver::load_problem: PIPS-IPM++ "
+   refuse< std::runtime_error >( "PIPSMILPSolver::load_problem: PIPS-IPM++ "
 	   "takes the Hessian of the objective block by block, and a "
-	   "quadratic term x_i x_j has x_i and x_j in different nodes" ) );
+	   "quadratic term x_i x_j has x_i and x_j in different nodes" );
   rows[ id1 ][ std::max( k1 , k2 ) ][ std::min( k1 , k2 ) ] +=
    objsense * ndq_objective[ t ];
   }
@@ -606,6 +606,8 @@ void PIPSMILPSolver::get_var_solution( Configuration * solc )
 
 bool PIPSMILPSolver::has_dual_solution( void )
 {
+ if( stopped_on_inverted_rows() )  // [see MILPSolver::compute()]
+  return( false );
  return( pips_interface &&
 	 ( ( sol_status == kOK ) || ( sol_status == kLowPrecision ) ) );
 }

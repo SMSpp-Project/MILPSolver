@@ -82,13 +82,37 @@ namespace SMSpp_di_unipi_it
  *   already set up, which keeps its factorization and its working set, as
  *   long as the columns and the rows that DAQP is given and the
  *   constraints that the problem fixes are the same [see
- *   MILPSolver::updates_in_place()], DAQP being set up again otherwise;
- *   any other one has the problem loaded again whole from the Block [see
- *   MILPSolver::reload_on_modification()], and the working set of the
- *   previous solution, on the variables and rows that are still there, is
- *   the start of the next one, but for the constraints that either problem
- *   fixes (a variable with equal bounds, an equality row), which are
- *   active in the new one if and only if it fixes them;
+ *   MILPSolver::updates_in_place()], and as a new problem (below)
+ *   otherwise; any other one has the problem loaded again whole from the
+ *   Block [see MILPSolver::reload_on_modification()], and the working set
+ *   of the previous solution, on the variables and rows that are still
+ *   there, is the start of the next one, but for the constraints that
+ *   either problem fixes (a variable with equal bounds, an equality row),
+ *   which are active in the new one if and only if it fixes them;
+ *
+ * - a new problem (loaded again, or whose rows have changed in place) with
+ *   the same columns and the same H as the one DAQP is set up on is given
+ *   to the workspace already set up, rather than set up again, if
+ *   intDAQPWarmStart is 1: its rows are those of the old one that are
+ *   still there, in the same order, followed by the new ones [see
+ *   MILPSolver::previous_row_index()]. If the working set of the last solve
+ *   is still made of the same constraints, with the same coefficients and
+ *   fixed by the problem if and only if they were before, its
+ *   factorization is kept, i.e., rows are added (e.g., the cuts of a
+ *   separation), and rows out of it removed or changed, transforming only
+ *   the new and the changed rows \f$ a_i \f$ into the rows
+ *   \f$ m_i = R^{-\top} a_i / \| R^{-\top} a_i \| \f$ of the dual of DAQP,
+ *   with \f$ H = R^\top R \f$; otherwise (e.g., the coefficients of an
+ *   equality row change) the working set is factorized again out of the
+ *   constraints that the problem fixes and of those of the last working set
+ *   still there, the factor R being kept. Either way the solve starts from
+ *   the working set that a new setup would start from; the counts of the
+ *   setups, of the two kinds of reuse and of the changes in place are
+ *   given by get_setup_counts(), and logged after each solve if intLogVerb
+ *   is at least 1. A workspace with parts that the reuse does not carry
+ *   over, in the versions of DAQP that have them (weights of soft
+ *   constraints, an implicit M, the data of a branch and bound or of an
+ *   AVI), is set up from scratch, and counted apart;
  *
  * - a problem whose H is singular, e.g., a Linear Program, is solved by
  *   proximal-point iterations, whose solution and multipliers are accurate
@@ -98,7 +122,12 @@ namespace SMSpp_di_unipi_it
  *
  * - no unbounded ray or infeasibility certificate is provided, i.e., the
  *   has_var_direction() / has_dual_direction() interface of CDASolver is
- *   not implemented. */
+ *   not implemented.
+ *
+ * The method of DAQP is described in D. Arnström, A. Bemporad, D. Axehill,
+ * "A dual active-set solver for embedded quadratic programming using
+ * recursive LDL^T updates", IEEE Trans. Automat. Control 67(8), 2022,
+ * 4362-4369, doi:10.1109/TAC.2022.3176430. */
 
 class DAQPMILPSolver : public MILPSolver
 {
@@ -164,6 +193,19 @@ class DAQPMILPSolver : public MILPSolver
   dblDAQPEtaProx ,
   /// first allowed new double parameter for derived classes
   dblLastAlgParDAQP
+  };
+
+ /// how many times the workspace of DAQP has been set up or reused
+ /** The counts since the construction of the DAQPMILPSolver [see
+  * get_setup_counts()]. */
+ struct SetupCounts {
+  long setups = 0;    ///< workspaces set up from scratch
+  long kept = 0;      ///< new problems given, factorization kept
+  long refactor = 0;  ///< new problems given, working set factorized again
+  long updates = 0;   ///< objective, bounds or sides changed in place
+  long unsupported = 0;  ///< new problems set up from scratch although
+                         ///< reusable, the workspace having parts the
+                         ///< reuse does not carry over
   };
 
 /** @} ---------------------------------------------------------------------*/
@@ -233,6 +275,16 @@ class DAQPMILPSolver : public MILPSolver
 
  void get_dual_solution( Configuration * solc = nullptr ) override;
 
+ /// how many times the workspace of DAQP has been set up or reused
+ /** A new problem is either set up from scratch, or given to the workspace
+  * already set up, keeping the factorization of the working set or
+  * factorizing it again [see the general notes]; a change of the linear
+  * term, of the bounds or of the sides alone is an update in place. */
+
+ [[nodiscard]] const SetupCounts & get_setup_counts( void ) const {
+  return( d_counts );
+  }
+
 /** @} ---------------------------------------------------------------------*/
 /*------------------ METHODS FOR HANDLING THE PARAMETERS -------------------*/
 /*--------------------------------------------------------------------------*/
@@ -240,8 +292,10 @@ class DAQPMILPSolver : public MILPSolver
  *
  * Besides those of MILPSolver and those of DAQP above, the standard
  * intMaxIter (the iteration limit of DAQP), dblMaxTime (its time limit, in
- * seconds) and dblFAccSol (its tolerance on the primal feasibility) are
- * handled.
+ * seconds), dblFAccSol (its tolerance on the primal feasibility) and
+ * intLogVerb (if at least 1, a line after each solve with its status, its
+ * iterations and how many times, since the solve before, the workspace has
+ * been set up, reused or updated [see get_setup_counts()]) are handled.
  * @{ */
 
  void set_par( idx_type par , int value ) override;
@@ -314,9 +368,13 @@ class DAQPMILPSolver : public MILPSolver
 
  void free_workspace( void );
 
- /// writes the problem in the format of DAQP out of that of MILPSolver
+ /// makes d_dq the problem DAQP is to be set up on
+ /** Writes the sizes, the sides and the vectors of the solution out of
+  * d_dq, the problem in the format of DAQP made by make_dense_qp() (the
+  * fixed columns and the free rows are not given to DAQP), so that the
+  * next solve sets DAQP up. */
 
- void make_data( void );
+ void use_data( void );
 
  /// writes the sides d_bl, d_bu and d_fixed out of d_dq
 
@@ -325,10 +383,29 @@ class DAQPMILPSolver : public MILPSolver
  /// gives DAQP the data changed in place [see MILPSolver::f_changed]
  /** The new linear term and sides are written over the old ones and given
   * to the workspace already set up [see MILPSolver::refresh_dense_qp()];
-  * the problem is made again if its columns or rows change, and DAQP set
-  * up again if the constraints that it fixes change. */
+  * if the columns or the rows of the problem change it is made again and
+  * given to the workspace if it can be [see reuse_workspace()], and DAQP
+  * is set up again if the constraints that it fixes change. */
 
  void update_data( void );
+
+ /// gives the workspace already set up the new problem \p qp
+ /** If \p qp has the same columns, H and sign as d_dq, its rows are put
+  * in the order of the general notes (those of d_dq that are still there,
+  * then the new ones), \p qp becomes d_dq and the workspace is given it,
+  * keeping the factorization of the working set or factorizing it again;
+  * returns false, with \p qp possibly reordered and the workspace
+  * untouched, if this cannot be done (nor is it if intDAQPWarmStart is 0).
+  * The rows of d_dq are found in \p qp by their index in MILPSolver,
+  * passed through previous_row_index() (and the columns through
+  * previous_column_index()) if \p reloaded is true. */
+
+ bool reuse_workspace( DenseQP & qp , bool reloaded );
+
+ /// puts the rows of \p qp in the order \p order
+ /** Row t of \p qp becomes the row order[ t ] of the old one. */
+
+ static void permute_rows( DenseQP & qp , const std::vector< int > & order );
 
  /// true if the rows and the bounds of the problem admit a point
  /** Solves the problem with no linear term, which has a solution if and
@@ -363,6 +440,9 @@ class DAQPMILPSolver : public MILPSolver
  DAQPWorkspace d_work{};         ///< the workspace of DAQP
  bool d_has_work = false;        ///< true if d_work is set up
  bool d_loaded = false;          ///< true if the problem has changed
+ bool d_keep_work = false;       ///< true while load_problem() reads
+ SetupCounts d_counts;           ///< [see get_setup_counts()]
+ SetupCounts d_logged;           ///< d_counts at the last line of the log
 
  std::vector< int > d_ws;        ///< working set of the previous solve
  int d_ws_n = -1;                ///< number of columns when d_ws was taken

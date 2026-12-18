@@ -93,7 +93,11 @@ namespace SMSpp_di_unipi_it
  *
  * - no unbounded ray or infeasibility certificate is provided, i.e., the
  *   has_var_direction() / has_dual_direction() interface of CDASolver is
- *   not implemented. */
+ *   not implemented.
+ *
+ * The dual active-set method is that of D. Goldfarb, A. Idnani, "A
+ * numerically stable dual method for solving strictly convex quadratic
+ * programs", Math. Program. 27(1), 1983, 1-33, doi:10.1007/BF02591962. */
 
 class QPMADMILPSolver : public MILPSolver
 {

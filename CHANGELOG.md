@@ -93,6 +93,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   at each new incumbent and each node solved; nothing is done when no
   handler is set
 
+- `DAQPMILPSolver::get_setup_counts()`, the numbers of the workspaces of
+  DAQP set up from scratch, of the new problems given to the workspace
+  already set up (keeping the factorization of the working set or
+  factorizing it again), of those set up from scratch because the
+  workspace has parts the reuse does not carry over, and of the changes in
+  place
+
+- `intLogVerb` of `DAQPMILPSolver`: with >= 1, a line after each solve
+  with its status, its iterations and the counts of `get_setup_counts()`
+  since the solve before
+
+- `intCertifyBasis`, a new parameter of `MILPSolver`, 0 by default: if
+  positive, a `compute()` of an LP whose last solve ended optimal, and whose
+  `Modification` since have changed only the sides of the rows and the
+  bounds of the columns, first moves the nonbasic variables to their new
+  bounds and the basic ones by one solve with the factorization of the
+  back-end; if the basis is still primal feasible it returns `kOK` with
+  that solution, its value and the duals of the last solve, without
+  running the back-end, and otherwise the value of the basic solution is a
+  valid bound, which gives `kCutOff` when it reaches `dblUpCutOff`
+  (`dblLwCutOff` when maximizing); at most that many `compute()` in a row
+  are answered so. `MILPSolver::certify_bounds()` is the hook, which
+  `HiGHSMILPSolver` implements with `Highs_getBasisSolve()`, and
+  `get_num_certified()` and `get_num_solved()` count the `compute()`
+  answered so and those that ran the back-end; `test_certify_basis` checks
+  both answers against a solve from scratch
+
 ### Changed
 
 - `MILPSolver::load_problem()` writes the entries of the columns of a linear
@@ -103,6 +130,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the sum of the squares of the lengths of the rows, which made the long
   rows of the DP formulation of `ThermalUnitBlock` the bulk of its
   generation time
+
+- the Doxygen of `CPXMILPSolver`, `GRBMILPSolver`, `HiGHSMILPSolver` and
+  `SCIPMILPSolver` lists the parameter of the engine onto which each
+  parameter of `Solver` is mapped (as `MOSEKMILPSolver` already did), that
+  their defaults are those of the engine, and how a parameter of the engine
+  is given by its name in the `ComputeConfig` and which of the two names
+  wins; that of `intUseCustomNames`, `intSingleBound`, `strProblemName`,
+  `strOutputFile`, `add_mip_starts()` and of `intComputeDuals` of
+  `SCIPMILPSolver` (with what it switches off in SCIP) says what they do
+- the header of each back-end cites the paper that describes its engine
+
+- `DAQPMILPSolver` gives a new problem (loaded again after a Modification,
+  or whose columns or rows have changed in place) with the same columns,
+  Hessian and sense as the one DAQP is set up on to the workspace already
+  set up, instead of setting DAQP up again: its rows are those of the old
+  problem still there, in their order, followed by the new ones; if the
+  constraints of the working set are the same, with the same coefficients
+  and fixed or not as before, their factorization is kept and only the new
+  rows and those whose coefficients change are transformed, so that each
+  row that a separation adds (e.g., a cut) costs a product with the factor of
+  the Hessian; otherwise the working set is factorized again from the
+  constraints a new setup would start from, the factor of the Hessian
+  being kept. `MILPSolver::refresh_dense_qp()` accepts the rows of a
+  `DenseQP` in any order
 
 - the default of `intMaxThread` of `PIPSMILPSolver` stays 0, i.e., the
   OpenMP runtime as it is, now that the default of `Solver` is 1; the other
@@ -220,6 +271,75 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   being used
 
 ### Fixed
+
+- `PERMONMILPSolver` solves the master problems that it declared divergent
+  at once and those whose Hessian is zero: its divergence test, turned off
+  by a divergence tolerance of `PETSC_MAX_REAL`, is `rnorm >= divtol ||b||`,
+  always true when b = 0 (e.g., the primal master of the level
+  stabilization with no linear part), and is now turned off by an infinite
+  tolerance; SMALXE takes its penalty as a multiple of the largest
+  eigenvalue of the Hessian, zero in a Linear Program (e.g., the primal
+  master of the trust region), with which it failed an assertion of
+  PermonQP (`qp_inner->parent == qp`), and is now given 1 as that
+  eigenvalue
+
+- `SCIPMILPSolver` maps `dblRelAcc` and `dblAbsAcc` onto the relative and
+  absolute gaps at which SCIP stops (`limits/gap`, `limits/absgap`), as the
+  other back-ends do with their MIP gaps and as `Solver` defines them,
+  rather than onto the feasibility tolerances `numerics/feastol`,
+  `numerics/dualfeastol` and `numerics/epsilon`, while `dblRAccSol` and
+  `dblAAccSol`, which were mapped onto those gaps, are ignored, SCIP having
+  no pool of solutions selected by their gap; a value of `dblMaxTime`,
+  `dblRelAcc`, `dblAbsAcc` or `dblFAccSol` out of the range of its SCIP
+  parameter (e.g., an infinite gap, or a `dblFAccSol` of 0) is taken as
+  the nearest end of the range, instead of aborting
+- the Doxygen of `HiGHSMILPSolver` says that bits 0-1 of `intCutSepPar`
+  make a MIP solve throw and that the bits above 2 are not read, not that
+  they ask for user cuts and their aggressiveness; that of `CPXMILPSolver`,
+  `GRBMILPSolver` and `HiGHSMILPSolver` no longer says that the class adds a
+  parameter of the reduced costs
+- the Doxygen of `intConsModification`, `strWarmStartSolution` and
+  `strWarmStartVariables` says that they are accepted and of no effect,
+  rather than describing an option and a warm start from files that no
+  `:MILPSolver` has; that of `intThrowReducedCostException` says when
+  `write_dual_solution()` throws; that of `dblIntFeasTol` says that its
+  default is that of the back-end
+
+- a problem that a `:MILPSolver` refuses when it is loaded (quadratic rows,
+  or integer variables not relaxed, in the convex QP back-ends) is loaded
+  again by the next `compute()`, through the protected `refuse()` that
+  these back-ends call, and so refused again unless a Modification or a
+  parameter has made it acceptable: before, that `compute()` solved what
+  had been loaded, i.e., the problem without its quadratic rows or its
+  continuous relaxation, with status `kOK` in `ClarabelMILPSolver`,
+  `DAQPMILPSolver`, `OSQPMILPSolver`, `PIQPMILPSolver`, `ProxQPMILPSolver`
+  and `QPOASESMILPSolver`, and `HPIPMMILPSolver`, `QPMADMILPSolver`,
+  `QuadProgMILPSolver` and `PIPSMILPSolver` crashed in the engine; also, the locks of the Solver
+  and of the Block are given back when the load throws; `test_qp` checks
+  both the second refusal and the relaxed problem taken afterwards
+
+- the LP cut separation loop of `intRelaxIntVars == 2` goes on after a
+  solve that ends with `kLowPrecision`, separating its solution as that of
+  a `kOK` one: before, it stopped there with the violated Constraint still
+  out of the model, e.g., at each Master Problem that the barrier of
+  `GRBMILPSolver` solves without a proof of optimality
+
+- `MILPSolver` writes a row whose lhs is above its rhs as an equality at
+  its rhs and records it, and `compute()` returns `kInfeasible` without
+  calling the back-end as long as there is one, with no solution: in the
+  format of sense, rhs and range such a row read as the row with the two
+  sides swapped, so that DAQP, qpOASES, Clarabel, OSQP, PIQP, ProxQP and
+  HPIPM, and GUROBI and CPLEX on the rows of a problem loaded so, solved it
+  as feasible (on the master problem of a bundle method with the level
+  below the global lower bound, two sides of the same row, they returned a
+  step violating the level). `CPXMILPSolver`, which did so on its own for
+  the rows changed or added only, uses it, and no longer unlocks its mutex
+  twice on such a problem
+
+- `DAQPMILPSolver` returns `kInfeasible` on a problem with a bound whose
+  lower side is above the upper one, which DAQP, solving from the working
+  set of the previous solve, could end optimal at a point violating one of
+  the two sides
 
 - `GRBMILPSolver` counts the auxiliary column of a new ranged row before it
   takes the indices of the row, which the column, by making the pending

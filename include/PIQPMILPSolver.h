@@ -114,7 +114,12 @@ namespace SMSpp_di_unipi_it
  *   G' z + z_b = 0 and a negative value of the sides, which
  *   get_dual_direction() writes in the Constraint with the sign of the
  *   certificates of the other :MILPSolver; up to PIQP 0.6.4 neither is
- *   given. */
+ *   given.
+ *
+ * The method of PIQP is described in R. Schwan, Y. Jiang, D. Kuhn,
+ * C. N. Jones, "PIQP: a proximal interior-point quadratic programming
+ * solver", 62nd IEEE Conference on Decision and Control, 2023, 1088-1093,
+ * doi:10.1109/CDC49753.2023.10383915. */
 
 class PIQPMILPSolver : public MILPSolver
 {

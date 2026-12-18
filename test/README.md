@@ -78,12 +78,26 @@ Three testers for the `MILPSolver` module, each registered as a separate
   reaches and to give the optimal value otherwise, and a second solve with
   a cutoff after a first one has to give either, and not throw.
 
+- `test_daqp_reuse` verifies that a `DAQPMILPSolver` that gives each new
+  problem to its workspace already set up solves it as one that sets DAQP
+  up again (`QPPar-reuse.txt`), after rows added, a row outside the working
+  set removed or changed, a row of the working set changed and a new
+  Hessian, and that the counts it logs are those of each change.
+
 - `test_free_workspace` verifies that every `:MILPSolver` of
   `LPPar-ws.txt` that the build has, those that may free after a solve the
   memory that their back-end keeps and the next solve does not need being
   there twice, without and with `intFreeWorkspace`, gives the same status, value, primal values and duals as the others,
   across warm re-solves after changes of sides, bounds and costs, an
   infeasible solve and a solve with no change.
+
+- `test_certify_basis` verifies that each `:MILPSolver` of
+  `LPPar-certify.txt` with `intCertifyBasis`, along 300 changes of the
+  sides of the rows and of the bounds of the columns of a small LP, in a
+  minimization and a maximization, returns either the optimal value of the
+  reference with a feasible solution of that value, or, when a cutoff is
+  set before the optimum, `kCutOff` with a valid bound, and that
+  `HiGHSMILPSolver` answers some of the changes without solving.
 
 - `test_partial_solution` verifies that each `:MILPSolver` of the build
   writes, with a `SimpleConfiguration< std::vector< int > >` given to

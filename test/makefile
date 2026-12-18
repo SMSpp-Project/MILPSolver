@@ -11,7 +11,12 @@
 ##############################################################################
 
 # the executables built here
-NAMES = test_cuts test_dual test_dynamic test_qp
+NAMES = test_batch_fix test_cutoff_status test_cuts test_daqp_reuse \
+	test_dual test_dynamic test_fail_feas test_farkas test_free_rows \
+	test_free_workspace test_groups test_infeasible_lp test_ipm_fallback \
+	test_ipm_free_rows test_optimal_infeasible test_partial_solution \
+	test_qcp_dual test_qp test_quad_modify test_quad_row_modify \
+	test_reduced_costs test_stopped_bounds
 
 # basic directory
 DIR = .
@@ -79,8 +84,17 @@ MOBJ =  $(MILPSOBJ) $(SMS++OBJ)
 MLIB =  $(MILPSLIB) $(SMS++LIB)
 
 # every test is built from its own .o linked against the same modules
+$(DIR)/test_batch_fix: $(MOBJ) $(DIR)/test_batch_fix.o
+	$(CC) -o $@ $(DIR)/test_batch_fix.o $(MOBJ) $(MLIB) $(SW)
+
+$(DIR)/test_cutoff_status: $(MOBJ) $(DIR)/test_cutoff_status.o
+	$(CC) -o $@ $(DIR)/test_cutoff_status.o $(MOBJ) $(MLIB) $(SW)
+
 $(DIR)/test_cuts: $(MOBJ) $(DIR)/test_cuts.o
 	$(CC) -o $@ $(DIR)/test_cuts.o $(MOBJ) $(MLIB) $(SW)
+
+$(DIR)/test_daqp_reuse: $(MOBJ) $(DIR)/test_daqp_reuse.o
+	$(CC) -o $@ $(DIR)/test_daqp_reuse.o $(MOBJ) $(MLIB) $(SW)
 
 $(DIR)/test_dual: $(MOBJ) $(DIR)/test_dual.o
 	$(CC) -o $@ $(DIR)/test_dual.o $(MOBJ) $(MLIB) $(SW)
@@ -88,8 +102,53 @@ $(DIR)/test_dual: $(MOBJ) $(DIR)/test_dual.o
 $(DIR)/test_dynamic: $(MOBJ) $(DIR)/test_dynamic.o
 	$(CC) -o $@ $(DIR)/test_dynamic.o $(MOBJ) $(MLIB) $(SW)
 
+$(DIR)/test_fail_feas: $(MOBJ) $(DIR)/test_fail_feas.o
+	$(CC) -o $@ $(DIR)/test_fail_feas.o $(MOBJ) $(MLIB) $(SW)
+
+$(DIR)/test_farkas: $(MOBJ) $(DIR)/test_farkas.o
+	$(CC) -o $@ $(DIR)/test_farkas.o $(MOBJ) $(MLIB) $(SW)
+
+$(DIR)/test_free_rows: $(MOBJ) $(DIR)/test_free_rows.o
+	$(CC) -o $@ $(DIR)/test_free_rows.o $(MOBJ) $(MLIB) $(SW)
+
+$(DIR)/test_free_workspace: $(MOBJ) $(DIR)/test_free_workspace.o
+	$(CC) -o $@ $(DIR)/test_free_workspace.o $(MOBJ) $(MLIB) $(SW)
+
+$(DIR)/test_groups: $(MOBJ) $(DIR)/test_groups.o
+	$(CC) -o $@ $(DIR)/test_groups.o $(MOBJ) $(MLIB) $(SW)
+
+$(DIR)/test_infeasible_lp: $(MOBJ) $(DIR)/test_infeasible_lp.o
+	$(CC) -o $@ $(DIR)/test_infeasible_lp.o $(MOBJ) $(MLIB) $(SW)
+
+$(DIR)/test_ipm_fallback: $(MOBJ) $(DIR)/test_ipm_fallback.o
+	$(CC) -o $@ $(DIR)/test_ipm_fallback.o $(MOBJ) $(MLIB) $(SW)
+
+$(DIR)/test_ipm_free_rows: $(MOBJ) $(DIR)/test_ipm_free_rows.o
+	$(CC) -o $@ $(DIR)/test_ipm_free_rows.o $(MOBJ) $(MLIB) $(SW)
+
+$(DIR)/test_optimal_infeasible: $(MOBJ) $(DIR)/test_optimal_infeasible.o
+	$(CC) -o $@ $(DIR)/test_optimal_infeasible.o $(MOBJ) $(MLIB) $(SW)
+
+$(DIR)/test_partial_solution: $(MOBJ) $(DIR)/test_partial_solution.o
+	$(CC) -o $@ $(DIR)/test_partial_solution.o $(MOBJ) $(MLIB) $(SW)
+
+$(DIR)/test_qcp_dual: $(MOBJ) $(DIR)/test_qcp_dual.o
+	$(CC) -o $@ $(DIR)/test_qcp_dual.o $(MOBJ) $(MLIB) $(SW)
+
 $(DIR)/test_qp: $(MOBJ) $(DIR)/test_qp.o
 	$(CC) -o $@ $(DIR)/test_qp.o $(MOBJ) $(MLIB) $(SW)
+
+$(DIR)/test_quad_modify: $(MOBJ) $(DIR)/test_quad_modify.o
+	$(CC) -o $@ $(DIR)/test_quad_modify.o $(MOBJ) $(MLIB) $(SW)
+
+$(DIR)/test_quad_row_modify: $(MOBJ) $(DIR)/test_quad_row_modify.o
+	$(CC) -o $@ $(DIR)/test_quad_row_modify.o $(MOBJ) $(MLIB) $(SW)
+
+$(DIR)/test_reduced_costs: $(MOBJ) $(DIR)/test_reduced_costs.o
+	$(CC) -o $@ $(DIR)/test_reduced_costs.o $(MOBJ) $(MLIB) $(SW)
+
+$(DIR)/test_stopped_bounds: $(MOBJ) $(DIR)/test_stopped_bounds.o
+	$(CC) -o $@ $(DIR)/test_stopped_bounds.o $(MOBJ) $(MLIB) $(SW)
 
 # dependencies: every .o from its .cpp + every recursively included .h- - - -
 
