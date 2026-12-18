@@ -268,6 +268,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `HiGHSMILPSolver` solves an LP again from scratch, and then with the
+  fallbacks of an LP whose status is Unknown, also when the run of HiGHS
+  ends in error leaving no model status, which it returned as `kError`: the
+  dual simplex of HiGHS 1.15.1 does so on a badly scaled LP warm-started
+  from the basis of the previous one (a component of a Lagrangian dual in
+  the backward pass of SDDP), and solves it from scratch
 - `MILPSolver::compute()` returns `kBlockLocked`, as `Solver` prescribes,
   when the Block cannot be locked, rather than throwing with the mutex of
   the Solver still held; the exceptions of `write_dual_solution()` are
