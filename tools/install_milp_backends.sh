@@ -435,13 +435,17 @@ install_pips() {
   env_out PIPS_ROOT "$prefix"
 }
 
-# DAQP from its latest release, rather than from its development branch
+# DAQP from its latest release, rather than from its development branch,
+# with no contraction of its arithmetic into fused multiply-adds, which
+# clang does by default where the processor has them (e.g., on arm64) and
+# with which DAQP finds infeasible some degenerate problems that are not
 install_daqp() {
   echo "Installing or updating DAQP..."
   if follow https://github.com/darnstrom/daqp.git "$prefix" \
             '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
     cd "$prefix"
-    cmake_install -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix"
+    cmake_install -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" \
+                  -DCMAKE_C_FLAGS="${CFLAGS:-} -ffp-contract=off"
     ld_register "${prefix}/lib" daqp
   else
     echo "DAQP already up to date."

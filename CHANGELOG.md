@@ -268,6 +268,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `tools/install_milp_backends.sh` builds DAQP with `-ffp-contract=off`,
+  so that its arithmetic is not contracted into fused multiply-adds, as
+  clang does by default where the processor has them (e.g., on arm64), with
+  which DAQP found infeasible a degenerate hierarchy of the unit test of
+  `HQPBlock` that is not
+
 - `MILPSolver::compute()` returns `kBlockLocked`, as `Solver` prescribes,
   when the Block cannot be locked, rather than throwing with the mutex of
   the Solver still held; the exceptions of `write_dual_solution()` are
