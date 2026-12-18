@@ -64,19 +64,20 @@
  * Each :MILPSolver among CPXMILPSolver, GRBMILPSolver, MOSEKMILPSolver,
  * SCIPMILPSolver, HiGHSMILPSolver, DAQPMILPSolver, QPOASESMILPSolver,
  * ClarabelMILPSolver, ProxQPMILPSolver, PIQPMILPSolver, OSQPMILPSolver,
- * QPMADMILPSolver, QuadProgMILPSolver, HPIPMMILPSolver, PERMONMILPSolver and
- * PIPSMILPSolver that is not in the factory is skipped, and the test exits
- * with 77 if none of them is; a name on the command line restricts the run
- * to that Solver. A Solver is run on each case it is meant to handle, and on
- * each of the others it has to refuse the model cleanly, by an exception or
- * by a status not below kError, rather than give a wrong answer, and again
- * at a second compute() with no change in between; a MIQP refused when it
- * is loaded has to be solved, relaxed, once intRelaxIntVars is set. A Solver
- * that does not give the duals of a case is not a failure, but one whose
- * duals are wrong is. SCIPMILPSolver solves a QP through the outer
- * approximation of an auxiliary constraint, which leaves the value exact to
- * its feasibility tolerance but the solution only to about the square root
- * of it, hence its solutions are compared to 1e-3 rather than 1e-5.
+ * QPMADMILPSolver, QuadProgMILPSolver, HPIPMMILPSolver, PERMONMILPSolver,
+ * PDHCGMILPSolver and PIPSMILPSolver that is not in the factory is skipped,
+ * and the test exits with 77 if none of them is; a name on the command line
+ * restricts the run to that Solver. A Solver is run on each case it is meant
+ * to handle, and on each of the others it has to refuse the model cleanly,
+ * by an exception or by a status not below kError, rather than give a wrong
+ * answer, and again at a second compute() with no change in between; a MIQP
+ * refused when it is loaded has to be solved, relaxed, once intRelaxIntVars
+ * is set. A Solver that does not give the duals of a case is not a failure,
+ * but one whose duals are wrong is. SCIPMILPSolver solves a QP through the
+ * outer approximation of an auxiliary constraint, which leaves the value
+ * exact to its feasibility tolerance but the solution only to about the
+ * square root of it, hence its solutions are compared to 1e-3 rather than
+ * 1e-5.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -145,6 +146,7 @@ static const std::vector< Ability > Solvers = {
  { "QuadProgMILPSolver" , true , false , 1e-5 } ,
  { "HPIPMMILPSolver" , true , false , 1e-5 } ,
  { "PERMONMILPSolver" , true , false , 1e-5 } ,
+ { "PDHCGMILPSolver" , true , false , 1e-5 } ,
  { "PIPSMILPSolver" , true , false , 1e-5 }
  };
 
@@ -346,8 +348,10 @@ static bool close( double a , double b )
 /*--------------------------------------------------------------------------*/
 
 /// the case that a Solver is not meant to handle: has it refused it?
-/** It has if run() failed (an exception or a status from kError on);
- * the answer is wrong otherwise, whatever it is. */
+/** It has if run() failed (an exception or a status from kError on), and
+ * if it fails again when compute() is called a second time with no change
+ * in between, which must not solve what is left of the problem; the answer
+ * is wrong otherwise, whatever it is. */
 
 static bool refused( const std::string & name , const std::string & what ,
 		     Solver * s , Block * b , std::string * reason = nullptr )

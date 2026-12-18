@@ -84,6 +84,9 @@ include $(MILPSSDR)/../extlib/makefile-libHPIPM
 # include makefile for libPERMON
 include $(MILPSSDR)/../extlib/makefile-libPERMON
 
+# include makefile for libPDHCG
+include $(MILPSSDR)/../extlib/makefile-libPDHCG
+
 # include the makefile requiring all external modules in input
 include $(MILPSSDR)/makefile
 
@@ -179,6 +182,12 @@ endif
 ifneq ($(PERMON_PRESENT),)
     MILPSINC := $(MILPSINC) $(libPERMONINC)
     MILPSLIB := $(MILPSLIB) $(libPERMONLIB)
+endif
+
+# append PDHCG flags only when it is installed
+ifneq ($(PDHCG_PRESENT),)
+    MILPSINC := $(MILPSINC) $(libPDHCGINC)
+    MILPSLIB := $(MILPSLIB) $(libPDHCGLIB)
 endif
 
 ########################### End of makefile-s ################################

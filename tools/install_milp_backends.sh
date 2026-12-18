@@ -28,6 +28,7 @@
 #        permon     permon      PERMON_ROOT     latest release, with PETSc    #
 #        quadprog   quadprog    quadprog_ROOT   latest release, under the GPL #
 #        clarabel   clarabel    Clarabel_ROOT   latest release, by cargo      #
+#        pdhcg      pdhcg       PDHCG_ROOT      latest release, CPU and CUDA  #
 #                                                                             #
 #    A backend that follows a repository is built again only when the clone   #
 #    has moved, and SCIP, MOSEK and Gurobi, unpacked from an archive, are     #
@@ -35,16 +36,17 @@
 #    changes; the license of MOSEK and Gurobi is left to the user. With       #
 #    --system (when run as root on Linux) it installs by apt the packages     #
 #    that a backend needs (OpenBLAS for HiGHS, gfortran and TBB for SCIP, MPI #
-#    and MUMPS for PIPS-IPM++, bzip2 for MOSEK, cargo for Clarabel) and       #
-#    registers the libraries with ldconfig; on macOS it takes them from       #
-#    Homebrew. It accepts the arguments common to the installers of the       #
-#    modules of SMS++, and exits with 0 when the backend is there, 1 on       #
-#    failure, 2 on a wrong argument, and 3 where the backend is not installed #
-#    (PIPS-IPM++ out of Linux, MOSEK on macOS x86_64, any of them out of      #
-#    Linux and macOS). It writes into the --env-file the variable of the      #
-#    prefix, the directory of the libraries (LIBDIR, not for the headers-only #
-#    ProxSuite and qpmad and for PIPS-IPM++, used from its build tree) and    #
-#    the one of the programs of HiGHS, SCIP, MOSEK and Gurobi (BINDIR).       #
+#    and MUMPS for PIPS-IPM++, bzip2 for MOSEK, cargo for Clarabel, OpenBLAS  #
+#    and zlib for PDHCG) and registers the libraries with ldconfig; on macOS  #
+#    it takes them from Homebrew. It accepts the arguments common to the      #
+#    installers of the modules of SMS++, and exits with 0 when the backend is #
+#    there, 1 on failure, 2 on a wrong argument, and 3 where the backend is   #
+#    not installed (PIPS-IPM++ out of Linux, MOSEK on macOS x86_64, any of    #
+#    them out of Linux and macOS). It writes into the --env-file the variable #
+#    of the prefix, the directory of the libraries (LIBDIR, not for the       #
+#    headers-only ProxSuite and qpmad and for PIPS-IPM++, used from its build #
+#    tree) and the one of the programs of HiGHS, SCIP, MOSEK and Gurobi       #
+#    (BINDIR).                                                                #
 #                                                                             #
 #                                Donato Meoli                                 #
 #                         Dipartimento di Informatica                         #
@@ -196,6 +198,7 @@ case "$backend" in
   permon) dir=permon ;;
   quadprog) dir=quadprog ;;
   clarabel) dir=clarabel ;;
+  pdhcg) dir=pdhcg ;;
   "") echo "no --backend given" >&2; exit 2 ;;
   *) echo "unknown backend: $backend" >&2; exit 2 ;;
 esac
@@ -685,8 +688,15 @@ install_quadprog() {
 # with the cargo of apt on Linux and the Rust of Homebrew on macOS, where
 # none is there; its CMake installs nothing, hence the headers are taken
 # from its include directory and the library is copied into its lib
-# directory, on macOS with its own path as its install name
+# directory, on macOS with its own path as its install name; it is built
+# with the feature faer-sparse, whose supernodal factorization runs on the
+# threads that ClarabelMILPSolver gives it (the default QDLDL is
+# sequential), and built again where an earlier one lacks it; the crates
+# of that feature need cargo 1.85 (the edition 2024 of Rust), and where the
+# cargo of the system is older (e.g., that of apt on Ubuntu 24.04) a recent
+# one is installed by rustup in the .rust directory of the prefix
 install_clarabel() {
+  local features=clarabel/faer-sparse build=0 cargo=cargo v
   echo "Installing or updating Clarabel..."
   if ! command -v cargo > /dev/null 2>&1; then
     if [ "$os" = "Darwin" ]; then
@@ -697,8 +707,27 @@ install_clarabel() {
   fi
   if follow https://github.com/oxfordcontrol/Clarabel.cpp.git "$prefix" \
             '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+    build=1
+  elif [ -w "$prefix" ] &&
+       [ "$(cat "${prefix}/.smspp-features" 2>/dev/null)" != "$features" ]
+  then
+    build=1
+  fi
+  if [ "$build" -eq 1 ]; then
+    v=$(cargo --version 2>/dev/null | awk '{ print $2 }')
+    if [ "$(printf '%s\n' 1.85.0 "${v:-0}" | sort -V | head -n 1)" != 1.85.0 ]
+    then
+      export CARGO_HOME="${prefix}/.rust/cargo" \
+             RUSTUP_HOME="${prefix}/.rust/rustup"
+      if [ ! -x "${CARGO_HOME}/bin/cargo" ]; then
+        curl -fsSL https://sh.rustup.rs |
+          sh -s -- -y -q --no-modify-path --profile minimal
+      fi
+      cargo="${CARGO_HOME}/bin/cargo"
+    fi
     cd "${prefix}/rust_wrapper"
-    cargo build --release
+    "$cargo" build --release --features "$features"
+    echo "$features" > "${prefix}/.smspp-features"
     mkdir -p "${prefix}/lib"
     if [ "$os" = "Darwin" ]; then
       cp target/release/libclarabel_c.dylib "${prefix}/lib/"
@@ -712,6 +741,36 @@ install_clarabel() {
     echo "Clarabel already up to date."
   fi
   env_out Clarabel_ROOT "$prefix"
+  env_out LIBDIR "${prefix}/lib"
+}
+
+# PDHCG from its latest release, as a shared library alone, with each
+# device whose dependencies are there (PDHCG_DEVICES=AUTO): the CPU one
+# needs OpenMP and an LP64 BLAS/LAPACK, on Linux OpenBLAS, which BLA_VENDOR
+# makes CMake take from the system, on macOS the Accelerate framework and
+# the OpenMP of Homebrew, and the CUDA one the CUDA Toolkit 12.4 or later
+install_pdhcg() {
+  local opts=()
+  echo "Installing or updating PDHCG..."
+  if [ "$os" = "Linux" ]; then
+    apt_install libopenblas-dev zlib1g-dev
+    opts=( -DBLA_VENDOR=OpenBLAS )
+  else
+    brew list libomp > /dev/null 2>&1 || brew install libomp
+    opts=( -DOpenMP_ROOT="$(brew --prefix libomp)" )
+  fi
+  if follow https://github.com/Lhongpei/PDHCG.git "$prefix" \
+            '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+    cd "$prefix"
+    cmake_install -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" \
+                  -DPDHCG_DEVICES=AUTO -DPDHCG_BUILD_STATIC_LIB=OFF \
+                  -DPDHCG_BUILD_SHARED_LIB=ON -DPDHCG_BUILD_PYTHON=OFF \
+                  "${opts[@]}"
+    ld_register "${prefix}/lib" pdhcg
+  else
+    echo "PDHCG already up to date."
+  fi
+  env_out PDHCG_ROOT "$prefix"
   env_out LIBDIR "${prefix}/lib"
 }
 

@@ -77,7 +77,7 @@ static const std::vector< std::string > SolverNames =
  { "CPXMILPSolver" , "GRBMILPSolver" , "MOSEKMILPSolver" , "SCIPMILPSolver" ,
    "HiGHSMILPSolver" , "DAQPMILPSolver" , "QPOASESMILPSolver" ,
    "ClarabelMILPSolver" , "ProxQPMILPSolver" , "PIQPMILPSolver" ,
-   "OSQPMILPSolver" , "HPIPMMILPSolver" };
+   "OSQPMILPSolver" , "HPIPMMILPSolver" , "PDHCGMILPSolver" };
 
 /// the tolerance of every comparison
 

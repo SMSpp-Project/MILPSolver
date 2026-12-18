@@ -72,6 +72,9 @@ set(MILPSolver_USE_PERMON @MILPSolver_USE_PERMON@)
 set(PERMON_ROOT @PERMON_ROOT@)
 set(PETSC_DIR @PETSC_DIR@)
 
+set(MILPSolver_USE_PDHCG @MILPSolver_USE_PDHCG@)
+set(PDHCG_ROOT @PDHCG_ROOT@)
+
 # ----- Requirements -------------------------------------------------------- #
 find_dependency(SMS++)
 
@@ -140,6 +143,10 @@ endif ()
 
 if (MILPSolver_USE_PERMON)
     find_dependency(PERMON)
+endif ()
+
+if (MILPSolver_USE_PDHCG)
+    find_dependency(PDHCG)
 endif ()
 
 list(REMOVE_AT CMAKE_MODULE_PATH -1 -2)

@@ -237,7 +237,11 @@ class ClarabelMILPSolver : public MILPRelaxationSolver
 /** @name Handling the parameters of ClarabelMILPSolver
  *
  * Besides those of MILPSolver and those of Clarabel above, the standard
- * intMaxIter (the iteration limit of Clarabel), intLogVerb (any positive
+ * intMaxIter (the iteration limit of Clarabel), intMaxThread (the threads
+ * of its factorization, max_threads: 0 all those of the machine, 1 none
+ * but the caller, which Clarabel uses only when it is built with the
+ * feature faer-sparse, as the installer of MILPSolver does, since its
+ * default factorization QDLDL is sequential), intLogVerb (any positive
  * value has Clarabel print its log), dblMaxTime (its time limit, in
  * seconds), dblAbsAcc and dblRelAcc (its absolute and relative tolerances
  * on the duality gap, tol_gap_abs and tol_gap_rel) and dblFAccSol (its
@@ -399,6 +403,7 @@ class ClarabelMILPSolver : public MILPRelaxationSolver
  // the parameters of Clarabel
 
  int d_max_iter;                 ///< intMaxIter
+ int d_max_threads;              ///< intMaxThread
  double d_max_time = Inf< double >(); ///< dblMaxTime
  double d_tol_gap_abs;           ///< dblAbsAcc
  double d_tol_gap_rel;           ///< dblRelAcc

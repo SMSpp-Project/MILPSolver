@@ -56,6 +56,9 @@ module;
 #if defined( MILPSolver_MODULE_OSQP )
  #include "OSQPMILPSolver.h"
 #endif
+#if defined( MILPSolver_MODULE_PDHCG )
+ #include "PDHCGMILPSolver.h"
+#endif
 #if defined( MILPSolver_MODULE_PERMON )
  #include "PERMONMILPSolver.h"
 #endif
@@ -140,6 +143,11 @@ export namespace SMSpp_di_unipi_it {
  // OSQPMILPSolver.h
 #if defined( MILPSolver_MODULE_OSQP )
  using SMSpp_di_unipi_it::OSQPMILPSolver;
+#endif
+
+ // PDHCGMILPSolver.h
+#if defined( MILPSolver_MODULE_PDHCG )
+ using SMSpp_di_unipi_it::PDHCGMILPSolver;
 #endif
 
  // PERMONMILPSolver.h

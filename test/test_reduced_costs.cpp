@@ -34,7 +34,8 @@
  *
  * Every registered :MILPSolver among CPXMILPSolver, GRBMILPSolver,
  * HiGHSMILPSolver, DAQPMILPSolver, QPOASESMILPSolver, ClarabelMILPSolver,
- * ProxQPMILPSolver, PIQPMILPSolver, OSQPMILPSolver and HPIPMMILPSolver
+ * ProxQPMILPSolver, PIQPMILPSolver, OSQPMILPSolver, HPIPMMILPSolver and
+ * PDHCGMILPSolver
  * solves the program, and the optimal value and the duals are checked.
  * SCIPMILPSolver is left out because it gives the duals only when
  * intComputeDuals is set, its presolve otherwise solving this program
@@ -86,7 +87,7 @@ static const std::vector< std::string > SolverNames =
  { "CPXMILPSolver" , "GRBMILPSolver" , "MOSEKMILPSolver" , "HiGHSMILPSolver" ,
    "DAQPMILPSolver" , "QPOASESMILPSolver" , "ClarabelMILPSolver" ,
    "ProxQPMILPSolver" , "PIQPMILPSolver" , "OSQPMILPSolver" ,
-   "HPIPMMILPSolver" };
+   "HPIPMMILPSolver" , "PDHCGMILPSolver" };
 
 /// the tolerance of every comparison
 

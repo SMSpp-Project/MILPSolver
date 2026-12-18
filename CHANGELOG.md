@@ -26,6 +26,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `dblFAccSol` of `MOSEKMILPSolver` sets also the primal feasibility
   tolerance of the conic interior point (`MSK_DPAR_INTPNT_CO_TOL_PFEAS`),
   which solves the problems with cones or quadratic rows.
+- `PDHCGMILPSolver`, the interface with PDHCG, a first-order primal-dual
+  hybrid conjugate gradient solver for convex QPs with linear rows and
+  cones, on the CPU (OpenMP) or on a GPU (CUDA) as the new `strPDHCGDevice`
+  says: the rows with a finite side are those of PDHCG, the bounds its
+  own, whose multipliers are the reduced costs, and the `ConeConstraint`
+  (the second-order ones and the power one of dimension 3, not the
+  exponential one, which PDHCG 0.4.0 may declare infeasible when it is
+  not) its affine cones, with their duals;
+  `dblFAccSol` and `dblRelAcc` are its relative tolerances on the residuals
+  and on the gap, `intMaxThread` its number of threads, `intPDHCGWarmStart`
+  starts a solve from the previous solution, and the other parameters of
+  PDHCG are `intPDHCG*` and `dblPDHCG*`; it is built when
+  `MILPSolver_USE_PDHCG` is ON and `FindPDHCG` finds PDHCG 0.4.0 or later
+  in `PDHCG_ROOT` (makefiles: `extlib/makefile-libPDHCG`), it is installed
+  by `tools/install_milp_backends.sh --backend=pdhcg` (not on Windows,
+  where PDHCG is not built), and `test_qp`, `test_quad_modify`,
+  `test_stopped_bounds`, `test_free_rows`, `test_reduced_costs`,
+  `test_groups`, `test_batch_fix`, `test_dual` and `test_cone` run it with
+  the other back-ends.
 
 - `FASTQPAMILPSolver`, a `:MILPSolver` for convex MIQPs with linear
   constraints that needs no external solver: a depth-first branch-and-bound
@@ -202,6 +221,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   since the solve before
 
 ### Changed
+
+- `ClarabelMILPSolver` takes `intMaxThread` as the `max_threads` of
+  Clarabel, the threads of its factorization (0 all those of the machine,
+  1 the caller only), which Clarabel uses only when it is built with the
+  feature `faer-sparse`, as `tools/install_milp_backends.sh` now builds
+  it, its default factorization QDLDL being sequential
 
 - `DAQPMILPSolver` gives a new problem (loaded again after a Modification,
   or whose columns or rows have changed in place) with the same columns,

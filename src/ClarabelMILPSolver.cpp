@@ -128,6 +128,7 @@ ClarabelMILPSolver::ClarabelMILPSolver( void ) : MILPRelaxationSolver()
 {
  const auto & dflt = clarabel_defaults();
  d_max_iter = dflt.max_iter;
+ d_max_threads = int( dflt.max_threads );
  d_tol_gap_abs = dflt.tol_gap_abs;
  d_tol_gap_rel = dflt.tol_gap_rel;
  d_tol_feas = dflt.tol_feas;
@@ -477,6 +478,7 @@ int ClarabelMILPSolver::guts_of_compute( void )
  // a time limit of 0 is the smallest positive one
  ClarabelDefaultSettings_f64 settings = clarabel_defaults();
  settings.max_iter = d_max_iter;
+ settings.max_threads = uint32_t( d_max_threads );
  settings.time_limit = ( d_max_time < Inf< double >() ) ?
   std::max( d_max_time , std::numeric_limits< double >::min() ) :
   Inf< double >();
@@ -802,8 +804,9 @@ void ClarabelMILPSolver::get_dual_direction( Configuration * dirc )
 void ClarabelMILPSolver::set_par( idx_type par , int value )
 {
  switch( par ) {
-  case( intMaxIter ): d_max_iter = std::max( value , 0 ); return;
-  case( intLogVerb ): log_verbosity = value;              return;
+  case( intMaxIter ):   d_max_iter = std::max( value , 0 );    return;
+  case( intMaxThread ): d_max_threads = std::max( value , 0 ); return;
+  case( intLogVerb ):   log_verbosity = value;                 return;
   }
 
  MILPRelaxationSolver::set_par( par , value );
@@ -831,6 +834,8 @@ int ClarabelMILPSolver::get_dflt_int_par( idx_type par ) const
 {
  if( par == intMaxIter )
   return( clarabel_defaults().max_iter );
+ if( par == intMaxThread )
+  return( int( clarabel_defaults().max_threads ) );
 
  return( MILPRelaxationSolver::get_dflt_int_par( par ) );
  }
@@ -856,8 +861,9 @@ double ClarabelMILPSolver::get_dflt_dbl_par( idx_type par ) const
 int ClarabelMILPSolver::get_int_par( idx_type par ) const
 {
  switch( par ) {
-  case( intMaxIter ): return( d_max_iter );
-  case( intLogVerb ): return( log_verbosity );
+  case( intMaxIter ):   return( d_max_iter );
+  case( intMaxThread ): return( d_max_threads );
+  case( intLogVerb ):   return( log_verbosity );
   }
 
  return( MILPRelaxationSolver::get_int_par( par ) );

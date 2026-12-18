@@ -18,10 +18,10 @@
  * GRBMILPSolver, MOSEKMILPSolver, HiGHSMILPSolver, SCIPMILPSolver,
  * DAQPMILPSolver, QPOASESMILPSolver, ClarabelMILPSolver, ProxQPMILPSolver,
  * PIQPMILPSolver, OSQPMILPSolver, QPMADMILPSolver, QuadProgMILPSolver,
- * HPIPMMILPSolver and PERMONMILPSolver that is not in the factory is
- * skipped, and the test is skipped (exit status 77) if none of them is;
- * nothing is checked on the first solve of a Solver that ends within the
- * time limit anyway.
+ * HPIPMMILPSolver, PERMONMILPSolver and PDHCGMILPSolver that is not in the
+ * factory is skipped, and the test is skipped (exit status 77) if none of
+ * them is; nothing is checked on the first solve of a Solver that ends within
+ * the time limit anyway.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -90,7 +90,7 @@ int main( void )
 	"SCIPMILPSolver" , "DAQPMILPSolver" , "QPOASESMILPSolver" ,
 	"ClarabelMILPSolver" , "ProxQPMILPSolver" , "PIQPMILPSolver" ,
 	"OSQPMILPSolver" , "QPMADMILPSolver" , "QuadProgMILPSolver" ,
-	"HPIPMMILPSolver" , "PERMONMILPSolver" } ) {
+	"HPIPMMILPSolver" , "PERMONMILPSolver" , "PDHCGMILPSolver" } ) {
   if( ! Solver::has_Solver( name ) ) {
    std::cout << name << " is not in this build, skipped" << std::endl;
    continue;

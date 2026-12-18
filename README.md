@@ -159,6 +159,14 @@ Currently available derived classes are:
   Hessian is positive definite on the equalities, sparse, no integer
   variables)
 
+- `PDHCGMILPSolver`, providing the interface with the open-source
+  first-order solver [PDHCG](https://github.com/Lhongpei/PDHCG), a
+  primal-dual hybrid conjugate gradient method that runs on the CPU (with
+  OpenMP) or on a GPU (with CUDA), for large sparse problems that need no
+  high accuracy (convex QP and LP problems with linear constraints and the
+  second-order and power cones of `ConeConstraint`, the power one of
+  dimension 3 only, sparse, no integer variables)
+
 Whatever the back-end, the solution of a continuous problem can be checked
 by `MILPSolver` itself against the optimality conditions: with the parameter
 `dblKKTTol` positive, the primal residual, the dual residual and the gap of
@@ -298,6 +306,12 @@ structures for representing quadratic `Objective` / `Constraint`.
   of the same version, built by its makefile in `PERMON_ROOT` (whose
   `include` and `lib` are searched)
 
+- for `PDHCGMILPSolver` you will need
+  [PDHCG](https://github.com/Lhongpei/PDHCG) 0.4.0 or later, built with its
+  CMake and installed (`cmake --install`) in `PDHCG_ROOT`; its CPU back-end
+  needs OpenMP and an LP64 BLAS/LAPACK, its CUDA one the CUDA Toolkit 12.4
+  or later, and its shared library is used
+
 The open-source back-ends, MOSEK and Gurobi are installed, one per call,
 by `tools/install_milp_backends.sh --backend=<name>` (e.g., `highs`,
 `scip`, `gurobi`), under `$HOME/<dir>` or the `--prefix` given, and on
@@ -346,6 +360,7 @@ Moreover, you can use the following configuration options:
 | `MILPSolver_USE_quadprog` | Use quadprog   | ON            |
 | `MILPSolver_USE_HPIPM`    | Use HPIPM      | ON            |
 | `MILPSolver_USE_PERMON`   | Use PERMON     | ON            |
+| `MILPSolver_USE_PDHCG`    | Use PDHCG      | ON            |
 
 At least one of the backends must be enabled at build time for the
 library to be able to actually solve problems.
