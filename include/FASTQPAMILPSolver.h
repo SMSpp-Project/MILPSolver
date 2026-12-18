@@ -268,7 +268,18 @@ struct FQPath
  * constant: once it changes by less than 1e-6 relative for 3 iterations,
  * it is checked to be a certificate of the unboundedness, i.e., \f$ Q u =
  * 0 \f$, \f$ A u \leq 0 \f$ and \f$ c^\top u < 0 \f$ within the
- * tolerances, and compute() returns kUnbounded if it is.
+ * tolerances, and compute() returns kUnbounded if it is. If \f$ Q u = 0
+ * \f$ and \f$ c^\top u < 0 \f$ but some row grows along \f$ u \f$,
+ * the iterations would repeat the same step, of about \f$ | c | / ( 2
+ * \rho ) \f$, until that row is active: \f$ \bar{x}_C \f$ is moved
+ * there at once, by the largest step along \f$ u \f$ that keeps the rows
+ * feasible. Since an error \f$ \epsilon \f$ in the slack of a row moves
+ * \f$ x_C \f$ by about \f$ \epsilon / \rho \f$, the dual of each
+ * iteration is solved to dblFQProxTol times the largest component of the
+ * gradient (and 1) over \f$ 4 \rho \f$, so that a large \f$ \rho \f$
+ * (that of a Hessian with a large diagonal, e.g., the master problem of a
+ * bundle method with a small t) does not keep the residual above the
+ * tolerance.
  *
  * The problem of the Block is put in the above form as follows: a
  * maximization is negated, a row with sense 'G' is negated, an equality or
@@ -843,6 +854,14 @@ class FASTQPAMILPSolver : public MILPSolver
 
  bool recession( const std::vector< double > & cb ,
 		 const std::vector< double > & u ) const;
+
+ /// the step along \p u to the first row that it makes active, \p slack
+ /// being the slack of the rows, if \p u keeps Q constant and decreases f
+ /// [see recession()], and 0 otherwise [see prox_leaf()]
+
+ double drift_step( const std::vector< double > & cb ,
+		    const std::vector< double > & u ,
+		    const double * slack ) const;
 
  /// the largest eigenvalue of the symmetric \p k x \p k matrix \p M
 

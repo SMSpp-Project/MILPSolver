@@ -291,6 +291,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `FASTQPAMILPSolver` solves the leaves with a singular Hessian whose
+  proximal term is large, e.g., the primal master problems of a bundle
+  method with a small `t` (1e-6), which ended with `intFQMaxProxIter`
+  proximal-point iterations and no solution: the centre of the proximal
+  term is moved at once along a displacement that keeps repeating, to the
+  first row that it makes active, and the dual of each iteration is solved
+  to a tolerance that is divided by the proximal term, which otherwise kept
+  the residual above `dblFQProxTol`
+
 - `HiGHSMILPSolver` solves an LP again from scratch, and then with the
   fallbacks of an LP whose status is Unknown, also when the run of HiGHS
   ends in error leaving no model status, which it returned as `kError`: the

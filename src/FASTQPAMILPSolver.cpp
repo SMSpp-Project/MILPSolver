@@ -77,7 +77,8 @@ static constexpr double FQ_REC_TOL = 1e-9;
 
 // the relative change of the displacement of the proximal-point iterations
 // under which, for FQ_REC_STEPS iterations, it is checked to be a direction
-// of recession
+// of recession, or else one along which the centre can be moved to the
+// first row that it makes active [see prox_leaf()]
 
 static constexpr double FQ_REC_SETTLE = 1e-6;
 
@@ -1272,8 +1273,23 @@ int FASTQPAMILPSolver::prox_leaf( const std::vector< double > & fix ,
  const int maxit = f_prox ? f_max_prox_iter : 1;
  // with the multipliers fixed, the iterates would move by the same step
  // along the kernel forever: the dual is solved to a tolerance below that
- // of the stationarity, which its projected gradient bounds
- const double ptol = f_prox ? std::min( tol , f_prox_tol / 2 ) : tol;
+ // of the stationarity, which its projected gradient bounds; since an error
+ // in the slack of a row moves x_C by about that error divided by E, the
+ // residual 2 E ( xc - xn ) that stops the iterations is that error, at
+ // most, only if the dual is solved to dblFQProxTol times the gradient of
+ // f (and 1) over 4 E, which matters with a large E
+ double ptol = f_prox ? std::min( tol , f_prox_tol / 2 ) : tol;
+ if( f_prox ) {
+  double emax = 0;
+  double cmax = 0;
+  for( int j = 0 ; j < k ; ++j ) {
+   emax = std::max( emax , f_E[ n1 + j ] );
+   cmax = std::max( cmax , std::abs( cb[ j ] ) );
+   }
+  if( emax > 0 )
+   ptol = std::min( ptol , f_prox_tol * std::max( 1.0 , cmax ) /
+                           ( 4 * emax ) );
+  }
  int settled = 0;
  bool feasible = false;
 
@@ -1361,8 +1377,20 @@ int FASTQPAMILPSolver::prox_leaf( const std::vector< double > & fix ,
    for( int j = 0 ; j < k ; ++j )
     dd = std::max( dd , std::abs( dx[ j ] - dxp[ j ] ) );
    settled = ( dd <= FQ_REC_SETTLE * dmax ) ? settled + 1 : 0;
-   if( ( settled >= FQ_REC_STEPS ) && recession( cb , dx ) )
-    return( 1 );
+   if( settled >= FQ_REC_STEPS ) {
+    if( recession( cb , dx ) )
+     return( 1 );
+    // a displacement along which f is linear and decreasing, but that some
+    // row stops, would be repeated by a step of about the gradient over 2
+    // E until that row is active: the centre goes there at once
+    const double alpha = drift_step( cb , dx , g.data() );
+    if( feasible && ( alpha > 1 ) ) {
+     for( int j = 0 ; j < k ; ++j )
+      xn[ j ] += alpha * dx[ j ];
+     std::copy( xn.begin() , xn.end() , x.begin() + n1 );
+     settled = 0;
+     }
+    }
    }
 
   dxp.swap( dx );
@@ -1372,6 +1400,58 @@ int FASTQPAMILPSolver::prox_leaf( const std::vector< double > & fix ,
  return( feasible ? 2 : 3 );
 
  }  // end( FASTQPAMILPSolver::prox_leaf )
+
+/*--------------------------------------------------------------------------*/
+
+double FASTQPAMILPSolver::drift_step( const std::vector< double > & cb ,
+				      const std::vector< double > & u ,
+				      const double * slack ) const
+{
+ // u / || u ||_inf must have Q u = 0 and cb' u < 0 on the continuous
+ // variables, within the tolerances of recession(); the step is then the
+ // largest that keeps the rows feasible, at least one of them increasing
+ const int n = f_n;
+ const int n1 = f_n1;
+ const int k = n - n1;
+
+ double um = 0;
+ for( int j = 0 ; j < k ; ++j )
+  um = std::max( um , std::abs( u[ j ] ) );
+ if( ! ( um > 0 ) )
+  return( 0 );
+
+ for( int j = 0 ; j < k ; ++j ) {
+  const double * row = f_Q.data() + std::size_t( n1 + j ) * n + n1;
+  double v = 0;
+  for( int t = 0 ; t < k ; ++t )
+   v += row[ t ] * u[ t ];
+  if( std::abs( v ) > FQ_REC_TOL * f_qs * um )
+   return( 0 );
+  }
+
+ double cu = 0;
+ double cm = 0;
+ for( int j = 0 ; j < k ; ++j ) {
+  cu += cb[ j ] * u[ j ];
+  cm = std::max( cm , std::abs( cb[ j ] ) );
+  }
+ if( ! ( cu < -FQ_REC_TOL * std::max( 1.0 , cm ) * um ) )
+  return( 0 );
+
+ double alpha = Inf< double >();
+ for( int r = 0 ; r < f_m ; ++r ) {
+  const double * a = f_A.data() + std::size_t( r ) * n + n1;
+  double v = 0;
+  double am = 0;
+  for( int j = 0 ; j < k ; ++j ) {
+   v += a[ j ] * u[ j ];
+   am = std::max( am , std::abs( a[ j ] ) );
+   }
+  if( v > FQ_REC_TOL * std::max( 1.0 , am ) * um )
+   alpha = std::min( alpha , std::max( slack[ r ] , 0.0 ) / v );
+  }
+ return( is_finite( alpha ) ? alpha : 0 );
+ }
 
 /*--------------------------------------------------------------------------*/
 
