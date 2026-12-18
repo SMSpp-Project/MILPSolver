@@ -188,11 +188,13 @@ int main( int argc , char ** argv )
   std::cout << "HiGHS_VERSION is " << HiGHS_VERSION << std::endl;
  }
 
- for( int i = 0 ;
-      Highs_getOptionName( highsenv , i , &name ) == kHighsStatusOk ;
-             ++i ) {
-
-  if( strlen( name ) == 0 ) {
+ // the options are counted, rather than asked for until the index is out
+ // of range, since HiGHS (from 1.16.1 on) logs that as an error, which the
+ // build of Visual Studio takes as the failure of this step
+ const int num_options = Highs_getNumOptions( highsenv );
+ for( int i = 0 ; i < num_options ; ++i ) {
+  if( ( Highs_getOptionName( highsenv , i , &name ) != kHighsStatusOk ) ||
+      ( strlen( name ) == 0 ) ) {
    break;
   }
 

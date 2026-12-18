@@ -271,6 +271,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `tools/highs_pars.cpp` takes the options of HiGHS up to
+  `Highs_getNumOptions()`, rather than asking for them until the index is
+  out of range, which HiGHS 1.16.1 logs as an error: the build of Visual
+  Studio took that line as the failure of the step that generates the
+  headers of `HiGHSMILPSolver`
+
 - `tools/install_milp_backends.ps1` runs the installers of SCIP, MOSEK and
   Gurobi unattended and stops when one of them fails: before, they waited
   for a click, and a run where nobody clicks (a CI job) never ended.
