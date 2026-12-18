@@ -337,25 +337,12 @@ target_link_libraries(${modName} PUBLIC ${modNamespace}::SMS++)
 # ----- Backends ------------------------------------------------------------ #
 # With the shared libraries each backend is a plugin of its own, linked to
 # the library and to its solver only, which a program loads when it asks the
-# factory for it [see smspp_plugin() in SMSppModule.cmake of SMS++], so that
-# a program built with no solver runs with those that are there; with the
-# static ones the backend is in the library, as it always was. The macro
-# gives in _bk the target that the backend goes in.
-set(MILPSolver_PLUGINS "")
+# factory for it, so that a program built with no solver runs with those
+# that are there; with the static ones the backend is in the library [see
+# smspp_backend() in SMSppModule.cmake of SMS++]. The macro gives in _bk the
+# target that the backend goes in.
 macro(milpsolver_backend name)
-    if (BUILD_SHARED_LIBS)
-        add_library(${name} SHARED)
-        target_link_libraries(${name} PUBLIC ${modName})
-        set_target_properties(${name} PROPERTIES
-                VERSION ${PROJECT_VERSION}
-                SOVERSION ${soVersion})
-        add_dependencies(${name} generate_headers)
-        add_library(${modNamespace}::${name} ALIAS ${name})
-        list(APPEND MILPSolver_PLUGINS ${name})
-        set(_bk ${name})
-    else ()
-        set(_bk ${modName})
-    endif ()
+    smspp_backend(${modName} ${name} _bk)
 endmacro()
 
 if (MILPSolver_USE_CPLEX)
@@ -507,10 +494,6 @@ if (MILPSolver_USE_PERMON)
     target_sources(${_bk} PRIVATE src/PERMONMILPSolver.cpp)
     target_link_libraries(${_bk} PUBLIC PERMON::PERMON)
 endif ()
-
-foreach (_plugin IN LISTS MILPSolver_PLUGINS)
-    smspp_plugin(${_plugin} EXPORT ${modName}Targets)
-endforeach ()
 
 # This alias is defined so that executables in this same project can use
 # the library with this notation.

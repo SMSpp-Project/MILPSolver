@@ -1,0 +1,59 @@
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - -  MILPCfg-pool-CPX.txt - - - - - - - - - - - - - - -
+#
+# ComputeConfig of test_lock_params.cpp: CPXMILPSolver with a pool of 20
+# solutions, found by a depth-first search with no presolve and no
+# heuristic, which keeps more than the improving ones
+#
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> only the entries listed below are changed
+
+10  # number of integer parameters
+
+# now all the integer parameters
+intLogVerb                           0    # no log
+intMaxSol                            20   # pool capacity
+CPXPARAM_Threads                     1    # deterministic
+CPXPARAM_Preprocessing_Presolve      0    # no presolve
+CPXPARAM_MIP_Strategy_HeuristicFreq  -1   # no heuristic
+CPXPARAM_MIP_Strategy_NodeSelect     0    # depth-first
+CPXPARAM_MIP_Pool_Intensity          2    # keep more solutions
+CPXPARAM_MIP_Strategy_Branch         -1   # down branch first
+CPXPARAM_MIP_Limits_CutPasses        -1   # no cuts
+CPXPARAM_MIP_Strategy_Probe          -1   # no probing
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - -  END MILPCfg-pool-CPX.txt - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

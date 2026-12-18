@@ -538,6 +538,11 @@ int CPXMILPSolver::guts_of_compute( void )
  f_kept.valid = false;
  f_farkas_status = -1;
 
+ // the next solution is the incumbent of this solve, then those of its pool
+ f_pool_sol = -1;
+ f_pool_order.clear();
+ f_pool_next = -1;
+
  // if required, write the problem to file- - - - - - - - - - - - - - - - - -
  if( ! output_file.empty() )
   CPXwriteprob( env , lp , output_file.c_str() , NULL );
@@ -744,6 +749,9 @@ void CPXMILPSolver::free_workspace( void )
 
  f_kept = std::move( kept );
  f_kept.valid = true;
+ f_pool_sol = -1;  // the copy of the problem has no pool
+ f_pool_order.clear();
+ f_pool_next = 0;
  f_cstat = std::move( cstat );
  f_rstat = std::move( rstat );
 
@@ -907,6 +915,9 @@ int CPXMILPSolver::sol_info( int * method , int * type , int * pfeas ,
 
 int CPXMILPSolver::sol_objval( double * value ) const
 {
+ if( ( ! f_kept.valid ) && ( f_pool_sol >= 0 ) )
+  return( CPXgetsolnpoolobjval( env , lp , f_pool_sol , value ) );
+
  if( ! f_kept.valid )
   return( CPXgetobjval( env , lp , value ) );
 
@@ -947,6 +958,13 @@ int CPXMILPSolver::sol_x( double * x , int begin , int end ) const
  if( ! f_kept.valid )
   return( CPXgetx( env , lp , x , begin , end ) );
  return( kept_range( f_kept.x , x , begin , end ) );
+ }
+
+int CPXMILPSolver::cur_x( double * x , int begin , int end ) const
+{
+ if( ( ! f_kept.valid ) && ( f_pool_sol >= 0 ) )
+  return( CPXgetsolnpoolx( env , lp , f_pool_sol , x , begin , end ) );
+ return( sol_x( x , begin , end ) );
  }
 
 int CPXMILPSolver::sol_pi( double * pi , int begin , int end ) const
@@ -1802,6 +1820,59 @@ Solver::OFValue CPXMILPSolver::get_ub( void )
 
 /*--------------------------------------------------------------------------*/
 
+bool CPXMILPSolver::new_var_solution( void )
+{
+ if( f_pool_next < 0 ) {  // the order of the pool, once per solve
+  f_pool_next = 0;
+  switch( CPXgetprobtype( env , lp ) ) {
+   case( CPXPROB_MILP ):
+   case( CPXPROB_MIQP ):
+   case( CPXPROB_MIQCP ):
+    break;
+   default:
+    return( false );  // only a MIP has a pool
+   }
+
+  const int n = CPXgetnumcols( env , lp );
+  const int ns = CPXgetsolnpoolnumsolns( env , lp );
+  double inc_val;
+  std::vector< double > inc_x( n ) , xi( n );
+  if( ( ns <= 0 ) || CPXgetobjval( env , lp , & inc_val ) ||
+      ( n && CPXgetx( env , lp , inc_x.data() , 0 , n - 1 ) ) )
+   return( false );
+
+  // the incumbent, which get_var_solution() gives first, is in the pool
+  // as well: it is left out
+  std::vector< std::pair< double , int > > vi;
+  for( int i = 0 ; i < ns ; ++i ) {
+   double vali;
+   if( CPXgetsolnpoolobjval( env , lp , i , & vali ) ||
+       ( n && CPXgetsolnpoolx( env , lp , i , xi.data() , 0 , n - 1 ) ) )
+    continue;
+   if( ( vali == inc_val ) && ( xi == inc_x ) )
+    continue;
+   vi.emplace_back( vali , i );
+   }
+
+  // the better ones first
+  const bool max = CPXgetobjsen( env , lp ) == CPX_MAX;
+  std::stable_sort( vi.begin() , vi.end() ,
+		    [ max ]( const auto & a , const auto & b ) {
+		     return( max ? a.first > b.first : a.first < b.first );
+		     } );
+  for( auto & el : vi )
+   f_pool_order.push_back( el.second );
+  }
+
+ if( std::size_t( f_pool_next ) >= f_pool_order.size() )
+  return( false );
+
+ f_pool_sol = f_pool_order[ f_pool_next++ ];
+ return( true );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 bool CPXMILPSolver::has_var_solution( void )
 {
  if( stopped_on_inverted_rows() )  // [see MILPSolver::compute()]
@@ -1863,10 +1934,10 @@ void CPXMILPSolver::get_var_solution( Configuration * solc )
   // auxiliary variables
   auto naux = int( cpx_idx_aux_qvar.size() );
   std::vector< double > x_q( numcols + naux , 0 );
-  if( sol_x( x_q.data() , 0 , numcols + naux - 1 ) )
+  if( cur_x( x_q.data() , 0 , numcols + naux - 1 ) )
     throw( std::runtime_error(
-               "CPXMILPSolver: unable to get the solution with "
-               "CPXgetx() in QCP" ) );
+               "CPXMILPSolver::get_var_solution: unable to get the "
+               "solution with CPXgetx() in QCP" ) );
 
   // note that there may well be no auxiliary variable at all, a quadratic
   // constraint with no linear part being handed to CPLEX as it is (see
@@ -1881,7 +1952,7 @@ void CPXMILPSolver::get_var_solution( Configuration * solc )
   }
  }
  else {
-  if( sol_x( x.data() , 0 , numcols - 1 ) )
+  if( cur_x( x.data() , 0 , numcols - 1 ) )
     throw( std::runtime_error(
                "CPXMILPSolver::get_var_solution: "
                "unable to get the solution with CPXgetx()" ) );

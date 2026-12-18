@@ -144,7 +144,7 @@ class SMSpp_di_unipi_it::SCIPMILPSolver_CutOff : public scip::ObjEventhdlr
 /*--------------------------------------------------------------------------*/
 
 SCIPMILPSolver::SCIPMILPSolver() :
-MILPSolver() , f_callback_set( false ) ,
+MILPSolver() , f_callback_set( false ) , ComputeDuals( 0 ) ,
 UpCutOff( Inf< double >() ) , LwCutOff( -Inf< double >() ) ,
 f_cutoff_on( false )
 {
@@ -2252,8 +2252,22 @@ void SCIPMILPSolver::set_par( idx_type par, int value )
  // Solver parameters explicitly mapped in SCIP
  switch( par ) {
   case( intComputeDuals ):
-   // Duals need to be computed. 
-   ComputeDuals = value; 
+   if( ( value != 0 ) == ( ComputeDuals != 0 ) ) {
+    ComputeDuals = value;
+    return;
+    }
+   ComputeDuals = value;
+   if( ! value ) {  // the settings switched off below are given back
+    SCIP_CALL_ABORT( SCIPsetPresolving( scip , SCIP_PARAMSETTING_DEFAULT ,
+					TRUE ) );
+    SCIP_CALL_ABORT( SCIPsetHeuristics( scip , SCIP_PARAMSETTING_DEFAULT ,
+					TRUE ) );
+    for( auto name : { "propagating/maxroundsroot" , "propagating/maxrounds" ,
+		       "misc/allowstrongdualreds" , "misc/allowweakdualreds" ,
+		       "limits/maxorigsol" } )
+     SCIP_CALL_ABORT( SCIPresetParam( scip , name ) );
+    return;
+    }
    // Disable all the algorithms that run before the call to the Solver.
    SCIP_CALL_ABORT( SCIPsetPresolving(scip, SCIP_PARAMSETTING_OFF, TRUE) );
    SCIP_CALL_ABORT( SCIPsetIntParam(scip, "propagating/maxroundsroot", 0) );

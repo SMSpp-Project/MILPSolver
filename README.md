@@ -290,6 +290,17 @@ available as a (sparse) coefficient matrix + accompanying vectors (objective,
 LHS, RHS, LB, UB) + other data structures for representing quadratic
 `Objective` / `Constraint`.
 
+With the shared libraries each back-end is a plugin of its own, named as
+its class (e.g., `libCPXMILPSolver.so`), the only binary that links its
+solver, which a program loads when it asks the factory for the class: the
+library of the module and the programs that link it need none of the
+solvers. With the makefiles this holds where the objects of the module go
+in its shared library (a program that reaches the module by a
+`makefile-c`); with the static libraries, and with the makefiles of a
+program that links the objects of the module as they are (by its
+`makefile-s`), each back-end whose solver is found is linked with the
+module, and so are all those solvers.
+
 ### Build and install with CMake
 
 Configure and build the library with:

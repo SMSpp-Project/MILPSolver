@@ -99,6 +99,14 @@ Three testers for the `MILPSolver` module, each registered as a separate
   set before the optimum, `kCutOff` with a valid bound, and that
   `HiGHSMILPSolver` answers some of the changes without solving.
 
+- `test_lock_params` verifies that `compute()` on a Block locked by
+  somebody else returns `kBlockLocked` and that the next one solves it,
+  that the exceptions of `write_dual_solution()` bear its name, that
+  `intComputeDuals` set to 0 leaves SCIP at its defaults and set back to
+  0 gives them back, that `dblRelAcc` does not change `OUTER_BICG_TOL` of
+  PIPS, and that `CPXMILPSolver` gives the solutions of the pool of CPLEX
+  through `new_var_solution()`, the better ones first.
+
 - `test_partial_solution` verifies that each `:MILPSolver` of the build
   writes, with a `SimpleConfiguration< std::vector< int > >` given to
   `get_var_solution()` and `get_dual_solution()`, only the part of the

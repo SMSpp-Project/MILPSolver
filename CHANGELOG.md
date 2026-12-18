@@ -131,6 +131,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `strOutputFile`, `add_mip_starts()` and of `intComputeDuals` of
   `SCIPMILPSolver` (with what it switches off in SCIP) says what they do
 - the header of each back-end cites the paper that describes its engine
+- each back-end is made a plugin by `smspp_backend()` of the core, which
+  does what the macro of the module did; with the makefiles each back-end
+  is declared by `SMSppSOplugin` of the core, and is a plugin of its own
+  wherever the objects of the module go in its shared library [see
+  `lib/makefile-shared` of SMS++]
 
 - `DAQPMILPSolver` gives a new problem (loaded again after a Modification,
   or whose columns or rows have changed in place) with the same columns,
@@ -263,6 +268,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `MILPSolver::compute()` returns `kBlockLocked`, as `Solver` prescribes,
+  when the Block cannot be locked, rather than throwing with the mutex of
+  the Solver still held; the exceptions of `write_dual_solution()` are
+  prefixed by its own name, and one of them no longer runs two words
+  together
+- `SCIPMILPSolver` switches off presolve, propagation, heuristics, dual
+  reductions and the kept solutions only when `intComputeDuals` is set to
+  a nonzero value, and gives them back their defaults when it is set back
+  to 0, rather than switching them off whatever the value; the parameter
+  starts from 0 instead of an undefined value
+- `PIPSMILPSolver` no longer maps `dblRelAcc` onto `OUTER_BICG_TOL`, the
+  tolerance of the BiCGStab of its linear systems, which is no gap; the
+  stopping tolerances of the interior point method of PIPS are no options
+  of PIPS, hence `dblRelAcc` is ignored
+- `CPXMILPSolver` gives the solutions of the pool of CPLEX, whose size
+  `intMaxSol` sets, through `new_var_solution()`, the better ones first
+  after the incumbent; they were kept by CPLEX and never read
+
 - `PERMONMILPSolver` solves the master problems that it declared divergent
   at once and those whose Hessian is zero: its divergence test, turned off
   by a divergence tolerance of `PETSC_MAX_REAL`, is `rnorm >= divtol ||b||`,
@@ -308,6 +331,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `QuadProgMILPSolver` and `PIPSMILPSolver` crashed in the engine; also, the locks of the Solver
   and of the Block are given back when the load throws; `test_qp` checks
   both the second refusal and the relaxed problem taken afterwards
+- the makefiles build `FASTQPAMILPSolver`: a second definition of
+  `MILPSOBJ` and `MILPSH`, left by a merge, left it out of the makefile
+  build
 
 - the LP cut separation loop of `intRelaxIntVars == 2` goes on after a
   solve that ends with `kLowPrecision`, separating its solution as that of

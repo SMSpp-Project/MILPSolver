@@ -246,103 +246,111 @@ endif
 # macros to be exported - - - - - - - - - - - - - - - - - - - - - - - - - - -
 
 MILPSOBJ = $(MILPSSDR)/obj/MILPSolver.o \
-	$(MILPSSDR)/obj/FASTQPAMILPSolver.o \
-	$(MILPSSDR)/obj/CPXMILPSolver.o \
-	$(MILPSSDR)/obj/GRBMILPSolver.o \
-	$(MILPSSDR)/obj/SCIPMILPSolver.o \
-	$(MILPSSDR)/obj/HiGHSMILPSolver.o
+	$(MILPSSDR)/obj/FASTQPAMILPSolver.o
 
 MILPSINC = -I$(MILPSSDR)/include
 
 MILPSH = $(MILPSSDR)/include/MILPSolver.h \
-	$(MILPSSDR)/include/FASTQPAMILPSolver.h \
-	$(MILPSSDR)/include/CPXMILPSolver.h \
-	$(MILPSSDR)/include/GRBMILPSolver.h \
-	$(MILPSSDR)/include/SCIPMILPSolver.h \
-	$(MILPSSDR)/include/HiGHSMILPSolver.h
-MILPSOBJ = $(MILPSSDR)/obj/MILPSolver.o
+	$(MILPSSDR)/include/FASTQPAMILPSolver.h
 
-MILPSINC = -I$(MILPSSDR)/include
-
-MILPSH = $(MILPSSDR)/include/MILPSolver.h
+# each back-end whose solver is there is in $(MILPSOBJ), with its solver in
+# $(MILPSPLGLIB), and where the library of the module is made it goes in a
+# plugin of its own instead [see SMSppSOplugin in makefile-shared of SMS++]
+MILPSPLGLIB =
 
 ifneq ($(CPLEX_PRESENT),)
-    MILPSOBJ += $(MILPSSDR)/obj/CPXMILPSolver.o
+    $(eval $(call SMSppSOplugin,MILPS,$(MILPSSDR),CPXMILPSolver, \
+	$(MILPSSDR)/obj/CPXMILPSolver.o,$(libCPLEXLIB)))
     MILPSH += $(MILPSSDR)/include/CPXMILPSolver.h
 endif
 
 ifneq ($(GUROBI_PRESENT),)
-    MILPSOBJ += $(MILPSSDR)/obj/GRBMILPSolver.o
+    $(eval $(call SMSppSOplugin,MILPS,$(MILPSSDR),GRBMILPSolver, \
+	$(MILPSSDR)/obj/GRBMILPSolver.o,$(libGUROBILIB)))
     MILPSH += $(MILPSSDR)/include/GRBMILPSolver.h
 endif
 
 ifneq ($(SCIP_PRESENT),)
-    MILPSOBJ += $(MILPSSDR)/obj/SCIPMILPSolver.o
+    $(eval $(call SMSppSOplugin,MILPS,$(MILPSSDR),SCIPMILPSolver, \
+	$(MILPSSDR)/obj/SCIPMILPSolver.o,$(libSCIPLIB)))
     MILPSH += $(MILPSSDR)/include/SCIPMILPSolver.h
 endif
 
 ifneq ($(HiGHS_PRESENT),)
-    MILPSOBJ += $(MILPSSDR)/obj/HiGHSMILPSolver.o
+    $(eval $(call SMSppSOplugin,MILPS,$(MILPSSDR),HiGHSMILPSolver, \
+	$(MILPSSDR)/obj/HiGHSMILPSolver.o,$(libHiGHSLIB)))
     MILPSH += $(MILPSSDR)/include/HiGHSMILPSolver.h
 endif
 
 ifneq ($(PIPS_PRESENT),)
-    MILPSOBJ += $(MILPSSDR)/obj/PIPSMILPSolver.o
+    $(eval $(call SMSppSOplugin,MILPS,$(MILPSSDR),PIPSMILPSolver, \
+	$(MILPSSDR)/obj/PIPSMILPSolver.o,$(libPIPSLIB)))
     MILPSH += $(MILPSSDR)/include/PIPSMILPSolver.h
 endif
 
 ifneq ($(DAQP_PRESENT),)
-    MILPSOBJ += $(MILPSSDR)/obj/DAQPMILPSolver.o
+    $(eval $(call SMSppSOplugin,MILPS,$(MILPSSDR),DAQPMILPSolver, \
+	$(MILPSSDR)/obj/DAQPMILPSolver.o,$(libDAQPLIB)))
     MILPSH += $(MILPSSDR)/include/DAQPMILPSolver.h
 endif
 
 ifneq ($(QPOASES_PRESENT),)
-    MILPSOBJ += $(MILPSSDR)/obj/QPOASESMILPSolver.o
+    $(eval $(call SMSppSOplugin,MILPS,$(MILPSSDR),QPOASESMILPSolver, \
+	$(MILPSSDR)/obj/QPOASESMILPSolver.o,$(libqpOASESLIB)))
     MILPSH += $(MILPSSDR)/include/QPOASESMILPSolver.h
 endif
 
 ifneq ($(CLARABEL_PRESENT),)
-    MILPSOBJ += $(MILPSSDR)/obj/ClarabelMILPSolver.o
+    $(eval $(call SMSppSOplugin,MILPS,$(MILPSSDR),ClarabelMILPSolver, \
+	$(MILPSSDR)/obj/ClarabelMILPSolver.o,$(libClarabelLIB)))
     MILPSH += $(MILPSSDR)/include/ClarabelMILPSolver.h
 endif
 
 ifneq ($(MOSEK_PRESENT),)
-    MILPSOBJ += $(MILPSSDR)/obj/MOSEKMILPSolver.o
+    $(eval $(call SMSppSOplugin,MILPS,$(MILPSSDR),MOSEKMILPSolver, \
+	$(MILPSSDR)/obj/MOSEKMILPSolver.o,$(libMOSEKLIB)))
     MILPSH += $(MILPSSDR)/include/MOSEKMILPSolver.h
 endif
 
 ifneq ($(ProxSuite_PRESENT),)
-    MILPSOBJ += $(MILPSSDR)/obj/ProxQPMILPSolver.o
+    $(eval $(call SMSppSOplugin,MILPS,$(MILPSSDR),ProxQPMILPSolver, \
+	$(MILPSSDR)/obj/ProxQPMILPSolver.o,))
     MILPSH += $(MILPSSDR)/include/ProxQPMILPSolver.h
 endif
 
 ifneq ($(PIQP_PRESENT),)
-    MILPSOBJ += $(MILPSSDR)/obj/PIQPMILPSolver.o
+    $(eval $(call SMSppSOplugin,MILPS,$(MILPSSDR),PIQPMILPSolver, \
+	$(MILPSSDR)/obj/PIQPMILPSolver.o,$(libPIQPLIB)))
     MILPSH += $(MILPSSDR)/include/PIQPMILPSolver.h
 endif
 
 ifneq ($(OSQP_PRESENT),)
-    MILPSOBJ += $(MILPSSDR)/obj/OSQPMILPSolver.o
+    $(eval $(call SMSppSOplugin,MILPS,$(MILPSSDR),OSQPMILPSolver, \
+	$(MILPSSDR)/obj/OSQPMILPSolver.o,$(libOSQPLIB)))
     MILPSH += $(MILPSSDR)/include/OSQPMILPSolver.h
 endif
 
 ifneq ($(QPMAD_PRESENT),)
-    MILPSOBJ += $(MILPSSDR)/obj/QPMADMILPSolver.o
+    $(eval $(call SMSppSOplugin,MILPS,$(MILPSSDR),QPMADMILPSolver, \
+	$(MILPSSDR)/obj/QPMADMILPSolver.o,))
     MILPSH += $(MILPSSDR)/include/QPMADMILPSolver.h
 endif
 
 ifneq ($(QUADPROG_PRESENT),)
-    MILPSOBJ += $(MILPSSDR)/obj/QuadProgMILPSolver.o
+    $(eval $(call SMSppSOplugin,MILPS,$(MILPSSDR),QuadProgMILPSolver, \
+	$(MILPSSDR)/obj/QuadProgMILPSolver.o,$(libquadprogLIB)))
     MILPSH += $(MILPSSDR)/include/QuadProgMILPSolver.h
 endif
 
 ifneq ($(HPIPM_PRESENT),)
-    MILPSOBJ += $(MILPSSDR)/obj/HPIPMMILPSolver.o
+    $(eval $(call SMSppSOplugin,MILPS,$(MILPSSDR),HPIPMMILPSolver, \
+	$(MILPSSDR)/obj/HPIPMMILPSolver.o,$(libHPIPMLIB)))
     MILPSH += $(MILPSSDR)/include/HPIPMMILPSolver.h
 endif
 
 ifneq ($(PERMON_PRESENT),)
-    MILPSOBJ += $(MILPSSDR)/obj/PERMONMILPSolver.o
+    $(eval $(call SMSppSOplugin,MILPS,$(MILPSSDR),PERMONMILPSolver, \
+	$(MILPSSDR)/obj/PERMONMILPSolver.o,$(libPERMONLIB)))
     MILPSH += $(MILPSSDR)/include/PERMONMILPSolver.h
 endif
 
