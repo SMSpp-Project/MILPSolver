@@ -1107,19 +1107,26 @@ int HiGHSMILPSolver::guts_of_compute( void )
                              : kHighsModelStatusUnknown;
   }
 
+ // a QP that none of the attempts has solved ends with kError, the log
+ // saying which Solver or stabilization to use instead: the caller decides
+ // what to do with it
  if( qp_help && ( ! definite( m_status ) ) ) {
-  std::array< char , kHighsMaximumStringLength > solver_option = {};
-  Highs_getStringOptionValue( highs , "solver" , solver_option.data() );
-  const std::string asked = solver_option.data();
-  const bool interior = ( asked == "ipm" ) || ( asked == "hipo" );
-  throw( std::runtime_error(
-    "HiGHSMILPSolver::guts_of_compute: the QP solvers of HiGHS (" +
-    asked + ( interior ? " and the active set" : " and the interior point" )
-    + ") have not solved a convex QP, neither from scratch nor with a "
-    "larger regularization of the Hessian or feasibility tolerance; solve "
-    "it with another Solver (e.g., GRBMILPSolver or CPXMILPSolver), or, if "
-    "it is the master problem of a bundle, use a stabilization whose "
-    "master is a linear program (the trust region, intMPStbl 4)" ) );
+  if( f_log && ( log_verbosity >= 1 ) ) {
+   std::array< char , kHighsMaximumStringLength > solver_option = {};
+   Highs_getStringOptionValue( highs , "solver" , solver_option.data() );
+   const std::string asked = solver_option.data();
+   const bool interior = ( asked == "ipm" ) || ( asked == "hipo" );
+   *f_log << "HiGHSMILPSolver::guts_of_compute: the QP solvers of HiGHS ("
+	  << asked << ( interior ? " and the active set"
+		                 : " and the interior point" )
+	  << ") have not solved a convex QP, neither from scratch nor with a"
+	     " larger regularization of the Hessian or feasibility tolerance;"
+	     " solve it with another Solver (e.g., GRBMILPSolver or"
+	     " CPXMILPSolver), or, if it is the master problem of a bundle,"
+	     " use a stabilization whose master is a linear program (the"
+	     " trust region, intMPStbl 4)" << std::endl;
+   }
+  m_status = kHighsModelStatusSolveError;
   }
 
  // An LP that is neither solved nor proved anything is solved once more
