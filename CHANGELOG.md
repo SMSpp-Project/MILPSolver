@@ -122,6 +122,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `tools/install_milp_backends.sh` and `.ps1` install the latest SCIP
+  9.2.x and the latest Gurobi 13.0.x (9.2.4 and 13.0.4 at the time of
+  writing), found by trying the patch versions upwards on the site of each,
+  in place of SCIP 9.2.1 and Gurobi 13.0.1; the major and minor version
+  stay those that the CI tests, as a new SCIP may change its API and a
+  license of Gurobi holds for one major version (`--version` and
+  `-Version` still choose another one)
+
 - the Doxygen of `CPXMILPSolver`, `GRBMILPSolver`, `HiGHSMILPSolver` and
   `SCIPMILPSolver` lists the parameter of the engine onto which each
   parameter of `Solver` is mapped (as `MOSEKMILPSolver` already did), that

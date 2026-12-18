@@ -5,17 +5,18 @@
 #    does not give (the others come from the vcpkg.json of the umbrella), one #
 #    per call, chosen by -Backend:                                            #
 #                                                                             #
-#        scip      the installer of the SCIP Optimization Suite 9.2.1         #
-#                  (-Version), run unattended, whose directory is renamed     #
-#                  to the prefix (C:\Program Files\SCIPOptSuite by default)   #
-#                  and every system variable that named the old one changed   #
+#        scip      the installer of the latest SCIP Optimization Suite        #
+#                  9.2.x (-Version), run unattended, whose directory is       #
+#                  renamed to the prefix (C:\Program Files\SCIPOptSuite by    #
+#                  default) and every system variable that named the old one  #
+#                  changed                                                    #
 #        mosek     the MSI of the latest MOSEK 12.0.x (-Version), which       #
 #                  installs into C:\Program Files\Mosek (the prefix), one     #
 #                  directory per major.minor version, and upgrades in place   #
-#        gurobi    the MSI of Gurobi 13.0.1 (-Version), run unattended,       #
-#                  whose directory is renamed to the prefix (C:\gurobi by     #
-#                  default) and every system variable that named the old one  #
-#                  changed                                                    #
+#        gurobi    the MSI of the latest Gurobi 13.0.x (-Version), run        #
+#                  unattended, whose directory is renamed to the prefix       #
+#                  (C:\gurobi by default) and every system variable that      #
+#                  named the old one changed                                  #
 #        clarabel  the C interface of Clarabel (Clarabel.cpp) at its latest   #
 #                  release, built by cargo (Rust is installed by Chocolatey   #
 #                  if missing), into the prefix (C:\clarabel by default)      #
@@ -156,6 +157,34 @@ function Update-GitLatest
     return ($fresh -or ($before -ne $after))
 }
 
+# The latest version $Series.<patch> that is published, i.e., whose file,
+# named by $UrlOf from the version, answers: the patch versions are tried
+# upwards from $Floor, the first missing one ending the search, and
+# $Series.$Floor is taken if none answers (e.g., offline). A backend follows
+# the patch versions of the one major.minor version that the CI tests,
+# since a new one may change the API that the wrapper uses or, for the
+# commercial ones, need a new license
+function Get-LatestPatch
+{
+    param(
+        [Parameter(Mandatory=$true)][string]$Series,
+        [Parameter(Mandatory=$true)][int]$Floor,
+        [Parameter(Mandatory=$true)][scriptblock]$UrlOf
+    )
+
+    $found = "$Series.$Floor"
+    for ($p = $Floor; ; $p++) {
+        try {
+            Invoke-WebRequest -UseBasicParsing -Method Head `
+                -Uri (& $UrlOf "$Series.$p") | Out-Null
+            $found = "$Series.$p"
+        } catch {
+            break
+        }
+    }
+    return $found
+}
+
 # Replace $oldPattern by $newValue in every system environment variable
 # that holds it, e.g., the directory of an installation that is renamed
 function Update-EnvironmentVariables
@@ -193,11 +222,19 @@ function Invoke-Unattended
 
 # The SCIP Optimization Suite, from its installer, which puts it in
 # C:\Program Files\SCIPOptSuite <version>: the directory is renamed to the
-# prefix, which has no version in it
+# prefix, which has no version in it. The latest 9.2.x, the version that
+# the CI builds SCIPMILPSolver on
 function Install-SCIP
 {
     $root = if ($Prefix) { $Prefix } else { "C:\Program Files\SCIPOptSuite" }
-    $ver = if ($Version) { $Version } else { "9.2.1" }
+    $ver = $Version
+    if (-not $ver) {
+        $ver = Get-LatestPatch -Series "9.2" -Floor 1 -UrlOf {
+            param($v)
+            $exe = "SCIPOptSuite-$v-win64.exe"
+            "https://www.scipopt.org/download/release/$exe"
+        }
+    }
     Write-Host "Installing or updating SCIP..."
     if (Test-VersionDiffers -Root $root -Version $ver) {
         Set-Aside -Root $root
@@ -267,11 +304,18 @@ function Install-MOSEK
 }
 
 # Gurobi, from its MSI, which puts it in C:\gurobi<version without dots>:
-# the directory is renamed to the prefix, which has no version in it
+# the directory is renamed to the prefix, which has no version in it. The
+# latest 13.0.x, since a license of Gurobi holds for one major version
 function Install-Gurobi
 {
     $root = if ($Prefix) { $Prefix } else { "C:\gurobi" }
-    $ver = if ($Version) { $Version } else { "13.0.1" }
+    $ver = $Version
+    if (-not $ver) {
+        $ver = Get-LatestPatch -Series "13.0" -Floor 1 -UrlOf {
+            param($v)
+            "https://packages.gurobi.com/13.0/Gurobi-$v-win64.msi"
+        }
+    }
     Write-Host "Installing or updating Gurobi..."
     if (Test-VersionDiffers -Root $root -Version $ver) {
         Set-Aside -Root $root

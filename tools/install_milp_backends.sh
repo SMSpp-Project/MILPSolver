@@ -14,9 +14,9 @@
 #    The backends, with their <dir> and the variable of their prefix, are:    #
 #                                                                             #
 #        highs      HiGHS       HiGHS_ROOT      head of its branch, with HiPO #
-#        scip       scip        SCIP_ROOT       archive 9.2.1, with PaPILO    #
+#        scip       scip        SCIP_ROOT       latest 9.2.x, with PaPILO     #
 #        mosek      mosek       MOSEK_ROOT      tools of the latest 12.0.x    #
-#        gurobi     gurobi      GUROBI_ROOT     archive 13.0.1                #
+#        gurobi     gurobi      GUROBI_ROOT     latest 13.0.x                 #
 #        pips       pips-ipmpp  PIPS_ROOT       head of its branch, Linux     #
 #        daqp       daqp        DAQP_ROOT       latest release                #
 #        qpoases    qpOASES     qpOASES_ROOT    latest release                #
@@ -241,6 +241,22 @@ follow() {
   return "$rc"
 }
 
+# The latest version $1.<patch> that is published, i.e., whose file, named
+# by the template $3 with @V@ in place of the version, answers: the patch
+# versions are tried upwards from $2, the first missing one ending the
+# search, and $1.$2 is taken if none answers (e.g., offline). A backend
+# follows the patch versions of the one major.minor version that the CI
+# tests, since a new one may change the API that the wrapper uses or, for
+# the commercial ones, need a new license
+latest_patch() {
+  local found="$1.$2" p=$2
+  while curl -fsIL -o /dev/null "${3//@V@/$1.$p}"; do
+    found="$1.$p"
+    p=$((p + 1))
+  done
+  echo "$found"
+}
+
 # A repository built with its CMake into the prefix, from the clone in it
 cmake_install() {
   cmake -S . -B build "$@"
@@ -276,9 +292,15 @@ install_highs() {
 
 # SCIP from the archive of its sources, built with PaPILO (cloned into it),
 # TBB and OpenMP; gfortran and TBB come from apt on Linux, gcc and TBB from
-# Homebrew on macOS
+# Homebrew on macOS. The latest 9.2.x, the version that the CI builds
+# SCIPMILPSolver on
 install_scip() {
-  local release="scip-${version:-9.2.1}"
+  local release
+  if [ -z "$version" ]; then
+    version=$(latest_patch 9.2 1 \
+                "https://www.scipopt.org/download/release/scip-@V@.tgz")
+  fi
+  release="scip-${version}"
   echo "Installing or updating SCIP..."
   if version_differs "$prefix" "$release"; then
     set_aside "$prefix"
@@ -367,14 +389,19 @@ install_mosek() {
 # of the core and makefile-libGUROBI of the umbrella look for the platform.
 # On macOS the archive is a package, whose payload pkgutil extracts with no
 # installation and no root, and the library takes its new path as its
-# install name. The version marker is the name of the archive
+# install name. The version marker is the name of the archive. The latest
+# 13.0.x, since a license of Gurobi holds for one major version
 install_gurobi() {
-  local ver=${version:-13.0.1} platform archive home lib payload
+  local ver=$version platform archive home lib payload suffix=tar.gz
   case "${os}/$(uname -m)" in
     Linux/aarch64) platform=armlinux64 ;;
     Linux/*) platform=linux64 ;;
-    *) platform=macos_universal2 ;;
+    *) platform=macos_universal2 suffix=pkg ;;
   esac
+  if [ -z "$ver" ]; then
+    ver=$(latest_patch 13.0 1 \
+            "https://packages.gurobi.com/13.0/gurobi@V@_${platform}.${suffix}")
+  fi
   archive="gurobi${ver}_${platform}.tar.gz"
   if [ "$os" = "Darwin" ]; then
     archive="gurobi${ver}_${platform}.pkg"
