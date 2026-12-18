@@ -20,9 +20,10 @@
  * at the steps with a cutoff, kCutOff with a bound not beyond the optimum:
  * at every other step the cutoff is set half a unit before the optimum of
  * the reference, so that a basis that is no longer primal feasible can
- * answer by its dual bound. A HiGHSMILPSolver with intCertifyBasis has to
- * answer some of the steps without solving [see get_num_certified()], and
- * no Solver may answer more steps than it has been computed. The test is
+ * answer by its dual bound. A HiGHSMILPSolver, GRBMILPSolver or
+ * CPXMILPSolver with intCertifyBasis has to answer some of the steps without
+ * solving [see get_num_certified()], any other none, and no Solver may
+ * answer more steps than it has been computed. The test is
  * skipped (exit status 77) if the build has fewer than two of the Solver.
  *
  * \author Donato Meoli \n
@@ -257,9 +258,12 @@ int main( void )
    std::cout << sense << " " << s[ h ]->classname() << " #" << h << ": "
              << cert << " answered by the basis, " << solved << " solved"
              << std::endl;
-   const bool highs = ( s[ h ]->classname() == "HiGHSMILPSolver" );
-   if( ( cert + solved != done[ h ] ) || ( highs && ( cert == 0 ) ) ||
-       ( ( ! highs ) && ( cert != 0 ) ) ) {
+   const auto & name = s[ h ]->classname();
+   const bool basis = ( name == "HiGHSMILPSolver" ) ||
+                      ( name == "GRBMILPSolver" ) ||
+                      ( name == "CPXMILPSolver" );
+   if( ( cert + solved != done[ h ] ) || ( basis && ( cert == 0 ) ) ||
+       ( ( ! basis ) && ( cert != 0 ) ) ) {
     std::cout << sense << " " << s[ h ]->classname() << " #" << h
               << ": counters do not add up" << std::endl;
     ++failures;

@@ -993,27 +993,6 @@ void add_mip_starts(
 
  int n_free_slacks;  ///< slack columns of the free rows in HiGHS
 
- /// what the last optimal solve of an LP has left [see certify_bounds()]
- struct BasisCert {
-  bool ready = false;            ///< the fields below are valid
-  double obj = 0;                ///< the value of HiGHS, without constant
-  std::vector< double > col_value , col_dual , row_value , row_dual;
-  std::vector< double > col_lower , col_upper , row_lower , row_upper;
-  std::vector< double > col_cost;
-  std::vector< HighsInt > col_status , row_status;
-  std::vector< HighsInt > basic;  ///< the basic variables, as HiGHS has them
-  };
-
- BasisCert f_cert;  ///< the basis certify_bounds() works from
-
- /// what the last compute() has got from f_cert
- /** 0 nothing, i.e., the results are those of HiGHS, 1 the optimal
-  * solution kept in f_cert, 2 the dual bound f_cert_bound of the kept
-  * basis, the dual solution being the kept one. */
- int f_cert_answer = 0;
-
- double f_cert_bound = 0;  ///< the bound of f_cert_answer == 2
- 
 /*--------------------------------------------------------------------------*/
 /*---------------------- PRIVATE PART OF THE CLASS -------------------------*/
 /*--------------------------------------------------------------------------*/

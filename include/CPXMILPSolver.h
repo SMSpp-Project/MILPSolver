@@ -41,6 +41,8 @@
 
 #include <ilcplex/cplex.h>
 
+#include <map>
+
 #include <unordered_set>
 
 #include "MILPSolver.h"
@@ -575,6 +577,22 @@ class CPXMILPSolver : public MILPSolver {
 
  int guts_of_compute( void ) override;
 
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// answers compute() from the optimal basis of the last solve, if it can
+ /** The last solve of an LP that has ended optimal has left its solution,
+  * its basis and the bounds it was solved with [see keep_basis()], which
+  * MILPSolver::move_basis() moves to the bounds of the problem now, with
+  * one CPXftran() on the factorization CPLEX has and the tolerances
+  * CPXPARAM_Simplex_Tolerances_Feasibility and _Optimality [see
+  * intCertifyBasis]. CPLEX itself is not called: the solution, optimal or
+  * that of a dual simplex stopped by the cutoff, is answered by what is
+  * kept until the next solve, as after free_workspace(). It answers
+  * nothing (kUnEval) with intFreeWorkspace, whose copy of the problem has
+  * no factorization, and if CPLEX has none at hand after the bounds have
+  * changed. */
+
+ int certify_bounds( void ) override;
+
 /*--------------------------------------------------------------------------*/
 
  /** @name Get variable bounds for the problem
@@ -807,6 +825,15 @@ class CPXMILPSolver : public MILPSolver {
   };
  KeptSolution f_kept;
 
+ /// for each basic variable of f_cert, -1 if it is the slack of a row whose
+ /// column is \f$ - e_i \f$, 1 otherwise [see logical_sign()]
+ std::vector< double > f_cert_tau;
+
+ /// the sign of the column of the slack of a row, by its sense
+ std::map< char , double > f_logical_sign;
+
+ int f_cert_method = 0;  ///< the method of the solve f_cert comes from
+
  /// the basis kept by free_workspace(), until the next solve
  /**< The rows and the columns added or deleted in between are added to or
   * deleted from it too [see basis_add() and basis_del()]. */
@@ -975,6 +1002,36 @@ class CPXMILPSolver : public MILPSolver {
   * need. If CPLEX cannot copy the problem, nothing changes. */
 
  void free_workspace( void );
+
+ /// keeps the solution and the basis of an optimal LP [see f_cert]
+ /** Called at the end of the solve of a continuous problem: f_cert is
+  * filled if intCertifyBasis is positive, intFreeWorkspace is not, and the
+  * problem is an LP (CPXPROB_LP) solved to optimality with a basic solution
+  * and a factorization of its basis [see CPXgetbhead()]; it is emptied
+  * otherwise. The rows are kept by their activity [see CPXgetax()], within
+  * the sides that the sense, the right-hand side and the range give. */
+
+ void keep_basis( void );
+
+ /// the sign of the column of the slack of rows of the given sense
+ /** The column that CPXftran() has for the slack of a row of sense \p sense
+  * is \f$ \tau e_i \f$: \f$ \tau \f$ is found once per sense, as the
+  * entry of \f$ B^{-1} e_i \f$ [see CPXbinvcol()] on the position \p k of
+  * the slack of the basic row \p i, and kept [see f_logical_sign]. Returns
+  * 0 if it is neither 1 nor -1. */
+
+ double logical_sign( char sense , int i , int k );
+
+ /// the sides \p rl and \p ru of the rows of the senses \p sns
+ /** With the right-hand sides \p rhs and the ranges \p rng, as CPLEX has
+  * them; a side that CPLEX has not is +- CPX_INFBOUND. Returns false if
+  * some sense is not one of L, G, E and R. */
+
+ static bool rows_sides( const std::vector< char > & sns ,
+                         const std::vector< double > & rhs ,
+                         const std::vector< double > & rng ,
+                         std::vector< double > & rl ,
+                         std::vector< double > & ru );
 
  /// gives the problem the basis kept by free_workspace(), if any
  /** The basis has followed the rows and the columns added and deleted

@@ -117,6 +117,8 @@ void MILPSolver::set_Block( Block * block )
 void MILPSolver::clear_problem( unsigned int what )
 {
  f_bounds_only = false;  // no basis of the problem that comes next
+ f_cert.ready = false;
+ f_cert_answer = 0;
 
  // clear() keeps the capacity, i.e., a second copy of the model next to the
  // one of the back-end for as long as the Solver lives: it is given back,
@@ -170,6 +172,8 @@ void MILPSolver::load_problem( void )
 {
  load_refused = false;  // a new problem, which has not been refused yet
  f_bounds_only = false;  // no basis of this problem yet
+ f_cert.ready = false;
+ f_cert_answer = 0;
 
  // the columns and rows of the problem loaded before, by address, for
  // previous_column_index() and previous_row_index(); the addresses are only
@@ -2604,6 +2608,163 @@ bool MILPSolver::bounds_only( const Modification * mod )
                                    c & ~ Modification::eModVarData ) ) ) );
 
  }  // end( MILPSolver::bounds_only )
+
+/*--------------------------------------------------------------------------*/
+
+int MILPSolver::move_basis( std::vector< double > & cl ,
+                            std::vector< double > & cu ,
+                            std::vector< double > & rl ,
+                            std::vector< double > & ru ,
+                            double sgn , double inf , double ptol ,
+                            double dtol ,
+                            const std::function< bool(
+                                           const std::vector< int > & ,
+                                           const std::vector< double > & ,
+                                           std::vector< double > & ) > &
+                            column ,
+                            const std::function< bool(
+                                           std::vector< double > & ,
+                                           std::vector< double > & ) > &
+                            solve , double & value ,
+                            std::vector< double > * x )
+{
+ auto & c = f_cert;
+ const auto nc = c.col_value.size();
+ const auto nr = c.row_value.size();
+ if( ( ! c.ready ) || ( c.basic.size() != nr ) || ( cl.size() != nc ) ||
+     ( cu.size() != nc ) || ( rl.size() != nr ) || ( ru.size() != nr ) )
+  return( -1 );
+
+ // the value of a nonbasic variable at its new bounds, NaN if the basis is
+ // no longer dual feasible with it: the bound on the side of its status is
+ // finite, and its dual value d has the sign of that side
+ const double nan = std::numeric_limits< double >::quiet_NaN();
+ auto at_bound = [ & ]( char st , double d , double l , double u ,
+                        double v ) {
+  if( l > u )
+   return( nan );
+  switch( st ) {
+   case( BasisCert::kAtLower ):
+    return( ( l > - inf ) && ( ( l == u ) || ( sgn * d >= - dtol ) ) ? l
+                                                                    : nan );
+   case( BasisCert::kAtUpper ):
+    return( ( u < inf ) && ( ( l == u ) || ( sgn * d <= dtol ) ) ? u : nan );
+   case( BasisCert::kFree ):
+    return( ( l <= v ) && ( v <= u ) && ( std::abs( d ) <= dtol ) ? v
+                                                                   : nan );
+   default:
+    return( nan );
+   }
+  };
+
+ // the moves of the nonbasic variables, and the right-hand side of the
+ // system that gives those of the basic ones
+ std::vector< double > rhs( nr , 0 );
+ std::vector< int > cmoved , rmoved;
+ std::vector< double > cmove , rvalue;
+ double dobj = 0;
+
+ for( std::size_t j = 0 ; j < nc ; ++j ) {
+  if( ( ( cl[ j ] == c.col_lower[ j ] ) && ( cu[ j ] == c.col_upper[ j ] ) )
+      || ( c.col_status[ j ] == BasisCert::kBasic ) )
+   continue;
+  const double v = at_bound( c.col_status[ j ] , c.col_dual[ j ] , cl[ j ] ,
+                             cu[ j ] , c.col_value[ j ] );
+  if( std::isnan( v ) )
+   return( 0 );
+  if( v != c.col_value[ j ] ) {
+   cmoved.push_back( int( j ) );
+   cmove.push_back( v - c.col_value[ j ] );
+   dobj += c.col_cost[ j ] * cmove.back();
+   }
+  }
+
+ for( std::size_t i = 0 ; i < nr ; ++i ) {
+  if( ( ( rl[ i ] == c.row_lower[ i ] ) && ( ru[ i ] == c.row_upper[ i ] ) )
+      || ( c.row_status[ i ] == BasisCert::kBasic ) )
+   continue;
+  const double v = at_bound( c.row_status[ i ] , c.row_dual[ i ] , rl[ i ] ,
+                             ru[ i ] , c.row_value[ i ] );
+  if( std::isnan( v ) )
+   return( 0 );
+  if( v != c.row_value[ i ] ) {
+   rmoved.push_back( int( i ) );
+   rvalue.push_back( v );
+   rhs[ i ] += v - c.row_value[ i ];
+   }
+  }
+
+ if( ( ! cmoved.empty() ) && ( ! column( cmoved , cmove , rhs ) ) )
+  return( -1 );
+
+ std::vector< double > w( nr , 0 );
+ if( std::any_of( rhs.begin() , rhs.end() ,
+                  []( double r ) { return( r != 0 ); } ) &&
+     ( ! solve( rhs , w ) ) )
+  return( -1 );
+
+ // the basic variables that move or whose bounds have changed, which have
+ // to be within their bounds; the others are as the last solve left them
+ std::vector< std::pair< int , double > > bvalue;
+ bool feasible = true;
+ for( std::size_t k = 0 ; k < nr ; ++k ) {
+  const int var = c.basic[ k ];
+  double v , l , u;
+  bool changed;
+  if( var >= 0 ) {
+   v = c.col_value[ var ] + w[ k ];
+   l = cl[ var ];
+   u = cu[ var ];
+   changed = ( l != c.col_lower[ var ] ) || ( u != c.col_upper[ var ] );
+   dobj += c.col_cost[ var ] * w[ k ];
+   }
+  else {
+   const int i = - var - 1;
+   v = c.row_value[ i ] - w[ k ];
+   l = rl[ i ];
+   u = ru[ i ];
+   changed = ( l != c.row_lower[ i ] ) || ( u != c.row_upper[ i ] );
+   }
+  if( ( w[ k ] == 0 ) && ( ! changed ) )
+   continue;
+  if( ( v < l - ptol ) || ( v > u + ptol ) )
+   feasible = false;
+  bvalue.emplace_back( var , v );
+  }
+
+ if( ! feasible ) {
+  // the value of the basic solution is that of the dual solution of the
+  // basis, which is still feasible
+  value = c.obj + dobj;
+  if( x ) {
+   *x = c.col_value;
+   for( std::size_t h = 0 ; h < cmoved.size() ; ++h )
+    ( *x )[ cmoved[ h ] ] += cmove[ h ];
+   for( const auto & [ var , v ] : bvalue )
+    if( var >= 0 )
+     ( *x )[ var ] = v;
+   }
+  return( 2 );
+  }
+
+ // still optimal: the new solution is the one kept
+ for( std::size_t h = 0 ; h < cmoved.size() ; ++h )
+  c.col_value[ cmoved[ h ] ] += cmove[ h ];
+ for( std::size_t h = 0 ; h < rmoved.size() ; ++h )
+  c.row_value[ rmoved[ h ] ] = rvalue[ h ];
+ for( const auto & [ var , v ] : bvalue )
+  if( var >= 0 )
+   c.col_value[ var ] = v;
+  else
+   c.row_value[ - var - 1 ] = v;
+ c.col_lower.swap( cl );
+ c.col_upper.swap( cu );
+ c.row_lower.swap( rl );
+ c.row_upper.swap( ru );
+ c.obj += dobj;
+ return( 1 );
+
+ }  // end( MILPSolver::move_basis )
 
 /*--------------------------------------------------------------------------*/
 

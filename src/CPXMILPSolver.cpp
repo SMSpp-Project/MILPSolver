@@ -537,6 +537,8 @@ int CPXMILPSolver::guts_of_compute( void )
  // so is the Farkas certificate read last
  f_kept.valid = false;
  f_farkas_status = -1;
+ f_cert.ready = false;
+ f_cert_answer = 0;  // the results are those of CPLEX
 
  // if required, write the problem to file- - - - - - - - - - - - - - - - - -
  if( ! output_file.empty() )
@@ -661,6 +663,9 @@ int CPXMILPSolver::guts_of_compute( void )
  else
   sol_status = decode_lqp_status( stat );
 
+ // what certify_bounds() starts from at the next compute()
+ keep_basis();
+
  // with intFreeWorkspace, an LP optimal or stopped by the cutoff, whose
  // solution is all in x, pi and dj, does without the memory CPLEX keeps
  // after a solve until the next one
@@ -672,6 +677,271 @@ int CPXMILPSolver::guts_of_compute( void )
  return( sol_status );
 
  }  // end( CPXMILPSolver::guts_of_compute )
+
+/*--------------------------------------------------------------------------*/
+
+void CPXMILPSolver::keep_basis( void )
+{
+ f_cert.ready = false;
+ if( ( certify_basis <= 0 ) || free_ws || ( sol_status != kOK ) ||
+     ( numquadrows > 0 ) || ( CPXgetprobtype( env , lp ) != CPXPROB_LP ) ||
+     ( CPXgetstat( env , lp ) != CPX_STAT_OPTIMAL ) )
+  return;
+
+ int method , type , pfeas , dfeas;
+ if( CPXsolninfo( env , lp , & method , & type , & pfeas , & dfeas ) ||
+     ( type != CPX_BASIC_SOLN ) || ( ! pfeas ) || ( ! dfeas ) )
+  return;
+
+ const int n = CPXgetnumcols( env , lp );
+ const int r = CPXgetnumrows( env , lp );
+ auto & c = f_cert;
+ c.col_value.resize( n );
+ c.col_dual.resize( n );
+ c.col_lower.resize( n );
+ c.col_upper.resize( n );
+ c.col_cost.resize( n );
+ c.col_status.resize( n );
+ c.row_value.resize( r );
+ c.row_dual.resize( r );
+ c.row_lower.resize( r );
+ c.row_upper.resize( r );
+ c.row_status.resize( r );
+ c.basic.resize( r );
+
+ std::vector< int > cstat( n ) , rstat( r ) , head( r );
+ std::vector< char > sns( r );
+ std::vector< double > rhs( r ) , rng( r );
+ if( ( n && ( CPXgetx( env , lp , c.col_value.data() , 0 , n - 1 ) ||
+              CPXgetdj( env , lp , c.col_dual.data() , 0 , n - 1 ) ||
+              CPXgetlb( env , lp , c.col_lower.data() , 0 , n - 1 ) ||
+              CPXgetub( env , lp , c.col_upper.data() , 0 , n - 1 ) ||
+              CPXgetobj( env , lp , c.col_cost.data() , 0 , n - 1 ) ) ) ||
+     ( r && ( CPXgetpi( env , lp , c.row_dual.data() , 0 , r - 1 ) ||
+              CPXgetax( env , lp , c.row_value.data() , 0 , r - 1 ) ||
+              CPXgetrhs( env , lp , rhs.data() , 0 , r - 1 ) ||
+              CPXgetsense( env , lp , sns.data() , 0 , r - 1 ) ||
+              CPXgetrngval( env , lp , rng.data() , 0 , r - 1 ) ||
+              CPXgetbhead( env , lp , head.data() , nullptr ) ) ) ||
+     CPXgetbase( env , lp , n ? cstat.data() : nullptr ,
+                 r ? rstat.data() : nullptr ) ||
+     CPXgetobjval( env , lp , & c.obj ) )
+  return;
+
+ for( int j = 0 ; j < n ; ++j )
+  switch( cstat[ j ] ) {
+   case( CPX_BASIC ):      c.col_status[ j ] = BasisCert::kBasic; break;
+   case( CPX_AT_LOWER ):   c.col_status[ j ] = BasisCert::kAtLower; break;
+   case( CPX_AT_UPPER ):   c.col_status[ j ] = BasisCert::kAtUpper; break;
+   case( CPX_FREE_SUPER ): c.col_status[ j ] = BasisCert::kFree; break;
+   default:                c.col_status[ j ] = BasisCert::kOther;
+   }
+
+ // the rows by their activity, within the sides; a nonbasic row is at the
+ // side closer to its activity, an equality one at the side that the sign
+ // of its dual value gives
+ const double sgn = ( CPXgetobjsen( env , lp ) == CPX_MIN ) ? 1 : -1;
+ if( ! rows_sides( sns , rhs , rng , c.row_lower , c.row_upper ) )
+  return;
+ for( int i = 0 ; i < r ; ++i )
+  if( rstat[ i ] == CPX_BASIC )
+   c.row_status[ i ] = BasisCert::kBasic;
+  else
+   if( c.row_lower[ i ] == c.row_upper[ i ] )
+    c.row_status[ i ] = ( sgn * c.row_dual[ i ] >= 0 ) ? BasisCert::kAtLower
+                                                        : BasisCert::kAtUpper;
+   else
+    c.row_status[ i ] =
+     ( std::abs( c.row_value[ i ] - c.row_lower[ i ] ) <=
+       std::abs( c.row_value[ i ] - c.row_upper[ i ] ) ) ?
+     BasisCert::kAtLower : BasisCert::kAtUpper;
+
+ // the basic variables, in the order of the factorization of CPLEX, which
+ // is that of this basis
+ f_cert_tau.assign( r , 1 );
+ for( int k = 0 ; k < r ; ++k ) {
+  if( ( head[ k ] >= n ) || ( head[ k ] < - r ) )
+   return;
+  c.basic[ k ] = head[ k ];
+  if( head[ k ] >= 0 ) {
+   if( c.col_status[ head[ k ] ] != BasisCert::kBasic )
+    return;
+   continue;
+   }
+  const int i = - head[ k ] - 1;
+  if( c.row_status[ i ] != BasisCert::kBasic )
+   return;
+  f_cert_tau[ k ] = logical_sign( sns[ i ] , i , k );
+  if( f_cert_tau[ k ] == 0 )
+   return;
+  }
+
+ f_cert_method = method;
+ c.ready = true;
+
+ }  // end( CPXMILPSolver::keep_basis )
+
+/*--------------------------------------------------------------------------*/
+
+bool CPXMILPSolver::rows_sides( const std::vector< char > & sns ,
+                                const std::vector< double > & rhs ,
+                                const std::vector< double > & rng ,
+                                std::vector< double > & rl ,
+                                std::vector< double > & ru )
+{
+ for( std::size_t i = 0 ; i < sns.size() ; ++i )
+  switch( sns[ i ] ) {
+   case( 'L' ): rl[ i ] = - CPX_INFBOUND; ru[ i ] = rhs[ i ]; break;
+   case( 'G' ): rl[ i ] = rhs[ i ]; ru[ i ] = CPX_INFBOUND; break;
+   case( 'E' ): rl[ i ] = ru[ i ] = rhs[ i ]; break;
+   case( 'R' ):  // rhs <= A x <= rhs + rng, or the other way if rng < 0
+    rl[ i ] = rhs[ i ] + std::min( rng[ i ] , 0.0 );
+    ru[ i ] = rhs[ i ] + std::max( rng[ i ] , 0.0 );
+    break;
+   default:
+    return( false );
+   }
+ return( true );
+
+ }  // end( CPXMILPSolver::rows_sides )
+
+/*--------------------------------------------------------------------------*/
+
+double CPXMILPSolver::logical_sign( char sense , int i , int k )
+{
+ if( auto it = f_logical_sign.find( sense ) ; it != f_logical_sign.end() )
+  return( it->second );
+
+ std::vector< double > x( CPXgetnumrows( env , lp ) );
+ if( CPXbinvcol( env , lp , i , x.data() ) )
+  return( 0 );
+
+ const double p = x[ k ];
+ const double tau = ( std::abs( p - 1 ) <= 1e-9 ) ? 1 :
+                    ( std::abs( p + 1 ) <= 1e-9 ) ? -1 : 0;
+ if( tau != 0 )
+  f_logical_sign[ sense ] = tau;
+ return( tau );
+
+ }  // end( CPXMILPSolver::logical_sign )
+
+/*--------------------------------------------------------------------------*/
+
+int CPXMILPSolver::certify_bounds( void )
+{
+ f_cert_answer = 0;
+ auto & c = f_cert;
+ if( ! c.ready )
+  return( kUnEval );
+
+ const int n = CPXgetnumcols( env , lp );
+ const int r = CPXgetnumrows( env , lp );
+ if( free_ws || ( numquadrows > 0 ) ||
+     ( CPXgetprobtype( env , lp ) != CPXPROB_LP ) ||
+     ( std::size_t( n ) != c.col_value.size() ) ||
+     ( std::size_t( r ) != c.row_value.size() ) ) {
+  c.ready = false;  // not the problem whose basis is kept
+  return( kUnEval );
+  }
+
+ // the bounds now
+ std::vector< double > cl( n ) , cu( n ) , rl( r ) , ru( r ) , side( r ) ,
+                       rng( r );
+ std::vector< char > sns( r );
+ if( ( n && ( CPXgetlb( env , lp , cl.data() , 0 , n - 1 ) ||
+              CPXgetub( env , lp , cu.data() , 0 , n - 1 ) ) ) ||
+     ( r && ( CPXgetrhs( env , lp , side.data() , 0 , r - 1 ) ||
+              CPXgetsense( env , lp , sns.data() , 0 , r - 1 ) ||
+              CPXgetrngval( env , lp , rng.data() , 0 , r - 1 ) ) ) ||
+     ( ! rows_sides( sns , side , rng , rl , ru ) ) ) {
+  c.ready = false;
+  return( kUnEval );
+  }
+
+ double ptol = 1e-6;
+ double dtol = 1e-6;
+ CPXgetdblparam( env , CPXPARAM_Simplex_Tolerances_Feasibility , & ptol );
+ CPXgetdblparam( env , CPXPARAM_Simplex_Tolerances_Optimality , & dtol );
+ const double sgn = ( CPXgetobjsen( env , lp ) == CPX_MIN ) ? 1 : -1;
+
+ // the columns of the nonbasic variables that move
+ auto column = [ & ]( const std::vector< int > & cols ,
+                      const std::vector< double > & move ,
+                      std::vector< double > & rhs ) {
+  std::vector< int > ind( std::max( r , 1 ) );
+  std::vector< double > val( std::max( r , 1 ) );
+  for( std::size_t h = 0 ; h < cols.size() ; ++h ) {
+   int nz = 0 , beg = 0 , surplus = 0;
+   if( CPXgetcols( env , lp , & nz , & beg , ind.data() , val.data() ,
+                   int( ind.size() ) , & surplus , cols[ h ] , cols[ h ] ) )
+    return( false );
+   for( int e = 0 ; e < nz ; ++e )
+    rhs[ ind[ e ] ] -= val[ e ] * move[ h ];
+   }
+  return( true );
+  };
+
+ // one solve with the factorization of CPLEX, the moves of the activities
+ // of the basic rows with the sign of their slacks [see logical_sign()]
+ auto solve = [ & ]( std::vector< double > & rhs ,
+                     std::vector< double > & w ) {
+  w = rhs;
+  if( CPXftran( env , lp , w.data() ) )
+   return( false );
+  for( int k = 0 ; k < r ; ++k )
+   w[ k ] *= f_cert_tau[ k ];
+  return( true );
+  };
+
+ double value = 0;
+ std::vector< double > xb;
+ const int res = move_basis( cl , cu , rl , ru , sgn , CPX_INFBOUND , ptol ,
+                             dtol , column , solve , value , & xb );
+ if( res < 0 ) {
+  c.ready = false;  // no factorization at hand
+  return( kUnEval );
+  }
+
+ // the solution, as free_workspace() keeps it
+ KeptSolution kept;
+ kept.method = f_cert_method;
+ kept.type = CPX_BASIC_SOLN;
+ kept.dfeas = 1;
+ kept.bestobj_err = CPXERR_NOT_MIP;
+ kept.dj = c.col_dual;
+ kept.pi = c.row_dual;
+
+ if( res == 1 ) {  // still optimal: the new solution is the one kept
+  kept.stat = CPX_STAT_OPTIMAL;
+  kept.pfeas = 1;
+  kept.objval = c.obj;
+  kept.x = c.col_value;
+  f_kept = std::move( kept );
+  f_kept.valid = true;
+  f_cert_answer = 1;
+  return( sol_status = kOK );
+  }
+
+ // the value of the basic solution is the one of the dual solution of the
+ // basis, a bound that may reach the cutoff: the solution is then that of
+ // a dual simplex stopped by it [see set_lp_cutoff()]
+ const double bound = value + constant_value;
+ if( ( res == 2 ) &&
+     ( ( sgn > 0 ) ? ( bound >= UpCutOff ) : ( bound <= LwCutOff ) ) ) {
+  kept.stat = CPX_STAT_ABORT_DUAL_OBJ_LIM;
+  kept.pfeas = 0;
+  kept.objval = value;
+  kept.x = std::move( xb );
+  f_kept = std::move( kept );
+  f_kept.valid = true;
+  f_cert_answer = 2;
+  f_cert_bound = bound;
+  return( sol_status = kCutOff );
+  }
+
+ return( kUnEval );
+
+ }  // end( CPXMILPSolver::certify_bounds )
 
 /*--------------------------------------------------------------------------*/
 

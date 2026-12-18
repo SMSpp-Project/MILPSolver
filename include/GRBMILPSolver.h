@@ -592,6 +592,21 @@ void add_mip_starts(
 
  int guts_of_compute( void ) override;
 
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// answers compute() from the optimal basis of the last solve, if it can
+ /** The last solve of an LP that has ended optimal has left its solution,
+  * its basis and the bounds it was solved with [see keep_basis()], which
+  * MILPSolver::move_basis() moves to the bounds of the model now, with one
+  * GRBBSolve() on the factorization GUROBI has and the tolerances
+  * FeasibilityTol and OptimalityTol [see intCertifyBasis]. GUROBI itself
+  * is not called: the solution, optimal or stopped by the cutoff, is
+  * answered by the attributes kept until the next solve, as after
+  * free_workspace(). It answers nothing (kUnEval) with intFreeWorkspace,
+  * whose copy of the model has no factorization, and if GUROBI has none at
+  * hand after the bounds have changed. */
+
+ int certify_bounds( void ) override;
+
 /*--------------------------------------------------------------------------*/
 
  /** @name Get variable bounds for the problem
@@ -1056,6 +1071,13 @@ void add_mip_starts(
   };
  mutable KeptSolution f_kept;
 
+ /// for each basic variable of f_cert, -1 if it is the slack of a row whose
+ /// column is \f$ - e_i \f$, 1 otherwise [see logical_sign()]
+ std::vector< double > f_cert_tau;
+
+ /// the sign of the column of the slack of a row, by its sense
+ std::map< char , double > f_logical_sign;
+
  /// the basis of the last optimal solve, until the next one
  std::vector< int > f_vbasis;
  std::vector< int > f_cbasis;
@@ -1117,6 +1139,27 @@ void add_mip_starts(
   * @param m_status the GUROBI status the model has been found to have. */
 
  void compute_certificate( int m_status );
+
+/*--------------------------------------------------------------------------*/
+ /// keeps the solution and the basis of an optimal LP [see f_cert]
+ /** Called at the end of the solve of a continuous model: f_cert is filled
+  * if intCertifyBasis is positive, intFreeWorkspace is not, and the model
+  * is an LP with no quadratic part, no SOS and no general constraint,
+  * solved to optimality with a basis and a factorization of it [see
+  * GRBgetBasisHead()]; it is emptied otherwise. The rows are kept by their
+  * activity, the right-hand side less the slack. */
+
+ void keep_basis( int m_status );
+
+/*--------------------------------------------------------------------------*/
+ /// the sign of the column of the slack of rows of the given sense
+ /** The column that GRBBSolve() has for the slack of a row of sense
+  * \p sense is \f$ \tau e_i \f$: \f$ \tau \f$ is found once per sense,
+  * as the entry of \f$ B^{-1} e_i \f$ on the position \p k of the slack of
+  * the basic row \p i, and kept [see f_logical_sign]. Returns 0 if it is
+  * neither 1 nor -1. */
+
+ double logical_sign( char sense , int i , int k );
 
 /*--------------------------------------------------------------------------*/
  /// gives a continuous model the cutoff of this Solver, if any

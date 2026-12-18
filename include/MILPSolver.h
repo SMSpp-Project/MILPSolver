@@ -355,10 +355,11 @@ class MILPSolver : public CDASolver
    * otherwise the back-end solves the problem as usual, from that basis.
    * The value is the number of compute() in a row that may be answered in
    * this way, after which the back-end solves the problem anyway, so that
-   * the rounding of the updates does not pile up. HiGHSMILPSolver
-   * implements it, the others solve as usual whatever the value is [see
-   * get_num_certified() and get_num_solved()]. The default is 0, i.e.,
-   * never. */
+   * the rounding of the updates does not pile up. HiGHSMILPSolver,
+   * GRBMILPSolver and CPXMILPSolver implement it (the last two not with
+   * intFreeWorkspace, whose copy of the model has no factorization), the
+   * others solve as usual whatever the value is [see get_num_certified()
+   * and get_num_solved()]. The default is 0, i.e., never. */
   intCertifyBasis ,
   intLastAlgParMILP  ///< 1st allowed new int parameter for derived classes
   };
@@ -1628,6 +1629,87 @@ class MILPSolver : public CDASolver
  virtual int certify_bounds( void ) { return( kUnEval ); }
 
 /*--------------------------------------------------------------------------*/
+ /// what the last optimal solve of an LP has left [see move_basis()]
+ /** The columns and the rows of the back-end, the rows by their activity
+  * \f$ r = A x \f$ within the sides \f$ [ r^l , r^u ] \f$, each with its
+  * value, its dual value (the reduced cost of a column, the multiplier of
+  * a row, both with the sign of the back-end), its bounds and its status
+  * in the basis; the basic variables, in the order of the factorization of
+  * the back-end; the value of the objective, without constant_value. */
+
+ struct BasisCert {
+  /// the status of a column or of a row in the basis
+  enum Status : char {
+   kBasic ,    ///< basic
+   kAtLower ,  ///< nonbasic at its lower bound (lhs)
+   kAtUpper ,  ///< nonbasic at its upper bound (rhs)
+   kFree ,     ///< nonbasic, free, where it is
+   kOther      ///< any other status, which may not move
+   };
+
+  bool ready = false;  ///< the fields below are valid
+  double obj = 0;      ///< the value of the back-end, no constant_value
+  std::vector< double > col_value , col_dual , col_lower , col_upper ,
+                        col_cost;
+  std::vector< double > row_value , row_dual , row_lower , row_upper;
+  std::vector< char > col_status , row_status;
+  /// the basic variables: j >= 0 the column j, j < 0 the row - j - 1
+  std::vector< int > basic;
+  };
+
+/*--------------------------------------------------------------------------*/
+ /// moves the basis kept in f_cert to the bounds the back-end has now
+ /** The bounds now, \p cl and \p cu of the columns and \p rl and \p ru of
+  * the rows, are compared with those in f_cert. Each nonbasic variable
+  * whose bounds have changed moves to its new bound on the side of its
+  * status, which keeps the basis dual feasible if that bound is finite,
+  * the bounds are not inverted and the sign of the dual value is that of
+  * the side (with \p sgn 1 for a minimization and -1 for a maximization,
+  * up to \p dtol), or which a variable fixed by its bounds needs not; a
+  * free one stays where it is, if it is within its new bounds and its dual
+  * value is 0 up to \p dtol. A bound at least \p inf in absolute value
+  * is infinite. With \f$ \Delta x_N \f$ and \f$ \Delta r_N \f$ the
+  * moves of the nonbasic columns and rows, the basic ones move by the
+  * solution \f$ w \f$ of
+  * \f[
+  *   B w = \Delta r_N - A_N \Delta x_N
+  * \f]
+  * where \f$ A_N \f$ are the nonbasic columns and the right-hand side
+  * has \f$ \Delta r_i \f$ in each nonbasic row \f$ i \f$: the basic
+  * column in position \f$ k \f$ moves by \f$ w_k \f$, the basic row in
+  * position \f$ k \f$ by \f$ - w_k \f$. \p column subtracts from its
+  * last argument \f$ A_j \Delta x_j \f$ for the columns and the moves it
+  * is given; \p solve turns its first argument, indexed by row, into
+  * \f$ w \f$, indexed by position in f_cert.basic, as the factorization
+  * of the back-end does if the logical variable of row \f$ i \f$ has the
+  * column \f$ e_i \f$ and is \f$ - r_i \f$ up to a constant. Both
+  * return false if they cannot do it.
+  *
+  * Returns 1 if the basic variables are within their new bounds, up to
+  * \p ptol, i.e., the basis is still optimal: f_cert then holds the new
+  * solution, its value and the new bounds, which \p cl, \p cu, \p rl and
+  * \p ru are swapped with. Returns 2 if they are not, \p value being then
+  * the value of the basic solution, which is that of the dual solution of
+  * the basis, hence a lower bound for a minimization (an upper one for a
+  * maximization), without constant_value; if \p x is not nullptr, it
+  * gets the values of the columns in the basic solution. Returns 0 if the
+  * basis is not dual feasible under the new bounds, and -1 if f_cert is
+  * not that of a model of these sizes or \p column or \p solve has
+  * failed; f_cert is not changed in these three cases. */
+
+ int move_basis( std::vector< double > & cl , std::vector< double > & cu ,
+                 std::vector< double > & rl , std::vector< double > & ru ,
+                 double sgn , double inf , double ptol , double dtol ,
+                 const std::function< bool( const std::vector< int > & ,
+                                            const std::vector< double > & ,
+                                            std::vector< double > & ) > &
+                 column ,
+                 const std::function< bool( std::vector< double > & ,
+                                            std::vector< double > & ) > &
+                 solve , double & value ,
+                 std::vector< double > * x = nullptr );
+
+/*--------------------------------------------------------------------------*/
  /// scatter a LinearFunction into a CSR row of (index, value) buffers
  /** Iterate over the (variable, coefficient) pairs of \p lf and push,
   * into the back of \p out_ind / \p out_val, the (back-end column
@@ -1970,6 +2052,17 @@ class MILPSolver : public CDASolver
 
  /// compute() answered by certify_bounds() [see get_num_certified()]
  long f_num_certified = 0;
+
+ BasisCert f_cert;  ///< the basis certify_bounds() works from
+
+ /// what the last compute() has got from f_cert
+ /** 0 nothing, i.e., the results are those of the back-end, 1 the optimal
+  * solution kept in f_cert, 2 the dual bound f_cert_bound of the kept
+  * basis, the dual solution being the kept one. */
+ int f_cert_answer = 0;
+
+ /// the bound of f_cert_answer == 2, constant_value included
+ double f_cert_bound = 0;
 
  /// compute() that ran the back-end [see get_num_solved()]
  long f_num_solved = 0;

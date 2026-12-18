@@ -1114,19 +1114,33 @@ void HiGHSMILPSolver::keep_basis( int m_status )
 
  // the basic variables come with a factorization of the basis, which HiGHS
  // makes here if its last solve has not left one
+ std::vector< HighsInt > cst( nc ) , rst( nr ) , basic( nr );
  if( ( Highs_getSolution( highs , c.col_value.data() , c.col_dual.data() ,
                           c.row_value.data() , c.row_dual.data() )
        != kHighsStatusOk ) ||
-     ( Highs_getBasis( highs , c.col_status.data() , c.row_status.data() )
+     ( Highs_getBasis( highs , cst.data() , rst.data() )
        != kHighsStatusOk ) ||
-     ( nr && ( Highs_getBasicVariables( highs , c.basic.data() )
+     ( nr && ( Highs_getBasicVariables( highs , basic.data() )
                != kHighsStatusOk ) ) )
   return;
+
+ auto status = []( HighsInt st ) {
+  switch( st ) {
+   case( kHighsBasisStatusBasic ): return( BasisCert::kBasic );
+   case( kHighsBasisStatusLower ): return( BasisCert::kAtLower );
+   case( kHighsBasisStatusUpper ): return( BasisCert::kAtUpper );
+   case( kHighsBasisStatusZero ):  return( BasisCert::kFree );
+   default:                        return( BasisCert::kOther );
+   }
+  };
+ std::transform( cst.begin() , cst.end() , c.col_status.begin() , status );
+ std::transform( rst.begin() , rst.end() , c.row_status.begin() , status );
+ std::copy( basic.begin() , basic.end() , c.basic.begin() );
 
  // the factorization HiGHS has is that of this basis
  for( auto var : c.basic )
   if( ( var >= 0 ? c.col_status[ var ] : c.row_status[ - var - 1 ] ) !=
-      kHighsBasisStatusBasic )
+      BasisCert::kBasic )
    return;
 
  c.obj = Highs_getObjectiveValue( highs );
@@ -1163,7 +1177,6 @@ int HiGHSMILPSolver::certify_bounds( void )
   Highs_getRowsByRange( highs , 0 , nr - 1 , & num , rl.data() , ru.data() ,
                         & nz , nullptr , nullptr , nullptr );
 
- const double inf = Highs_getInfinity( highs );
  double ptol = 0;
  double dtol = 0;
  Highs_getDoubleOptionValue( highs , "primal_feasibility_tolerance" , & ptol );
@@ -1172,149 +1185,64 @@ int HiGHSMILPSolver::certify_bounds( void )
  Highs_getObjectiveSense( highs , & sense );
  const double sgn = ( sense == kHighsObjSenseMinimize ) ? 1 : -1;
 
- // the value of a nonbasic variable at its new bounds, NaN if the basis is
- // no longer dual feasible with it: the bound on the side of its status is
- // finite, and its reduced cost d has the sign of that side
- const double nan = std::numeric_limits< double >::quiet_NaN();
- auto at_bound = [ & ]( HighsInt st , double d , double l , double u ) {
-  switch( st ) {
-   case( kHighsBasisStatusLower ):
-    return( ( l > - inf ) && ( ( l == u ) || ( sgn * d >= - dtol ) ) ? l
-                                                                    : nan );
-   case( kHighsBasisStatusUpper ):
-    return( ( u < inf ) && ( ( l == u ) || ( sgn * d <= dtol ) ) ? u : nan );
-   case( kHighsBasisStatusZero ):
-    return( ( l <= 0 ) && ( u >= 0 ) && ( std::abs( d ) <= dtol ) ? 0.0
-                                                                   : nan );
-   default:
-    return( nan );
+ // the columns of the nonbasic variables that move
+ auto column = [ & ]( const std::vector< int > & cols ,
+                      const std::vector< double > & move ,
+                      std::vector< double > & rhs ) {
+  const HighsInt k = cols.size();
+  std::vector< HighsInt > set( cols.begin() , cols.end() ) , start( k );
+  HighsInt kn , knz;
+  if( Highs_getColsBySet( highs , k , set.data() , & kn , nullptr ,
+                          nullptr , nullptr , & knz , start.data() , nullptr ,
+                          nullptr ) != kHighsStatusOk )
+   return( false );
+  std::vector< HighsInt > index( knz );
+  std::vector< double > value( knz );
+  if( Highs_getColsBySet( highs , k , set.data() , & kn , nullptr ,
+                          nullptr , nullptr , & knz , start.data() ,
+                          index.data() , value.data() ) != kHighsStatusOk )
+   return( false );
+  for( HighsInt h = 0 ; h < k ; ++h ) {
+   const HighsInt end = ( h + 1 < k ) ? start[ h + 1 ] : knz;
+   for( HighsInt e = start[ h ] ; e < end ; ++e )
+    rhs[ index[ e ] ] -= value[ e ] * move[ h ];
    }
+  return( true );
   };
 
- // the moves of the nonbasic variables; those of the basic ones solve
- // B dx_B = - N dx_N, i.e., in the basis of HiGHS, whose logical of row i
- // is - ( A x )_i, a right-hand side of dr_i on each nonbasic row i and of
- // - A_j dx_j for each nonbasic column j
- std::vector< double > rhs( nr , 0 );
- std::vector< HighsInt > cmoved , rmoved;
- std::vector< double > cmove , rvalue;
- double dobj = 0;
-
- for( HighsInt j = 0 ; j < nc ; ++j ) {
-  if( ( ( cl[ j ] == c.col_lower[ j ] ) && ( cu[ j ] == c.col_upper[ j ] ) )
-      || ( c.col_status[ j ] == kHighsBasisStatusBasic ) )
-   continue;
-  const double v = at_bound( c.col_status[ j ] , c.col_dual[ j ] , cl[ j ] ,
-                             cu[ j ] );
-  if( std::isnan( v ) )
-   return( kUnEval );
-  if( v != c.col_value[ j ] ) {
-   cmoved.push_back( j );
-   cmove.push_back( v - c.col_value[ j ] );
-   dobj += c.col_cost[ j ] * cmove.back();
-   }
-  }
-
- for( HighsInt i = 0 ; i < nr ; ++i ) {
-  if( ( ( rl[ i ] == c.row_lower[ i ] ) && ( ru[ i ] == c.row_upper[ i ] ) )
-      || ( c.row_status[ i ] == kHighsBasisStatusBasic ) )
-   continue;
-  const double v = at_bound( c.row_status[ i ] , c.row_dual[ i ] , rl[ i ] ,
-                             ru[ i ] );
-  if( std::isnan( v ) )
-   return( kUnEval );
-  if( v != c.row_value[ i ] ) {
-   rmoved.push_back( i );
-   rvalue.push_back( v );
-   rhs[ i ] += v - c.row_value[ i ];
-   }
-  }
-
- if( ! cmoved.empty() ) {
-  const HighsInt k = cmoved.size();
-  std::vector< HighsInt > start( k );
-  Highs_getColsBySet( highs , k , cmoved.data() , & num , nullptr , nullptr ,
-                      nullptr , & nz , start.data() , nullptr , nullptr );
-  std::vector< HighsInt > index( nz );
-  std::vector< double > value( nz );
-  Highs_getColsBySet( highs , k , cmoved.data() , & num , nullptr , nullptr ,
-                      nullptr , & nz , start.data() , index.data() ,
-                      value.data() );
-  for( HighsInt h = 0 ; h < k ; ++h ) {
-   const HighsInt end = ( h + 1 < k ) ? start[ h + 1 ] : nz;
-   for( HighsInt e = start[ h ] ; e < end ; ++e )
-    rhs[ index[ e ] ] -= value[ e ] * cmove[ h ];
-   }
-  }
-
- // the indices of the nonzeros of the solution are not asked for: HiGHS
- // (1.16.1 at least) writes them wrongly when the solve has not tracked them
- std::vector< double > w( nr , 0 );
- if( std::any_of( rhs.begin() , rhs.end() ,
-                  []( double r ) { return( r != 0 ); } ) ) {
+ // one solve with the factorization of HiGHS, whose logical of row i is
+ // - ( A x )_i; the indices of the nonzeros of the solution are not asked
+ // for: HiGHS (1.16.1 at least) writes them wrongly when the solve has not
+ // tracked them
+ auto solve = [ & ]( std::vector< double > & rhs ,
+                     std::vector< double > & w ) {
   HighsInt wnz = 0;
-  if( Highs_getBasisSolve( highs , rhs.data() , w.data() , & wnz , nullptr )
-      != kHighsStatusOk ) {
-   c.ready = false;  // no factorization at hand
-   return( kUnEval );
-   }
-  }
+  return( Highs_getBasisSolve( highs , rhs.data() , w.data() , & wnz ,
+                               nullptr ) == kHighsStatusOk );
+  };
 
- // the basic variables that move or whose bounds have changed, which have
- // to be within their bounds; the others are as the last solve left them
- std::vector< std::pair< HighsInt , double > > bvalue;
- bool feasible = true;
- for( HighsInt k = 0 ; k < nr ; ++k ) {
-  const HighsInt var = c.basic[ k ];
-  double v , l , u;
-  bool changed;
-  if( var >= 0 ) {
-   v = c.col_value[ var ] + w[ k ];
-   l = cl[ var ];
-   u = cu[ var ];
-   changed = ( l != c.col_lower[ var ] ) || ( u != c.col_upper[ var ] );
-   dobj += c.col_cost[ var ] * w[ k ];
-   }
-  else {
-   const HighsInt i = - var - 1;
-   v = c.row_value[ i ] - w[ k ];
-   l = rl[ i ];
-   u = ru[ i ];
-   changed = ( l != c.row_lower[ i ] ) || ( u != c.row_upper[ i ] );
-   }
-  if( ( w[ k ] == 0 ) && ( ! changed ) )
-   continue;
-  if( ( v < l - ptol ) || ( v > u + ptol ) )
-   feasible = false;
-  bvalue.emplace_back( var , v );
+ double value = 0;
+ const int res = move_basis( cl , cu , rl , ru , sgn ,
+                             Highs_getInfinity( highs ) , ptol , dtol ,
+                             column , solve , value );
+ if( res < 0 ) {
+  c.ready = false;  // no factorization at hand
+  return( kUnEval );
   }
 
  f_lp_cutoff_stop = false;
  f_roundoff_optimum = false;
 
- if( feasible ) {  // still optimal: the new solution is the one kept
-  for( std::size_t h = 0 ; h < cmoved.size() ; ++h )
-   c.col_value[ cmoved[ h ] ] += cmove[ h ];
-  for( std::size_t h = 0 ; h < rmoved.size() ; ++h )
-   c.row_value[ rmoved[ h ] ] = rvalue[ h ];
-  for( const auto & [ var , v ] : bvalue )
-   if( var >= 0 )
-    c.col_value[ var ] = v;
-   else
-    c.row_value[ - var - 1 ] = v;
-  c.col_lower.swap( cl );
-  c.col_upper.swap( cu );
-  c.row_lower.swap( rl );
-  c.row_upper.swap( ru );
-  c.obj += dobj;
+ if( res == 1 ) {  // still optimal: the new solution is the one kept
   f_cert_answer = 1;
   return( sol_status = kOK );
   }
 
  // the value of the basic solution is the one of the dual solution of the
  // basis, a bound that may reach the cutoff
- const double bound = c.obj + dobj + constant_value;
- if( ( sgn > 0 ) ? ( bound >= UpCutOff ) : ( bound <= LwCutOff ) ) {
+ const double bound = value + constant_value;
+ if( ( res == 2 ) &&
+     ( ( sgn > 0 ) ? ( bound >= UpCutOff ) : ( bound <= LwCutOff ) ) ) {
   f_cert_answer = 2;
   f_cert_bound = bound;
   return( sol_status = kCutOff );

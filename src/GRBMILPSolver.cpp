@@ -1326,6 +1326,8 @@ int GRBMILPSolver::guts_of_compute( void )
 
  // the solution kept from the previous solve is about to be replaced
  f_kept.valid = false;
+ f_cert.ready = false;
+ f_cert_answer = 0;  // the results are those of GUROBI
 
  // figure out which API function is to be called - - - - - - - - - - - - - -
  bool is_qp = false;
@@ -1630,6 +1632,9 @@ int GRBMILPSolver::guts_of_compute( void )
    }
   }
 
+ // what certify_bounds() starts from at the next compute()
+ keep_basis( m_status );
+
  // with intFreeWorkspace, an LP optimal or stopped by the cutoff, whose
  // solution is all in X, Pi and RC, does without the workspace of GUROBI
  // until the next solve [see free_workspace()]
@@ -1641,6 +1646,305 @@ int GRBMILPSolver::guts_of_compute( void )
  return( sol_status );
 
  }  // end( GRBMILPSolver::guts_of_compute )
+
+/*--------------------------------------------------------------------------*/
+
+void GRBMILPSolver::keep_basis( int m_status )
+{
+ f_cert.ready = false;
+ if( ( certify_basis <= 0 ) || free_ws || ( sol_status != kOK ) ||
+     ( m_status != GRB_OPTIMAL ) ||
+     ( ( int_vars > 0 ) && ( relax_int_vars == 0 ) ) || ( numquadrows > 0 ) )
+  return;
+
+ auto m = updated_model();
+ int n = 0 , r = 0 , mip = 1 , qp = 1 , qcp = 1 , nsos = 1 , ngen = 1;
+ int nq = 1 , msense = 1;
+ if( GRBgetintattr( m , GRB_INT_ATTR_NUMVARS , & n ) ||
+     GRBgetintattr( m , GRB_INT_ATTR_NUMCONSTRS , & r ) ||
+     GRBgetintattr( m , GRB_INT_ATTR_IS_MIP , & mip ) ||
+     GRBgetintattr( m , GRB_INT_ATTR_IS_QP , & qp ) ||
+     GRBgetintattr( m , GRB_INT_ATTR_IS_QCP , & qcp ) ||
+     GRBgetintattr( m , GRB_INT_ATTR_NUMSOS , & nsos ) ||
+     GRBgetintattr( m , GRB_INT_ATTR_NUMGENCONSTRS , & ngen ) ||
+     GRBgetintattr( m , GRB_INT_ATTR_NUMQCONSTRS , & nq ) ||
+     GRBgetintattr( m , GRB_INT_ATTR_MODELSENSE , & msense ) ||
+     mip || qp || qcp || nsos || ngen || nq )
+  return;
+
+ auto & c = f_cert;
+ c.col_value.resize( n );
+ c.col_dual.resize( n );
+ c.col_lower.resize( n );
+ c.col_upper.resize( n );
+ c.col_cost.resize( n );
+ c.col_status.resize( n );
+ c.row_value.resize( r );
+ c.row_dual.resize( r );
+ c.row_lower.resize( r );
+ c.row_upper.resize( r );
+ c.row_status.resize( r );
+ c.basic.resize( r );
+
+ std::vector< int > vb( n ) , cb( r ) , head( r );
+ std::vector< char > sns( r );
+ std::vector< double > rhs( r ) , slack( r );
+ if( n && ( GRBgetdblattrarray( m , GRB_DBL_ATTR_X , 0 , n ,
+                                c.col_value.data() ) ||
+            GRBgetdblattrarray( m , GRB_DBL_ATTR_RC , 0 , n ,
+                                c.col_dual.data() ) ||
+            GRBgetdblattrarray( m , GRB_DBL_ATTR_LB , 0 , n ,
+                                c.col_lower.data() ) ||
+            GRBgetdblattrarray( m , GRB_DBL_ATTR_UB , 0 , n ,
+                                c.col_upper.data() ) ||
+            GRBgetdblattrarray( m , GRB_DBL_ATTR_OBJ , 0 , n ,
+                                c.col_cost.data() ) ||
+            GRBgetintattrarray( m , GRB_INT_ATTR_VBASIS , 0 , n ,
+                                vb.data() ) ) )
+  return;
+ if( r && ( GRBgetdblattrarray( m , GRB_DBL_ATTR_PI , 0 , r ,
+                                c.row_dual.data() ) ||
+            GRBgetdblattrarray( m , GRB_DBL_ATTR_RHS , 0 , r ,
+                                rhs.data() ) ||
+            GRBgetdblattrarray( m , GRB_DBL_ATTR_SLACK , 0 , r ,
+                                slack.data() ) ||
+            GRBgetcharattrarray( m , GRB_CHAR_ATTR_SENSE , 0 , r ,
+                                 sns.data() ) ||
+            GRBgetintattrarray( m , GRB_INT_ATTR_CBASIS , 0 , r ,
+                                cb.data() ) ||
+            GRBgetBasisHead( m , head.data() ) ) )
+  return;
+ if( GRBgetdblattr( m , GRB_DBL_ATTR_OBJVAL , & c.obj ) )
+  return;
+
+ for( int j = 0 ; j < n ; ++j )
+  switch( vb[ j ] ) {
+   case( GRB_BASIC ):            c.col_status[ j ] = BasisCert::kBasic; break;
+   case( GRB_NONBASIC_LOWER ):   c.col_status[ j ] = BasisCert::kAtLower;
+                                 break;
+   case( GRB_NONBASIC_UPPER ):   c.col_status[ j ] = BasisCert::kAtUpper;
+                                 break;
+   case( GRB_SUPERBASIC ):       c.col_status[ j ] = BasisCert::kFree; break;
+   default:                      c.col_status[ j ] = BasisCert::kOther;
+   }
+
+ // the rows by their activity, the right-hand side less the slack, within
+ // the sides that the sense gives; a nonbasic row is at the side closer to
+ // its activity, an equality one at the side that the sign of its dual
+ // value gives
+ const double sgn = msense;
+ for( int i = 0 ; i < r ; ++i ) {
+  c.row_value[ i ] = rhs[ i ] - slack[ i ];
+  c.row_lower[ i ] = ( sns[ i ] == GRB_LESS_EQUAL ) ? - GRB_INFINITY
+                                                    : rhs[ i ];
+  c.row_upper[ i ] = ( sns[ i ] == GRB_GREATER_EQUAL ) ? GRB_INFINITY
+                                                       : rhs[ i ];
+  if( cb[ i ] == GRB_BASIC )
+   c.row_status[ i ] = BasisCert::kBasic;
+  else
+   if( c.row_lower[ i ] == c.row_upper[ i ] )
+    c.row_status[ i ] = ( sgn * c.row_dual[ i ] >= 0 ) ? BasisCert::kAtLower
+                                                        : BasisCert::kAtUpper;
+   else
+    c.row_status[ i ] =
+     ( std::abs( c.row_value[ i ] - c.row_lower[ i ] ) <=
+       std::abs( c.row_value[ i ] - c.row_upper[ i ] ) ) ?
+     BasisCert::kAtLower : BasisCert::kAtUpper;
+  }
+
+ // the basic variables, in the order of the factorization of GUROBI, which
+ // is that of this basis
+ f_cert_tau.assign( r , 1 );
+ for( int k = 0 ; k < r ; ++k ) {
+  if( ( head[ k ] < 0 ) || ( head[ k ] >= n + r ) )
+   return;
+  if( head[ k ] < n ) {
+   c.basic[ k ] = head[ k ];
+   if( c.col_status[ head[ k ] ] != BasisCert::kBasic )
+    return;
+   continue;
+   }
+  const int i = head[ k ] - n;
+  c.basic[ k ] = - i - 1;
+  if( c.row_status[ i ] != BasisCert::kBasic )
+   return;
+  f_cert_tau[ k ] = logical_sign( sns[ i ] , i , k );
+  if( f_cert_tau[ k ] == 0 )
+   return;
+  }
+
+ c.ready = true;
+
+ }  // end( GRBMILPSolver::keep_basis )
+
+/*--------------------------------------------------------------------------*/
+
+double GRBMILPSolver::logical_sign( char sense , int i , int k )
+{
+ if( auto it = f_logical_sign.find( sense ) ; it != f_logical_sign.end() )
+  return( it->second );
+
+ int r = 0;
+ GRBgetintattr( model , GRB_INT_ATTR_NUMCONSTRS , & r );
+ int bi = i;
+ double one = 1;
+ GRBsvec b = { 1 , & bi , & one };
+ std::vector< int > ind( r );
+ std::vector< double > val( r );
+ GRBsvec x = { 0 , ind.data() , val.data() };
+ if( GRBBSolve( model , & b , & x ) )
+  return( 0 );
+
+ double p = 0;
+ for( int t = 0 ; t < x.len ; ++t )
+  if( x.ind[ t ] == k )
+   p = x.val[ t ];
+ const double tau = ( std::abs( p - 1 ) <= 1e-9 ) ? 1 :
+                    ( std::abs( p + 1 ) <= 1e-9 ) ? -1 : 0;
+ if( tau != 0 )
+  f_logical_sign[ sense ] = tau;
+ return( tau );
+
+ }  // end( GRBMILPSolver::logical_sign )
+
+/*--------------------------------------------------------------------------*/
+
+int GRBMILPSolver::certify_bounds( void )
+{
+ f_cert_answer = 0;
+ auto & c = f_cert;
+ if( ! c.ready )
+  return( kUnEval );
+
+ if( free_ws || ( numquadrows > 0 ) ||
+     ( ( int_vars > 0 ) && ( relax_int_vars == 0 ) ) ) {
+  c.ready = false;  // not the problem whose basis is kept
+  return( kUnEval );
+  }
+
+ // the bounds that the Modification have changed are digested
+ auto m = updated_model();
+ int n = 0 , r = 0 , mip = 1 , qp = 1 , msense = 1;
+ if( GRBgetintattr( m , GRB_INT_ATTR_NUMVARS , & n ) ||
+     GRBgetintattr( m , GRB_INT_ATTR_NUMCONSTRS , & r ) ||
+     GRBgetintattr( m , GRB_INT_ATTR_IS_MIP , & mip ) ||
+     GRBgetintattr( m , GRB_INT_ATTR_IS_QP , & qp ) ||
+     GRBgetintattr( m , GRB_INT_ATTR_MODELSENSE , & msense ) || mip || qp ||
+     ( std::size_t( n ) != c.col_value.size() ) ||
+     ( std::size_t( r ) != c.row_value.size() ) ) {
+  c.ready = false;
+  return( kUnEval );
+  }
+
+ // the bounds now
+ std::vector< double > cl( n ) , cu( n ) , rl( r ) , ru( r ) , side( r );
+ std::vector< char > sns( r );
+ if( ( n && ( GRBgetdblattrarray( m , GRB_DBL_ATTR_LB , 0 , n , cl.data() ) ||
+              GRBgetdblattrarray( m , GRB_DBL_ATTR_UB , 0 , n ,
+                                  cu.data() ) ) ) ||
+     ( r && ( GRBgetdblattrarray( m , GRB_DBL_ATTR_RHS , 0 , r ,
+                                  side.data() ) ||
+              GRBgetcharattrarray( m , GRB_CHAR_ATTR_SENSE , 0 , r ,
+                                   sns.data() ) ) ) ) {
+  c.ready = false;
+  return( kUnEval );
+  }
+ for( int i = 0 ; i < r ; ++i ) {
+  rl[ i ] = ( sns[ i ] == GRB_LESS_EQUAL ) ? - GRB_INFINITY : side[ i ];
+  ru[ i ] = ( sns[ i ] == GRB_GREATER_EQUAL ) ? GRB_INFINITY : side[ i ];
+  }
+
+ double ptol = 1e-6;
+ double dtol = 1e-6;
+ GRBgetdblparam( GRBgetenv( m ) , GRB_DBL_PAR_FEASIBILITYTOL , & ptol );
+ GRBgetdblparam( GRBgetenv( m ) , GRB_DBL_PAR_OPTIMALITYTOL , & dtol );
+
+ // the columns of the nonbasic variables that move
+ auto column = [ & ]( const std::vector< int > & cols ,
+                      const std::vector< double > & move ,
+                      std::vector< double > & rhs ) {
+  std::vector< int > ind( r );
+  std::vector< double > val( r );
+  for( std::size_t h = 0 ; h < cols.size() ; ++h ) {
+   int nz = 0 , beg = 0;
+   if( GRBgetvars( m , & nz , & beg , ind.data() , val.data() , cols[ h ] ,
+                   1 ) )
+    return( false );
+   for( int e = 0 ; e < nz ; ++e )
+    rhs[ ind[ e ] ] -= val[ e ] * move[ h ];
+   }
+  return( true );
+  };
+
+ // one solve with the factorization of GUROBI, the moves of the activities
+ // of the basic rows with the sign of their slacks [see logical_sign()]
+ auto solve = [ & ]( std::vector< double > & rhs ,
+                     std::vector< double > & w ) {
+  std::vector< int > bind;
+  std::vector< double > bval;
+  for( int i = 0 ; i < r ; ++i )
+   if( rhs[ i ] != 0 ) {
+    bind.push_back( i );
+    bval.push_back( rhs[ i ] );
+    }
+  GRBsvec b = { int( bind.size() ) , bind.data() , bval.data() };
+  std::vector< int > xind( r );
+  std::vector< double > xval( r );
+  GRBsvec x = { 0 , xind.data() , xval.data() };
+  if( GRBBSolve( m , & b , & x ) )
+   return( false );
+  for( int t = 0 ; t < x.len ; ++t ) {
+   if( ( x.ind[ t ] < 0 ) || ( x.ind[ t ] >= r ) )
+    return( false );
+   w[ x.ind[ t ] ] = f_cert_tau[ x.ind[ t ] ] * x.val[ t ];
+   }
+  return( true );
+  };
+
+ double value = 0;
+ const int res = move_basis( cl , cu , rl , ru , msense , GRB_INFINITY ,
+                             ptol , dtol , column , solve , value );
+ if( res < 0 ) {
+  c.ready = false;  // no factorization at hand
+  return( kUnEval );
+  }
+
+ // the attributes of the solution, as free_workspace() keeps them
+ KeptSolution kept;
+ kept.objbound_err = GRB_ERROR_DATA_NOT_AVAILABLE;
+ kept.rc = c.col_dual;
+ kept.pi = c.row_dual;
+
+ if( res == 1 ) {  // still optimal: the new solution is the one kept
+  kept.status = GRB_OPTIMAL;
+  kept.solcount = 1;
+  kept.objval = c.obj;
+  kept.x = c.col_value;
+  f_kept = std::move( kept );
+  f_kept.valid = true;
+  f_cert_answer = 1;
+  return( sol_status = kOK );
+  }
+
+ // the value of the basic solution is the one of the dual solution of the
+ // basis, a bound that may reach the cutoff; there is no primal solution,
+ // as after a dual simplex stopped by the Cutoff [see set_lp_cutoff()]
+ const double bound = value + constant_value;
+ if( ( res == 2 ) &&
+     ( ( msense > 0 ) ? ( bound >= UpCutOff ) : ( bound <= LwCutOff ) ) ) {
+  kept.status = GRB_CUTOFF;
+  kept.solcount = 0;
+  kept.objval = std::numeric_limits< double >::quiet_NaN();
+  f_kept = std::move( kept );
+  f_kept.valid = true;
+  f_cert_answer = 2;
+  f_cert_bound = bound;
+  return( sol_status = kCutOff );
+  }
+
+ return( kUnEval );
+
+ }  // end( GRBMILPSolver::certify_bounds )
 
 /*--------------------------------------------------------------------------*/
 
@@ -1957,9 +2261,10 @@ Solver::OFValue GRBMILPSolver::get_lb( void )
     case( kStopTime ):
      sol_int_attr( GRB_INT_ATTR_STATUS , &m_status );
      // stopped by the Cutoff of a dual simplex [see set_lp_cutoff()]: the
-     // optimum is proven not to be below it, which is the bound
+     // optimum is proven not to be below it, which is the bound, or below
+     // the dual bound of the kept basis [see certify_bounds()]
      if( m_status == GRB_CUTOFF ) {
-      lower_bound = UpCutOff;
+      lower_bound = ( f_cert_answer == 2 ) ? f_cert_bound : UpCutOff;
       break;
       }
 
@@ -2149,9 +2454,10 @@ Solver::OFValue GRBMILPSolver::get_ub( void )
     case( kStopTime ):
      sol_int_attr( GRB_INT_ATTR_STATUS , &m_status );
      // stopped by the Cutoff of a dual simplex [see set_lp_cutoff()]: the
-     // optimum is proven not to be above it, which is the bound
+     // optimum is proven not to be above it, which is the bound, or above
+     // the dual bound of the kept basis [see certify_bounds()]
      if( m_status == GRB_CUTOFF ) {
-      upper_bound = LwCutOff;
+      upper_bound = ( f_cert_answer == 2 ) ? f_cert_bound : LwCutOff;
       break;
       }
      

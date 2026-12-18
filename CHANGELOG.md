@@ -120,6 +120,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   answered so and those that ran the back-end; `test_certify_basis` checks
   both answers against a solve from scratch
 
+- `intCertifyBasis` in `GRBMILPSolver` and `CPXMILPSolver`, with one
+  `GRBBSolve()` or `CPXftran()` on the factorization of the back-end and
+  the answer kept as the solution is after `intFreeWorkspace`, with which
+  they answer nothing; the logic is shared by the three back-ends in
+  `MILPSolver::move_basis()`, which works on the rows by their activity,
+  and `test_certify_basis` requires the three to answer some steps
+
 ### Changed
 
 - the Doxygen of `CPXMILPSolver`, `GRBMILPSolver`, `HiGHSMILPSolver` and
