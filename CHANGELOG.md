@@ -377,6 +377,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instead of with the interior point once more, and its message names the
   QP solvers it has tried, instead of the active set alone.
 
+- `HiGHSMILPSolver` returns `kError` on a QP that none of its attempts has
+  solved, writing in the log which Solver or stabilization to use instead,
+  rather than throwing `std::runtime_error`, which ended the whole process
+  when the QP was, e.g., the master problem of a bundle.
+
 - a problem that a `:MILPSolver` refuses when it is loaded (quadratic rows,
   or integer variables not relaxed, in the convex QP back-ends) is loaded
   again by the next `compute()`, through the protected `refuse()` that

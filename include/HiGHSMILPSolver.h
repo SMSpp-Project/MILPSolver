@@ -155,9 +155,9 @@ namespace SMSpp_di_unipi_it {
  *   columns bounded;
  *
  * - a QP that none of these attempts solves is unbounded if checked to
- *   be, and throws std::runtime_error otherwise, saying which Solver or
- *   stabilization to use instead, rather than returning a solution that is
- *   not there;
+ *   be, and otherwise compute() returns kError, rather than a solution that
+ *   is not there, and writes in the log (if any, with intLogVerb >= 1)
+ *   which Solver or stabilization to use instead;
  *
  * - a QP that the active set declares optimal with a primal-dual objective
  *   error (the info primal_dual_objective_error of HiGHS) larger than
