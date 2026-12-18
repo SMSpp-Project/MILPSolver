@@ -188,11 +188,16 @@ int main( int argc , char ** argv )
   std::cout << "HiGHS_VERSION is " << HiGHS_VERSION << std::endl;
  }
 
- for( int i = 0 ;
-      Highs_getOptionName( highsenv , i , &name ) == kHighsStatusOk ;
-             ++i ) {
-
-  if( strlen( name ) == 0 ) {
+ // the options are read up to the first index that HiGHS refuses, so that
+ // the advanced ones are read too (Highs_getNumOptions() counts only the
+ // others); HiGHS >= 1.16 writes that refusal in its log as an error, hence
+ // the log is turned off
+ Highs_setBoolOptionValue( highsenv , "output_flag" , 0 );
+ for( int i = 0 ; ; ++i ) {
+  name = nullptr;
+  if( ( Highs_getOptionName( highsenv , i , &name ) != kHighsStatusOk ) ||
+      ( strlen( name ) == 0 ) ) {
+   free( name );  // Highs_getOptionName() allocates it even on a refusal
    break;
   }
 
@@ -218,6 +223,7 @@ int main( int argc , char ** argv )
     return( 1 );
 
   }
+  free( name );
  }
 
  // Generate defs file

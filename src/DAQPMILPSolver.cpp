@@ -538,6 +538,23 @@ int DAQPMILPSolver::guts_of_compute( void )
  // from scratch with 10 and then 100 times as many
  const int cycle_tol = d_settings.cycle_tol;
  int retry = 0;
+
+ // with a singular H, a solve from scratch may also end unbounded on a
+ // problem with an optimum (DAQP 0.11 and 0.12): DAQP takes a step along
+ // the last proximal step d as one with no curvature if d'Hd <= zero_tol
+ // max_j |H_jj| d'd, and the components of d along the zero diagonal of H,
+ // stopped by constraints already active, may make d'd large enough for
+ // this to hold while the others have curvature (the primal master problem
+ // of a bundle method with t small, whose H is 1/t on the directions and 0
+ // on the values of the components): the solve is repeated from scratch
+ // once with zero_tol / max_j |H_jj|, with which a direction with no
+ // curvature at all still has none
+ const double zero_tol = d_settings.zero_tol;
+ double hmax = 0;
+ for( int i = 0 ; i < d_n ; ++i )
+  hmax = std::max( hmax ,
+		   std::abs( d_dq.H[ std::size_t( i ) * d_n + i ] ) );
+ bool tol_retry = false;
  for( bool cold = false ; ; cold = true ) {
   bool warm = false;  // true if the solve starts from a working set
   if( d_loaded || ( ! d_has_work ) || cold ) {
@@ -583,6 +600,7 @@ int DAQPMILPSolver::guts_of_compute( void )
     d_exitflag = flag;
     d_loaded = false;
     d_settings.cycle_tol = cycle_tol;
+    d_settings.zero_tol = zero_tol;
     return( sol_status = decode_exitflag( flag ) );
     }
    d_has_work = true;
@@ -612,11 +630,19 @@ int DAQPMILPSolver::guts_of_compute( void )
    continue;
    }
 
+  if( ( d_exitflag == DAQP_EXIT_UNBOUNDED ) && ( cold || ( ! warm ) ) &&
+      ( ! tol_retry ) && ( hmax > 1 ) ) {
+   tol_retry = true;
+   d_settings.zero_tol = zero_tol / hmax;
+   continue;
+   }
+
   if( cold || ( ! warm ) || ( ( d_exitflag != DAQP_EXIT_UNBOUNDED ) &&
                               ( d_exitflag != DAQP_EXIT_INFEASIBLE ) ) )
    break;
   }
  d_settings.cycle_tol = cycle_tol;
+ d_settings.zero_tol = zero_tol;
 
  // with a singular H (the proximal-point iterations) DAQP may take a problem
  // unbounded below for an infeasible one: the rows are feasible if the same

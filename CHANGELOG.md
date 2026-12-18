@@ -323,6 +323,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `CPXMILPSolver` gives the solutions of the pool of CPLEX, whose size
   `intMaxSol` sets, through `new_var_solution()`, the better ones first
   after the incumbent; they were kept by CPLEX and never read
+- `DAQPMILPSolver` solves again from scratch, once, with `zero_tol` divided
+  by the largest diagonal entry of H, a QP with a singular H that DAQP
+  0.11 and 0.12 end as unbounded: DAQP takes a step along the last
+  proximal step d as one with no curvature when d'Hd is below `zero_tol`
+  times that entry times d'd, which the components of d on the zero
+  diagonal of H, stopped by active bounds, can make true while the others
+  have curvature, e.g., in the primal master problem of the bundle with a
+  small t (1/t on the directions, 0 on the values of the components), as
+  `tests/SMS++/PolyhedralFunctionBlock` found with `intDAQPWarmStart` 0 and
+  with the `DAQPMILPSolver` before the reuse of the workspace; `test_qp`
+  solves this QP with `DAQPMILPSolver`
+- `highs_pars` turns off the log of HiGHS before reading its options up to
+  the first index that `Highs_getOptionName()` refuses, a refusal that
+  HiGHS 1.16 writes as an error in the log of every build ("Index 167
+  passed to getOptionName is not in the valid range"), and frees the name
+  that `Highs_getOptionName()` allocates
 
 - `PERMONMILPSolver` solves the master problems that it declared divergent
   at once and those whose Hessian is zero: its divergence test, turned off

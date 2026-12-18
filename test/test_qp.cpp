@@ -51,6 +51,16 @@
  *   MILPSolver::previous_row_index() the second one where it was, one row
  *   further down, and each other row and column in its place.
  *
+ * - semidefinite QP: min v_0 + v_1 + 5e7 ( d_0^2 + d_1^2 ) s.t.
+ *   -0.9 d_0 >= 10.01, v_0 >= -1760.8, v_1 >= -448.2, whose optimum is at
+ *   v = ( -1760.8 , -448.2 ) and d = ( -10.01 / 0.9 , 0 ), as the primal
+ *   master problem of a bundle method with t = 1e-8 and a single vertical
+ *   linearization: zero on the diagonal of H for v and 1e8 for d, which
+ *   DAQP 0.11 and 0.12 solved from scratch call unbounded. It is solved by
+ *   DAQPMILPSolver alone, since at this scale some of the other Solvers
+ *   are not meant to be accurate (OSQPMILPSolver, ClarabelMILPSolver) or
+ *   to take a semidefinite H (QPMADMILPSolver, QuadProgMILPSolver).
+ *
  * - KKT check: the QP is solved again with dblKKTTol set to the tolerance
  *   on the solution of the Solver, which has to return kOK with the
  *   residuals of MILPSolver::get_kkt_residuals() within it (the dual ones
@@ -680,6 +690,73 @@ static int test_miqp( const Ability & ab )
 
 /*--------------------------------------------------------------------------*/
 
+/// semidefinite QP of the file comment: the value and the solution
+
+static int test_semidef( const Ability & ab )
+{
+ if( ab.name != "DAQPMILPSolver" )
+  return( 0 );
+
+ auto block = new AbstractBlock;
+ auto sub = new AbstractBlock( block );
+ auto x = new std::vector< ColVariable >( 4 );  // v_0 , v_1 , d_0 , d_1
+ sub->add_static_variable( * x , "x" );
+
+ auto lb = new std::vector< LBConstraint >( 2 );
+ const double vlb[ 2 ] = { -1760.8 , -448.2 };
+ for( int i = 0 ; i < 2 ; ++i ) {
+  ( * lb )[ i ].set_variable( & ( * x )[ i ] , eNoMod );
+  ( * lb )[ i ].set_lhs( vlb[ i ] , eNoMod );
+  }
+ sub->add_static_constraint( * lb , "lb" );
+
+ auto row = new FRowConstraint;
+ const double a[ NV ] = { 0 , 0 , -0.9 , 0 , 0 , 0 };
+ make_row( * x , a , 10.01 , Inf< double >() , * row );
+ sub->add_static_constraint( * row , "row" );
+
+ QuadFunction::v_coeff_triple diag = { { & ( * x )[ 0 ] , 1 , 0 } ,
+				       { & ( * x )[ 1 ] , 1 , 0 } ,
+				       { & ( * x )[ 2 ] , 0 , 5e7 } ,
+				       { & ( * x )[ 3 ] , 0 , 5e7 } };
+ auto obj = new FRealObjective( sub , new DQuadFunction( std::move( diag ) ) );
+ obj->set_sense( Objective::eMin , eNoMod );
+ sub->set_objective( obj , eNoMod );
+
+ block->add_nested_Block( sub );
+ auto robj = new FRealObjective( block , new LinearFunction() );
+ robj->set_sense( Objective::eMin , eNoMod );
+ block->set_objective( robj , eNoMod );
+
+ const double d0 = -10.01 / 0.9;
+ const double xs[ 4 ] = { -1760.8 , -448.2 , d0 , 0 };
+ const double val = -1760.8 - 448.2 + 5e7 * d0 * d0;
+
+ auto s = new_solver( ab.name );
+ double value;
+ std::string why;
+ bool ok = run( s , block , true , value , why ) && close( value , val );
+ for( int i = 0 ; ok && ( i < 4 ) ; ++i )
+  ok = std::abs( ( * x )[ i ].get_value() - xs[ i ] ) <=
+       ab.xtol * std::max( 1.0 , std::abs( xs[ i ] ) );
+ std::cout << ab.name << ", semidefinite QP: ";
+ if( why.empty() )
+  std::cout << "value = " << value << " (" << val << " expected)";
+ else
+  std::cout << why;
+ std::cout << ( ok ? " -> OK" : " -> KO" ) << std::endl;
+
+ try {
+  block->unregister_Solver( s );
+  }
+ catch( ... ) {}
+ delete s;
+ delete block;
+ return( ! ok );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 /// Modifications: each one solved again and compared with a fresh Solver
 
 static int test_mods( const Ability & ab )
@@ -862,6 +939,8 @@ int main( int argc , char ** argv )
     }
 
   failures += test_miqp( ab );
+
+  failures += test_semidef( ab );
 
   failures += test_mods( ab );
 
