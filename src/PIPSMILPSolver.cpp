@@ -731,8 +731,10 @@ std::string PIPSMILPSolver::pips_dbl_par_map( idx_type par ) const
 {
  switch( par ) {
   case( dblMaxTime ): return( "IPM_TIMELIMIT" );
-  case( dblRelAcc ):  return( "OUTER_BICG_TOL" );
   }
+ // dblRelAcc is not mapped: the tolerances at which the IPM of PIPS stops
+ // are no options of PIPS, and OUTER_BICG_TOL is that of the BiCGStab of
+ // the linear systems, not a gap
 
  if( ( par >= dblFirstPIPSPar ) && ( par < dblLastAlgParPIPS ) )
   return( SMSpp_to_PIPS_dbl_pars[ par - dblFirstPIPSPar ] );

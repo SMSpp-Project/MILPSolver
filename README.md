@@ -84,7 +84,22 @@ Currently available derived classes are:
   unbounded continuous ones when there are integer variables; it needs no
   external library, and it is meant for problems with few rows: one whose
   nodes have a dual with many rows, degenerate (e.g., the dual master
-  problem of a bundle method with hundreds of cuts), is out of its reach
+  problem of a bundle method with hundreds of cuts), is out of its reach,
+  and the shift weakens the bounds of the nodes where many integer
+  variables are free, so that a Hessian singular on tens of binary
+  variables may take thousands of nodes; the data of each depth of the
+  search are kept between two solves that only change the costs or the
+  sides
+
+- `FASTQPARelaxationSolver`, the `FASTQPAMILPSolver` as a `RelaxationSolver`
+  of a branch-and-bound driver such as `BranchAndXSolver`: each node is an
+  interval of values of the next integer variable in the order of
+  `FASTQPAMILPSolver`, bounded by the dual of the relaxation at its value
+  closest to that of the relaxation of its father, and its children are the
+  two sides of the next variable and the rest of the interval; the
+  branchings are applied to the solver and never to the `Block`, and the
+  data of every depth are shared by the solvers of a parallel exploration
+  through the `GlobalInformation`
 
 - `DAQPMILPSolver`, providing the interface with the open-source dual
   active-set solver [DAQP](https://github.com/darnstrom/daqp) (convex QP
@@ -289,6 +304,17 @@ actually solve MILP/LP problems. Without any of them, you can still build a
 available as a (sparse) coefficient matrix + accompanying vectors (objective,
 LHS, RHS, LB, UB) + other data structures for representing quadratic
 `Objective` / `Constraint`.
+
+With the shared libraries each back-end is a plugin of its own, named as
+its class (e.g., `libCPXMILPSolver.so`), the only binary that links its
+solver, which a program loads when it asks the factory for the class: the
+library of the module and the programs that link it need none of the
+solvers. With the makefiles this holds where the objects of the module go
+in its shared library (a program that reaches the module by a
+`makefile-c`); with the static libraries, and with the makefiles of a
+program that links the objects of the module as they are (by its
+`makefile-s`), each back-end whose solver is found is linked with the
+module, and so are all those solvers.
 
 ### Build and install with CMake
 

@@ -1042,6 +1042,11 @@ class MILPSolver : public CDASolver
   * get_var_solution() gives the incumbent. The cutoffs are not checked on
   * a continuous problem, nor with intRelaxIntVars == 2.
   *
+  * If the Block cannot be locked (or read_lock()-ed, when the solve does
+  * not write in it), compute() returns kBlockLocked without solving, as
+  * Solver::compute() prescribes, and no solution is available until the
+  * next compute().
+  *
   * Derived classes should *not* override compute(); they should instead
   * override guts_of_compute(). */
 

@@ -211,6 +211,18 @@ class CPXMILPSolver : public MILPSolver {
  /// returns the value of the current solution, if any
  OFValue get_var_value( void ) override;
 
+ /// moves to the next solution of the pool of CPLEX, if any
+ /** After a MIP solve, the first get_var_solution() writes the incumbent;
+  * each call to new_var_solution() that returns true moves to another
+  * solution of the pool of CPLEX, whose size is intMaxSol
+  * (CPXPARAM_MIP_Pool_Capacity), the better ones first, the incumbent
+  * being left out. get_var_solution() then writes it, and get_ub() (or
+  * get_lb() if the problem is to be maximized) gives its value, as
+  * Solver::new_var_solution() prescribes. The order is that of the
+  * solve: the next compute() starts again from the incumbent. There is no
+  * pool after a continuous solve, nor after free_workspace(). */
+ [[nodiscard]] bool new_var_solution( void ) override;
+
  /// tells whether a solution is available
  bool has_var_solution( void ) override;
 
@@ -834,6 +846,15 @@ class CPXMILPSolver : public MILPSolver {
 
  int f_cert_method = 0;  ///< the method of the solve f_cert comes from
 
+ /// the solution of the pool that get_var_solution() writes, -1 for the
+ /// incumbent [see new_var_solution()]
+ int f_pool_sol = -1;
+
+ /// the solutions of the pool in the order they are given, and the next
+ /// one, -1 if the order is still to be made
+ std::vector< int > f_pool_order;
+ int f_pool_next = -1;
+
  /// the basis kept by free_workspace(), until the next solve
  /**< The rows and the columns added or deleted in between are added to or
   * deleted from it too [see basis_add() and basis_del()]. */
@@ -1096,6 +1117,9 @@ class CPXMILPSolver : public MILPSolver {
  int sol_bestobjval( double * value ) const;
 
  int sol_x( double * x , int begin , int end ) const;
+
+ /// as sol_x(), but of the solution of the pool new_var_solution() is on
+ int cur_x( double * x , int begin , int end ) const;
 
  int sol_pi( double * pi , int begin , int end ) const;
 

@@ -39,7 +39,7 @@ module;
 #if defined( MILPSolver_MODULE_DAQP )
  #include "DAQPMILPSolver.h"
 #endif
-#include "FASTQPAMILPSolver.h"
+#include "FASTQPARelaxationSolver.h"
 #if defined( MILPSolver_MODULE_GUROBI )
  #include "GRBMILPSolver.h"
 #endif
@@ -107,6 +107,12 @@ export namespace SMSpp_di_unipi_it {
 
  // FASTQPAMILPSolver.h
  using SMSpp_di_unipi_it::FASTQPAMILPSolver;
+ using SMSpp_di_unipi_it::FQDepthData;
+ using SMSpp_di_unipi_it::FQPath;
+
+ // FASTQPARelaxationSolver.h
+ using SMSpp_di_unipi_it::FASTQPARelaxationSolver;
+ using SMSpp_di_unipi_it::FASTQPARelaxationSolverState;
 
  // GRBMILPSolver.h
 #if defined( MILPSolver_MODULE_GUROBI )

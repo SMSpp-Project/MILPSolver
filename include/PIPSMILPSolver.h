@@ -287,8 +287,12 @@ class PIPSMILPSolver : public MILPSolver
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// sets a double parameter with the given value
  /** Sets a double parameter with the given value; dblMaxTime is mapped
-  * into "IPM_TIMELIMIT" and dblRelAcc into "OUTER_BICG_TOL", any other
-  * non-PIPS parameter is handled by the base class. */
+  * into "IPM_TIMELIMIT", any other non-PIPS parameter is handled by the
+  * base class. In particular, dblRelAcc is ignored: the tolerances at
+  * which the interior point method of PIPS stops are not options of PIPS,
+  * and "OUTER_BICG_TOL", the tolerance of the BiCGStab solving its linear
+  * systems (only read if "OUTER_BICG_DYNAMIC_TOL" is false), is set by its
+  * own name. */
  void set_par( idx_type par , double value ) override;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/

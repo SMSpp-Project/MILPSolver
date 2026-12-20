@@ -192,6 +192,13 @@ add_test(NAME test_certify_basis
          COMMAND test_certify_basis
          WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
+# ----- test_lock_params --------------------------------------------------- #
+
+add_milp_test(test_lock_params test_lock_params.cpp)
+add_test(NAME test_lock_params
+         COMMAND test_lock_params
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
 # ----- labels and the status of a test that has nothing to do -------------- #
 
 # The label lets the module CI select exactly the tests exercising this module

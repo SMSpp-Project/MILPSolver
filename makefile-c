@@ -99,49 +99,40 @@ MILPSINC := $(MILPSINC) $(SMS++INC)
 MILPSLIB = $(SMS++LIB)
 ifneq ($(CPLEX_PRESENT),)
     MILPSINC := $(MILPSINC) $(libCPLEXINC)
-    MILPSLIB := $(MILPSLIB) $(libCPLEXLIB)
 endif
 ifneq ($(GUROBI_PRESENT),)
     MILPSINC := $(MILPSINC) $(libGUROBIINC)
-    MILPSLIB := $(MILPSLIB) $(libGUROBILIB)
 endif
 ifneq ($(SCIP_PRESENT),)
     MILPSINC := $(MILPSINC) $(libSCIPINC)
-    MILPSLIB := $(MILPSLIB) $(libSCIPLIB)
 endif
 ifneq ($(HiGHS_PRESENT),)
     MILPSINC := $(MILPSINC) $(libHiGHSINC)
-    MILPSLIB := $(MILPSLIB) $(libHiGHSLIB)
 endif
 
 # append PIPS-IPM++ flags only when its source tree is available
 ifneq ($(wildcard $(PIPSROOT)/Core/Interface/PIPSIPMppInterface.hpp),)
     MILPSINC := $(MILPSINC) $(libPIPSINC)
-    MILPSLIB := $(MILPSLIB) $(libPIPSLIB)
 endif
 
 # append DAQP flags only when it is installed
 ifneq ($(DAQP_PRESENT),)
     MILPSINC := $(MILPSINC) $(libDAQPINC)
-    MILPSLIB := $(MILPSLIB) $(libDAQPLIB)
 endif
 
 # append qpOASES flags only when it is installed
 ifneq ($(QPOASES_PRESENT),)
     MILPSINC := $(MILPSINC) $(libqpOASESINC)
-    MILPSLIB := $(MILPSLIB) $(libqpOASESLIB)
 endif
 
 # append Clarabel flags only when it is installed
 ifneq ($(CLARABEL_PRESENT),)
     MILPSINC := $(MILPSINC) $(libClarabelINC)
-    MILPSLIB := $(MILPSLIB) $(libClarabelLIB)
 endif
 
 # append MOSEK flags only when it is installed
 ifneq ($(MOSEK_PRESENT),)
     MILPSINC := $(MILPSINC) $(libMOSEKINC)
-    MILPSLIB := $(MILPSLIB) $(libMOSEKLIB)
 endif
 
 # append the ProxSuite flags only when it is installed (it is header-only)
@@ -152,13 +143,11 @@ endif
 # append PIQP flags only when it is installed
 ifneq ($(PIQP_PRESENT),)
     MILPSINC := $(MILPSINC) $(libPIQPINC)
-    MILPSLIB := $(MILPSLIB) $(libPIQPLIB)
 endif
 
 # append OSQP flags only when it is installed
 ifneq ($(OSQP_PRESENT),)
     MILPSINC := $(MILPSINC) $(libOSQPINC)
-    MILPSLIB := $(MILPSLIB) $(libOSQPLIB)
 endif
 
 # append the qpmad flags only when it is installed (it is header-only)
@@ -166,22 +155,18 @@ ifneq ($(QPMAD_PRESENT),)
     MILPSINC := $(MILPSINC) $(libqpmadINC)
 endif
 
-# append the quadprog flags only when it is installed (it has no header)
-ifneq ($(QUADPROG_PRESENT),)
-    MILPSLIB := $(MILPSLIB) $(libquadprogLIB)
-endif
-
 # append the HPIPM (and BLASFEO) flags only when it is installed
 ifneq ($(HPIPM_PRESENT),)
     MILPSINC := $(MILPSINC) $(libHPIPMINC)
-    MILPSLIB := $(MILPSLIB) $(libHPIPMLIB)
 endif
 
 # append the PERMON (and PETSc) flags only when it is installed
 ifneq ($(PERMON_PRESENT),)
     MILPSINC := $(MILPSINC) $(libPERMONINC)
-    MILPSLIB := $(MILPSLIB) $(libPERMONLIB)
 endif
+
+# the solvers of the back-ends, with the static libraries [see makefile]
+MILPSLIB := $(MILPSLIB) $(MILPSPLGLIB)
 
 # the objects as the shared libraries of the module and of those whose
 # objects it takes [see SMS++/lib/makefile-shared]

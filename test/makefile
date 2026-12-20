@@ -14,6 +14,7 @@
 NAMES = test_batch_fix test_cutoff_status test_cuts test_daqp_reuse \
 	test_dual test_dynamic test_fail_feas test_farkas test_free_rows \
 	test_free_workspace test_groups test_infeasible_lp test_ipm_fallback \
+	test_lock_params \
 	test_ipm_free_rows test_optimal_infeasible test_partial_solution \
 	test_qcp_dual test_qp test_quad_modify test_quad_row_modify \
 	test_reduced_costs test_stopped_bounds
@@ -67,21 +68,19 @@ clean::
 # *H   is the list of all include files
 # *INC is the -I< include directories >
 
-# core SMS++
-SMS++SDR = ../../SMS++
-include $(SMS++SDR)/lib/makefile-c
-
-# MILPSolver (without core SMS++)
+# MILPSolver and core SMS++, as the shared libraries of the makefiles, with
+# the classes that wrap an external library in their plugins [see
+# SMSppSOplugin in lib/makefile-shared of SMS++]
 MILPSSDR = ..
-include $(MILPSSDR)/makefile-s
+include $(MILPSSDR)/makefile-c
 
 # main module (linking phase) - - - - - - - - - - - - - - - - - - - - - - - -
 
 # object files
-MOBJ =  $(MILPSOBJ) $(SMS++OBJ)
+MOBJ =  $(MILPSOBJ)
 
 # libraries
-MLIB =  $(MILPSLIB) $(SMS++LIB)
+MLIB =  $(MILPSLIB)
 
 # every test is built from its own .o linked against the same modules
 $(DIR)/test_batch_fix: $(MOBJ) $(DIR)/test_batch_fix.o
@@ -116,6 +115,9 @@ $(DIR)/test_free_workspace: $(MOBJ) $(DIR)/test_free_workspace.o
 
 $(DIR)/test_groups: $(MOBJ) $(DIR)/test_groups.o
 	$(CC) -o $@ $(DIR)/test_groups.o $(MOBJ) $(MLIB) $(SW)
+
+$(DIR)/test_lock_params: $(MOBJ) $(DIR)/test_lock_params.o
+	$(CC) -o $@ $(DIR)/test_lock_params.o $(MOBJ) $(MLIB) $(SW)
 
 $(DIR)/test_infeasible_lp: $(MOBJ) $(DIR)/test_infeasible_lp.o
 	$(CC) -o $@ $(DIR)/test_infeasible_lp.o $(MOBJ) $(MLIB) $(SW)

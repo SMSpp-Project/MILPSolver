@@ -139,15 +139,15 @@ class SCIPMILPSolver : public MILPSolver
   /// whether the dual solution of a continuous problem is asked for
   /**< SCIP gives the dual values of an LP only if what it solves is the LP
    * itself, not a presolved or a reduced one: has_dual_solution() throws
-   * std::runtime_error unless this parameter has been set to a nonzero
-   * value. Setting it, whatever the value, also switches off in SCIP the
-   * presolve (presolving emphasis off), the propagation
-   * (propagating/maxroundsroot and propagating/maxrounds 0), the primal
-   * heuristics (heuristics emphasis off), the dual reductions
-   * (misc/allowstrongdualreds and misc/allowweakdualreds false) and the
-   * solutions kept from the previous solve (limits/maxorigsol 0), which
-   * stay off until they are set again by their names, or to their defaults
-   * by a ComputeConfig that is not differential. The default is 0. */
+   * std::runtime_error unless this parameter is nonzero. Setting it to a
+   * nonzero value also switches off in SCIP the presolve (presolving
+   * emphasis off), the propagation (propagating/maxroundsroot and
+   * propagating/maxrounds 0), the primal heuristics (heuristics emphasis
+   * off), the dual reductions (misc/allowstrongdualreds and
+   * misc/allowweakdualreds false) and the solutions kept from the previous
+   * solve (limits/maxorigsol 0); setting it back to 0 gives all of them
+   * their defaults in SCIP, while setting it to 0 when it is 0 changes
+   * nothing in SCIP. The default is 0. */
   intComputeDuals = intLastAlgParMILP ,
   /// First SCIP int/long parameter
   intFirstSCIPPar ,

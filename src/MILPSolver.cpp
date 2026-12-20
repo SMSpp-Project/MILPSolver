@@ -2290,16 +2290,14 @@ int MILPSolver::compute( bool changedvars )
  const bool may_separate = ( CutSepPar > 0 ) || ( relax_int_vars == 2 ) ||
                            ( kkt_tol > 0 );
 
+ // a Block that cannot be locked is reported by the return value, as
+ // Solver::compute() prescribes, and leaves no solution behind
  bool owned = f_Block->is_owned_by( f_id );
- if( ! owned ) {
-  if( may_separate ) {
-   if( ! f_Block->lock( f_id ) )
-    throw( std::runtime_error( "MILPSolver::compute: unable to lock Block" ) );
-   }
-  else
-   if( ! f_Block->read_lock() )
-    throw( std::runtime_error( "MILPSolver::compute: unable to read_lock Block"
-                               ) );
+ if( ( ! owned ) &&
+     ( ! ( may_separate ? f_Block->lock( f_id ) : f_Block->read_lock() ) ) ) {
+  sol_status = kBlockLocked;
+  unlock();
+  return( kBlockLocked );
   }
 
  // a problem refused before [see refuse()] is loaded again, rather than
@@ -5554,7 +5552,7 @@ void MILPSolver::write_dual_solution( const std::vector< double > & pi ,
       "MILPSolver::write_dual_solution: variable with index " +
       std::to_string( col ) + " is fixed to " +
       std::to_string( var.get_value() ) + ", but it has no OneVarConstraint" +
-      "with both bounds equal to the value of this variable." ) );
+      " with both bounds equal to the value of this variable." ) );
      }
     else
      if( ( ! var_is_fixed ) && ( ! lhs_con ) && ( ! rhs_con ) ) {
@@ -5563,7 +5561,7 @@ void MILPSolver::write_dual_solution( const std::vector< double > & pi ,
       if( ( ( var_lb != 0 ) && ( std::abs( var_lb ) < Inf< double >() ) ) ||
 	  ( ( var_ub != 0 ) && ( std::abs( var_ub ) < Inf< double >() ) ) )
        throw( std::logic_error(
-                "MILPSolver::get_dual_solution: variable with index " +
+                "MILPSolver::write_dual_solution: variable with index " +
 		 std::to_string( col ) + " has no OneVarConstraint." ) );
       }
     }

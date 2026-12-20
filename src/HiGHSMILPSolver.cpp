@@ -733,6 +733,13 @@ int HiGHSMILPSolver::guts_of_compute( void )
    << "HiGHS_run" << std::endl;
  }
 
+ // a run that ends in error may leave no model status at all, which says
+ // nothing of the model, and is handled as Unknown [see below]
+ const auto not_solved = []( int status ) {
+  return( ( status == kHighsModelStatusUnknown ) ||
+          ( status == kHighsModelStatusNotset ) );
+  };
+
  if( ipm_fallback_set )
   Highs_setIntOptionValue( highs , "simplex_iteration_limit" ,
                            simplex_limit );
@@ -758,10 +765,12 @@ int HiGHSMILPSolver::guts_of_compute( void )
  // If an LP is solved and then modified, the original optimal basis is used
  // to provide a starting basis for the modified LP.
  // Sometimes, HiGHS could produce an error when solving from the advanced
- // basis, returning a model status Unknown. In such cases, we can try to
- // re-solve the model from scratch.
- if( ( m_status == kHighsModelStatusUnknown ) ||
-     infeasible_optimum( m_status ) ) {
+ // basis, returning a model status Unknown, or no model status at all when
+ // the run itself ends in error (the dual simplex of HiGHS 1.15.1 does so
+ // on a badly scaled LP warm-started from the basis of the previous one,
+ // which it solves from scratch). In such cases, we can try to re-solve the
+ // model from scratch.
+ if( not_solved( m_status ) || infeasible_optimum( m_status ) ) {
   Highs_clearSolver( highs );
 
   // Call HiGHS to solve the problem
@@ -889,7 +898,7 @@ int HiGHSMILPSolver::guts_of_compute( void )
  // bind_free_rows()]. LP-only, since "solver = ipm" is not valid for MIP
  // models. The same is done with an LP whose simplex intIPMFallback has
  // stopped, which goes to the interior point
- if( ( ( m_status == kHighsModelStatusUnknown ) ||
+ if( ( not_solved( m_status ) ||
        ( m_status == kHighsModelStatusSolveError ) ||
        infeasible_optimum( m_status ) ||
        ( ipm_fallback_set &&
@@ -981,7 +990,7 @@ int HiGHSMILPSolver::guts_of_compute( void )
  // phase 1 of the primal simplex that proves it; the solution of the
  // interior point that is optimal up to rounding is kept, since the primal
  // simplex from scratch can call such a badly scaled LP unbounded
- if( ( ( m_status == kHighsModelStatusUnknown ) ||
+ if( ( not_solved( m_status ) ||
        ( m_status == kHighsModelStatusSolveError ) ||
        infeasible_optimum( m_status ) ) &&
      ( int_vars == 0 ) && ( q_hessian_nnz == 0 ) && ( ! roundoff_optimum() ) )

@@ -30,6 +30,8 @@
 /*------------------------------ INCLUDES ----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
+#include <chrono>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -42,6 +44,133 @@
 /// namespace for the Structured Modeling System++ (SMS++)
 namespace SMSpp_di_unipi_it
 {
+
+/*--------------------------------------------------------------------------*/
+/*-------------------------- STRUCT FQDepthData ----------------------------*/
+/*--------------------------------------------------------------------------*/
+/// the data of every depth of the search of FASTQPAMILPSolver
+/** FQDepthData holds what the preprocessing of FASTQPAMILPSolver computes
+ * once for every depth \f$ l \f$ of the search, i.e., for the relaxations
+ * where the first \f$ l \f$ integer variables of the fixed order are fixed:
+ * the direction \f$ z^l \f$ along which the minimum with no row moves when
+ * the \f$ l \f$-th variable is fixed, the Hessian \f$ \tilde{Q}_l =
+ * \frac{1}{4} A_l Q_l^{-1} A_l^\top \f$ of the dual and its largest
+ * eigenvalue, the parameter of the active-set estimate and, for the leaves,
+ * \f$ Q_{n_1}^{-1} \f$ and \f$ - \frac{1}{2} Q_{n_1}^{-1} A_{n_1}^\top \f$.
+ * They depend on \f$ Q + E \f$, on \f$ A \f$, on the order of the
+ * variables, on the number of shifted integer variables, on whether the
+ * continuous ones are shifted and on the parameters dblFQEpsFactor and
+ * dblFQPDTol, which are kept with them [see same_source()], but neither on
+ * \f$ c \f$ nor on \f$ b \f$, hence a change of these leaves them valid.
+ *
+ * An FQDepthData is immutable once built, and it is held by a
+ * std::shared_ptr< const FQDepthData >, so that several Solver working on
+ * the same data can share one [see FASTQPARelaxationSolver]. */
+
+struct FQDepthData
+{
+ int n = 0;                 ///< number of variables
+ int n1 = 0;                ///< number of integer variables
+ int m = 0;                 ///< number of rows
+ int nD = 0;                ///< number of shifted integer variables
+ bool prox = false;         ///< true if continuous variables are shifted
+ double eps_factor = 0;     ///< dblFQEpsFactor
+ double pd_tol = 0;         ///< dblFQPDTol
+ std::vector< int > perm;   ///< the column of each internal variable
+ std::vector< double > Qs;  ///< Q + E, dense, row-major
+ std::vector< double > A;   ///< the rows, dense, row-major
+
+ std::vector< double > Qi0;                ///< ( Q + E )^{-1}
+ std::vector< std::vector< double > > z;   ///< direction of the minimum
+ std::vector< std::vector< double > > Az;  ///< A_l z^l
+ std::vector< double > s;                  ///< z^l' Q_l z^l
+ std::vector< std::vector< double > > Qt;  ///< Hessian of the dual
+ std::vector< double > lmax;               ///< largest eigenvalue of Qt[ l ]
+ std::vector< double > eps;    ///< parameter of the active-set estimate
+ std::vector< double > Qil;    ///< Q_{n1}^{-1} of the leaves
+ std::vector< double > Wl;     ///< - Q_{n1}^{-1} A_{n1}' / 2 of the leaves
+
+ /// true if the data are computed from exactly the given ones
+ /** The comparison is exact, element by element: equal sources give equal
+  * data, the preprocessing being deterministic. */
+
+ [[nodiscard]] bool same_source( int n_ , int n1_ , int m_ , int nD_ ,
+				 bool prox_ , double eps_factor_ ,
+				 double pd_tol_ ,
+				 const std::vector< int > & perm_ ,
+				 const std::vector< double > & Qs_ ,
+				 const std::vector< double > & A_ ) const {
+  return( ( n == n_ ) && ( n1 == n1_ ) && ( m == m_ ) && ( nD == nD_ ) &&
+	  ( prox == prox_ ) && ( eps_factor == eps_factor_ ) &&
+	  ( pd_tol == pd_tol_ ) && ( perm == perm_ ) && ( Qs == Qs_ ) &&
+	  ( A == A_ ) );
+  }
+ };  // end( struct( FQDepthData ) )
+
+/*--------------------------------------------------------------------------*/
+/*---------------------------- STRUCT FQPath -------------------------------*/
+/*--------------------------------------------------------------------------*/
+/// the state of the search of FASTQPAMILPSolver along a path of the tree
+/** FQPath holds the state of the nodes along the current path of the tree,
+ * one entry per depth \f$ l = 0 , \ldots , n_1 \f$ (the node at depth
+ * \f$ l \f$ having the first \f$ l \f$ integer variables fixed), together
+ * with the incumbent of the search and what the evaluation of the last node
+ * has found. A child only writes the entries of the depths below that of
+ * its father, which are therefore those of the father when the child is
+ * left. */
+
+struct FQPath
+{
+ std::vector< std::vector< double > > xh;   ///< the minimum, no row
+ std::vector< std::vector< double > > Axh;  ///< A xh
+ std::vector< std::vector< double > > lam;  ///< the multipliers
+ std::vector< std::vector< char > > act;    ///< the active-set estimate
+ std::vector< double > fu;    ///< the value of the minimum, no row
+ std::vector< double > corr;  ///< the constant of the shift in fu
+ std::vector< double > LB;    ///< the lower bound
+ std::vector< double > v;     ///< the value of the branching variable
+ std::vector< double > dn;    ///< the next child below v
+ std::vector< double > up;    ///< the next child above v
+ std::vector< char > dn_open;  ///< whether the side below v is open
+ std::vector< char > up_open;  ///< whether the side above v is open
+ std::vector< char > side;     ///< the side of the last child
+ std::vector< double > fix;    ///< the values of the integer variables
+
+ std::vector< double > ct;     ///< the right-hand sides of the dual
+ std::vector< double > g;      ///< its gradient
+ std::vector< double > xleaf;  ///< the solution of a leaf
+
+ double UB = 0;                    ///< the incumbent, internal value
+ std::vector< double > xbest;      ///< its solution
+ std::vector< double > best_fix;   ///< its integer values
+ std::vector< double > best_lam;   ///< the multipliers of its leaf
+
+ bool accepted = false;   ///< the last node evaluated is the incumbent
+ bool postponed = false;  ///< the last node evaluated is postponed
+ bool unbounded = false;  ///< the problem is unbounded below
+ double lbu = 0;          ///< the bound with the shift of the last fixing
+ long unsolved = 0;       ///< number of leaves neither pruned nor solved
+ long prox_stops = 0;     ///< number of leaves stopped by intFQMaxProxIter
+
+ double LBmin = 0;  ///< the least bound of the pruned nodes
+ int lvl = -1;      ///< the depth of the current node
+
+ /// a side of a node whose first child has been postponed
+ struct Postponed
+ {
+  int l;                      ///< the depth of the node
+  std::vector< double > fix;  ///< its fixings
+  std::vector< double > lam;  ///< its multipliers
+  std::vector< char > act;    ///< its active-set estimate
+  double lb;                  ///< its bound
+  double v;                   ///< its branching value
+  bool down;                  ///< whether the side is the one below v
+  double r;                   ///< the next child of the side
+  };
+
+ std::vector< Postponed > later;  ///< the postponed sides
+ std::size_t next_later = 0;      ///< the next of them to explore
+ };  // end( struct( FQPath ) )
 
 /*--------------------------------------------------------------------------*/
 /*---------------------- CLASS FASTQPAMILPSolver ---------------------------*/
@@ -139,7 +268,18 @@ namespace SMSpp_di_unipi_it
  * constant: once it changes by less than 1e-6 relative for 3 iterations,
  * it is checked to be a certificate of the unboundedness, i.e., \f$ Q u =
  * 0 \f$, \f$ A u \leq 0 \f$ and \f$ c^\top u < 0 \f$ within the
- * tolerances, and compute() returns kUnbounded if it is.
+ * tolerances, and compute() returns kUnbounded if it is. If \f$ Q u = 0
+ * \f$ and \f$ c^\top u < 0 \f$ but some row grows along \f$ u \f$,
+ * the iterations would repeat the same step, of about \f$ | c | / ( 2
+ * \rho ) \f$, until that row is active: \f$ \bar{x}_C \f$ is moved
+ * there at once, by the largest step along \f$ u \f$ that keeps the rows
+ * feasible. Since an error \f$ \epsilon \f$ in the slack of a row moves
+ * \f$ x_C \f$ by about \f$ \epsilon / \rho \f$, the dual of each
+ * iteration is solved to dblFQProxTol times the largest component of the
+ * gradient (and 1) over \f$ 4 \rho \f$, so that a large \f$ \rho \f$
+ * (that of a Hessian with a large diagonal, e.g., the master problem of a
+ * bundle method with a small t) does not keep the residual above the
+ * tolerance.
  *
  * The problem of the Block is put in the above form as follows: a
  * maximization is negated, a row with sense 'G' is negated, an equality or
@@ -155,6 +295,12 @@ namespace SMSpp_di_unipi_it
  *   be solved within intFQMaxQPIter iterations, and compute() then returns
  *   kError (kLowPrecision if an incumbent is found); the primal master
  *   problems, and those with few rows, are solved;
+ *
+ * - the shift of the integer variables vanishes only once they are fixed,
+ *   and therefore weakens the bounds of the nodes where many of them are
+ *   free: with a Hessian singular on tens of binary variables (e.g., a Unit
+ *   Commitment with hundreds of rows) the depth-first search may explore
+ *   thousands of nodes, and find no incumbent within a short time limit;
  *
  * - a singular quadratic part of the Objective is handled as above only if
  *   the integer variables that the shift is put on have finite bounds and,
@@ -182,8 +328,13 @@ namespace SMSpp_di_unipi_it
  *   certificate is provided;
  *
  * - whenever a Modification is received the problem is loaded again whole
- *   from the Block [see MILPSolver::reload_on_modification()], and the
- *   preprocessing is done again at the next compute(). */
+ *   from the Block [see MILPSolver::reload_on_modification()], and at the
+ *   next compute() it is put again in the internal form; the data of every
+ *   depth are kept if \f$ Q + E \f$, A, the order of the variables and the
+ *   parameters they depend on have not changed [see FQDepthData], which is
+ *   the case of a change of c, of the right-hand sides or of the bounds that
+ *   neither decide the shift nor make a bound finite or infinite, and only
+ *   the minimum with no row is computed again. */
 
 class FASTQPAMILPSolver : public MILPSolver
 {
@@ -411,6 +562,20 @@ class FASTQPAMILPSolver : public MILPSolver
 
  [[nodiscard]] long get_qp_iterations( void ) const { return( f_qp_it ); }
 
+ /// returns the number of preprocessings that have built the data of
+ /// every depth, since the construction [see preprocess()]
+
+ [[nodiscard]] long get_depth_data_builds( void ) const {
+  return( f_dd_built );
+  }
+
+ /// returns the number of preprocessings that have kept the data of every
+ /// depth of the previous one, since the construction [see preprocess()]
+
+ [[nodiscard]] long get_depth_data_reuses( void ) const {
+  return( f_dd_reused );
+  }
+
 /** @} ---------------------------------------------------------------------*/
 /*------------------ METHODS FOR HANDLING THE PARAMETERS -------------------*/
 /*--------------------------------------------------------------------------*/
@@ -421,7 +586,10 @@ class FASTQPAMILPSolver : public MILPSolver
  *
  * - intMaxIter: the maximum number of nodes, the root included;
  *
- * - dblMaxTime: the time limit, in seconds;
+ * - dblMaxTime: the time limit, in seconds, checked at each depth of the
+ *   preprocessing, at each node and at each iteration of FAST-QPA and of
+ *   the proximal point, so that a node stopped by it keeps the bound of
+ *   its dual iterate;
  *
  * - dblAbsAcc and dblRelAcc: a node is pruned if its lower bound is at
  *   least the incumbent minus the larger of dblAbsAcc and dblRelAcc times
@@ -489,18 +657,107 @@ class FASTQPAMILPSolver : public MILPSolver
 
  int guts_of_compute( void ) override;
 
- /// the preprocessing depends on all the data: the problem is loaded again
+ /// the problem is loaded again on any Modification [see preprocess()]
 
  bool reload_on_modification( void ) override { return( true ); }
 
-/*--------------------------------------------------------------------------*/
-/*---------------------------- PRIVATE PART --------------------------------*/
-/*--------------------------------------------------------------------------*/
+ /// converts and preprocesses the problem if needed: kOK if all is well
+ /** Resets the results of the last solve, and if the problem has been
+  * loaded again it puts it in the internal form [see convert() and
+  * regularize()] and preprocesses it [see preprocess()]. Returns kOK if the
+  * search can start, otherwise the status of the solve: kError if Q has no
+  * shift or Q + E is not positive definite, kStopTime if dblMaxTime has
+  * stopped the preprocessing, kInfeasible if the data are; \p t0 is the
+  * start of the solve, for the log. */
 
- private:
-/*--------------------------------------------------------------------------*/
-/*--------------------------- PRIVATE METHODS ------------------------------*/
-/*--------------------------------------------------------------------------*/
+ int prepare_search( std::chrono::steady_clock::time_point t0 );
+
+ /// the cutoffs dblUpCutOff and dblLwCutOff in the internal form
+ /** \p upcut is the initial incumbent and \p lwcut the value that stops
+  * the search, both for the minimization with no constant term. */
+
+ void internal_cutoffs( double & upcut , double & lwcut ) const;
+
+ /// sizes the state of the path \p P for the current problem
+ /** The multipliers and the active sets are set to zero, and so are the
+  * counters of the leaves; the incumbent is left to the caller. */
+
+ void init_path( FQPath & P ) const;
+
+ /// sets the entry of the root of \p P: the minimum with no row
+ void set_root( FQPath & P ) const;
+
+ /// the value under which a node is pruned against the incumbent of \p P
+ [[nodiscard]] double cut( const FQPath & P ) const;
+
+ /// evaluates the node at depth \p cl of \p P, whose data are set
+ /** Returns the lower bound of the node, after having made it the incumbent
+  * of \p P if it is a leaf whose solution is better than that; P.lbu is
+  * then the bound with the constant of the shift of the variable fixed
+  * last, by which a side may be closed, and P.accepted tells whether the
+  * node has become the incumbent. The dual starts from the multipliers of
+  * the entry \p cl of \p P and, if \p use_act, from its active set; with
+  * \p capped and no incumbent, a node whose dual does not converge within
+  * 3 m + 20 iterations is postponed (P.postponed). */
+
+ double eval_node( FQPath & P , int cl , bool use_act , bool capped );
+
+ /// the value of the branching variable of the node at depth \p l of \p P
+ /// and the first child of each side
+ /** The value \f$ v_l \f$ of the \f$ l \f$-th integer variable in the
+  * optimum of the relaxation of the node is \f$ \hat{x}_l - \frac{1}{2
+  * s^l} \lambda^\top A_l z^l \f$, and the first child below (above) it is
+  * \f$ \lfloor v_l \rfloor \f$ (\f$ \lfloor v_l \rfloor + 1 \f$), within
+  * the window of the variable. */
+
+ void setup_children( FQPath & P , int l ) const;
+
+ /// the next child \p r of the node at depth \p l of \p P, if any
+ /** The closer to \f$ v_l \f$ of the next children of the two open sides,
+  * the side below on ties; false if both sides are closed. */
+
+ bool next_child( FQPath & P , int l , double & r ) const;
+
+ /// moves the entry \p l + 1 of \p P to the child fixing x_l to \p r
+ /** The minimum with no row moves along \f$ z^l \f$ by \f$ \alpha = r -
+  * \hat{x}_l \f$ and its value grows by \f$ \alpha^2 s^l \f$, in O(n + m);
+  * the multipliers and the active set of the entry are not touched. */
+
+ void move_to_child( FQPath & P , int l , double r ) const;
+
+ /// moves to the child as move_to_child(), and starts its multipliers and
+ /// its active set from those of the father [see intFQWarmStart]
+
+ void make_child( FQPath & P , int l , double r ) const;
+
+ /// closes the side of the node at depth \p l of its last child
+ void close_side( FQPath & P , int l ) const;
+
+ /// the depth-first search of the subtree of the node at depth \p base
+ /** The node is P.lvl; with \p first_full, its first child is not
+  * postponed; \p lwcut stops the search [see internal_cutoffs()]. Returns
+  * kOK if the subtree is explored, otherwise the status that stops it. */
+
+ int search( FQPath & P , int base , bool first_full , double lwcut );
+
+ /// solves again the leaf of the incumbent of \p P, and sets f_lam
+ /** With intFQPostSolve and continuous variables the leaf of the incumbent
+  * is solved again from scratch to dblFQPostOptTol (the proximal-point
+  * iterations from its solution), and the incumbent of \p P is replaced
+  * if it is not worse. */
+
+ void post_solve( FQPath & P );
+
+ /// the data of every depth of the current problem, built afresh
+ /** Returns nullptr if Q + E is not positive definite, or if dblMaxTime has
+  * stopped the construction, f_timed_out telling it. A derived class may
+  * take them from elsewhere, as long as they are those of the current
+  * problem [see FQDepthData::same_source()]. */
+
+ virtual std::shared_ptr< const FQDepthData > depth_data( void );
+
+ /// true if \p dd is computed from the current problem
+ [[nodiscard]] bool depth_data_fits( const FQDepthData & dd ) const;
 
  /// puts the problem of MILPSolver in the form min x'Qx + c'x , Ax <= b
 
@@ -514,7 +771,13 @@ class FASTQPAMILPSolver : public MILPSolver
 
  bool regularize( void );
 
- /// computes the data of every depth; false if Q + E is not positive definite
+ /// prepares the data of every depth; false if Q + E is not positive definite
+ /** The data of the last preprocessing are kept if they are those of the
+  * current problem [see depth_data_fits()], i.e., if neither \f$ Q + E
+  * \f$, nor A, nor the order of the variables, nor dblFQEpsFactor and
+  * dblFQPDTol have changed, otherwise they are built again [see
+  * depth_data()]; then the minimum with no row is computed. It is also
+  * false if stopped by dblMaxTime, f_timed_out telling it. */
 
  bool preprocess( void );
 
@@ -528,6 +791,10 @@ class FASTQPAMILPSolver : public MILPSolver
  void dual_hessian( int l , const std::vector< double > & Qi ,
 		    std::vector< double > & Qt ) const;
 
+ /// true once dblMaxTime is reached, which is then remembered
+
+ bool time_up( void );
+
  /// solves the dual of a node at depth \p l by FAST-QPA
  /** Solves \f$ \min \{ q( \lambda ) = \lambda^\top \tilde{Q}_l \lambda +
   * \tilde{c}^\top \lambda \,:\, \lambda \geq 0 \} \f$ starting from \p lam
@@ -535,8 +802,8 @@ class FASTQPAMILPSolver : public MILPSolver
   * q( \lambda ) \leq \f$ \p qcut. On return \p lam, \p act, \p g (the
   * gradient) and \p qv (the value) are those of the last iterate. Returns
   * 0 if optimal within \p tol, 1 if stopped by \p qcut, 2 if stopped by the
-  * iteration limit, 3 if the line search has failed and 4 if a multiplier
-  * has gone past \p lam_big. */
+  * iteration limit or by dblMaxTime, 3 if the line search has failed and 4
+  * if a multiplier has gone past \p lam_big. */
 
  int fast_qpa( int l , const double * ct , double qcut , double tol ,
 	       double * lam ,
@@ -588,12 +855,20 @@ class FASTQPAMILPSolver : public MILPSolver
  bool recession( const std::vector< double > & cb ,
 		 const std::vector< double > & u ) const;
 
+ /// the step along \p u to the first row that it makes active, \p slack
+ /// being the slack of the rows, if \p u keeps Q constant and decreases f
+ /// [see recession()], and 0 otherwise [see prox_leaf()]
+
+ double drift_step( const std::vector< double > & cb ,
+		    const std::vector< double > & u ,
+		    const double * slack ) const;
+
  /// the largest eigenvalue of the symmetric \p k x \p k matrix \p M
 
  static double max_eigenvalue( std::vector< double > M , int k );
 
 /*--------------------------------------------------------------------------*/
-/*--------------------------- PRIVATE FIELDS -------------------------------*/
+/*-------------------------- PROTECTED FIELDS ------------------------------*/
 /*--------------------------------------------------------------------------*/
 
  // the parameters
@@ -603,6 +878,8 @@ class FASTQPAMILPSolver : public MILPSolver
  bool f_int_bounds_rows = false;         ///< intFQIntBoundsAsRows
  int f_max_qp_iter = 1000;               ///< intFQMaxQPIter
  int f_it_cap = Inf< int >();            ///< a tighter limit, if any
+ double f_t_end = Inf< double >();       ///< when dblMaxTime is reached
+ bool f_timed_out = false;               ///< dblMaxTime has been reached
  bool f_post_solve = true;               ///< intFQPostSolve
  bool f_fq_prox = true;                  ///< intFQProx
  int f_max_prox_iter = 100000;           ///< intFQMaxProxIter
@@ -661,19 +938,14 @@ class FASTQPAMILPSolver : public MILPSolver
  bool f_bound_ok = true;       ///< false if an unbounded one is
 
  // the data of each depth l: those of l < f_n1 are the ones of the
- // branching, the last of f_Qt , f_lmax and f_eps is the one of the leaves
+ // branching, the last of Qt , lmax and eps is the one of the leaves
 
- std::vector< std::vector< double > > f_z;   ///< direction of the minimum
- std::vector< std::vector< double > > f_Az;  ///< A_l z^l
- std::vector< double > f_s;                  ///< z^l' Q_l z^l
- std::vector< std::vector< double > > f_Qt;  ///< Hessian of the dual
- std::vector< double > f_lmax;  ///< largest eigenvalue of f_Qt[ l ]
- std::vector< double > f_eps;   ///< parameter of the active-set estimate
+ std::shared_ptr< const FQDepthData > f_dd;  ///< the data of each depth
+ long f_dd_built = 0;   ///< number of preprocessings that have built them
+ long f_dd_reused = 0;  ///< number of those that have kept them
 
  std::vector< double > f_xroot;  ///< minimum of the objective with no row
  double f_froot = 0;             ///< its value
- std::vector< double > f_Qil;    ///< Q_l^{-1} of the leaves
- std::vector< double > f_Wl;     ///< - Q_l^{-1} A_l' / 2 of the leaves
 
  // the workspace of FAST-QPA
 
@@ -694,6 +966,12 @@ class FASTQPAMILPSolver : public MILPSolver
  long f_qp_it = 0;                ///< number of iterations of FAST-QPA
  long f_root_it = 0;              ///< number of them at the root
  long f_prox_it = 0;              ///< number of proximal-point iterations
+
+/*--------------------------------------------------------------------------*/
+/*---------------------------- PRIVATE PART --------------------------------*/
+/*--------------------------------------------------------------------------*/
+
+ private:
 
 /*--------------------------------------------------------------------------*/
 
