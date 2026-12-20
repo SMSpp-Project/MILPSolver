@@ -611,6 +611,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   primal residual when `has_dual_solution()` throws, as that of
   `SCIPMILPSolver` does without `intComputeDuals`, rather than letting the
   exception out of `compute()`
+- the check of the optimality conditions (`dblKKTTol`) weighs the
+  gradient and the value of each `Objective` by its weight in the problem
+  (`Block::get_objective_weight()`), as the back-ends do: without it the
+  multipliers of the bounds were off by the gradient times one minus the
+  weight, and the gap of a right solution was of the order of the
+  objective, e.g., 0.95 on the scenario subproblems of a two-stage program
+  with 20 scenarios of weight 1/20
 - `intThrowReducedCostException` has default 0 in `get_dflt_int_par()` and
   in the Doxygen, as in the constructor, whereas a `ComputeConfig` with
   `f_diff == 0` set it to 1 and a new Solver had it at 0

@@ -924,7 +924,8 @@ double MILPSolver::check_kkt( void )
   return( rp );
   }
 
- // the gradient of the Objective, as that of a minimization
+ // the gradient of the Objective, as that of a minimization, each Function
+ // with the weight of its Objective in the problem [see objective_weight()]
  const double sgn = objsense < 0 ? -1 : 1;
  std::vector< double > z( numcols , 0 );
  double fx = 0;
@@ -937,15 +938,16 @@ double MILPSolver::check_kkt( void )
   auto f = memo_cast< C05Function * >( obj->get_function() );
   if( ! f )
    return( rp );
+  const double w = objective_weight( f );
   f->compute();
-  fx += f->get_value();
+  fx += w * f->get_value();
   std::vector< Function::FunctionValue > g( f->get_num_active_var() );
   f->get_linearization_coefficients( g.data() );
   for( Index k = 0 ; k < g.size() ; ++k ) {
    auto j = index_of_variable(
 		static_cast< const ColVariable * >( f->get_active_var( k ) ) );
    if( ( j >= 0 ) && ( j < numcols ) )
-    z[ j ] += sgn * g[ k ];
+    z[ j ] += sgn * w * g[ k ];
    }
   }
 

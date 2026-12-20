@@ -386,8 +386,11 @@ class MILPSolver : public CDASolver
    * and checks it against the Block itself, with the convention of the duals
    * of write_dual_solution(). For the problem written as
    * \f$ \min \{ f(x) : l \leq A x \leq u , \underline{x} \leq x \leq
-   * \overline{x} \} \f$ (a maximization is checked as the minimization of
-   * \f$ - f \f$), with \f$ \pi = - y \f$ the multipliers of the rows,
+   * \overline{x} \} \f$, where \f$ f \f$ is the sum of the Function of
+   * each Objective times its weight in the problem [see
+   * Block::get_objective_weight()] (a maximization is checked as the
+   * minimization of \f$ - f \f$), with \f$ \pi = - y \f$ the multipliers
+   * of the rows,
    * \f$ y \f$ being their get_dual(), and
    * \f$ z = \nabla f(x) - A^\top \pi \f$ the ones of the bounds, three
    * residuals are measured:
