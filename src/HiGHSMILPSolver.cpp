@@ -1647,6 +1647,13 @@ void HiGHSMILPSolver::get_var_solution( Configuration * solc )
   return;
   }
 
+ int primal_sol_status;
+ if( ( Highs_getIntInfoValue( highs , "primal_solution_status" ,
+                              & primal_sol_status ) == kHighsStatusError ) ||
+     ( primal_sol_status == kHighsSolutionStatusNone ) )
+  throw( std::logic_error( "HiGHSMILPSolver::get_var_solution: "
+                           "no solution available" ) );
+
  // sized as the model of HiGHS, which may have the slacks of the free rows
  // after the columns of the Block [see bind_free_rows()]
  std::vector< double > col_value( Highs_getNumCol( highs ) );
@@ -1766,6 +1773,13 @@ void HiGHSMILPSolver::get_dual_solution( Configuration * solc )
   MILPSolver::write_dual_solution( pi , rc , solc );
   return;
   }
+
+ int dual_sol_status;
+ if( ( Highs_getIntInfoValue( highs , "dual_solution_status" ,
+                              & dual_sol_status ) == kHighsStatusError ) ||
+     ( dual_sol_status == kHighsSolutionStatusNone ) )
+  throw( std::logic_error( "HiGHSMILPSolver::get_dual_solution: "
+                           "no dual solution available" ) );
 
  // sized as the model of HiGHS [see get_var_solution()]
  std::vector< double > col_value( Highs_getNumCol( highs ) );

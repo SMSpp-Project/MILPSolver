@@ -319,6 +319,9 @@ class HiGHSMILPSolver : public MILPSolver {
  bool has_var_solution( void ) override;
 
  /// writes the current solution in the Block
+ /** It throws std::logic_error if HiGHS has no primal information (e.g.,
+  * a time limit hit before any solution), rather than writing in the
+  * Block the zeros or the stale values that HiGHS then keeps. */
  void get_var_solution( Configuration * solc = nullptr ) override;
 
  /// writes a given solution vector in the Block
@@ -340,6 +343,10 @@ class HiGHSMILPSolver : public MILPSolver {
  bool is_dual_feasible( void ) override;
 
  /// writes the current dual solution in the Block
+ /** It throws std::logic_error if HiGHS has no dual information (as after
+  * a MIP), rather than writing in the Block the zeros or the stale values
+  * that HiGHS then keeps; duals that HiGHS has and that are not feasible
+  * are written, is_dual_feasible() telling them apart. */
  void get_dual_solution( Configuration * solc = nullptr ) override;
 
  /// tells whether a dual unbounded direction is available

@@ -25,6 +25,7 @@
 #include <cmath>
 #include <iostream>
 #include <list>
+#include <string>
 
 #include "AbstractBlock.h"
 
@@ -461,6 +462,104 @@ int test_dynamic_in_wrapper( void ) {
 
 /*--------------------------------------------------------------------------*/
 
+int test_no_duals( void ) {
+ /* min - x , x <= 2.5 , 0 <= x <= 3 , x integer: each :MILPSolver of
+  * LPPar-nodual.txt that the build has solves it with no dual solution to
+  * give, SCIPMILPSolver because intComputeDuals is 0 (on the continuous
+  * relaxation, with the check of the optimality conditions on, which then
+  * measures the primal residual only) and HiGHSMILPSolver because it
+  * solves a MIP. compute() has to return kOK and get_dual_solution() has to
+  * throw, rather than writing in the Block duals that mean nothing. With
+  * 2.6 <= x <= 2.9 the problem is infeasible, and HiGHSMILPSolver, which
+  * then has no solution, has to throw in get_var_solution() as well. */
+
+ int failures = 0;
+
+ auto bsc = dynamic_cast< BlockSolverConfig * >(
+		     Configuration::deserialize( "LPPar-nodual.txt" ) );
+ if( ! bsc ) {
+  std::cerr << "Error: LPPar-nodual.txt is not a BlockSolverConfig"
+	    << std::endl;
+  return( 1 );
+  }
+ for( Block::Index i = bsc->num_ComputeConfig() ; i-- ; )
+  if( ! Solver::has_Solver( bsc->get_SolverName( i ) ) )
+   bsc->remove_ComputeConfig( i );
+
+ for( bool infeasible : { false , true } )
+ for( Block::Index i = 0 ; i < bsc->num_ComputeConfig() ; ++i ) {
+  const auto name = bsc->get_SolverName( i );
+  if( infeasible && ( name != "HiGHSMILPSolver" ) )
+   continue;
+  auto mip = new AbstractBlock;
+
+  auto x = new ColVariable;
+  x->set_type( ColVariable::kInteger );
+  mip->add_static_variable( *x , "x" );
+
+  auto box = new BoxConstraint;
+  box->set_variable( x );
+  box->set_lhs( infeasible ? 2.6 : 0 );
+  box->set_rhs( infeasible ? 2.9 : 3 );
+  mip->add_static_constraint( *box , "box" );
+
+  auto row = new FRowConstraint;
+  auto rf = new LinearFunction();
+  rf->add_variable( x , 1.0 );
+  row->set_function( rf );
+  row->set_lhs( - Inf< double >() );
+  row->set_rhs( 2.5 );
+  mip->add_static_constraint( *row , "row" );
+
+  auto of = new LinearFunction();
+  of->add_variable( x , - 1.0 );
+  auto objective = new FRealObjective( mip , of );
+  objective->set_sense( Objective::eMin );
+  mip->set_objective( objective );
+
+  // the i-th Solver alone
+  auto one = dynamic_cast< BlockSolverConfig * >( bsc->clone() );
+  for( Block::Index k = one->num_ComputeConfig() ; k-- ; )
+   if( k != i )
+    one->remove_ComputeConfig( k );
+  one->apply( mip );
+  one->clear();
+
+  auto solver = mip->get_registered_solvers().front();
+  const auto status = solver->compute();
+
+  bool thrown = false;
+  try {
+   if( infeasible )
+    solver->get_var_solution();
+   else
+    static_cast< CDASolver * >( solver )->get_dual_solution();
+   }
+  catch( std::exception & ) {
+   thrown = true;
+   }
+
+  const bool ok = ( status == ( infeasible ? Solver::kInfeasible
+                                           : Solver::kOK ) ) && thrown;
+  const std::string what = infeasible ? "get_var_solution()"
+                                      : "get_dual_solution()";
+  std::cout << name << ": status " << status << ", " << what
+            << ( thrown ? " throws" : " writes a solution" )
+            << ( ok ? " -> OK" : " -> KO" ) << std::endl;
+  if( ! ok )
+   ++failures;
+
+  one->apply( mip );
+  delete one;
+  delete mip;
+  }
+
+ delete bsc;
+ return( failures );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 int run() {
 
  // Test dual solution
@@ -473,8 +572,9 @@ int run() {
   }
  }
 
- // the dual of a dynamic row of a Block whose sub-Blocks carry the model
- return( test_dynamic_in_wrapper() );
+ // the dual of a dynamic row of a Block whose sub-Blocks carry the model,
+ // and no dual where the Solver has none
+ return( test_dynamic_in_wrapper() + test_no_duals() );
 }
 
 /*--------------------------------------------------------------------------*/

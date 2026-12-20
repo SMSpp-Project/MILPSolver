@@ -206,7 +206,7 @@ class MILPSolver : public CDASolver
    * fixed column with a nonzero value and no OneVarConstraint whose two
    * sides are that value, or a column that is not fixed, has no
    * OneVarConstraint and has a finite nonzero bound; with 0, that reduced
-   * cost is lost. The default is 1. */
+   * cost is lost. The default is 0. */
   intThrowReducedCostException = intLastParCDAS ,
   /// whether the rows and the columns are given names in the back-end
   /**< If nonzero, load_problem() makes a name for each row and each column
@@ -1258,7 +1258,7 @@ class MILPSolver : public CDASolver
   /** Set the "int" parameters specific of MILPSolver, together with the
   * parameters of MILPSolver that various solver actually "listens to":
   *
-  * - intThrowReducedCostException [1]: it indicates whether an exception must
+  * - intThrowReducedCostException [0]: it indicates whether an exception must
   *                                     be thrown if there is an inconsistency
   *   when a reduced cost is being stored during a call to get_dual_solution()
   *   or get_dual_direction(). The reduced cost of a Variable is stored in at

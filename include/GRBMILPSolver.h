@@ -309,7 +309,7 @@ void add_mip_starts(
   * parameters of MILPSolver that GRBMILPSolver actually "listens to" and all
   * parameters supported by Gurobi:
   *
-  * - intThrowReducedCostException [1]: it indicates whether an exception must
+  * - intThrowReducedCostException [0]: it indicates whether an exception must
   *                                     be thrown if there is an inconsistency
   *   when a reduced cost is being stored during a call to get_dual_solution()
   *   or get_dual_direction(). The reduced cost of a Variable is stored in at

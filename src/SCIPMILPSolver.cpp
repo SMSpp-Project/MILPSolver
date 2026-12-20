@@ -630,9 +630,9 @@ void SCIPMILPSolver::free_workspace( void )
   kept.has_sol = true;
   }
 
- // the duals as get_dual_solution() reads them, which is whether or not
- // SCIP says they are available [see has_dual_solution()]: they are read
- // whatever intComputeDuals says, as get_dual_solution() gives them anyway
+ // the duals, read whatever intComputeDuals says, with whether SCIP says
+ // they are available, which has_dual_solution() and get_dual_solution()
+ // check
  {
   kept.dual_available = SCIPisDualSolAvailable( scip , FALSE );
   kept.pi.resize( numrows );
@@ -912,6 +912,17 @@ bool SCIPMILPSolver::is_dual_feasible( void )
 
 void SCIPMILPSolver::get_dual_solution( Configuration * solc )
 {
+ if( ComputeDuals == 0 )
+  throw( std::runtime_error(
+             "SCIPMILPSolver::get_dual_solution: "
+             "to retrieve dual values you must specify the "
+             "intComputeDuals parameter" ) );
+
+ if( ! ( f_kept.valid ? f_kept.dual_available
+                      : SCIPisDualSolAvailable( scip , FALSE ) ) )
+  throw( std::logic_error( "SCIPMILPSolver::get_dual_solution: "
+                           "no dual solution available" ) );
+
  if( f_kept.valid ) {
   if( f_kept.has_duals ) {
    auto pi = f_kept.pi;

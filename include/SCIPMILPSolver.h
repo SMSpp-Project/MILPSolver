@@ -253,10 +253,11 @@ class SCIPMILPSolver : public MILPSolver
  bool is_dual_feasible( void ) override;
 
  /// writes the current dual solution in the Block
- /* NOTE: SCIP sometimes performs a presolve that does not allow to
-  * retrieve dual information. If this problem is found a
-  * possible solution is to set the parameter presolving/maxrounds
-  * to 0. */
+ /** As has_dual_solution(), it throws std::runtime_error if
+  * intComputeDuals is 0, since the duals that SCIP has are then those of a
+  * presolved or reduced problem; it throws std::logic_error if SCIP says
+  * that no dual solution is available, rather than writing in the Block
+  * the duals of the last LP that SCIP has solved. */
  void get_dual_solution( Configuration * solc = nullptr ) override;
 
  /// tells whether a dual unbounded direction is available

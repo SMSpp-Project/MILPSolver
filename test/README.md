@@ -18,7 +18,11 @@ Three testers for the `MILPSolver` module, each registered as a separate
 
 - `test_dual` verifies that the dual solution returned by a `:MILPSolver`
   respects the convention established by `RowConstraint`. The solver is
-  configured by `LPPar-dual.txt`.
+  configured by `LPPar-dual.txt`. It also verifies that
+  `get_dual_solution()` throws, and `compute()` gives `kOK`, for each
+  `:MILPSolver` of `LPPar-nodual.txt` that has no dual solution to give,
+  and that `get_var_solution()` of `HiGHSMILPSolver` throws on an
+  infeasible MIP.
 
 - `test_farkas` verifies that the certificate of infeasibility of each
   `:MILPSolver` of `LPPar-farkas.txt` that the build has, with the
@@ -39,7 +43,8 @@ Three testers for the `MILPSolver` module, each registered as a separate
 - `test_reduced_costs` verifies that the reduced costs become the duals of
   the bounds of the right Variable when the model has dynamic Variable in a
   Block that comes before the static ones, every registered `:MILPSolver`
-  solving a small LP whose duals are known.
+  solving a small LP whose duals are known, and that a new one of each has
+  `intThrowReducedCostException` at its default.
 
 - `test_stopped_bounds` verifies that each `:MILPSolver` of the build,
   stopped by its time limit on a continuous problem, gives on the side of

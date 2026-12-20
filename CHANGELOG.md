@@ -318,6 +318,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   dual simplex of HiGHS 1.15.1 does so on a badly scaled LP warm-started
   from the basis of the previous one (a component of a Lagrangian dual in
   the backward pass of SDDP), and solves it from scratch
+- `tools/install_milp_backends.sh` builds DAQP with `-ffp-contract=off`,
+  so that its arithmetic is not contracted into fused multiply-adds, as
+  clang does by default where the processor has them (e.g., on arm64), with
+  which DAQP found infeasible a degenerate hierarchy of the unit test of
+  `HQPBlock` that is not
+
 - `MILPSolver::compute()` returns `kBlockLocked`, as `Solver` prescribes,
   when the Block cannot be locked, rather than throwing with the mutex of
   the Solver still held; the exceptions of `write_dual_solution()` are
@@ -351,6 +357,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   HiGHS 1.16 writes as an error in the log of every build ("Index 167
   passed to getOptionName is not in the valid range"), and frees the name
   that `Highs_getOptionName()` allocates
+
+- `HPIPMMILPSolver` returns `kError` on a problem too large for the dense
+  matrices of HPIPM, instead of a segmentation fault: BLASFEO keeps the size
+  in bytes of a matrix in an int, which wraps around beyond `INT_MAX`
+  (e.g., the matrix of `n_v (2 n_v + n_g)` entries of the LQ factorization
+  of the default mode, beyond about 11500 variables, which the dual master
+  problem of the trust region with 10000 variables has), and HPIPM then
+  wrote out of the memory it was given
 
 - `PERMONMILPSolver` solves the master problems that it declared divergent
   at once and those whose Hessian is zero: its divergence test, turned off
@@ -584,6 +598,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   problem infeasible, no longer reaches it and stops the solve as if a
   cutoff had been met, which made an infeasible MIP end with `kCutOff`
   whenever the callback was set for another reason
+
+- `SCIPMILPSolver::get_dual_solution()` throws, as `has_dual_solution()`
+  does, when `intComputeDuals` is 0, and when SCIP says that no dual
+  solution is available, rather than writing in the Block the duals of a
+  presolved problem or of the last LP of the search;
+  `HiGHSMILPSolver::get_dual_solution()` throws when HiGHS has no dual
+  information (as after a MIP), rather than writing zeros or stale values,
+  and so does `HiGHSMILPSolver::get_var_solution()` when HiGHS has no
+  primal information (as after an infeasible MIP)
+- the check of the optimality conditions (`dblKKTTol`) measures only the
+  primal residual when `has_dual_solution()` throws, as that of
+  `SCIPMILPSolver` does without `intComputeDuals`, rather than letting the
+  exception out of `compute()`
+- `intThrowReducedCostException` has default 0 in `get_dflt_int_par()` and
+  in the Doxygen, as in the constructor, whereas a `ComputeConfig` with
+  `f_diff == 0` set it to 1 and a new Solver had it at 0
 
 ## [0.12.0] - 2026-11-16
 

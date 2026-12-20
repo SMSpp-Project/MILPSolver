@@ -86,6 +86,15 @@ namespace SMSpp_di_unipi_it
  *
  * - HPIPM has no time limit, hence dblMaxTime is not handled;
  *
+ * - the matrices of HPIPM are dense, and BLASFEO keeps the size in bytes
+ *   of each of them in an int: a problem for which one of them would take
+ *   more than INT_MAX bytes (e.g., one with \f$ n_v \f$ variables and
+ *   \f$ n_g \f$ general constraints, whose LQ factorization in the modes 2
+ *   and 3 of intHPIPMMode has a matrix of \f$ n_v ( 2 n_v + n_g ) \f$
+ *   entries, beyond about 11500 variables, and about 16000 in the modes 0
+ *   and 1) is not given to HPIPM, which would write out of the memory it
+ *   is given, and compute() returns kError;
+ *
  * - the value of the solution is computed from it, on \f$ H \f$ as loaded;
  *
  * - no unbounded ray or infeasibility certificate is provided, i.e., the

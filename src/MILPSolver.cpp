@@ -914,8 +914,15 @@ double MILPSolver::check_kkt( void )
  kkt_residuals[ 0 ] = rp;
 
  // the dual part needs the duals and a differentiable Objective - - - - - - -
- if( mip || ( ! linear ) || ( ! has_dual_solution() ) )
+ if( mip || ( ! linear ) )
   return( rp );
+ try {  // a back-end may throw when it is not asked for duals
+  if( ! has_dual_solution() )
+   return( rp );
+  }
+ catch( std::exception & ) {
+  return( rp );
+  }
 
  // the gradient of the Objective, as that of a minimization
  const double sgn = objsense < 0 ? -1 : 1;
@@ -4490,7 +4497,7 @@ ThinComputeInterface::idx_type MILPSolver::get_num_vstr_par( void ) const {
 int MILPSolver::get_dflt_int_par( idx_type par ) const
 {
  if( par == intThrowReducedCostException )
-  return( 1 );
+  return( 0 );
 
  if( par == intUseCustomNames )
   return( 1 );

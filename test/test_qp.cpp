@@ -68,6 +68,11 @@
  *   accuracy at 1e-2 and no polishing, has to be caught by a check at 1e-6
  *   and return kError.
  *
+ * - a QP too large for HPIPM: min sum_i x_i^2 + x_i over 12000 free
+ *   variables, for which a matrix of the LQ factorization of HPIPM would
+ *   take more bytes than an int counts, has to be refused by
+ *   HPIPMMILPSolver rather than make it write out of its memory.
+ *
  * Each model is in the only sub-Block of a root Block with an empty
  * objective, as PIPSMILPSolver needs at least one nested Block.
  *
@@ -599,6 +604,46 @@ static int test_kkt_sloppy( void )
 
 /*--------------------------------------------------------------------------*/
 
+/// a QP too large for HPIPM: HPIPMMILPSolver has to refuse it, not crash
+
+static int test_hpipm_too_large( void )
+{
+ if( ! Solver::has_Solver( "HPIPMMILPSolver" ) )
+  return( 0 );
+
+ // min sum_i x_i^2 + x_i over 12000 free variables: in the default mode
+ // the LQ factorization of HPIPM has a matrix of 2 n^2 entries, 2.3e9
+ // bytes, more than an int can count
+ const int n = 12000;
+ auto block = new AbstractBlock;
+ auto sub = new AbstractBlock( block );
+ auto x = new std::vector< ColVariable >( n );
+ sub->add_static_variable( * x , "x" );
+ QuadFunction::v_coeff_triple diag;
+ for( int i = 0 ; i < n ; ++i )
+  diag.emplace_back( & ( * x )[ i ] , 1.0 , 1.0 );
+ auto obj = new FRealObjective( sub , new DQuadFunction( std::move( diag ) ) );
+ obj->set_sense( Objective::eMin , eNoMod );
+ sub->set_objective( obj , eNoMod );
+ block->add_nested_Block( sub );
+ auto robj = new FRealObjective( block , new LinearFunction() );
+ robj->set_sense( Objective::eMin , eNoMod );
+ block->set_objective( robj , eNoMod );
+
+ auto s = new_solver( "HPIPMMILPSolver" );
+ const bool ok = refused( "HPIPMMILPSolver" , "a QP too large for HPIPM" ,
+			  s , block );
+ try {
+  block->unregister_Solver( s );
+  }
+ catch( ... ) {}
+ delete s;
+ delete block;
+ return( ! ok );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 /// MIQP: the value against the known optimum
 
 static int test_miqp( const Ability & ab )
@@ -954,6 +999,9 @@ int main( int argc , char ** argv )
 
  if( ( argc <= 1 ) || ( std::string( argv[ 1 ] ) == "OSQPMILPSolver" ) )
   failures += test_kkt_sloppy();
+
+ if( ( argc <= 1 ) || ( std::string( argv[ 1 ] ) == "HPIPMMILPSolver" ) )
+  failures += test_hpipm_too_large();
 
  std::cout << ( failures ? "Shit happened!!" : "All tests passed!!" )
 	   << std::endl;
