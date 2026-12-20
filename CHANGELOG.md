@@ -67,14 +67,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`--backend=highs`, `scip` with PaPILO, `mosek`, `pips`, `daqp`,
   `qpoases`, `proxsuite`, `piqp`, `osqp`, `qpmad`, `hpipm` with BLASFEO,
   `permon` with PETSc, `quadprog`, `clarabel`) on Linux and macOS, in place
-  of the code of `INSTALL.sh` of the umbrella, which calls it: the same
-  versions, options of CMake and directories (`$HOME/<dir>` by default),
-  with the contract of the installers of the modules of SMS++ (`--prefix`,
-  `--version`, `--jobs`, `--system`, `--env-file`, the version marker, the
-  set-aside of the old installation, exit 3 where a back-end is not
-  installed); `tools/install_milp_backends.ps1` installs SCIP, MOSEK and
-  Clarabel on Windows, in place of the code of `INSTALL.ps1`, and takes
-  SCIP 9.2.1, the version of Linux and macOS, in place of 9.0.0
+  of the code of `INSTALL.sh` of the umbrella, which calls it: each back-end
+  at a release that the script pins and its header lists (the latest one,
+  `--version` another one), in place of the head of the branch of HiGHS and
+  PIPS-IPM++ and of the latest tag at installation time, the same options of
+  CMake and directories (`$HOME/<dir>` by default), with the contract of the
+  installers of the modules of SMS++ (`--prefix`, `--version`, `--jobs`,
+  `--system`, `--env-file`, the version marker, the set-aside of the old
+  installation, exit 3 where a back-end is not installed);
+  `tools/install_milp_backends.ps1` installs SCIP, MOSEK and Clarabel on
+  Windows, in place of the code of `INSTALL.ps1`, and takes SCIP 9.2.1, the
+  version of Linux and macOS, in place of 9.0.0
 
 - `--backend=gurobi` of `tools/install_milp_backends.sh` and `.ps1`, which
   install Gurobi 13.0.1 (`--version` for another one) in place of the code

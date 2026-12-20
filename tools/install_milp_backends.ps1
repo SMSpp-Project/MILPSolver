@@ -9,16 +9,17 @@
 #                  (-Version), run interactively, whose directory is renamed  #
 #                  to the prefix (C:\Program Files\SCIPOptSuite by default)   #
 #                  and every system variable that named the old one changed   #
-#        mosek     the MSI of the latest MOSEK 12.0.x (-Version), which       #
-#                  installs into C:\Program Files\Mosek (the prefix), one     #
-#                  directory per major.minor version, and upgrades in place   #
+#        mosek     the MSI of MOSEK 12.0.3 (-Version), which installs into    #
+#                  C:\Program Files\Mosek (the prefix), one directory per     #
+#                  major.minor version, and upgrades in place                 #
 #        gurobi    the MSI of Gurobi 13.0.1 (-Version), run interactively,    #
 #                  whose directory is renamed to the prefix (C:\gurobi by     #
 #                  default) and every system variable that named the old one  #
 #                  changed                                                    #
-#        clarabel  the C interface of Clarabel (Clarabel.cpp) at its latest   #
-#                  release, built by cargo (Rust is installed by Chocolatey   #
-#                  if missing), into the prefix (C:\clarabel by default)      #
+#        clarabel  the C interface of Clarabel (Clarabel.cpp) at its release  #
+#                  0.11.1 (-Version), built by cargo (Rust is installed by    #
+#                  Chocolatey if missing), into the prefix (C:\clarabel by    #
+#                  default)                                                   #
 #                                                                             #
 #    It is idempotent:                                                        #
 #                                                                             #
@@ -122,34 +123,32 @@ function Write-Env
 # ----- END smspp installer helpers ----------------------------------------- #
 
 # Clone the repository $Url into the directory $Dir, or bring an existing
-# clone up to date, and say whether there is something new to build: with a
-# pattern (a regular expression) the clone goes to the latest tag that
-# matches it, e.g., the latest release, otherwise it follows its branch,
-# pulling what is new
-function Update-GitLatest
+# clone to the reference $Ref (a tag or a commit, the pin of the backend,
+# which -Version overrides), and say whether there is something new to build
+function Update-GitAt
 {
     param(
         [Parameter(Mandatory=$true)][string]$Url,
         [Parameter(Mandatory=$true)][string]$Dir,
-        [string]$Pattern = ""
+        [Parameter(Mandatory=$true)][string]$Ref
     )
 
     $fresh = $false
     if (-not (Test-Path (Join-Path $Dir ".git"))) {
         git clone -q $Url $Dir | Out-Null
         if ($LASTEXITCODE -ne 0) {
-            throw "Update-GitLatest: cannot clone $Url"
+            throw "Update-GitAt: cannot clone $Url"
         }
         $fresh = $true
     }
     $before = (git -C $Dir rev-parse HEAD).Trim()
-    if ($Pattern) {
+    git -C $Dir rev-parse -q --verify "$Ref^{commit}" | Out-Null
+    if ($LASTEXITCODE -ne 0) {
         git -C $Dir fetch -q --tags --force origin | Out-Null
-        $tag = git -C $Dir tag --sort=-v:refname |
-                Where-Object { $_ -match $Pattern } | Select-Object -First 1
-        if ($tag) { git -C $Dir checkout -q $tag | Out-Null }
-    } elseif (-not $fresh) {
-        git -C $Dir pull -q --ff-only | Out-Null
+    }
+    git -C $Dir checkout -q --detach "$Ref^{commit}" | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        throw "Update-GitAt: no $Ref in $Url"
     }
     git -C $Dir submodule update -q --init --recursive | Out-Null
     $after = (git -C $Dir rev-parse HEAD).Trim()
@@ -212,25 +211,15 @@ function Install-SCIP
     Write-Env BINDIR "$root\bin"
 }
 
-# MOSEK, from the MSI of the latest 12.0.x version, whose number is
-# published next to it (12.0.0 if it cannot be read); the MSI of a newer
-# version upgrades the one installed, in the same directory of its
-# major.minor version, hence nothing is set aside
+# MOSEK, from the MSI of its version 12.0.x; the MSI of a newer version
+# upgrades the one installed, in the same directory of its major.minor
+# version, hence nothing is set aside
 function Install-MOSEK
 {
     $root = if ($Prefix) { $Prefix } else { "C:\Program Files\Mosek" }
     $url = "https://download.mosek.com/stable"
-    $ver = $Version
+    $ver = if ($Version) { $Version } else { "12.0.3" }
     Write-Host "Installing or updating MOSEK..."
-    if (-not $ver) {
-        try {
-            $ver = (Invoke-WebRequest -UseBasicParsing `
-                -Uri "$url/12.0/version").Content.Trim()
-        } catch {
-            $ver = ""
-        }
-        if ($ver -notmatch '^12\.0\.[0-9]+$') { $ver = "12.0.0" }
-    }
     if (Test-VersionDiffers -Root $root -Version $ver) {
         $msi = Join-Path $env:TEMP "moseksetupwin64x86.msi"
         Invoke-WebRequest -UseBasicParsing -OutFile $msi `
@@ -291,7 +280,7 @@ function Install-Gurobi
     Write-Env BINDIR "$root\win64\bin"
 }
 
-# The C interface of Clarabel (Clarabel.cpp) at its latest release, whose
+# The C interface of Clarabel (Clarabel.cpp) at its release, whose
 # DLL is built by cargo from the Rust solver it carries as a submodule; its
 # CMake installs nothing, hence the headers are taken from its include
 # directory and the DLL and its import library are copied into its lib
@@ -300,6 +289,7 @@ function Install-Gurobi
 function Install-Clarabel
 {
     $root = if ($Prefix) { $Prefix } else { "C:\clarabel" }
+    $ver = if ($Version) { $Version } else { "0.11.1" }
     Write-Host "Installing or updating Clarabel..."
     if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
         choco install rust-ms -y --limit-output
@@ -309,8 +299,7 @@ function Install-Clarabel
     $fresh = -not (Test-Path (Join-Path $root ".git"))
     try {
         $repo = "https://github.com/oxfordcontrol/Clarabel.cpp.git"
-        if (Update-GitLatest -Url $repo -Dir $root `
-                -Pattern '^v[0-9]+\.[0-9]+\.[0-9]+$') {
+        if (Update-GitAt -Url $repo -Dir $root -Ref "v$ver") {
             Set-Location "$root\rust_wrapper"
             cargo build --release
             if ($LASTEXITCODE -ne 0) { throw "cargo could not build Clarabel" }
@@ -319,7 +308,7 @@ function Install-Clarabel
                 "target\release\clarabel_c.dll.lib" -Destination "$root\lib"
             Write-Host "... Clarabel installed successfully."
         } else {
-            Write-Host "... Clarabel already up to date."
+            Write-Host "... Clarabel already at $ver."
         }
     } catch {
         # only a new clone is removed: a failed update leaves the
