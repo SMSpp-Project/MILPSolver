@@ -148,6 +148,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `tools/install_milp_backends.sh` and `.ps1` pin HiGHS 1.16.1, SCIP 9.2.4
+  and Gurobi 13.0.4, the latest patch releases of their versions, in place
+  of 1.16.0, 9.2.1 and 13.0.1
+
 - `MILPSolver::load_problem()` writes the entries of the columns of a linear
   problem in one pass over the rows, which gives them sorted by row and with
   the repeated occurrences of a variable in a row already summed, instead of
