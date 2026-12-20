@@ -145,6 +145,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `MILPSolver::load_problem()` writes the entries of the columns of a linear
+  problem in one pass over the rows, which gives them sorted by row and with
+  the repeated occurrences of a variable in a row already summed, instead of
+  looking for each variable in every row it is active in; the matrix is the
+  same, but the load costs as much as the number of nonzeros rather than
+  the sum of the squares of the lengths of the rows, which made the long
+  rows of the DP formulation of `ThermalUnitBlock` the bulk of its
+  generation time
+
 - the Doxygen of `CPXMILPSolver`, `GRBMILPSolver`, `HiGHSMILPSolver` and
   `SCIPMILPSolver` lists the parameter of the engine onto which each
   parameter of `Solver` is mapped (as `MOSEKMILPSolver` already did), that
