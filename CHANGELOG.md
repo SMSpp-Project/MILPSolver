@@ -303,6 +303,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- the tests that have nothing to run in a build without the commercial
+  back-ends are skipped instead of failing: `test_qcp_dual` exits with 77
+  when the build has none of the back-ends of `LPPar-qcp.txt`, the batches
+  `batch-cuts`, `batch-dynamic` and `batch-dynamic-L` pass on the 77 of
+  their program, and `MILPPar.txt` of `test_cuts` names no
+  `HiGHSMILPSolver`, which separates no user cut
+
+- `tools/install_milp_backends.ps1` runs the installers of SCIP, MOSEK and
+  Gurobi unattended and stops when one of them fails: before, they waited
+  for a click, and a run where nobody clicks (a CI job) never ended.
+
 - `FASTQPAMILPSolver` solves the leaves with a singular Hessian whose
   proximal term is large, e.g., the primal master problems of a bundle
   method with a small `t` (1e-6), which ended with `intFQMaxProxIter`

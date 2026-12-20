@@ -32,7 +32,8 @@
  * ones that take quadratic rows; one that gives no duals of them is said so
  * and skipped, except CPXMILPSolver and GRBMILPSolver, which have to solve
  * the problem. The test fails if one of them does not, if any gives a
- * wrong dual or a dual direction, or if a log has an error in it.
+ * wrong dual or a dual direction, or if a log has an error in it; with none
+ * of them in the build it exits with 77, which ctest reads as "skipped".
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -152,9 +153,11 @@ int main( void )
   for( Block::Index i = 0 ; i < bsc->num_ComputeConfig() ; ++i )
    if( Solver::has_Solver( bsc->get_SolverName( i ) ) )
     ++there;
+ // with none of the :MILPSolver of LPPar-qcp.txt the test has nothing to
+ // do, and exits with 77, which ctest reads as "skipped"
  if( bsc && ( ! there ) ) {
   std::cout << "no :MILPSolver in this build" << std::endl;
-  return( 1 );
+  return( 77 );
   }
  keep_available_Solvers( bsc , "LPPar-qcp.txt" , there );
 
