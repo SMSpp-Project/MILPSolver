@@ -1347,6 +1347,24 @@ int GRBMILPSolver::guts_of_compute( void )
   DEBUG_LOG( "GUROBI problem type: MIP or LP" << std::endl );
  }
 
+ // a model that the presolve of Gurobi finds infeasible or unbounded
+ // (INF_OR_UNBD) is solved again with DualReductions = 0, which tells the
+ // two apart, as the documentation of Gurobi says, a MIP as a continuous
+ // model: kInfeasible or kUnbounded instead of the guess kUnbounded, which
+ // decode_model_status() gives to INF_OR_UNBD; nonzero if that solve fails
+ auto settle_inf_or_unbd = [ & ]( int & m_status ) -> int {
+  if( m_status != GRB_INF_OR_UNBD )
+   return( 0 );
+  int saved;
+  GRBgetintparam( GRBgetenv( model ) , GRB_INT_PAR_DUALREDUCTIONS , & saved );
+  GRBsetintparam( GRBgetenv( model ) , GRB_INT_PAR_DUALREDUCTIONS , 0 );
+  const int status = optimize_model( elapsed_iter );
+  if( ! status )
+   sol_int_attr( GRB_INT_ATTR_STATUS , & m_status );
+  GRBsetintparam( GRBgetenv( model ) , GRB_INT_PAR_DUALREDUCTIONS , saved );
+  return( status );
+  };
+
  // the actual call to GUROBI- - - - - - - - - - - - - - - - - - - - - - - - -
 
  // dispatch LP vs MIP: the MIP path is taken only if the model has integer
@@ -1389,6 +1407,10 @@ int GRBMILPSolver::guts_of_compute( void )
 
   int m_status;
   sol_int_attr( GRB_INT_ATTR_STATUS , &m_status );
+  if( int status = settle_inf_or_unbd( m_status ) ) {
+   sol_status = decode_grb_error( status );
+   return( sol_status );
+   }
 
   // a run that the callback interrupted at a cutoff is no failure, and
   // MILPSolver::compute() gives kCutOff for it
@@ -1463,26 +1485,10 @@ int GRBMILPSolver::guts_of_compute( void )
    }
   }
 
- // If Gurobi's presolve returned INF_OR_UNBD it can't tell whether the
- // model is infeasible or unbounded. Per Gurobi documentation, the way
- // to obtain a definitive answer is to set DualReductions = 0 and
- // re-optimise; we do this here so that GRBMILPSolver returns the
- // correct status (kInfeasible vs kUnbounded) instead of the previous
- // heuristic guess "kUnbounded". This matters in particular for the
- // tester comparison logic, which treats kInfeasible and kUnbounded
- // very differently (e.g., the LP-duality pair detection in dual mode,
- // and the natural-vs-linearised consistency check in primal mode).
- if( m_status == GRB_INF_OR_UNBD ) {
-  int saved;
-  GRBgetintparam( GRBgetenv( model ) , GRB_INT_PAR_DUALREDUCTIONS , & saved );
-  GRBsetintparam( GRBgetenv( model ) , GRB_INT_PAR_DUALREDUCTIONS , 0 );
-  if( int status = optimize_model( elapsed_iter ) ) {
-   GRBsetintparam( GRBgetenv( model ) , GRB_INT_PAR_DUALREDUCTIONS , saved );
-   sol_status = decode_grb_error( status );
-   return( sol_status );
-   }
-  sol_int_attr( GRB_INT_ATTR_STATUS , & m_status );
-  GRBsetintparam( GRBgetenv( model ) , GRB_INT_PAR_DUALREDUCTIONS , saved );
+ // a model that the presolve finds infeasible or unbounded, told apart
+ if( int status = settle_inf_or_unbd( m_status ) ) {
+  sol_status = decode_grb_error( status );
+  return( sol_status );
   }
 
  // a simplex started from the basis of the previous solve may stop on

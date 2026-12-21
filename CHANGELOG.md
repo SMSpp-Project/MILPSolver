@@ -311,10 +311,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `GRBMILPSolver` tells an infeasible model from an unbounded one, when the
+  presolve of Gurobi finds it infeasible or unbounded (`INF_OR_UNBD`), by
+  solving it again with `DualReductions` 0 also for a MIP, as it did for an
+  LP: a MIP so found got `kUnbounded`, also when it was infeasible.
+
 - `MILPSolver` releases the lock of its `Block` also when loading the
   problem or generating its abstract representation throws (e.g.,
   `std::bad_alloc` on a large `Block`), so that the `Block` can still be
   locked by the next `Solver` while the exception goes up
+
 - `FASTQPAMILPSolver` solves the leaves with a singular Hessian whose
   proximal term is large, e.g., the primal master problems of a bundle
   method with a small `t` (1e-6), which ended with `intFQMaxProxIter`
