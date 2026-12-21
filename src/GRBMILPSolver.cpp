@@ -1773,6 +1773,16 @@ void GRBMILPSolver::keep_basis( int m_status )
    return;
   }
 
+ // certify_bounds() takes the new bounds from MILPSolver, since digesting
+ // them in the model would lose the factorization: the basis is kept only
+ // if they are now those of the model (which, e.g., the auxiliary columns
+ // of the ranged rows are not)
+ std::vector< double > cl , cu , rl , ru;
+ if( ( ! problem_bounds( n , r , GRB_INFINITY , cl , cu , rl , ru ) ) ||
+     ( cl != c.col_lower ) || ( cu != c.col_upper ) ||
+     ( rl != c.row_lower ) || ( ru != c.row_upper ) )
+  return;
+
  c.ready = true;
 
  }  // end( GRBMILPSolver::keep_basis )
@@ -1822,8 +1832,11 @@ int GRBMILPSolver::certify_bounds( void )
   return( kUnEval );
   }
 
- // the bounds that the Modification have changed are digested
- auto m = updated_model();
+ // the model as it was solved: GRBupdatemodel() would discard the
+ // factorization of its basis, hence the bounds that the Modification have
+ // changed are not digested here, and they are read from MILPSolver [see
+ // keep_basis()]
+ auto m = model;
  int n = 0 , r = 0 , mip = 1 , qp = 1 , msense = 1;
  if( GRBgetintattr( m , GRB_INT_ATTR_NUMVARS , & n ) ||
      GRBgetintattr( m , GRB_INT_ATTR_NUMCONSTRS , & r ) ||
@@ -1837,21 +1850,10 @@ int GRBMILPSolver::certify_bounds( void )
   }
 
  // the bounds now
- std::vector< double > cl( n ) , cu( n ) , rl( r ) , ru( r ) , side( r );
- std::vector< char > sns( r );
- if( ( n && ( GRBgetdblattrarray( m , GRB_DBL_ATTR_LB , 0 , n , cl.data() ) ||
-              GRBgetdblattrarray( m , GRB_DBL_ATTR_UB , 0 , n ,
-                                  cu.data() ) ) ) ||
-     ( r && ( GRBgetdblattrarray( m , GRB_DBL_ATTR_RHS , 0 , r ,
-                                  side.data() ) ||
-              GRBgetcharattrarray( m , GRB_CHAR_ATTR_SENSE , 0 , r ,
-                                   sns.data() ) ) ) ) {
+ std::vector< double > cl , cu , rl , ru;
+ if( ! problem_bounds( n , r , GRB_INFINITY , cl , cu , rl , ru ) ) {
   c.ready = false;
   return( kUnEval );
-  }
- for( int i = 0 ; i < r ; ++i ) {
-  rl[ i ] = ( sns[ i ] == GRB_LESS_EQUAL ) ? - GRB_INFINITY : side[ i ];
-  ru[ i ] = ( sns[ i ] == GRB_GREATER_EQUAL ) ? GRB_INFINITY : side[ i ];
   }
 
  double ptol = 1e-6;
@@ -1908,6 +1910,12 @@ int GRBMILPSolver::certify_bounds( void )
   c.ready = false;  // no factorization at hand
   return( kUnEval );
   }
+
+ // the new bounds are digested now, before the solution is kept, which
+ // updated_model() would discard; the factorization goes with them, hence
+ // the next certify_bounds() needs a new solve
+ updated_model();
+ c.ready = false;
 
  // the attributes of the solution, as free_workspace() keeps them
  KeptSolution kept;

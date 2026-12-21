@@ -2766,6 +2766,47 @@ int MILPSolver::move_basis( std::vector< double > & cl ,
 
 /*--------------------------------------------------------------------------*/
 
+bool MILPSolver::problem_bounds( std::size_t nc , std::size_t nr ,
+                                 double inf , std::vector< double > & cl ,
+                                 std::vector< double > & cu ,
+                                 std::vector< double > & rl ,
+                                 std::vector< double > & ru ) const
+{
+ if( ( nc != std::size_t( numcols ) ) || ( nr != std::size_t( numrows ) ) ||
+     ( lb.size() < nc ) || ( ub.size() < nc ) || ( sense.size() < nr ) ||
+     ( rhs.size() < nr ) || ( rngval.size() < nr ) )
+  return( false );
+
+ auto cap = [ inf ]( double v ) {
+  if( v >= Inf< double >() )
+   return( inf );
+  if( v <= - Inf< double >() )
+   return( - inf );
+  return( v );
+  };
+
+ cl.resize( nc );
+ cu.resize( nc );
+ for( std::size_t j = 0 ; j < nc ; ++j ) {
+  cl[ j ] = cap( lb[ j ] );
+  cu[ j ] = cap( ub[ j ] );
+  }
+
+ rl.resize( nr );
+ ru.resize( nr );
+ for( std::size_t i = 0 ; i < nr ; ++i ) {
+  double lo , hi;
+  row_sides( int( i ) , lo , hi );
+  rl[ i ] = cap( lo );
+  ru[ i ] = cap( hi );
+  }
+
+ return( true );
+
+ }  // end( MILPSolver::problem_bounds )
+
+/*--------------------------------------------------------------------------*/
+
 bool MILPSolver::modification_in_place( const Modification * mod )
 {
  if( memo_cast< const NBModification * >( mod ) )

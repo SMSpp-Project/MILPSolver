@@ -1715,6 +1715,24 @@ class MILPSolver : public CDASolver
                  std::vector< double > * x = nullptr );
 
 /*--------------------------------------------------------------------------*/
+ /// the bounds of the problem loaded, out of the vectors of MILPSolver
+ /** Writes in \p cl and \p cu the bounds of the columns and in \p rl and
+  * \p ru the sides of the rows [see row_sides()] as lb, ub, sense, rhs and
+  * rngval have them now, i.e., with the Modification already processed,
+  * \p inf (with its sign) standing for an infinite one. This is for a
+  * back-end that loses the factorization of the kept basis when it
+  * digests the Modification in its own model [see move_basis()], and that
+  * checks, when it keeps the basis, that the bounds of its model are
+  * these. Returns false if the problem loaded has not \p nc columns and
+  * \p nr rows. */
+
+ bool problem_bounds( std::size_t nc , std::size_t nr , double inf ,
+                      std::vector< double > & cl ,
+                      std::vector< double > & cu ,
+                      std::vector< double > & rl ,
+                      std::vector< double > & ru ) const;
+
+/*--------------------------------------------------------------------------*/
  /// scatter a LinearFunction into a CSR row of (index, value) buffers
  /** Iterate over the (variable, coefficient) pairs of \p lf and push,
   * into the back of \p out_ind / \p out_val, the (back-end column

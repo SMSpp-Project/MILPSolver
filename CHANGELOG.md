@@ -148,7 +148,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the answer kept as the solution is after `intFreeWorkspace`, with which
   they answer nothing; the logic is shared by the three back-ends in
   `MILPSolver::move_basis()`, which works on the rows by their activity,
-  and `test_certify_basis` requires the three to answer some steps
+  and `test_certify_basis` requires the three to answer some steps;
+  `GRBMILPSolver` takes the new bounds from `MILPSolver::problem_bounds()`
+  and digests them in its model only after `GRBBSolve()`, since
+  `GRBupdatemodel()` discards the factorization, and keeps the basis only
+  where the bounds of its model are those of `MILPSolver` (not with ranged
+  rows, whose auxiliary columns `MILPSolver` does not have)
 
 ### Changed
 

@@ -596,14 +596,17 @@ void add_mip_starts(
  /// answers compute() from the optimal basis of the last solve, if it can
  /** The last solve of an LP that has ended optimal has left its solution,
   * its basis and the bounds it was solved with [see keep_basis()], which
-  * MILPSolver::move_basis() moves to the bounds of the model now, with one
-  * GRBBSolve() on the factorization GUROBI has and the tolerances
-  * FeasibilityTol and OptimalityTol [see intCertifyBasis]. GUROBI itself
-  * is not called: the solution, optimal or stopped by the cutoff, is
-  * answered by the attributes kept until the next solve, as after
-  * free_workspace(). It answers nothing (kUnEval) with intFreeWorkspace,
-  * whose copy of the model has no factorization, and if GUROBI has none at
-  * hand after the bounds have changed. */
+  * MILPSolver::move_basis() moves to the bounds now, with one GRBBSolve()
+  * on the factorization GUROBI has and the tolerances FeasibilityTol and
+  * OptimalityTol [see intCertifyBasis]. Since GRBupdatemodel() discards
+  * the factorization, the new bounds are those of
+  * MILPSolver::problem_bounds(), and the model digests them only after
+  * GRBBSolve(); keep_basis() keeps a basis only if the bounds of the model
+  * are those, which they are not with ranged rows. GUROBI itself is not
+  * called: the solution, optimal or stopped by the cutoff, is answered by
+  * the attributes kept until the next solve, as after free_workspace(),
+  * and the next call needs a new solve. It answers nothing (kUnEval) with
+  * intFreeWorkspace, whose copy of the model has no factorization. */
 
  int certify_bounds( void ) override;
 
