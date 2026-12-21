@@ -216,7 +216,7 @@ SMS++ lists. What follows is about building it yourself.
 
 - for `GRBMILPSolver` you will need
   [GUROBI Optimizer](https://www.gurobi.com/solutions/gurobi-optimizer)
-  10.0.0 or later, in `GUROBI_ROOT` (the directory that holds the one of
+  11.0.0 or later, in `GUROBI_ROOT` (the directory that holds the one of
   the platform, e.g., `/opt/gurobi` with `/opt/gurobi/linux64`), and a
   license of it in `~/gurobi.lic` or wherever `GRB_LICENSE_FILE` says
   (Gurobi gives [free academic

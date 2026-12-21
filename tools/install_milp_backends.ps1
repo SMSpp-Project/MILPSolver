@@ -5,14 +5,14 @@
 #    does not give (the others come from the vcpkg.json of the umbrella), one #
 #    per call, chosen by -Backend:                                            #
 #                                                                             #
-#        scip      the installer of the SCIP Optimization Suite 9.2.1         #
-#                  (-Version), run interactively, whose directory is renamed  #
+#        scip      the installer of the SCIP Optimization Suite 9.2.4         #
+#                  (-Version), run unattended, whose directory is renamed     #
 #                  to the prefix (C:\Program Files\SCIPOptSuite by default)   #
 #                  and every system variable that named the old one changed   #
 #        mosek     the MSI of MOSEK 12.0.3 (-Version), which installs into    #
 #                  C:\Program Files\Mosek (the prefix), one directory per     #
 #                  major.minor version, and upgrades in place                 #
-#        gurobi    the MSI of Gurobi 13.0.1 (-Version), run interactively,    #
+#        gurobi    the MSI of Gurobi 13.0.4 (-Version), run unattended,       #
 #                  whose directory is renamed to the prefix (C:\gurobi by     #
 #                  default) and every system variable that named the old one  #
 #                  changed                                                    #
@@ -177,13 +177,26 @@ function Update-EnvironmentVariables
     }
 }
 
+# Run an installer with no dialog and stop on a failure: an installer that
+# waits for a click never ends where nobody is there to click (3010 is the
+# code of an MSI that asks for a restart)
+function Invoke-Unattended
+{
+    param([string]$FilePath, [string[]]$ArgumentList)
+    $p = Start-Process -FilePath $FilePath -ArgumentList $ArgumentList `
+        -Wait -PassThru
+    if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) {
+        throw "$FilePath $($ArgumentList -join ' ') exited with $($p.ExitCode)"
+    }
+}
+
 # The SCIP Optimization Suite, from its installer, which puts it in
 # C:\Program Files\SCIPOptSuite <version>: the directory is renamed to the
 # prefix, which has no version in it
 function Install-SCIP
 {
     $root = if ($Prefix) { $Prefix } else { "C:\Program Files\SCIPOptSuite" }
-    $ver = if ($Version) { $Version } else { "9.2.1" }
+    $ver = if ($Version) { $Version } else { "9.2.4" }
     Write-Host "Installing or updating SCIP..."
     if (Test-VersionDiffers -Root $root -Version $ver) {
         Set-Aside -Root $root
@@ -192,7 +205,7 @@ function Install-SCIP
             $setup = Join-Path $env:TEMP $exe
             Invoke-WebRequest -UseBasicParsing -OutFile $setup `
                 -Uri "https://www.scipopt.org/download/release/$exe"
-            Start-Process -FilePath $setup -Wait
+            Invoke-Unattended -FilePath $setup -ArgumentList "/S"
             Remove-Item $setup
             $installed = "C:\Program Files\SCIPOptSuite $ver"
             Move-Item -Path $installed -Destination $root -ErrorAction Stop
@@ -224,7 +237,8 @@ function Install-MOSEK
         $msi = Join-Path $env:TEMP "moseksetupwin64x86.msi"
         Invoke-WebRequest -UseBasicParsing -OutFile $msi `
             -Uri "$url/$ver/moseksetupwin64x86.msi"
-        Start-Process -FilePath "msiexec.exe" -ArgumentList "/i", $msi -Wait
+        Invoke-Unattended -FilePath "msiexec.exe" `
+            -ArgumentList "/i", $msi, "/qn", "/norestart"
         Remove-Item $msi
         Set-InstalledVersion -Root $root -Version $ver
         Write-Host "... MOSEK installed successfully."
@@ -246,7 +260,7 @@ function Install-MOSEK
 function Install-Gurobi
 {
     $root = if ($Prefix) { $Prefix } else { "C:\gurobi" }
-    $ver = if ($Version) { $Version } else { "13.0.1" }
+    $ver = if ($Version) { $Version } else { "13.0.4" }
     Write-Host "Installing or updating Gurobi..."
     if (Test-VersionDiffers -Root $root -Version $ver) {
         Set-Aside -Root $root
@@ -256,8 +270,8 @@ function Install-Gurobi
             $setup = Join-Path $env:TEMP $msi
             Invoke-WebRequest -UseBasicParsing -OutFile $setup `
                 -Uri "https://packages.gurobi.com/$majorMinor/$msi"
-            Start-Process -FilePath "msiexec.exe" -ArgumentList "/i", $setup `
-                -Wait
+            Invoke-Unattended -FilePath "msiexec.exe" `
+                -ArgumentList "/i", $setup, "/qn", "/norestart"
             Remove-Item $setup
             $installed = "C:\gurobi" + $ver.Replace('.', '')
             Move-Item -Path $installed -Destination $root -ErrorAction Stop

@@ -17,6 +17,9 @@ for size in 10 50; do
 
     retVal=$?
     if [ $retVal -ne 0 ]; then
+      # 77: this build has nothing to run, which ctest
+      # reads as "skipped"
+      [ $retVal -eq 77 ] && exit 77
       exit 1
     fi
 

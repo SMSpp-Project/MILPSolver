@@ -222,12 +222,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- the weight of the Variable of a `Block` is its constraints weight
-  [see `Block::set_constraints_weight()`]: `MILPSolver::variable_weight()`
-  is `constraints_weight()` and `handles_variable_weight()` is
+- `GRBMILPSolver` needs Gurobi 11.0.0 or later, as `GRBcopymodeltoenv()`,
+  with which an environment refused by the license is replaced, is there
+  only since that release; CMake asks for it
+- breaking: the weight of the Variable of a `Block` is renamed its
+  constraints weight [see `Block::set_constraints_weight()`], with no alias
+  for the old names: `MILPSolver::variable_weight()` is
+  `constraints_weight()` and `handles_variable_weight()` is
   `handles_constraints_weight()`, and a constraints weight other than 1 in
   a quadratic Constraint is refused saying that the Constraint is not
   separable by `Block`, the only kind in which the weight has a meaning
+
+- `tools/install_milp_backends.sh` and `.ps1` pin HiGHS 1.16.1, SCIP 9.2.4
+  and Gurobi 13.0.4, the latest patch releases of their versions, in place
+  of 1.16.0, 9.2.1 and 13.0.1
 
 - `MILPSolver::load_problem()` writes the entries of the columns of a linear
   problem in one pass over the rows, which gives them sorted by row and with
@@ -392,6 +400,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `GRBMILPSolver` tells an infeasible model from an unbounded one, when the
+  presolve of Gurobi finds it infeasible or unbounded (`INF_OR_UNBD`), by
+  solving it again with `DualReductions` 0 also for a MIP, as it did for an
+  LP: a MIP so found got `kUnbounded`, also when it was infeasible.
+
+- `MILPSolver` releases the lock of its `Block` also when loading the
+  problem or generating its abstract representation throws (e.g.,
+  `std::bad_alloc` on a large `Block`), so that the `Block` can still be
+  locked by the next `Solver` while the exception goes up
+
+- the tests that have nothing to run in a build without the commercial
+  back-ends are skipped instead of failing: `test_qcp_dual` exits with 77
+  when the build has none of the back-ends of `LPPar-qcp.txt`, the batches
+  `batch-cuts`, `batch-dynamic` and `batch-dynamic-L` pass on the 77 of
+  their program, and `MILPPar.txt` of `test_cuts` names no
+  `HiGHSMILPSolver`, which separates no user cut
+
+- `tools/install_milp_backends.ps1` runs the installers of SCIP, MOSEK and
+  Gurobi unattended and stops when one of them fails: before, they waited
+  for a click, and a run where nobody clicks (a CI job) never ended.
+
 - `FASTQPAMILPSolver` solves the leaves with a singular Hessian whose
   proximal term is large, e.g., the primal master problems of a bundle
   method with a small `t` (1e-6), which ended with `intFQMaxProxIter`
@@ -454,6 +483,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of the default mode, beyond about 11500 variables, which the dual master
   problem of the trust region with 10000 variables has), and HPIPM then
   wrote out of the memory it was given
+
+- `tools/install_milp_backends.ps1` runs the installers of SCIP, MOSEK and
+  Gurobi unattended and stops when one of them fails: before, they waited
+  for a click, and a run where nobody clicks (a CI job) never ended.
 
 - `PERMONMILPSolver` solves the master problems that it declared divergent
   at once and those whose Hessian is zero: its divergence test, turned off

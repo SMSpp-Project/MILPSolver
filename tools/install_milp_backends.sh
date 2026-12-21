@@ -13,10 +13,10 @@
 #                                                                             #
 #    The backends, with their <dir> and the variable of their prefix, are:    #
 #                                                                             #
-#        highs      HiGHS       HiGHS_ROOT      release 1.16.0, with HiPO     #
-#        scip       scip        SCIP_ROOT       archive 9.2.1, with PaPILO    #
+#        highs      HiGHS       HiGHS_ROOT      release 1.16.1, with HiPO     #
+#        scip       scip        SCIP_ROOT       archive 9.2.4, with PaPILO    #
 #        mosek      mosek       MOSEK_ROOT      tools 12.0.3                  #
-#        gurobi     gurobi      GUROBI_ROOT     archive 13.0.1                #
+#        gurobi     gurobi      GUROBI_ROOT     archive 13.0.4                #
 #        pips       pips-ipmpp  PIPS_ROOT       release 0.3.1, Linux          #
 #        daqp       daqp        DAQP_ROOT       release 0.12.1                #
 #        qpoases    qpOASES     qpOASES_ROOT    release 3.2.2                 #
@@ -256,7 +256,7 @@ cmake_install() {
 # lib/libopenblas.so that does not exist), on macOS the Accelerate
 # framework, which needs nothing
 install_highs() {
-  local ver=${version:-1.16.0}
+  local ver=${version:-1.16.1}
   local blas=()
   echo "Installing or updating HiGHS..."
   if [ "$os" = "Linux" ]; then
@@ -281,7 +281,7 @@ install_highs() {
 # papilo, cloned into it), TBB and OpenMP; gfortran and TBB come from apt on
 # Linux, gcc and TBB from Homebrew on macOS
 install_scip() {
-  local release="scip-${version:-9.2.1}" papilo=3.0.2
+  local release="scip-${version:-9.2.4}" papilo=3.0.2
   echo "Installing or updating SCIP..."
   if version_differs "$prefix" "$release"; then
     set_aside "$prefix"
@@ -366,7 +366,7 @@ install_mosek() {
 # installation and no root, and the library takes its new path as its
 # install name. The version marker is the name of the archive
 install_gurobi() {
-  local ver=${version:-13.0.1} platform archive home lib payload
+  local ver=${version:-13.0.4} platform archive home lib payload
   case "${os}/$(uname -m)" in
     Linux/aarch64) platform=armlinux64 ;;
     Linux/*) platform=linux64 ;;
