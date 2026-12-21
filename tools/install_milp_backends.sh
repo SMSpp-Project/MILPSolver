@@ -13,38 +13,42 @@
 #                                                                             #
 #    The backends, with their <dir> and the variable of their prefix, are:    #
 #                                                                             #
-#        highs      HiGHS       HiGHS_ROOT      head of its branch, with HiPO #
+#        highs      HiGHS       HiGHS_ROOT      release 1.16.0, with HiPO     #
 #        scip       scip        SCIP_ROOT       archive 9.2.1, with PaPILO    #
-#        mosek      mosek       MOSEK_ROOT      tools of the latest 12.0.x    #
+#        mosek      mosek       MOSEK_ROOT      tools 12.0.3                  #
 #        gurobi     gurobi      GUROBI_ROOT     archive 13.0.1                #
-#        pips       pips-ipmpp  PIPS_ROOT       head of its branch, Linux     #
-#        daqp       daqp        DAQP_ROOT       latest release                #
-#        qpoases    qpOASES     qpOASES_ROOT    latest release                #
-#        proxsuite  proxsuite   proxsuite_ROOT  latest release, headers       #
-#        piqp       piqp        piqp_ROOT       latest release                #
-#        osqp       osqp        osqp_ROOT       latest release                #
-#        qpmad      qpmad       qpmad_ROOT      latest release, headers       #
-#        hpipm      hpipm       HPIPM_ROOT      latest release, with BLASFEO  #
-#        permon     permon      PERMON_ROOT     latest release, with PETSc    #
-#        quadprog   quadprog    quadprog_ROOT   latest release, under the GPL #
-#        clarabel   clarabel    Clarabel_ROOT   latest release, by cargo      #
+#        pips       pips-ipmpp  PIPS_ROOT       release 0.3.1, Linux          #
+#        daqp       daqp        DAQP_ROOT       release 0.12.1                #
+#        qpoases    qpOASES     qpOASES_ROOT    release 3.2.2                 #
+#        proxsuite  proxsuite   proxsuite_ROOT  release 0.8.4, headers        #
+#        piqp       piqp        piqp_ROOT       release 0.8.2                 #
+#        osqp       osqp        osqp_ROOT       release 1.0.0                 #
+#        qpmad      qpmad       qpmad_ROOT      release 1.5.1, headers        #
+#        hpipm      hpipm       HPIPM_ROOT      0.1.4, BLASFEO 0.1.4.3        #
+#        permon     permon      PERMON_ROOT     3.26.1, PETSc 3.26.2          #
+#        quadprog   quadprog    quadprog_ROOT   0.1.14, under the GPL         #
+#        clarabel   clarabel    Clarabel_ROOT   release 0.11.1, by cargo      #
 #                                                                             #
-#    A backend that follows a repository is built again only when the clone   #
+#    Each backend is pinned at the version above, the latest release when the #
+#    pin was last moved (for HiGHS, the one that vcpkg.json of the umbrella   #
+#    gives on Windows), which --version overrides [see                        #
+#    packaging/third_party.py of the umbrella, whose bump moves the pins]. A  #
+#    backend cloned from its repository is built again only when the clone    #
 #    has moved, and SCIP, MOSEK and Gurobi, unpacked from an archive, are     #
-#    installed again when their version (--version, else the one above)       #
-#    changes; the license of MOSEK and Gurobi is left to the user. With       #
-#    --system (when run as root on Linux) it installs by apt the packages     #
-#    that a backend needs (OpenBLAS for HiGHS, gfortran and TBB for SCIP, MPI #
-#    and MUMPS for PIPS-IPM++, bzip2 for MOSEK, cargo for Clarabel) and       #
-#    registers the libraries with ldconfig; on macOS it takes them from       #
-#    Homebrew. It accepts the arguments common to the installers of the       #
-#    modules of SMS++, and exits with 0 when the backend is there, 1 on       #
-#    failure, 2 on a wrong argument, and 3 where the backend is not installed #
-#    (PIPS-IPM++ out of Linux, MOSEK on macOS x86_64, any of them out of      #
-#    Linux and macOS). It writes into the --env-file the variable of the      #
-#    prefix, the directory of the libraries (LIBDIR, not for the headers-only #
-#    ProxSuite and qpmad and for PIPS-IPM++, used from its build tree) and    #
-#    the one of the programs of HiGHS, SCIP, MOSEK and Gurobi (BINDIR).       #
+#    installed again when their version changes; the license of MOSEK and     #
+#    Gurobi is left to the user. With --system (when run as root on Linux) it #
+#    installs by apt the packages that a backend needs (OpenBLAS for HiGHS,   #
+#    gfortran and TBB for SCIP, MPI and MUMPS for PIPS-IPM++, bzip2 for       #
+#    MOSEK, cargo for Clarabel) and registers the libraries with ldconfig; on #
+#    macOS it takes them from Homebrew. It accepts the arguments common to    #
+#    the installers of the modules of SMS++, and exits with 0 when the        #
+#    backend is there, 1 on failure, 2 on a wrong argument, and 3 where the   #
+#    backend is not installed (PIPS-IPM++ out of Linux, MOSEK on macOS        #
+#    x86_64, any of them out of Linux and macOS). It writes into the          #
+#    --env-file the variable of the prefix, the directory of the libraries    #
+#    (LIBDIR, not for the headers-only ProxSuite and qpmad and for            #
+#    PIPS-IPM++, used from its build tree) and the one of the programs of     #
+#    HiGHS, SCIP, MOSEK and Gurobi (BINDIR).                                  #
 #                                                                             #
 #                                Donato Meoli                                 #
 #                         Dipartimento di Informatica                         #
@@ -55,7 +59,7 @@ set -Eeuo pipefail
 # ----- BEGIN smspp installer helpers --------------------------------------- #
 # The same in every tools/install_*.sh of the modules of SMS++, as the CI of  #
 # the umbrella checks: the version marker, the set-aside of an installation   #
-# replaced, and the clone that follows a repository.                          #
+# replaced, and the clone at a pinned reference.                              #
 # --------------------------------------------------------------------------- #
 
 # the installation that an error puts back [see set_aside], and the one that
@@ -118,12 +122,11 @@ mark_version() {
   SMSPP_NEW=""
 }
 
-# Clone the repository $1 into $2, or bring the clone up to date, and say
-# whether there is something new to build (0) or not (1): with a pattern $3
-# (an extended regular expression) the clone goes to the latest tag that
-# matches it, otherwise it follows its branch
-git_latest() {
-  local url=$1 dir=$2 pattern=${3:-} fresh=0 before after tag
+# Clone the repository $1 into $2, or bring the clone to the reference $3 (a
+# tag or a commit, the pin of the installer, which --version overrides),
+# and say whether there is something new to build (0) or not (1)
+git_at() {
+  local url=$1 dir=$2 ref=$3 fresh=0 before after
   read_only "$dir" && return 1
   if [ ! -d "$dir/.git" ]; then
     SMSPP_NEW=$dir
@@ -131,13 +134,11 @@ git_latest() {
     fresh=1
   fi
   before=$(git -C "$dir" rev-parse HEAD)
-  if [ -n "$pattern" ]; then
+  if ! git -C "$dir" rev-parse -q --verify "${ref}^{commit}" > /dev/null
+  then
     git -C "$dir" fetch -q --tags --force origin
-    tag=$(git -C "$dir" tag --sort=-v:refname | grep -E "$pattern" | head -1)
-    [ -n "$tag" ] && git -C "$dir" checkout -q "$tag"
-  elif [ "$fresh" -eq 0 ]; then
-    git -C "$dir" pull -q --ff-only
   fi
+  git -C "$dir" checkout -q --detach "${ref}^{commit}"
   git -C "$dir" submodule update -q --init --recursive
   after=$(git -C "$dir" rev-parse HEAD)
   SMSPP_NEW=""
@@ -227,13 +228,13 @@ ld_register() {
   fi
 }
 
-# git_latest, with a new clone left as what an error removes [see
+# git_at, with a new clone left as what an error removes [see
 # smspp_restore] until this run ends, so that a build of it that fails is
 # made again by the next run
 follow() {
   local keep=$SMSPP_NEW fresh=0 rc=0
   [ -d "$2/.git" ] || fresh=1
-  git_latest "$@" || rc=$?
+  git_at "$@" || rc=$?
   SMSPP_NEW=$keep
   if [ "$fresh" -eq 1 ]; then
     SMSPP_NEW=$2
@@ -248,37 +249,39 @@ cmake_install() {
   cmake --install build
 }
 
-# HiGHS follows its branch. HIPO=ON builds the HiPO interior point solver
+# HiGHS from its release. HIPO=ON builds the HiPO interior point solver
 # (HiGHS >= 1.14), the only solver of HiGHS that handles convex QPs
 # reliably, which needs a BLAS: on Linux OpenBLAS, which BLA_VENDOR makes
 # CMake take from the system (the OpenBLASConfig.cmake of Ubuntu gives a
 # lib/libopenblas.so that does not exist), on macOS the Accelerate
 # framework, which needs nothing
 install_highs() {
+  local ver=${version:-1.16.0}
   local blas=()
   echo "Installing or updating HiGHS..."
   if [ "$os" = "Linux" ]; then
     apt_install libopenblas-dev
     blas=( -DBLA_VENDOR=OpenBLAS )
   fi
-  if follow https://github.com/ERGO-Code/HiGHS.git "$prefix"; then
+  if follow https://github.com/ERGO-Code/HiGHS.git "$prefix" \
+            "v${ver}"; then
     cd "$prefix"
     cmake_install -DFAST_BUILD=ON -DHIPO=ON "${blas[@]+"${blas[@]}"}" \
                   -DCMAKE_INSTALL_PREFIX="$prefix"
     ld_register "${prefix}/lib" highs
   else
-    echo "HiGHS already up to date."
+    echo "HiGHS already at ${ver}."
   fi
   env_out HiGHS_ROOT "$prefix"
   env_out LIBDIR "${prefix}/lib"
   env_out BINDIR "${prefix}/bin"
 }
 
-# SCIP from the archive of its sources, built with PaPILO (cloned into it),
-# TBB and OpenMP; gfortran and TBB come from apt on Linux, gcc and TBB from
-# Homebrew on macOS
+# SCIP from the archive of its sources, built with PaPILO (its release in
+# papilo, cloned into it), TBB and OpenMP; gfortran and TBB come from apt on
+# Linux, gcc and TBB from Homebrew on macOS
 install_scip() {
-  local release="scip-${version:-9.2.1}"
+  local release="scip-${version:-9.2.1}" papilo=3.0.2
   echo "Installing or updating SCIP..."
   if version_differs "$prefix" "$release"; then
     set_aside "$prefix"
@@ -293,7 +296,7 @@ install_scip() {
     tar -xzf "${work}/${release}.tgz" -C "$work"
     mv "${work}/${release}" "$prefix"
     cd "$prefix"
-    git clone https://github.com/scipopt/papilo.git
+    git clone -q --branch "v${papilo}" https://github.com/scipopt/papilo.git
     cd papilo
     cmake_install -DCMAKE_INSTALL_PREFIX="${prefix}/papilo"
     cd "$prefix"
@@ -310,9 +313,8 @@ install_scip() {
   env_out BINDIR "${prefix}/bin"
 }
 
-# MOSEK from the archive of its tools, of the latest 12.0.x version, whose
-# number is published next to it (12.0.0 if it cannot be read); the
-# archive unpacks as mosek/<major.minor>/tools/platform/<platform>, and the
+# MOSEK from the archive of its tools, of its version 12.0.x; the archive
+# unpacks as mosek/<major.minor>/tools/platform/<platform>, and the
 # prefix is the directory mosek, which holds one directory per version.
 # MOSEK 12 is built for macOS on Apple Silicon only
 install_mosek() {
@@ -327,12 +329,7 @@ install_mosek() {
     *) platform=osxaarch64 ;;
   esac
   echo "Installing or updating MOSEK..."
-  if [ -z "$version" ]; then
-    version=$(curl -fsSL "${url}/12.0/version" || true)
-    if ! [[ "$version" =~ ^12\.0\.[0-9]+$ ]]; then
-      version="12.0.0"
-    fi
-  fi
+  version=${version:-12.0.3}
   if version_differs "$prefix" "$version"; then
     set_aside "$prefix"
     if [ "$os" = "Linux" ]; then
@@ -415,10 +412,11 @@ install_gurobi() {
   env_out BINDIR "${home}/bin"
 }
 
-# PIPS-IPM++ follows its branch, and it is used from its build tree, with
-# no install step; the fully open-source build takes MUMPS as its inner
-# linear solver, which comes from apt with MPI
+# PIPS-IPM++ from its release, used from its build tree, with no install
+# step; the fully open-source build takes MUMPS as its inner linear solver,
+# which comes from apt with MPI
 install_pips() {
+  local ver=${version:-0.3.1}
   if [ "$os" != "Linux" ]; then
     echo "Skipping PIPS-IPM++ (Linux only)." >&2
     exit 3
@@ -426,39 +424,46 @@ install_pips() {
   echo "Installing or updating PIPS-IPM++..."
   apt_install libopenmpi-dev gfortran liblapack-dev libmetis-dev \
               libmumps-dev
-  if follow https://gitlab.com/pips-ipmpp/pips-ipmpp.git "$prefix"; then
+  if follow https://gitlab.com/pips-ipmpp/pips-ipmpp.git "$prefix" \
+            "v${ver}"; then
     cmake -S "$prefix" -B "${prefix}/build" -DCMAKE_BUILD_TYPE=Release
     cmake --build "${prefix}/build" -j "$jobs"
   else
-    echo "PIPS-IPM++ already up to date."
+    echo "PIPS-IPM++ already at ${ver}."
   fi
   env_out PIPS_ROOT "$prefix"
 }
 
-# DAQP from its latest release, rather than from its development branch
+# DAQP from its release, rather than from its development branch, with no
+# contraction of its arithmetic into fused multiply-adds, which clang does
+# by default where the processor has them (e.g., on arm64) and with which
+# DAQP finds infeasible some degenerate problems that are not
 install_daqp() {
+  local ver=${version:-0.12.1}
   echo "Installing or updating DAQP..."
   if follow https://github.com/darnstrom/daqp.git "$prefix" \
-            '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            "v${ver}"; then
     cd "$prefix"
-    cmake_install -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix"
+    cmake_install -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" \
+                  -DCMAKE_C_FLAGS="${CFLAGS:-} -ffp-contract=off"
     ld_register "${prefix}/lib" daqp
   else
-    echo "DAQP already up to date."
+    echo "DAQP already at ${ver}."
   fi
   env_out DAQP_ROOT "$prefix"
   env_out LIBDIR "${prefix}/lib"
 }
 
-# qpOASES from its latest release, as a shared library whose replacements
+# qpOASES from its release, as a shared library whose replacements
 # of the BLAS and LAPACK routines it uses are renamed
 # (QPOASES_AVOID_LA_NAMING_CONFLICTS), so that they do not take the place
 # of the BLAS and LAPACK of the other libraries; its CMakeLists.txt asks
 # for a CMake older than 3.5, which CMake 4 refuses unless told otherwise
 install_qpoases() {
+  local ver=${version:-3.2.2}
   echo "Installing or updating qpOASES..."
   if follow https://github.com/coin-or/qpOASES.git "$prefix" \
-            '^releases/[0-9]+\.[0-9]+\.[0-9]+$'; then
+            "releases/${ver}"; then
     cd "$prefix"
     cmake_install -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON \
                   -DQPOASES_BUILD_EXAMPLES=OFF \
@@ -467,20 +472,21 @@ install_qpoases() {
                   -DCMAKE_INSTALL_PREFIX="$prefix"
     ld_register "${prefix}/lib" qpoases
   else
-    echo "qpOASES already up to date."
+    echo "qpOASES already at ${ver}."
   fi
   env_out qpOASES_ROOT "$prefix"
   env_out LIBDIR "${prefix}/lib"
 }
 
-# ProxSuite (ProxQP) is header-only: it is configured from its latest
-# release, without the SIMD vectorization that would need Simde and the
-# serialization that would need cereal, and only its headers and its CMake
-# configuration are installed
+# ProxSuite (ProxQP) is header-only: it is configured from its release,
+# without the SIMD vectorization that would need Simde and the serialization
+# that would need cereal, and only its headers and its CMake configuration
+# are installed
 install_proxsuite() {
+  local ver=${version:-0.8.4}
   echo "Installing or updating ProxSuite..."
   if follow https://github.com/Simple-Robotics/proxsuite.git "$prefix" \
-            '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            "v${ver}"; then
     cd "$prefix"
     cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
           -DCMAKE_INSTALL_PREFIX="$prefix" \
@@ -489,18 +495,19 @@ install_proxsuite() {
           -DPROXSUITE_BUILD_WITH_SERIALIZATION=OFF
     cmake --install build
   else
-    echo "ProxSuite already up to date."
+    echo "ProxSuite already at ${ver}."
   fi
   env_out proxsuite_ROOT "$prefix"
 }
 
-# PIQP from its latest release, with its C++ interface alone (the compiled
+# PIQP from its release, with its C++ interface alone (the compiled
 # library of its common templates and its headers), without the C, Python
 # and Matlab interfaces, the tests and the benchmarks
 install_piqp() {
+  local ver=${version:-0.8.2}
   echo "Installing or updating PIQP..."
   if follow https://github.com/PREDICT-EPFL/piqp.git "$prefix" \
-            '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            "v${ver}"; then
     cd "$prefix"
     cmake_install -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" \
                   -DBUILD_C_INTERFACE=OFF -DBUILD_PYTHON_INTERFACE=OFF \
@@ -508,20 +515,21 @@ install_piqp() {
                   -DBUILD_EXAMPLES=OFF -DBUILD_BENCHMARKS=OFF
     ld_register "${prefix}/lib" piqp
   else
-    echo "PIQP already up to date."
+    echo "PIQP already at ${ver}."
   fi
   env_out piqp_ROOT "$prefix"
   env_out LIBDIR "${prefix}/lib"
 }
 
-# OSQP from its latest release, with its builtin linear algebra and in
+# OSQP from its release, with its builtin linear algebra and in
 # double precision, without the demo and the unit tests; the version is
 # given to its CMake, which otherwise writes 0.0.0 in it
 install_osqp() {
+  local ver=${version:-1.0.0}
   local tag
   echo "Installing or updating OSQP..."
   if follow https://github.com/osqp/osqp.git "$prefix" \
-            '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            "v${ver}"; then
     cd "$prefix"
     tag=$(git describe --tags --exact-match)
     cmake_install -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" \
@@ -529,42 +537,44 @@ install_osqp() {
                   -DOSQP_BUILD_DEMO_EXE=OFF -DOSQP_BUILD_UNITTESTS=OFF
     ld_register "${prefix}/lib" osqp
   else
-    echo "OSQP already up to date."
+    echo "OSQP already at ${ver}."
   fi
   env_out osqp_ROOT "$prefix"
   env_out LIBDIR "${prefix}/lib"
 }
 
-# qpmad is header-only: it is configured from its latest release, and only
+# qpmad is header-only: it is configured from its release, and only
 # its headers and its CMake configuration are installed
 install_qpmad() {
+  local ver=${version:-1.5.1}
   echo "Installing or updating qpmad..."
   if follow https://github.com/asherikov/qpmad.git "$prefix" \
-            '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            "${ver}"; then
     cd "$prefix"
     cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
           -DCMAKE_INSTALL_PREFIX="$prefix"
     cmake --install build
   else
-    echo "qpmad already up to date."
+    echo "qpmad already at ${ver}."
   fi
   env_out qpmad_ROOT "$prefix"
 }
 
-# HPIPM and BLASFEO, the linear algebra it is built on, from their latest
+# HPIPM and BLASFEO, the linear algebra it is built on, from their
 # releases, cloned into blasfeo-src and hpipm-src of the prefix and
 # installed in it; BLASFEO is built for a generic processor, so that the
 # installation (e.g., the image of the CI) also runs on a processor other
 # than the one it was built on, and the library of HPIPM finds that of
 # BLASFEO next to it by its run-time path
 install_hpipm() {
+  local ver=${version:-0.1.4} blasfeo=0.1.4.3
   local blasfeo_new=0 origin='$ORIGIN'
   if [ "$os" = "Darwin" ]; then
     origin=@loader_path
   fi
   echo "Installing or updating HPIPM..."
   if follow https://github.com/giaf/blasfeo.git "${prefix}/blasfeo-src" \
-            '^[0-9]+(\.[0-9]+)+$'; then
+            "${blasfeo}"; then
     cd "${prefix}/blasfeo-src"
     cmake_install -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" \
                   -DTARGET=GENERIC -DBLASFEO_EXAMPLES=OFF \
@@ -573,7 +583,7 @@ install_hpipm() {
   fi
   # HPIPM is built again also when BLASFEO, which it is built on, changed
   if follow https://github.com/giaf/hpipm.git "${prefix}/hpipm-src" \
-            '^[0-9]+(\.[0-9]+)+$' || [ "$blasfeo_new" -eq 1 ]; then
+            "${ver}" || [ "$blasfeo_new" -eq 1 ]; then
     cd "${prefix}/hpipm-src"
     cmake_install -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" \
                   -DTARGET=GENERIC -DBLASFEO_PATH="$prefix" \
@@ -581,29 +591,27 @@ install_hpipm() {
                   -DCMAKE_INSTALL_RPATH="$origin"
     ld_register "${prefix}/lib" hpipm
   else
-    echo "HPIPM already up to date."
+    echo "HPIPM already at ${ver}."
   fi
   env_out HPIPM_ROOT "$prefix"
   env_out LIBDIR "${prefix}/lib"
 }
 
-# Build PERMON, whose clone is in permon-src of the prefix, and PETSc,
-# which it is built on, into the prefix: PETSc of the version that the
-# release of PERMON follows (the major and minor numbers of its tag), from
-# the latest tarball of that version, sequential (without MPI and Fortran,
-# with the BLAS and LAPACK that PETSc downloads, so that no system library
-# is needed), built again only when that version changes; PERMON has no
-# install target, hence its headers and its library are copied next to
+# Build PERMON, whose clone is in permon-src of the prefix, and PETSc, which
+# it is built on, into the prefix: PETSc of the version that the release of
+# PERMON follows (the major and minor numbers of its tag), from the tarball
+# of its release in petsc [see install_permon], sequential (without MPI and
+# Fortran, with the BLAS and LAPACK that PETSc downloads, so that no system
+# library is needed), built again only when that version changes; PERMON has
+# no install target, hence its headers and its library are copied next to
 # those of PETSc
 build_permon() {
-  local tag minor petsc
+  local tag minor
   local snapshots=https://web.cels.anl.gov/projects/petsc/download
   tag=$(git -C "${prefix}/permon-src" describe --tags --exact-match)
   minor=$(echo "$tag" | sed -E 's/^v([0-9]+\.[0-9]+)\..*/\1/')
-  petsc=$(git ls-remote --tags --refs https://gitlab.com/petsc/petsc.git \
-            "v${minor}.*" | sed 's|.*/v||' | sort -V | tail -1)
-  if [ -z "$petsc" ]; then
-    echo "No PETSc ${minor} for PERMON ${tag}" >&2
+  if [ "${petsc%.*}" != "$minor" ]; then
+    echo "PERMON ${tag} follows PETSc ${minor}, not PETSc ${petsc}" >&2
     return 1
   fi
   if [ "$(cat "${prefix}/.smspp-petsc-version" 2>/dev/null)" != "$petsc" ]
@@ -629,10 +637,11 @@ build_permon() {
   cp -a lib/libpermon.* "${prefix}/lib/"
 }
 
-# PERMON, whose QP solvers PERMONMILPSolver uses, from its latest release,
+# PERMON, whose QP solvers PERMONMILPSolver uses, from its release,
 # with PETSc [see build_permon]; the library of PERMON finds that of PETSc
 # in the same directory
 install_permon() {
+  local ver=${version:-3.26.1} petsc=3.26.2
   local lib=libpermon.so
   if [ "$os" = "Darwin" ]; then
     lib=libpermon.dylib
@@ -640,27 +649,28 @@ install_permon() {
   echo "Installing or updating PERMON..."
   mkdir -p "$prefix"
   if follow https://github.com/permon/permon.git "${prefix}/permon-src" \
-            '^v[0-9]+\.[0-9]+\.[0-9]+$' ||
+            "v${ver}" ||
      [ ! -f "${prefix}/lib/${lib}" ]; then
     build_permon
     ld_register "${prefix}/lib" permon
   else
-    echo "PERMON already up to date."
+    echo "PERMON already at ${ver}."
   fi
   env_out PERMON_ROOT "$prefix"
   env_out LIBDIR "${prefix}/lib"
 }
 
 # quadprog has no library of its own: its C sources are compiled from its
-# latest release into one, which exports only the function that is called,
+# release into one, which exports only the function that is called,
 # since the others have names (dot, axpy, ...) that other libraries export.
 # It is under the GPL, hence a MILPSolver built with it is too
 install_quadprog() {
+  local ver=${version:-0.1.14}
   local sources=( quadprog/solve.QP.c quadprog/linear-algebra.c
                   quadprog/qr-update.c )
   echo "Installing or updating quadprog..."
   if follow https://github.com/quadprog/quadprog.git "$prefix" \
-            '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            "v${ver}"; then
     cd "$prefix"
     mkdir -p lib
     if [ "$os" = "Darwin" ]; then
@@ -674,19 +684,20 @@ install_quadprog() {
       ld_register "${prefix}/lib" quadprog
     fi
   else
-    echo "quadprog already up to date."
+    echo "quadprog already at ${ver}."
   fi
   env_out quadprog_ROOT "$prefix"
   env_out LIBDIR "${prefix}/lib"
 }
 
-# The C interface of Clarabel (Clarabel.cpp) at its latest release, whose
+# The C interface of Clarabel (Clarabel.cpp) at its release, whose
 # library is built by cargo from the Rust solver it carries as a submodule,
 # with the cargo of apt on Linux and the Rust of Homebrew on macOS, where
 # none is there; its CMake installs nothing, hence the headers are taken
 # from its include directory and the library is copied into its lib
 # directory, on macOS with its own path as its install name
 install_clarabel() {
+  local ver=${version:-0.11.1}
   echo "Installing or updating Clarabel..."
   if ! command -v cargo > /dev/null 2>&1; then
     if [ "$os" = "Darwin" ]; then
@@ -696,7 +707,7 @@ install_clarabel() {
     fi
   fi
   if follow https://github.com/oxfordcontrol/Clarabel.cpp.git "$prefix" \
-            '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            "v${ver}"; then
     cd "${prefix}/rust_wrapper"
     cargo build --release
     mkdir -p "${prefix}/lib"
@@ -709,7 +720,7 @@ install_clarabel() {
       ld_register "${prefix}/lib" clarabel
     fi
   else
-    echo "Clarabel already up to date."
+    echo "Clarabel already at ${ver}."
   fi
   env_out Clarabel_ROOT "$prefix"
   env_out LIBDIR "${prefix}/lib"

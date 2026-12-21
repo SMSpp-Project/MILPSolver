@@ -171,7 +171,6 @@ void CPXMILPSolver::clear_problem( unsigned int what )
   lp = nullptr;
   }
 
- f_inverted_rows.clear();
  f_kept = KeptSolution();
  f_cstat.clear();
  f_rstat.clear();
@@ -190,7 +189,6 @@ void CPXMILPSolver::load_problem( void )
  cpx_quad_con_aux.clear();
  cpx_idx_aux_qvar.clear();
  cpx_qrows_nolin.clear();
- f_inverted_rows.clear();
  f_farkas_status = -1;
 
  if( lp )
@@ -540,13 +538,10 @@ int CPXMILPSolver::guts_of_compute( void )
  f_kept.valid = false;
  f_farkas_status = -1;
 
- // short-circuit: any FRowConstraint with lhs > rhs makes the problem
- // structurally infeasible (see f_inverted_rows documentation)
- if( ! f_inverted_rows.empty() ) {
-  sol_status = kInfeasible;
-  unlock();
-  return( sol_status );
-  }
+ // the next solution is the incumbent of this solve, then those of its pool
+ f_pool_sol = -1;
+ f_pool_order.clear();
+ f_pool_next = -1;
 
  // if required, write the problem to file- - - - - - - - - - - - - - - - - -
  if( ! output_file.empty() )
@@ -754,6 +749,9 @@ void CPXMILPSolver::free_workspace( void )
 
  f_kept = std::move( kept );
  f_kept.valid = true;
+ f_pool_sol = -1;  // the copy of the problem has no pool
+ f_pool_order.clear();
+ f_pool_next = 0;
  f_cstat = std::move( cstat );
  f_rstat = std::move( rstat );
 
@@ -917,6 +915,9 @@ int CPXMILPSolver::sol_info( int * method , int * type , int * pfeas ,
 
 int CPXMILPSolver::sol_objval( double * value ) const
 {
+ if( ( ! f_kept.valid ) && ( f_pool_sol >= 0 ) )
+  return( CPXgetsolnpoolobjval( env , lp , f_pool_sol , value ) );
+
  if( ! f_kept.valid )
   return( CPXgetobjval( env , lp , value ) );
 
@@ -957,6 +958,13 @@ int CPXMILPSolver::sol_x( double * x , int begin , int end ) const
  if( ! f_kept.valid )
   return( CPXgetx( env , lp , x , begin , end ) );
  return( kept_range( f_kept.x , x , begin , end ) );
+ }
+
+int CPXMILPSolver::cur_x( double * x , int begin , int end ) const
+{
+ if( ( ! f_kept.valid ) && ( f_pool_sol >= 0 ) )
+  return( CPXgetsolnpoolx( env , lp , f_pool_sol , x , begin , end ) );
+ return( sol_x( x , begin , end ) );
  }
 
 int CPXMILPSolver::sol_pi( double * pi , int begin , int end ) const
@@ -1812,8 +1820,63 @@ Solver::OFValue CPXMILPSolver::get_ub( void )
 
 /*--------------------------------------------------------------------------*/
 
+bool CPXMILPSolver::new_var_solution( void )
+{
+ if( f_pool_next < 0 ) {  // the order of the pool, once per solve
+  f_pool_next = 0;
+  switch( CPXgetprobtype( env , lp ) ) {
+   case( CPXPROB_MILP ):
+   case( CPXPROB_MIQP ):
+   case( CPXPROB_MIQCP ):
+    break;
+   default:
+    return( false );  // only a MIP has a pool
+   }
+
+  const int n = CPXgetnumcols( env , lp );
+  const int ns = CPXgetsolnpoolnumsolns( env , lp );
+  double inc_val;
+  std::vector< double > inc_x( n ) , xi( n );
+  if( ( ns <= 0 ) || CPXgetobjval( env , lp , & inc_val ) ||
+      ( n && CPXgetx( env , lp , inc_x.data() , 0 , n - 1 ) ) )
+   return( false );
+
+  // the incumbent, which get_var_solution() gives first, is in the pool
+  // as well: it is left out
+  std::vector< std::pair< double , int > > vi;
+  for( int i = 0 ; i < ns ; ++i ) {
+   double vali;
+   if( CPXgetsolnpoolobjval( env , lp , i , & vali ) ||
+       ( n && CPXgetsolnpoolx( env , lp , i , xi.data() , 0 , n - 1 ) ) )
+    continue;
+   if( ( vali == inc_val ) && ( xi == inc_x ) )
+    continue;
+   vi.emplace_back( vali , i );
+   }
+
+  // the better ones first
+  const bool max = CPXgetobjsen( env , lp ) == CPX_MAX;
+  std::stable_sort( vi.begin() , vi.end() ,
+		    [ max ]( const auto & a , const auto & b ) {
+		     return( max ? a.first > b.first : a.first < b.first );
+		     } );
+  for( auto & el : vi )
+   f_pool_order.push_back( el.second );
+  }
+
+ if( std::size_t( f_pool_next ) >= f_pool_order.size() )
+  return( false );
+
+ f_pool_sol = f_pool_order[ f_pool_next++ ];
+ return( true );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 bool CPXMILPSolver::has_var_solution( void )
 {
+ if( stopped_on_inverted_rows() )  // [see MILPSolver::compute()]
+  return( false );
  int solnmethod, solntype, pfeasind, dfeasind;
  int status = sol_info( & solnmethod , & solntype ,
                            & pfeasind , & dfeasind );
@@ -1871,10 +1934,10 @@ void CPXMILPSolver::get_var_solution( Configuration * solc )
   // auxiliary variables
   auto naux = int( cpx_idx_aux_qvar.size() );
   std::vector< double > x_q( numcols + naux , 0 );
-  if( sol_x( x_q.data() , 0 , numcols + naux - 1 ) )
+  if( cur_x( x_q.data() , 0 , numcols + naux - 1 ) )
     throw( std::runtime_error(
-               "CPXMILPSolver: unable to get the solution with "
-               "CPXgetx() in QCP" ) );
+               "CPXMILPSolver::get_var_solution: unable to get the "
+               "solution with CPXgetx() in QCP" ) );
 
   // note that there may well be no auxiliary variable at all, a quadratic
   // constraint with no linear part being handed to CPLEX as it is (see
@@ -1889,7 +1952,7 @@ void CPXMILPSolver::get_var_solution( Configuration * solc )
   }
  }
  else {
-  if( sol_x( x.data() , 0 , numcols - 1 ) )
+  if( cur_x( x.data() , 0 , numcols - 1 ) )
     throw( std::runtime_error(
                "CPXMILPSolver::get_var_solution: "
                "unable to get the solution with CPXgetx()" ) );
@@ -1934,6 +1997,8 @@ void CPXMILPSolver::get_var_direction( Configuration * dirc )
 
 bool CPXMILPSolver::has_dual_solution( void )
 {
+ if( stopped_on_inverted_rows() )  // [see MILPSolver::compute()]
+  return( false );
  int solnmethod , solntype , pfeasind , dfeasind;
  if( sol_info( & solnmethod , & solntype ,
 		  & pfeasind , & dfeasind ) )
@@ -2363,20 +2428,15 @@ void CPXMILPSolver::const_modification( const ConstraintMod * mod )
    con_rhs = con->get_rhs();
 
    if( con_lhs > con_rhs ) {
-    // Inverted bounds: the row is structurally infeasible. CPLEX's
-    // ranged-row encoding (rngval = rhs - lhs < 0) would silently swap
-    // them into the feasible interval [rhs, lhs], so we encode the row
-    // as a feasible equality at con_rhs and track it in f_inverted_rows;
-    // compute() will short-circuit to kInfeasible.
-    f_inverted_rows.insert( con );
+    // inverted sides: the ranged row of CPLEX would swap them, so the row
+    // is a feasible equality at its rhs, and MILPSolver::compute() answers
+    // kInfeasible on its own [see MILPSolver::track_inverted_row()]
     sense = 'E';
     rhs = con_rhs;
     CPXchgrhs( env , lp , 1 , & index , & rhs );
     CPXchgsense( env , lp , 1 , & index , & sense );
     break;
     }
-
-   f_inverted_rows.erase( con );
 
    if( con_lhs == con_rhs ) {
     sense = 'E';
@@ -2819,17 +2879,13 @@ bool CPXMILPSolver::change_sides(
   auto con_rhs = con->get_rhs();
 
   if( con_lhs > con_rhs ) {
-   // inverted sides: the row is structurally infeasible and is written as a
-   // feasible equality, compute() answering kInfeasible on its own [see
-   // const_modification()]
-   f_inverted_rows.insert( con );
+   // inverted sides: the row is written as a feasible equality, compute()
+   // answering kInfeasible on its own [see const_modification()]
    idxs.push_back( index );
    senses.push_back( 'E' );
    rhss.push_back( con_rhs );
    continue;
    }
-
-  f_inverted_rows.erase( con );
 
   idxs.push_back( index );
 
@@ -3641,7 +3697,7 @@ void CPXMILPSolver::add_dynamic_constraints(
   return;
 
  // the rows in CSR form, with the sense and the rhs of each, the positions
- // and the ranges of the ranged ones and the inverted ones
+ // and the ranges of the ranged ones
  std::vector< const FRowConstraint * > batch;
  batch.reserve( cons.size() );
  std::vector< int > rmatbeg;
@@ -3654,7 +3710,6 @@ void CPXMILPSolver::add_dynamic_constraints(
  rhs.reserve( cons.size() );
  std::vector< int > rngidx;
  std::vector< double > rngval;
- std::vector< const FRowConstraint * > inverted;
 
  const auto idx_of = [ this ]( const ColVariable * v ) {
                       return( cpx_index_of_variable( v ) );
@@ -3676,13 +3731,11 @@ void CPXMILPSolver::add_dynamic_constraints(
    }
 
   // the (lhs, rhs) pair in the sense-and-rhs format of CPLEX; a row with
-  // lhs > rhs is a feasible equality at rhs, and compute() short-circuits
-  // to kInfeasible while it stays so [see f_inverted_rows]
+  // lhs > rhs is a feasible equality at rhs, and compute() answers
+  // kInfeasible while it stays so [see MILPSolver::track_inverted_row()]
   auto con_lhs = c->get_lhs();
   auto con_rhs = c->get_rhs();
   if( con_lhs >= con_rhs ) {
-   if( con_lhs > con_rhs )
-    inverted.push_back( c );
    sense.push_back( 'E' );
    rhs.push_back( con_rhs );
    }
@@ -3734,8 +3787,6 @@ void CPXMILPSolver::add_dynamic_constraints(
   CPXchgrngval( env , lp , int( rngidx.size() ) , rngidx.data() ,
                 rngval.data() );
   }
-
- f_inverted_rows.insert( inverted.begin() , inverted.end() );
 
  basis_add( n );
 
@@ -3909,9 +3960,6 @@ void CPXMILPSolver::remove_dynamic_constraints(
  rows.erase( std::unique( rows.begin() , rows.end() ) , rows.end() );
 
  cpx_del( env , lp , rows , CPXgetnumrows( env , lp ) , true );
-
- for( auto * con : cons )
-  f_inverted_rows.erase( con );
 
  basis_del( rows , true );
 

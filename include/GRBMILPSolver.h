@@ -79,13 +79,41 @@ namespace SMSpp_di_unipi_it {
  * get_var_solution() retrieves the values of the variables from Gurobi, saves
  * them into the Block variables and evaluates the objective function.
  *
- * Besides the configuration parameters already present in MILPSolver,
- * this class adds one int parameter that specifies if an exception must be
- * thrown if there is inconsistency when storing a reduced cost
- * (See set_par( idx_type, int )).
- * Moreover, the user can include in the configuration all the parameters
- * supported by GRBsetintparam(), GRBsetdblparam() and GRBsetstrparam()
- * (See the Gurobi Callable Library reference manual for all of them). */
+ * Besides the parameters of MILPSolver, the user can include in the
+ * configuration all the parameters supported by GRBsetintparam(),
+ * GRBsetdblparam() and GRBsetstrparam(), under their names in GUROBI, e.g.,
+ * Method, Threads or BarConvTol (see the Gurobi reference manual for all of
+ * them). The parameters of Solver that GUROBI has a counterpart of are
+ * mapped onto it:
+ *
+ * - intMaxIter    = NodeLimit, the nodes of the branch-and-bound, hence of
+ *                   no effect on an LP
+ * - intMaxSol     = SolutionLimit, which stops the search once that many
+ *                   feasible solutions have been found
+ * - intMaxThread  = Threads
+ * - intLogVerb    = LogToConsole
+ * - dblMaxTime    = TimeLimit
+ * - dblRelAcc     = MIPGap
+ * - dblAbsAcc     = MIPGapAbs
+ * - dblRAccSol    = PoolGap
+ * - dblAAccSol    = PoolGapAbs
+ * - dblFAccSol    = FeasibilityTol
+ * - dblIntFeasTol = IntFeasTol
+ *
+ * while dblUpCutOff and dblLwCutOff stop a MIP solve from the callback as
+ * soon as the bound or the incumbent of the search reaches them, and on an
+ * LP the one the dual simplex certifies is given to GUROBI as its Cutoff
+ * [see set_lp_cutoff()]. The solutions of the pool of GUROBI are not read
+ * back: only the best one is written in the Block.
+ *
+ * A parameter of the back-end and the parameter of Solver mapped onto it
+ * are the same parameter: whichever of the two names is set last in the
+ * ComputeConfig (its parameters are set in the order they are written, the
+ * int ones before the double ones) gives the value. A name that is neither
+ * one of SMS++ nor one of the back-end makes set_ComputeConfig() throw
+ * std::invalid_argument, unless the ComputeConfig is "relaxed". All the
+ * defaults of the mapped parameters are those of the back-end, not those
+ * of Solver. */
 
 class GRBMILPSolver : public MILPSolver {
 
@@ -281,7 +309,7 @@ void add_mip_starts(
   * parameters of MILPSolver that GRBMILPSolver actually "listens to" and all
   * parameters supported by Gurobi:
   *
-  * - intThrowReducedCostException [1]: it indicates whether an exception must
+  * - intThrowReducedCostException [0]: it indicates whether an exception must
   *                                     be thrown if there is an inconsistency
   *   when a reduced cost is being stored during a call to get_dual_solution()
   *   or get_dual_direction(). The reduced cost of a Variable is stored in at
@@ -861,17 +889,33 @@ void add_mip_starts(
  void free_workspace( void );
 
 /*--------------------------------------------------------------------------*/
- /// gives the model the basis of the last optimal solve, if any
+ /// gives the model the basis of the last optimal solve, in two cases
  /** The basis is kept after each optimal solve, and by free_workspace(),
-  * since GUROBI does not always start from its own: after a change of the
-  * quadratic objective alone, made by GRBaddqpterms(), the next solve of a
-  * QP may start from scratch. A row or a column added since gets the
-  * status of a basic row or of a column at its lower bound, which is how
-  * GUROBI warm starts after the same change to a model it has kept; a
-  * deletion of rows or columns drops the basis, and so does a model with
-  * fewer rows or columns than it, which starts cold. */
+  * and it is given back only (i) after free_workspace(), whose copy of the
+  * model has no basis, and (ii) if the quadratic objective is all that has
+  * changed since the solve: GRBaddqpterms() drops the basis, and the next
+  * solve of a QP would start from scratch [see f_q_changed]. After any
+  * other change GUROBI starts better from its own state: on a degenerate
+  * QP the statuses alone lead to another optimum within the tolerances
+  * than the one GUROBI reaches, and a method iterating on the solutions
+  * may stall on it [see f_lin_changed]. After free_workspace(), a row or
+  * a column added since gets the status of a basic row or of a column at
+  * its lower bound, which is how GUROBI warm starts after the same change
+  * to a model it has kept; a deletion of rows or columns drops the basis,
+  * and so does a model with fewer rows or columns than it, which starts
+  * cold. */
 
  void restore_basis( void );
+
+/*--------------------------------------------------------------------------*/
+ /// GRBaddqpterms() on one term, skipped when the change is null
+ /** GUROBI drops the simplex basis whenever the quadratic part of the
+  * objective is touched, even by a null change, and the next solve starts
+  * from scratch; a change of the linear coefficients alone keeps it, hence
+  * a null change of a quadratic coefficient is not passed on, and any other
+  * is recorded [see f_q_changed]. */
+
+ void add_qp_term( int i , int j , double delta );
 
 /*--------------------------------------------------------------------------*/
  /// optimizes the model, in a new environment if the license refuses it
@@ -930,7 +974,8 @@ void add_mip_starts(
  /// writes the objective coefficients of the given columns
  /** Every linear coefficient of the Objective is written by this, which
   * records it in f_pending_obj until the next update; the indices are
-  * those of the model after the update [see grb_col()]. */
+  * those of the model after the update [see grb_col()]. Only the
+  * coefficients that change are written [see f_lin_changed]. */
 
  void set_obj_coefficients( int n , const int * idxs , const double * vals );
 
@@ -1014,6 +1059,18 @@ void add_mip_starts(
  /// the basis of the last optimal solve, until the next one
  std::vector< int > f_vbasis;
  std::vector< int > f_cbasis;
+
+ /// true if free_workspace() has replaced the model since the last solve
+ bool f_basis_lost = false;
+
+ /// true if the quadratic objective has changed since the last solve
+ bool f_q_changed = false;
+
+ /// true if anything but the quadratic objective has changed since then
+ /**< Set with f_model_dirty by every change but those of the quadratic
+  * objective, and by a write of the linear one only if some coefficient
+  * changes [see set_obj_coefficients()]; read by restore_basis(). */
+ mutable bool f_lin_changed = false;
 
  /// how many GRBMILPSolver are using each environment
  /**< The shared environment and those that it has replaced [see

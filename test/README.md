@@ -18,7 +18,11 @@ Three testers for the `MILPSolver` module, each registered as a separate
 
 - `test_dual` verifies that the dual solution returned by a `:MILPSolver`
   respects the convention established by `RowConstraint`. The solver is
-  configured by `LPPar-dual.txt`.
+  configured by `LPPar-dual.txt`. It also verifies that
+  `get_dual_solution()` throws, and `compute()` gives `kOK`, for each
+  `:MILPSolver` of `LPPar-nodual.txt` that has no dual solution to give,
+  and that `get_var_solution()` of `HiGHSMILPSolver` throws on an
+  infeasible MIP.
 
 - `test_farkas` verifies that the certificate of infeasibility of each
   `:MILPSolver` of `LPPar-farkas.txt` that the build has, with the
@@ -39,7 +43,8 @@ Three testers for the `MILPSolver` module, each registered as a separate
 - `test_reduced_costs` verifies that the reduced costs become the duals of
   the bounds of the right Variable when the model has dynamic Variable in a
   Block that comes before the static ones, every registered `:MILPSolver`
-  solving a small LP whose duals are known.
+  solving a small LP whose duals are known, and that a new one of each has
+  `intThrowReducedCostException` at its default.
 
 - `test_stopped_bounds` verifies that each `:MILPSolver` of the build,
   stopped by its time limit on a continuous problem, gives on the side of
@@ -78,12 +83,34 @@ Three testers for the `MILPSolver` module, each registered as a separate
   reaches and to give the optimal value otherwise, and a second solve with
   a cutoff after a first one has to give either, and not throw.
 
+- `test_daqp_reuse` verifies that a `DAQPMILPSolver` that gives each new
+  problem to its workspace already set up solves it as one that sets DAQP
+  up again (`QPPar-reuse.txt`), after rows added, a row outside the working
+  set removed or changed, a row of the working set changed and a new
+  Hessian, and that the counts it logs are those of each change.
+
 - `test_free_workspace` verifies that every `:MILPSolver` of
   `LPPar-ws.txt` that the build has, those that may free after a solve the
   memory that their back-end keeps and the next solve does not need being
   there twice, without and with `intFreeWorkspace`, gives the same status, value, primal values and duals as the others,
   across warm re-solves after changes of sides, bounds and costs, an
   infeasible solve and a solve with no change.
+
+- `test_certify_basis` verifies that each `:MILPSolver` of
+  `LPPar-certify.txt` with `intCertifyBasis`, along 300 changes of the
+  sides of the rows and of the bounds of the columns of a small LP, in a
+  minimization and a maximization, returns either the optimal value of the
+  reference with a feasible solution of that value, or, when a cutoff is
+  set before the optimum, `kCutOff` with a valid bound, and that
+  `HiGHSMILPSolver` answers some of the changes without solving.
+
+- `test_lock_params` verifies that `compute()` on a Block locked by
+  somebody else returns `kBlockLocked` and that the next one solves it,
+  that the exceptions of `write_dual_solution()` bear its name, that
+  `intComputeDuals` set to 0 leaves SCIP at its defaults and set back to
+  0 gives them back, that `dblRelAcc` does not change `OUTER_BICG_TOL` of
+  PIPS, and that `CPXMILPSolver` gives the solutions of the pool of CPLEX
+  through `new_var_solution()`, the better ones first.
 
 - `test_partial_solution` verifies that each `:MILPSolver` of the build
   writes, with a `SimpleConfiguration< std::vector< int > >` given to

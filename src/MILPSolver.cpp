@@ -123,6 +123,8 @@ void MILPSolver::set_Block( Block * block )
 
 void MILPSolver::clear_problem( unsigned int what )
 {
+ f_bounds_only = false;  // no basis of the problem that comes next
+
  // clear() keeps the capacity, i.e., a second copy of the model next to the
  // one of the back-end for as long as the Solver lives: it is given back,
  // unless the vectors are about to be filled again [see load_problem()]
@@ -173,6 +175,9 @@ void MILPSolver::clear_problem( unsigned int what )
 
 void MILPSolver::load_problem( void )
 {
+ load_refused = false;  // a new problem, which has not been refused yet
+ f_bounds_only = false;  // no basis of this problem yet
+
  // the columns and rows of the problem loaded before, by address, for
  // previous_column_index() and previous_row_index(); the addresses are only
  // compared, never followed, since the Block may have deleted them
@@ -191,6 +196,7 @@ void MILPSolver::load_problem( void )
 
  // Clean any left-up structures, keeping their memory for the new ones
  clear_problem( 31 );
+ f_inverted_rows.clear();
  f_changed = kAll;
 
  // all the dynamic Constraint of the Block are read as rows, those of the
@@ -555,6 +561,9 @@ void MILPSolver::load_problem( void )
   }
 
  std::sort( dvar_to_idx.begin() , dvar_to_idx.end() );
+
+ if( numquadrows == 0 )
+  fill_columns_by_rows();
 
  if( numquadrows != 0 ) {
   // scan the static constraints - - - - - - - - - - - - - - - - - - - - - - -
@@ -923,8 +932,15 @@ double MILPSolver::check_kkt( void )
  kkt_residuals[ 0 ] = rp;
 
  // the dual part needs the duals and a differentiable Objective - - - - - - -
- if( mip || ( ! linear ) || ( ! has_dual_solution() ) )
+ if( mip || ( ! linear ) )
   return( rp );
+ try {  // a back-end may throw when it is not asked for duals
+  if( ! has_dual_solution() )
+   return( rp );
+  }
+ catch( std::exception & ) {
+  return( rp );
+  }
 
  // the gradient of the Objective, as that of a minimization
  const double sgn = objsense < 0 ? -1 : 1;
@@ -1305,55 +1321,62 @@ void MILPSolver::scan_variable( const ColVariable & var , Index & col )
   * If the model is LP, then matbeg, matcnt, ... store the matrix coefficients
   * grouped by column. */
  if( numquadrows == 0 ) {
-  // coalesce the column: one matrix entry per DISTINCT constraint the
-  // variable is active in, with coefficient = the SUM of all of the
-  // variable's coefficients in that constraint. A variable may legitimately
-  // appear more than once in a single LinearFunction (e.g. in some AC
-  // network formulations): emitting one (row, col) entry per occurrence is
-  // both wrong (the coefficients must add up, not repeat) and rejected by
-  // some backends (HiGHS >= 1.14 errors on duplicate row indices). The
-  // entries are sorted by row index, as the solvers expect, and the count
-  // stays consistent with the distinct count of the nzelements counter;
-  // the buffers are those of the whole load, not one per column
-  f_scan_pos.clear();
-  for( Index k = 0 ; k < f_scan_rows.size() ; ++k )
-   f_scan_pos.emplace_back( index_of_constraint( f_scan_rows[ k ] ) , k );
-  std::sort( f_scan_pos.begin() , f_scan_pos.end() );
-
-  // the first occurrence of each row is summed, the others are dropped
-  f_scan_sorted.clear();
-  for( Index k = 0 ; k < f_scan_pos.size() ; ++k ) {
-   if( k && ( f_scan_pos[ k ].first == f_scan_pos[ k - 1 ].first ) )
-    continue;                  // this constraint has already been summed
-   auto * con = f_scan_rows[ f_scan_pos[ k ].second ];
-   auto * f = static_cast< const LinearFunction * >( con->get_function() );
-   double coeff = 0;
-   bool found = false;
-   for( const auto & pr : f->get_v_var() )
-    if( pr.first == & var ) {
-     coeff += pr.second * variable_weight( & var , con );
-     found = true;
-     }
-   if( ! found )
-    // this should never happen since we loop on the active constraints
-    throw( std::invalid_argument(
-               "MILPSolver::scan_variable: "
-               "this ColVariable is not active in the examined "
-               "FRowConstraint" ) );
-   f_scan_sorted.emplace_back( f_scan_pos[ k ].first , coeff );
-   }
-
-  matcnt[ col ] = f_scan_sorted.size();
+  // one matrix entry per DISTINCT row the variable is active in, since a
+  // variable may appear more than once in a single LinearFunction (e.g., in
+  // some AC network formulations) and its coefficients there add up (some
+  // backends reject a repeated row in a column, besides); the entries are
+  // written by fill_columns_by_rows(), once all the columns are known
+  std::sort( f_scan_rows.begin() , f_scan_rows.end() );
+  matcnt[ col ] = std::unique( f_scan_rows.begin() , f_scan_rows.end() )
+                  - f_scan_rows.begin();
   matbeg[ col ] = ( col == 0 ) ? 0 : matbeg[ col - 1 ] + matcnt[ col - 1 ];
-
-  Index j = 0;
-  for( const auto & [ row , coeff ] : f_scan_sorted ) {
-   matind[ matbeg[ col ] + j ] = row;
-   matval[ matbeg[ col ] + j ] = coeff;
-   ++j;
-   }
   }
  ++col;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MILPSolver::fill_columns_by_rows( void )
+{
+ // the rows are read in the order of their index, so the entries of each
+ // column come sorted by row, as the solvers expect, and the occurrences of
+ // a variable in the same row are consecutive and summed into one entry; the
+ // cost is that of reading the matrix once, rather than that of looking for
+ // the variable in each row it is active in
+ std::vector< int > filled( numcols , 0 );
+
+ for( int i = 0 ; i < numrows ; ++i ) {
+  auto con = constraint_with_index( i );
+  if( ! con )
+   continue;
+  auto lf = memo_cast< const LinearFunction * >( con->get_function() );
+  if( ! lf )
+   continue;
+
+  for( const auto & [ v , coeff ] : lf->get_v_var() ) {
+   const int j = index_of_variable( v );
+   if( j == Inf< int >() )
+    continue;  // not a column of this problem
+
+   const double val = coeff * variable_weight( v , con );
+   const auto pos = matbeg[ j ] + filled[ j ];
+   if( filled[ j ] && ( matind[ pos - 1 ] == i ) )
+    matval[ pos - 1 ] += val;
+   else {
+    if( filled[ j ] == matcnt[ j ] )
+     throw( std::logic_error( "MILPSolver::fill_columns_by_rows: more rows "
+                              "for a column than it is active in" ) );
+    matind[ pos ] = i;
+    matval[ pos ] = val;
+    ++filled[ j ];
+    }
+   }
+  }
+
+ for( int j = 0 ; j < numcols ; ++j )
+  if( filled[ j ] != matcnt[ j ] )
+   throw( std::logic_error( "MILPSolver::fill_columns_by_rows: a column is "
+                            "active in a row that is not in the problem" ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -1592,14 +1615,17 @@ void MILPSolver::read_row_sides( const FRowConstraint & con , int row )
  auto con_lhs = con.get_lhs();
  auto con_rhs = con.get_rhs();
  rngval[ row ] = 0;
+ track_inverted_row( & con );
 
  if( con.is_relaxed() ) {  // a relaxed constraint becomes: function >= -Inf
   sense[ row ] = 'L';
   rhs[ row ] = Inf< double >();
   }
  else
-  if( con_lhs == con_rhs ) {
-   // LHS <= function <= RHS, with LHS = RHS becomes: function = RHS
+  if( con_lhs >= con_rhs ) {
+   // LHS <= function <= RHS, with LHS = RHS becomes: function = RHS, and so
+   // does it with LHS > RHS, which f_inverted_rows records
+   // [see track_inverted_row()]
    sense[ row ] = 'E';
    rhs[ row ] = con_rhs;
    }
@@ -2100,12 +2126,18 @@ bool MILPSolver::refresh_dense_qp( DenseQP & qp ) const
  if( f_changed & kSense )  // H changes sign
   return( false );
 
+ // the same columns, in the same order, and the same rows, in any order
+ // (a back-end may have put them in an order of its own)
  DenseQP lay;
  lay.inf = qp.inf;
  std::vector< double > shift , rl , ru;
  dense_qp_layout( lay , shift , rl , ru );
- if( ( lay.pos != qp.pos ) || ( lay.rpos != qp.rpos ) )
+ if( ( lay.pos != qp.pos ) || ( lay.rpos.size() != qp.rpos.size() ) ||
+     ( lay.m != qp.m ) )
   return( false );
+ for( std::size_t i = 0 ; i < lay.rpos.size() ; ++i )
+  if( ( lay.rpos[ i ] >= 0 ) != ( qp.rpos[ i ] >= 0 ) )
+   return( false );
 
  qp.xfix = std::move( lay.xfix );
  dense_qp_vectors( qp , shift , rl , ru , false );
@@ -2289,19 +2321,36 @@ int MILPSolver::compute( bool changedvars )
  const bool may_separate = ( CutSepPar > 0 ) || ( relax_int_vars == 2 ) ||
                            ( kkt_tol > 0 );
 
+ // a Block that cannot be locked is reported by the return value, as
+ // Solver::compute() prescribes, and leaves no solution behind
  bool owned = f_Block->is_owned_by( f_id );
- if( ! owned ) {
-  if( may_separate ) {
-   if( ! f_Block->lock( f_id ) )
-    throw( std::runtime_error( "MILPSolver::compute: unable to lock Block" ) );
-   }
-  else
-   if( ! f_Block->read_lock() )
-    throw( std::runtime_error( "MILPSolver::compute: unable to read_lock Block"
-                               ) );
+ if( ( ! owned ) &&
+     ( ! ( may_separate ? f_Block->lock( f_id ) : f_Block->read_lock() ) ) ) {
+  sol_status = kBlockLocked;
+  unlock();
+  return( kBlockLocked );
   }
 
- MILPSolver::process_modifications();
+ // a problem refused before [see refuse()] is loaded again, rather than
+ // solving what had been loaded of it: a parameter (say, intRelaxIntVars)
+ // may have changed since, and if not it is refused again; if the load, or
+ // a Modification, throws, the locks are given back before the exception
+ // leaves
+ try {
+  if( load_refused )
+   load_problem();
+  MILPSolver::process_modifications();
+  }
+ catch( ... ) {
+  if( ! owned ) {
+   if( may_separate )
+    f_Block->unlock( f_id );
+   else
+    f_Block->read_unlock();
+   }
+  unlock();
+  throw;
+  }
 
  // the pool is kept out of the model only if this solve gives it back
  if( ! cut_pool_enforced() )
@@ -2324,7 +2373,29 @@ int MILPSolver::compute( bool changedvars )
 		 std::numeric_limits< double >::quiet_NaN() , -1 , 0 };
   f_progress_start = std::chrono::steady_clock::now();
   }
- int sts = guts_of_compute();
+
+ // a row with its lhs above its rhs needs no back-end to be infeasible
+ // [see track_inverted_row()]; otherwise, the optimal basis of the last
+ // solve answers first, if only bounds have changed since [see
+ // intCertifyBasis]
+ int sts = kUnEval;
+ f_inverted_stop = ! f_inverted_rows.empty();
+ if( f_inverted_stop )
+  sts = ( sol_status = kInfeasible );
+ else {
+  if( ( certify_basis > 0 ) && f_bounds_only && ( relax_int_vars != 2 ) &&
+      ( f_cert_run < certify_basis ) )
+   sts = certify_bounds();
+  if( sts == kUnEval ) {
+   sts = guts_of_compute();
+   ++f_num_solved;
+   f_cert_run = 0;
+   }
+  else {
+   ++f_num_certified;
+   ++f_cert_run;
+   }
+  }
 
  // a run that the callback interrupted at a cutoff stopped where it was asked
  // to [see dblUpCutOff and dblLwCutOff in Solver.h], which is no error
@@ -2341,7 +2412,11 @@ int MILPSolver::compute( bool changedvars )
   // save and restore precision so we don't perturb the caller's stream
   auto savprec = ( log_verb >= 2 ) ? f_log->precision() : std::streamsize( 0 );
 
-  for( int pass = 1 ; ( sts == kOK ) && ( pass < max_cut_passes ) ; ++pass ) {
+  // a solve that gives a solution with no proof of optimality goes on as
+  // an optimal one: its solution is still the point to separate
+  for( int pass = 1 ;
+       ( ( sts == kOK ) || ( sts == kLowPrecision ) ) &&
+       ( pass < max_cut_passes ) ; ++pass ) {
    // write the LP solution into the Block Variable (so the separator can
    // see the right point); get_var_solution() with a nullptr Configuration
    // is the existing public API to do this
@@ -2398,6 +2473,9 @@ int MILPSolver::compute( bool changedvars )
   sts = kError;
   }
 
+ // the back-end has now the problem it has last solved
+ f_bounds_only = true;
+
  if( ( ! owned ) && may_separate )
   f_Block->unlock( f_id );       // release the write lock at the end
 
@@ -2419,13 +2497,16 @@ void MILPSolver::process_modifications( void )
  // loaded again whole as soon as a Modification changes more than data
  // that it updates in place [see modification_in_place()]
  if( reload_on_modification() ) {
-  while( auto mod = pop() )
+  while( auto mod = pop() ) {
+   if( ! bounds_only( mod.get() ) )
+    f_bounds_only = false;
    if( ! modification_in_place( mod.get() ) ) {
     f_reset = false;
     load_problem();
     mod_clear();
     break;
     }
+   }
   return;
   }
 
@@ -2442,6 +2523,8 @@ void MILPSolver::process_modifications( void )
  for( ; ; )                 // process all the Modification loop
   if( auto mod = pop() ) {  // get next Modification, if any
    auto pmod = mod.get();   // down to regular Modification *
+   if( f_bounds_only && ( ! bounds_only( pmod ) ) )
+    f_bounds_only = false;  // the last basis is no longer dual feasible
    if( auto wmod = memo_cast< const BlockWeightMod * >( pmod ) ) {
     if( ! is_excluded( const_cast< Block * >( wmod->get_Block() ) ) )
      weights.push_back( mod );
@@ -2530,6 +2613,30 @@ void MILPSolver::process_modifications( void )
  #endif
 
  }  // end( MILPSolver::process_modifications )
+
+/*--------------------------------------------------------------------------*/
+
+bool MILPSolver::bounds_only( const Modification * mod )
+{
+ if( auto gm = memo_cast< const GroupModification * >( mod ) ) {
+  for( const auto & submod : gm->sub_Modifications() )
+   if( ! bounds_only( submod.get() ) )
+    return( false );
+  return( true );
+  }
+
+ // what it says it changes of the model: the data of the Variable (bounds,
+ // sign, fixing) and the sides of the Constraint at most; a physical
+ // Modification that says nothing of the model is not read by this Solver
+ const auto c = mod->changes();
+ return( ( ! Modification::changes_integrality( c ) ) &&
+         ( ! Modification::changes_structure( c ) ) &&
+         ( ! Modification::changes_objective( c ) ) &&
+         ( ( ! Modification::changes_constraints( c ) ) ||
+           Modification::changes_only_sides( Modification::ModConcern(
+                                   c & ~ Modification::eModVarData ) ) ) );
+
+ }  // end( MILPSolver::bounds_only )
 
 /*--------------------------------------------------------------------------*/
 
@@ -2760,12 +2867,18 @@ void MILPSolver::guts_of_process_modifications( const p_Mod mod )
   return;
   }
 
+ // whether the row has its lhs above its rhs is followed here, for the
+ // back-ends that read the change on their own as well
  if( auto tmod = memo_cast< const RowConstraintMod * >( mod ) ) {
+  if( auto con = memo_cast< const FRowConstraint * >( tmod->constraint() ) )
+   track_inverted_row( con );
   const_modification( tmod );
   return;
   }
 
  if( auto cm = memo_cast< const ConstraintMod * >( mod ) ) {
+  if( auto con = memo_cast< const FRowConstraint * >( cm->constraint() ) )
+   track_inverted_row( con );
   const_modification( cm );
   return;
   }
@@ -3142,6 +3255,9 @@ void MILPSolver::flush_batch( void )
  if( ! f_brmods.empty() ) {
   auto rmods = std::move( f_brmods );
   f_brmods.clear();
+  for( auto mod : rmods )  // as guts_of_process_modifications() does
+   if( auto con = memo_cast< const FRowConstraint * >( mod->constraint() ) )
+    track_inverted_row( con );
   if( ! change_sides( rmods ) )
    for( auto mod : rmods )
     guts_of_process_modifications( const_cast< RowConstraintMod * >( mod ) );
@@ -3413,49 +3529,13 @@ void MILPSolver::const_modification( const ConstraintMod * mod )
  if( ! con )  // non-FRowConstraint Mods are silently ignored
   return;
 
- int idx = index_of_constraint( con );
-
- RowConstraint::RHSValue con_lhs = NAN;
- RowConstraint::RHSValue con_rhs = NAN;
-
  switch( mod->type() ) {
   case( ConstraintMod::eRelaxConst ):
-   sense[ idx ] = 'G';
-   rhs[ idx ] = -Inf< double >();
-   rngval[ idx ] = 0;
-   break;
-
   case( ConstraintMod::eEnforceConst ):
   case( RowConstraintMod::eChgLHS ):
   case( RowConstraintMod::eChgRHS ):
   case( RowConstraintMod::eChgBTS ):
-
-   con_lhs = con->get_lhs();
-   con_rhs = con->get_rhs();
-
-   if( con_lhs == con_rhs ) {
-    sense[ idx ] = 'E';
-    rhs[ idx ] = con_rhs;
-    rngval[ idx ] = 0;
-    }
-   else
-    if( con_lhs == -Inf< double >() ) {
-     sense[ idx ] = 'L';
-     rhs[ idx ] = con_rhs;
-     rngval[ idx ] = 0;
-     }
-    else
-     if( con_rhs == Inf< double >() ) {
-      sense[ idx ] = 'G';
-      rhs[ idx ] = con_lhs;
-      rngval[ idx ] = 0;
-      }
-     else {
-      sense[ idx ] = 'R';
-      rhs[ idx ] = con_lhs;
-      rngval[ idx ] = con_rhs - con_lhs;
-      }
-
+   read_row_sides( *con , index_of_constraint( con ) );
    break;
   default:
    throw( std::invalid_argument(
@@ -3920,6 +4000,7 @@ void MILPSolver::register_dynamic_constraints(
  for( auto * con : cons ) {
   dcon_to_idx.emplace_back( con , numrows++ );
   idx_to_dcon.emplace_back( con );
+  track_inverted_row( con );
 
   // update the vectors (if any)
   if( rhs.empty() )
@@ -3927,7 +4008,7 @@ void MILPSolver::register_dynamic_constraints(
 
   auto con_lhs = con->get_lhs();
   auto con_rhs = con->get_rhs();
-  if( con_lhs == con_rhs ) {
+  if( con_lhs >= con_rhs ) {  // also LHS > RHS [see track_inverted_row()]
    sense.emplace_back( 'E' );
    rhs.emplace_back( con_rhs );
    rngval.emplace_back( 0 );
@@ -4159,6 +4240,10 @@ void MILPSolver::forget_dynamic_constraints(
  // update the counter
  numrows -= int( del.size() );
 
+ if( ! f_inverted_rows.empty() )
+  for( auto * con : cons )
+   f_inverted_rows.erase( con );
+
  // update the vectors, if any
  if( ! rhs.empty() ) {
   erase_sorted( sense , del , 0 );
@@ -4330,6 +4415,10 @@ void MILPSolver::set_par( idx_type par , int value )
   free_ws = ( value != 0 );
   return;
   }
+ if( par == intCertifyBasis ) {
+  certify_basis = std::max( value , 0 );
+  return;
+  }
  if( par == intHomogeneousDirection )  // accepted, and of no effect
   return;
 
@@ -4426,7 +4515,7 @@ ThinComputeInterface::idx_type MILPSolver::get_num_vstr_par( void ) const {
 int MILPSolver::get_dflt_int_par( idx_type par ) const
 {
  if( par == intThrowReducedCostException )
-  return( 1 );
+  return( 0 );
 
  if( par == intUseCustomNames )
   return( 1 );
@@ -4450,6 +4539,9 @@ int MILPSolver::get_dflt_int_par( idx_type par ) const
   return( 0 );
 
  if( par == intFreeWorkspace )
+  return( 0 );
+
+ if( par == intCertifyBasis )
   return( 0 );
 
  if( par == intHomogeneousDirection )
@@ -4533,6 +4625,9 @@ int MILPSolver::get_int_par( idx_type par ) const
 
  if( par == intFreeWorkspace )
   return( free_ws );
+
+ if( par == intCertifyBasis )
+  return( certify_basis );
 
  if( par == intHomogeneousDirection )
   return( 1 );
@@ -4618,6 +4713,9 @@ Solver::idx_type MILPSolver::int_par_str2idx( const std::string & name ) const
  if( name == "intFreeWorkspace" )
   return( intFreeWorkspace );
 
+ if( name == "intCertifyBasis" )
+  return( intCertifyBasis );
+
  return( CDASolver::int_par_str2idx( name ) );
  }
 
@@ -4635,7 +4733,8 @@ const std::string & MILPSolver::int_par_idx2str( idx_type idx ) const
   "intMaxCutPasses" ,
   "intHomogeneousDirection" ,
   "intIPMFallback" ,
-  "intFreeWorkspace" };
+  "intFreeWorkspace" ,
+  "intCertifyBasis" };
  if( idx == intThrowReducedCostException )
   return( pars[ 0 ] );
 
@@ -4665,6 +4764,9 @@ const std::string & MILPSolver::int_par_idx2str( idx_type idx ) const
 
  if( idx == intFreeWorkspace )
   return( pars[ 9 ] );
+
+ if( idx == intCertifyBasis )
+  return( pars[ 10 ] );
 
  return( CDASolver::int_par_idx2str( idx ) );
  }
@@ -5324,7 +5426,7 @@ void MILPSolver::write_dual_solution( const std::vector< double > & pi ,
       "MILPSolver::write_dual_solution: variable with index " +
       std::to_string( col ) + " is fixed to " +
       std::to_string( var.get_value() ) + ", but it has no OneVarConstraint" +
-      "with both bounds equal to the value of this variable." ) );
+      " with both bounds equal to the value of this variable." ) );
      }
     else
      if( ( ! var_is_fixed ) && ( ! lhs_con ) && ( ! rhs_con ) ) {
@@ -5333,7 +5435,7 @@ void MILPSolver::write_dual_solution( const std::vector< double > & pi ,
       if( ( ( var_lb != 0 ) && ( std::abs( var_lb ) < Inf< double >() ) ) ||
 	  ( ( var_ub != 0 ) && ( std::abs( var_ub ) < Inf< double >() ) ) )
        throw( std::logic_error(
-                "MILPSolver::get_dual_solution: variable with index " +
+                "MILPSolver::write_dual_solution: variable with index " +
 		 std::to_string( col ) + " has no OneVarConstraint." ) );
       }
     }

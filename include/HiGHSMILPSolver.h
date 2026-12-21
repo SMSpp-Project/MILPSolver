@@ -77,14 +77,41 @@ namespace SMSpp_di_unipi_it {
  * get_var_solution() retrieves the values of the variables from HiGHS, saves
  * them into the Block variables and evaluates the objective function.
  *
- * Besides the configuration parameters already present in MILPSolver,
- * this class adds one int parameter that specifies if an exception must be
- * thrown if there is inconsistency when storing a reduced cost
- * (See set_par( idx_type, int )).
- * Moreover, the user can include in the configuration all the options
- * supported by Highs_setIntOptionValue(), Highs_setDoubleOptionValue(),
- * Highs_setStringOptionValue() and Highs_setBoolOptionValue
- * (See HiGHS List of options on HiGHS Documentation for all of them).
+ * Besides the parameters of MILPSolver, the user can include in the
+ * configuration all the options supported by Highs_setIntOptionValue(),
+ * Highs_setDoubleOptionValue(), Highs_setStringOptionValue() and
+ * Highs_setBoolOptionValue(), under their names in HiGHS, e.g., threads,
+ * solver or mip_rel_gap (see the list of options in the documentation of
+ * HiGHS for all of them), a bool option being an int parameter. The
+ * parameters of Solver that HiGHS has a counterpart of are mapped onto it:
+ *
+ * - intMaxIter    = mip_max_nodes, the nodes of the branch-and-bound, hence
+ *                   of no effect on an LP
+ * - intMaxSol     = mip_max_improving_sols, which stops the search once that
+ *                   many improving solutions have been found
+ * - intMaxThread  = threads
+ * - intLogVerb    = output_flag
+ * - dblMaxTime    = time_limit
+ * - dblRelAcc     = mip_rel_gap
+ * - dblAbsAcc     = mip_abs_gap
+ * - dblFAccSol    = primal_feasibility_tolerance
+ * - dblIntFeasTol = mip_feasibility_tolerance
+ *
+ * while dblRAccSol and dblAAccSol, which HiGHS has no counterpart of, are
+ * ignored, dblUpCutOff and dblLwCutOff stop a MIP solve from the callback
+ * as soon as the bound or the incumbent of the search reaches them, and on
+ * an LP to be minimized dblUpCutOff, which the dual simplex certifies, is
+ * given to HiGHS as its objective_bound [see set_lp_cutoff()].
+ *
+ * A parameter of the back-end and the parameter of Solver mapped onto it
+ * are the same parameter: whichever of the two names is set last in the
+ * ComputeConfig (its parameters are set in the order they are written, the
+ * int ones before the double ones) gives the value. A name that is neither
+ * one of SMS++ nor one of the back-end makes set_ComputeConfig() throw
+ * std::invalid_argument, unless the ComputeConfig is "relaxed". All the
+ * defaults of the mapped parameters are those of the back-end, not those
+ * of Solver.
+ *
  *
  * The active set QP solver of HiGHS (up to 1.15.1 at least) declares
  * non-convex some convex QPs, e.g., the master problem of a proximal bundle,
@@ -148,7 +175,11 @@ namespace SMSpp_di_unipi_it {
  * of its value), is taken as solved: the absolute tolerance of HiGHS cannot
  * be met on rows whose sides are, say, 1e+10, where the rounding of the
  * activity alone exceeds it, and HiGHS calls such an LP Unknown although
- * its solution is optimal up to the rounding [see RoundoffTol]. */
+ * its solution is optimal up to the rounding [see RoundoffTol].
+ *
+ * The dual simplex of HiGHS is described in Q. Huangfu, J. A. J. Hall,
+ * "Parallelizing the dual revised simplex method", Math. Program. Comput.
+ * 10(1), 2018, 119-142, doi:10.1007/s12532-017-0130-5. */
 
 class HiGHSMILPSolver : public MILPSolver {
 
@@ -288,6 +319,9 @@ class HiGHSMILPSolver : public MILPSolver {
  bool has_var_solution( void ) override;
 
  /// writes the current solution in the Block
+ /** It throws std::logic_error if HiGHS has no primal information (e.g.,
+  * a time limit hit before any solution), rather than writing in the
+  * Block the zeros or the stale values that HiGHS then keeps. */
  void get_var_solution( Configuration * solc = nullptr ) override;
 
  /// writes a given solution vector in the Block
@@ -309,6 +343,10 @@ class HiGHSMILPSolver : public MILPSolver {
  bool is_dual_feasible( void ) override;
 
  /// writes the current dual solution in the Block
+ /** It throws std::logic_error if HiGHS has no dual information (as after
+  * a MIP), rather than writing in the Block the zeros or the stale values
+  * that HiGHS then keeps; duals that HiGHS has and that are not feasible
+  * are written, is_dual_feasible() telling them apart. */
  void get_dual_solution( Configuration * solc = nullptr ) override;
 
  /// tells whether a dual unbounded direction is available
@@ -367,22 +405,19 @@ void add_mip_starts(
   * parameters of MILPSolver that HiGHSMILPSolver actually "listens to" and all
   * parameters supported by HiGHS:
   *
-  * - intCutSepPar [0]: coded bit-wise, indicate if and when separation of
-  *                     either user cuts or lazy constraints is performed:
+  * - intCutSepPar [0]: coded bit-wise; only bit 2 is supported:
   *
-  *   bit 0 : 1 (+1) if separation of user cuts is performed at the root
-  *           node only
+  *   bit 0-1: if either is set, a MIP solve throws std::runtime_error, since
+  *            the callback of HiGHS cannot give user cuts to the
+  *            branch-and-bound
   *
-  *   bit 1 : 1 (+2) if separation of user cuts is performed at every other
-  *           node except the root one
+  *   bit 2 : 1 (+4) if the Block separates lazy constraints at each
+  *           improving solution found by HiGHS; the callback of HiGHS
+  *           cannot give them to the engine either, hence the solution
+  *           of the solve may violate them, and a warning is printed on
+  *           std::cerr when any is found
   *
-  *   bit 2 : 1 (+4) if separation of lazy constraints is performed each time
-  *           a feasible solution is generated
-  *
-  *   bit 3-4: encode user cuts aggressiveness settings:
-  *            0 (+0) for moderate cut generation.
-  *            1 (+8) for aggressive cut generation.
-  *            2 (+16) for very aggressive cut generation.
+  *   the higher bits are not read.
   *
   *   See vintCutSepCfgInd for properly setting Configurations for the
   *   corresponding calls to generate_dynamic_constraint(). */
@@ -620,6 +655,24 @@ void add_mip_starts(
   * set by the configuration gives kStopTime or kStopIter as it is. */
 
  int guts_of_compute( void ) override;
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// answers compute() from the optimal basis of the last solve, if it can
+ /** The last solve of an LP that has ended optimal has left its solution,
+  * its basis and the bounds it was solved with [see keep_basis()]. The
+  * nonbasic variables whose bounds have changed since are moved to their
+  * new bound, on the side of their status, which keeps the basis dual
+  * feasible if the bound is finite and the sign of the reduced cost is that
+  * of the side; the basic ones then move by the solution of one system with
+  * the factorization HiGHS has (Highs_getBasisSolve()), whose right-hand
+  * side is the delta of the bounds. If all basic variables are within their
+  * bounds up to primal_feasibility_tolerance, the new solution is optimal,
+  * its value is the last one plus the costs times the moves, and it
+  * becomes the one kept; otherwise its value is the dual bound of the basis
+  * [see intCertifyBasis]. HiGHS itself is not called: the solution is read
+  * from what is kept until the next solve. */
+
+ int certify_bounds( void ) override;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// the dual bound of a model stopped by a limit, \p none if there is none
@@ -946,6 +999,27 @@ void add_mip_starts(
  double LwCutOff;  ///< externally set lower cutoff to terminate
 
  int n_free_slacks;  ///< slack columns of the free rows in HiGHS
+
+ /// what the last optimal solve of an LP has left [see certify_bounds()]
+ struct BasisCert {
+  bool ready = false;            ///< the fields below are valid
+  double obj = 0;                ///< the value of HiGHS, without constant
+  std::vector< double > col_value , col_dual , row_value , row_dual;
+  std::vector< double > col_lower , col_upper , row_lower , row_upper;
+  std::vector< double > col_cost;
+  std::vector< HighsInt > col_status , row_status;
+  std::vector< HighsInt > basic;  ///< the basic variables, as HiGHS has them
+  };
+
+ BasisCert f_cert;  ///< the basis certify_bounds() works from
+
+ /// what the last compute() has got from f_cert
+ /** 0 nothing, i.e., the results are those of HiGHS, 1 the optimal
+  * solution kept in f_cert, 2 the dual bound f_cert_bound of the kept
+  * basis, the dual solution being the kept one. */
+ int f_cert_answer = 0;
+
+ double f_cert_bound = 0;  ///< the bound of f_cert_answer == 2
  
 /*--------------------------------------------------------------------------*/
 /*---------------------- PRIVATE PART OF THE CLASS -------------------------*/
@@ -1003,6 +1077,16 @@ void add_mip_starts(
 
  /// calls Highs_run(), sizing again the scheduler of HiGHS if needed
  int run_highs( void );
+
+ /// keeps the solution and the basis of an optimal LP [see BasisCert]
+ /** Called at the end of guts_of_compute() when intCertifyBasis is
+  * positive: f_cert is filled if the model is an LP with no slack of free
+  * rows, solved to optimality by the simplex, with a valid basis and a
+  * factorization of it, and emptied otherwise. */
+ void keep_basis( int m_status );
+
+ /// the value of the solution or the bound that f_cert has given
+ OFValue certified_value( bool lower ) const;
 
  /// solves the LP again by the primal simplex, from scratch, no presolve
  /** Solves the LP once more by the primal simplex, without the basis of

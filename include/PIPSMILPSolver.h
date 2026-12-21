@@ -104,7 +104,13 @@ namespace SMSpp_di_unipi_it
  *
  * - the PIPS options are process-global, hence shared by all the
  *   PIPSMILPSolver instances in the same process; see the parameter
- *   handling methods for details. */
+ *   handling methods for details.
+ *
+ * The method of PIPS-IPM++ is described in D. Rehfeldt, H. Hobbie,
+ * D. Schönheit, T. Koch, D. Möst, A. Gleixner, "A massively parallel
+ * interior-point solver for LPs with generalized arrowhead structure, and
+ * applications to energy system models", European J. Oper. Res. 296(1),
+ * 2022, 60-71, doi:10.1016/j.ejor.2021.06.063. */
 
 class PIPSMILPSolver : public MILPSolver
 {
@@ -281,8 +287,12 @@ class PIPSMILPSolver : public MILPSolver
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// sets a double parameter with the given value
  /** Sets a double parameter with the given value; dblMaxTime is mapped
-  * into "IPM_TIMELIMIT" and dblRelAcc into "OUTER_BICG_TOL", any other
-  * non-PIPS parameter is handled by the base class. */
+  * into "IPM_TIMELIMIT", any other non-PIPS parameter is handled by the
+  * base class. In particular, dblRelAcc is ignored: the tolerances at
+  * which the interior point method of PIPS stops are not options of PIPS,
+  * and "OUTER_BICG_TOL", the tolerance of the BiCGStab solving its linear
+  * systems (only read if "OUTER_BICG_DYNAMIC_TOL" is false), is set by its
+  * own name. */
  void set_par( idx_type par , double value ) override;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/

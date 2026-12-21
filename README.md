@@ -73,12 +73,33 @@ Currently available derived classes are:
   Block, no integer variables, Linux only; see also its
   [website](https://pips-ipmpp.gitlab.io/index.html))
 
-- `FASTQPAMILPSolver`, a native branch-and-bound for strictly convex
-  Mixed-Integer Quadratic Programs with linear constraints, i.e., whose
-  quadratic objective is positive definite on all the variables, which
-  bounds each node by the dual of its continuous relaxation solved by a
-  feasible active-set method; it needs no external library, and it is meant
-  for problems with few rows
+- `FASTQPAMILPSolver`, a native branch-and-bound for convex Mixed-Integer
+  Quadratic Programs with linear constraints, which bounds each node by the
+  dual of its continuous relaxation solved by a feasible active-set method;
+  a singular Hessian is shifted on the bounded integer variables, by a term
+  that vanishes once they are fixed, and on the continuous ones, whose
+  problems are then solved by proximal-point iterations, so that it also
+  solves LPs and QPs with a singular Hessian, unbounded ones included, and
+  refuses only a Hessian singular on unbounded integer variables, or on
+  unbounded continuous ones when there are integer variables; it needs no
+  external library, and it is meant for problems with few rows: one whose
+  nodes have a dual with many rows, degenerate (e.g., the dual master
+  problem of a bundle method with hundreds of cuts), is out of its reach,
+  and the shift weakens the bounds of the nodes where many integer
+  variables are free, so that a Hessian singular on tens of binary
+  variables may take thousands of nodes; the data of each depth of the
+  search are kept between two solves that only change the costs or the
+  sides
+
+- `FASTQPARelaxationSolver`, the `FASTQPAMILPSolver` as a `RelaxationSolver`
+  of a branch-and-bound driver such as `BranchAndXSolver`: each node is an
+  interval of values of the next integer variable in the order of
+  `FASTQPAMILPSolver`, bounded by the dual of the relaxation at its value
+  closest to that of the relaxation of its father, and its children are the
+  two sides of the next variable and the rest of the interval; the
+  branchings are applied to the solver and never to the `Block`, and the
+  data of every depth are shared by the solvers of a parallel exploration
+  through the `GlobalInformation`
 
 - `DAQPMILPSolver`, providing the interface with the open-source dual
   active-set solver [DAQP](https://github.com/darnstrom/daqp) (convex QP
@@ -141,6 +162,15 @@ the solution are measured on the `Block` after each solve, and a solution
 that exceeds the tolerance is reported as `kError` (only the primal residual
 is measured on a MIP, or when the back-end gives no duals).
 
+A sequence of LPs that differ only in the sides of the rows and in the
+bounds of the columns, as the relaxations of a search that moves from one
+state to the next, can be answered without running the back-end: with the
+parameter `intCertifyBasis` positive, the optimal basis of the last solve
+is checked under the new bounds by one solve with the factorization the
+back-end has, and if it is still primal feasible `compute()` returns its
+solution and value at once (`HiGHSMILPSolver` only, the others solve as
+usual).
+
 Recent versions of every underlying solver are supported via a mechanism
 that auto-generates the `*_defs.h` and `*_maps.h` files for the version
 found on the system, both with CMake and with the makefiles (see below
@@ -193,8 +223,8 @@ SMS++ lists. What follows is about building it yourself.
 
 All the `:MILPSolver` interfacing an external solver are optional, but you will
 need at least one of them to actually solve MILP/LP problems
-(`FASTQPAMILPSolver`, which is always built, only solves strictly convex
-MIQPs). Without any of them, you can still build a `MILPSolver` that loads the
+(`FASTQPAMILPSolver`, which is always built, only solves convex MIQPs).
+Without any of them, you can still build a `MILPSolver` that loads the
 problem from the SMS++ `Block` and makes it available as a (sparse) coefficient
 matrix + accompanying vectors (objective, LHS, RHS, LB, UB) + other data
 structures for representing quadratic `Objective` / `Constraint`.
@@ -262,8 +292,9 @@ structures for representing quadratic `Objective` / `Constraint`.
 
 The open-source back-ends, MOSEK and Gurobi are installed, one per call,
 by `tools/install_milp_backends.sh --backend=<name>` (e.g., `highs`,
-`scip`, `gurobi`), under `$HOME/<dir>` or the `--prefix` given, and on
-Windows SCIP, MOSEK, Gurobi and Clarabel, which vcpkg does not give, by
+`scip`, `gurobi`), each at the release that the script pins (or the one of
+`--version`), under `$HOME/<dir>` or the `--prefix` given, and on Windows
+SCIP, MOSEK, Gurobi and Clarabel, which vcpkg does not give, by
 `tools/install_milp_backends.ps1`; the installation scripts of the umbrella
 call them, and their headers list the back-ends, the arguments and the
 variables they write.
@@ -274,6 +305,17 @@ actually solve MILP/LP problems. Without any of them, you can still build a
 available as a (sparse) coefficient matrix + accompanying vectors (objective,
 LHS, RHS, LB, UB) + other data structures for representing quadratic
 `Objective` / `Constraint`.
+
+With the shared libraries each back-end is a plugin of its own, named as
+its class (e.g., `libCPXMILPSolver.so`), the only binary that links its
+solver, which a program loads when it asks the factory for the class: the
+library of the module and the programs that link it need none of the
+solvers. With the makefiles this holds where the objects of the module go
+in its shared library (a program that reaches the module by a
+`makefile-c`); with the static libraries, and with the makefiles of a
+program that links the objects of the module as they are (by its
+`makefile-s`), each back-end whose solver is found is linked with the
+module, and so are all those solvers.
 
 ### Build and install with CMake
 

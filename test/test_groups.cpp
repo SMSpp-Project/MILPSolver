@@ -34,8 +34,10 @@
  *
  * - multi_array of list: both in a boost::multi_array of std::list, dynamic.
  *
- * Every registered :MILPSolver solves each shape, and the optimal value, the
- * duals and the feasibility of the primal solution are checked. A
+ * Every registered :MILPSolver solves each shape (SCIPMILPSolver with the
+ * ComputeConfig of LPCfg-all-SCIP.txt, without which it gives no duals),
+ * and the optimal value, the duals and the feasibility of the primal
+ * solution are checked. A
  * boost::multi_array is always given two dimensions, since a group that is a
  * one-dimensional boost::multi_array is not recognised (a std::vector is the
  * one-dimensional group).
@@ -200,8 +202,14 @@ static bool solve( Shape shape , const std::string & solver_name )
  obj->set_sense( Objective::eMin , eNoMod );
  ab->set_objective( obj , eNoMod );
 
+ // SCIPMILPSolver gives the duals only with intComputeDuals, which
+ // LPCfg-all-SCIP.txt sets
  auto bsc = new BlockSolverConfig( 1 );
- bsc->add_ComputeConfig( std::string( solver_name ) , nullptr );
+ bsc->add_ComputeConfig( std::string( solver_name ) ,
+                         solver_name == std::string( "SCIPMILPSolver" ) ?
+                         dynamic_cast< ComputeConfig * >(
+                          Configuration::deserialize( "LPCfg-all-SCIP.txt" ) )
+                         : nullptr );
  bsc->apply( ab );
  auto solver = static_cast< CDASolver * >(
                                     ab->get_registered_solvers().front() );

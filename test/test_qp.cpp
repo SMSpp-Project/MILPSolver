@@ -51,12 +51,27 @@
  *   MILPSolver::previous_row_index() the second one where it was, one row
  *   further down, and each other row and column in its place.
  *
+ * - semidefinite QP: min v_0 + v_1 + 5e7 ( d_0^2 + d_1^2 ) s.t.
+ *   -0.9 d_0 >= 10.01, v_0 >= -1760.8, v_1 >= -448.2, whose optimum is at
+ *   v = ( -1760.8 , -448.2 ) and d = ( -10.01 / 0.9 , 0 ), as the primal
+ *   master problem of a bundle method with t = 1e-8 and a single vertical
+ *   linearization: zero on the diagonal of H for v and 1e8 for d, which
+ *   DAQP 0.11 and 0.12 solved from scratch call unbounded. It is solved by
+ *   DAQPMILPSolver alone, since at this scale some of the other Solvers
+ *   are not meant to be accurate (OSQPMILPSolver, ClarabelMILPSolver) or
+ *   to take a semidefinite H (QPMADMILPSolver, QuadProgMILPSolver).
+ *
  * - KKT check: the QP is solved again with dblKKTTol set to the tolerance
  *   on the solution of the Solver, which has to return kOK with the
  *   residuals of MILPSolver::get_kkt_residuals() within it (the dual ones
  *   only if the Solver gives the duals); then OSQPMILPSolver, with its
  *   accuracy at 1e-2 and no polishing, has to be caught by a check at 1e-6
  *   and return kError.
+ *
+ * - a QP too large for HPIPM: min sum_i x_i^2 + x_i over 12000 free
+ *   variables, for which a matrix of the LQ factorization of HPIPM would
+ *   take more bytes than an int counts, has to be refused by
+ *   HPIPMMILPSolver rather than make it write out of its memory.
  *
  * Each model is in the only sub-Block of a root Block with an empty
  * objective, as PIPSMILPSolver needs at least one nested Block.
@@ -69,7 +84,9 @@
  * with 77 if none of them is; a name on the command line restricts the run
  * to that Solver. A Solver is run on each case it is meant to handle, and on
  * each of the others it has to refuse the model cleanly, by an exception or
- * by a status not below kError, rather than give a wrong answer. A Solver
+ * by a status not below kError, rather than give a wrong answer, and again
+ * at a second compute() with no change in between; a MIQP refused when it
+ * is loaded has to be solved, relaxed, once intRelaxIntVars is set. A Solver
  * that does not give the duals of a case is not a failure, but one whose
  * duals are wrong is. SCIPMILPSolver solves a QP through the outer
  * approximation of an auxiliary constraint, which leaves the value exact to
@@ -348,7 +365,7 @@ static bool close( double a , double b )
  * the answer is wrong otherwise, whatever it is. */
 
 static bool refused( const std::string & name , const std::string & what ,
-		     Solver * s , Block * b )
+		     Solver * s , Block * b , std::string * reason = nullptr )
 {
  double value;
  std::string why;
@@ -357,8 +374,16 @@ static bool refused( const std::string & name , const std::string & what ,
 	    << " -> KO" << std::endl;
   return( false );
   }
+ if( std::string why2 ; run( s , b , false , value , why2 ) ) {
+  std::cout << name << ", " << what << ": refused (" << why
+	    << "), but solved at the next compute(), value = " << value
+	    << " -> KO" << std::endl;
+  return( false );
+  }
  std::cout << name << ", " << what << ": refused (" << why << ") -> OK"
 	   << std::endl;
+ if( reason )
+  *reason = why;
  return( true );
  }
 
@@ -579,6 +604,46 @@ static int test_kkt_sloppy( void )
 
 /*--------------------------------------------------------------------------*/
 
+/// a QP too large for HPIPM: HPIPMMILPSolver has to refuse it, not crash
+
+static int test_hpipm_too_large( void )
+{
+ if( ! Solver::has_Solver( "HPIPMMILPSolver" ) )
+  return( 0 );
+
+ // min sum_i x_i^2 + x_i over 12000 free variables: in the default mode
+ // the LQ factorization of HPIPM has a matrix of 2 n^2 entries, 2.3e9
+ // bytes, more than an int can count
+ const int n = 12000;
+ auto block = new AbstractBlock;
+ auto sub = new AbstractBlock( block );
+ auto x = new std::vector< ColVariable >( n );
+ sub->add_static_variable( * x , "x" );
+ QuadFunction::v_coeff_triple diag;
+ for( int i = 0 ; i < n ; ++i )
+  diag.emplace_back( & ( * x )[ i ] , 1.0 , 1.0 );
+ auto obj = new FRealObjective( sub , new DQuadFunction( std::move( diag ) ) );
+ obj->set_sense( Objective::eMin , eNoMod );
+ sub->set_objective( obj , eNoMod );
+ block->add_nested_Block( sub );
+ auto robj = new FRealObjective( block , new LinearFunction() );
+ robj->set_sense( Objective::eMin , eNoMod );
+ block->set_objective( robj , eNoMod );
+
+ auto s = new_solver( "HPIPMMILPSolver" );
+ const bool ok = refused( "HPIPMMILPSolver" , "a QP too large for HPIPM" ,
+			  s , block );
+ try {
+  block->unregister_Solver( s );
+  }
+ catch( ... ) {}
+ delete s;
+ delete block;
+ return( ! ok );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 /// MIQP: the value against the known optimum
 
 static int test_miqp( const Ability & ab )
@@ -620,8 +685,25 @@ static int test_miqp( const Ability & ab )
  auto s = new_solver( ab.name );
  int failures = 0;
 
- if( ! ab.miqp )
-  failures += ! refused( ab.name , "MIQP" , s , block );
+ if( ! ab.miqp ) {
+  std::string why;
+  failures += ! refused( ab.name , "MIQP" , s , block , & why );
+  // refused by load_problem(), which compute() calls again, the problem is
+  // taken once relaxed, without any Modification, and its value is at most
+  // that of the MIQP; intRelaxIntVars is otherwise read when the problem is
+  // loaded, so nothing is asked of a refusal that comes from elsewhere
+  if( why.find( "::load_problem:" ) != std::string::npos ) {
+   s->set_par( s->int_par_str2idx( "intRelaxIntVars" ) , 1 );
+   double value;
+   why.clear();
+   const bool ok = run( s , block , false , value , why ) &&
+                   ( value <= -1.29 + Eps );
+   std::cout << ab.name << ", MIQP relaxed: " << ( why.empty() ?
+                "value = " + std::to_string( value ) : why )
+	     << ( ok ? " -> OK" : " -> KO" ) << std::endl;
+   failures += ! ok;
+   }
+  }
  else {
   double value;
   std::string why;
@@ -649,6 +731,73 @@ static int test_miqp( const Ability & ab )
  delete s;
  delete block;
  return( failures );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+/// semidefinite QP of the file comment: the value and the solution
+
+static int test_semidef( const Ability & ab )
+{
+ if( ab.name != "DAQPMILPSolver" )
+  return( 0 );
+
+ auto block = new AbstractBlock;
+ auto sub = new AbstractBlock( block );
+ auto x = new std::vector< ColVariable >( 4 );  // v_0 , v_1 , d_0 , d_1
+ sub->add_static_variable( * x , "x" );
+
+ auto lb = new std::vector< LBConstraint >( 2 );
+ const double vlb[ 2 ] = { -1760.8 , -448.2 };
+ for( int i = 0 ; i < 2 ; ++i ) {
+  ( * lb )[ i ].set_variable( & ( * x )[ i ] , eNoMod );
+  ( * lb )[ i ].set_lhs( vlb[ i ] , eNoMod );
+  }
+ sub->add_static_constraint( * lb , "lb" );
+
+ auto row = new FRowConstraint;
+ const double a[ NV ] = { 0 , 0 , -0.9 , 0 , 0 , 0 };
+ make_row( * x , a , 10.01 , Inf< double >() , * row );
+ sub->add_static_constraint( * row , "row" );
+
+ QuadFunction::v_coeff_triple diag = { { & ( * x )[ 0 ] , 1 , 0 } ,
+				       { & ( * x )[ 1 ] , 1 , 0 } ,
+				       { & ( * x )[ 2 ] , 0 , 5e7 } ,
+				       { & ( * x )[ 3 ] , 0 , 5e7 } };
+ auto obj = new FRealObjective( sub , new DQuadFunction( std::move( diag ) ) );
+ obj->set_sense( Objective::eMin , eNoMod );
+ sub->set_objective( obj , eNoMod );
+
+ block->add_nested_Block( sub );
+ auto robj = new FRealObjective( block , new LinearFunction() );
+ robj->set_sense( Objective::eMin , eNoMod );
+ block->set_objective( robj , eNoMod );
+
+ const double d0 = -10.01 / 0.9;
+ const double xs[ 4 ] = { -1760.8 , -448.2 , d0 , 0 };
+ const double val = -1760.8 - 448.2 + 5e7 * d0 * d0;
+
+ auto s = new_solver( ab.name );
+ double value;
+ std::string why;
+ bool ok = run( s , block , true , value , why ) && close( value , val );
+ for( int i = 0 ; ok && ( i < 4 ) ; ++i )
+  ok = std::abs( ( * x )[ i ].get_value() - xs[ i ] ) <=
+       ab.xtol * std::max( 1.0 , std::abs( xs[ i ] ) );
+ std::cout << ab.name << ", semidefinite QP: ";
+ if( why.empty() )
+  std::cout << "value = " << value << " (" << val << " expected)";
+ else
+  std::cout << why;
+ std::cout << ( ok ? " -> OK" : " -> KO" ) << std::endl;
+
+ try {
+  block->unregister_Solver( s );
+  }
+ catch( ... ) {}
+ delete s;
+ delete block;
+ return( ! ok );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -836,6 +985,8 @@ int main( int argc , char ** argv )
 
   failures += test_miqp( ab );
 
+  failures += test_semidef( ab );
+
   failures += test_mods( ab );
 
   failures += test_previous_indices( ab );
@@ -848,6 +999,9 @@ int main( int argc , char ** argv )
 
  if( ( argc <= 1 ) || ( std::string( argv[ 1 ] ) == "OSQPMILPSolver" ) )
   failures += test_kkt_sloppy();
+
+ if( ( argc <= 1 ) || ( std::string( argv[ 1 ] ) == "HPIPMMILPSolver" ) )
+  failures += test_hpipm_too_large();
 
  std::cout << ( failures ? "Shit happened!!" : "All tests passed!!" )
 	   << std::endl;

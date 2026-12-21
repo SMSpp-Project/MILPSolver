@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <limits>
 #include <stdexcept>
 
@@ -78,6 +79,8 @@ DAQPMILPSolver::~DAQPMILPSolver()
 void DAQPMILPSolver::clear_problem( unsigned int what )
 {
  MILPSolver::clear_problem( what );
+ if( d_keep_work )  // load_problem() gives the new problem to the workspace
+  return;
  free_workspace();
  d_ws.clear();
  d_ws_n = -1;
@@ -90,35 +93,45 @@ void DAQPMILPSolver::clear_problem( unsigned int what )
 
 void DAQPMILPSolver::load_problem( void )
 {
- // the workspace points to the old data, which are about to change; its
- // working set is kept across the clear_problem() of MILPSolver, so that
- // the problem loaded again whole after a Modification starts from it
- free_workspace();
- auto ws = std::move( d_ws );
- const int ws_n = d_ws_n;
+ // the workspace points to d_dq, which the load of MILPSolver leaves as it
+ // is: it is kept, so that the new problem can be given to it
+ d_keep_work = true;
+ try {
+  MILPSolver::load_problem();
+  }
+ catch( ... ) {
+  d_keep_work = false;
+  free_workspace();
+  throw;
+  }
+ d_keep_work = false;
 
- MILPSolver::load_problem();
+ if( numquadrows > 0 ) {
+  free_workspace();
+  refuse( "DAQPMILPSolver::load_problem: "
+	  "quadratic constraints are not supported" );
+  }
 
- d_ws = std::move( ws );
- d_ws_n = ws_n;
+ if( ( int_vars > 0 ) && ( relax_int_vars == 0 ) ) {
+  free_workspace();
+  refuse( "DAQPMILPSolver::load_problem: integer "
+	  "variables are only supported if relaxed "
+	  "(intRelaxIntVars)" );
+  }
 
- if( numquadrows > 0 )
-  throw( std::invalid_argument( "DAQPMILPSolver::load_problem: "
-				"quadratic constraints are not supported" ) );
-
- if( ( int_vars > 0 ) && ( relax_int_vars == 0 ) )
-  throw( std::invalid_argument( "DAQPMILPSolver::load_problem: integer "
-				"variables are only supported if relaxed "
-				"(intRelaxIntVars)" ) );
+ DenseQP qp;
+ make_dense_qp( qp , ( objsense == -1 ) ? -1 : 1 , DAQP_INF );
+ f_changed = 0;
+ if( reuse_workspace( qp , true ) )
+  return;
 
  // the working set of the previous problem, moved to the columns and rows
  // that are still there [see previous_column_index()], the new ones
  // inactive, so that a solve after columns or rows have been added or
  // removed starts from the previous one as well; it is kept on all the
  // columns and rows of MILPSolver, those that DAQP is not given included
- if( ( d_ws_n >= 0 ) && ( ( d_ws_n != numcols ) ||
-			  ( d_ws.size() !=
-			    std::size_t( numcols + numrows ) ) ) ) {
+ free_workspace();
+ if( d_ws_n >= 0 ) {
   const auto [ pn , pm ] = previous_sizes();
   if( ( d_ws_n == pn ) && ( d_ws.size() == std::size_t( pn + pm ) ) ) {
    std::vector< int > ws( numcols + numrows , 0 );
@@ -137,19 +150,16 @@ void DAQPMILPSolver::load_problem( void )
    }
   }
 
- make_data();
- f_changed = 0;
+ d_dq = std::move( qp );
+ use_data();
 
  }  // end( DAQPMILPSolver::load_problem )
 
 /*--------------------------------------------------------------------------*/
 
-void DAQPMILPSolver::make_data( void )
+void DAQPMILPSolver::use_data( void )
 {
- d_sign = ( objsense == -1 ) ? -1 : 1;  // DAQP minimizes
-
- // the fixed columns and the free rows are not given to DAQP
- make_dense_qp( d_dq , d_sign , DAQP_INF );
+ d_sign = d_dq.sign;  // DAQP minimizes
  const int n = d_n = d_dq.n;
  d_m = n + d_dq.m;
 
@@ -159,7 +169,6 @@ void DAQPMILPSolver::make_data( void )
  d_lam.assign( d_m , 0 );
  d_loaded = true;
  d_exitflag = 0;
-
  }
 
 /*--------------------------------------------------------------------------*/
@@ -184,11 +193,17 @@ void DAQPMILPSolver::make_sides( void )
 
 void DAQPMILPSolver::update_data( void )
 {
- // the columns or the rows of the QP change: it is made again, and DAQP
- // set up again from the working set on the old ones
+ // the columns or the rows of the QP change: it is made again, and given
+ // to the workspace if it can be, else DAQP is set up again from the
+ // working set on the old ones
  if( ! refresh_dense_qp( d_dq ) ) {
-  free_workspace();
-  make_data();
+  DenseQP qp;
+  make_dense_qp( qp , ( objsense == -1 ) ? -1 : 1 , DAQP_INF );
+  if( ! reuse_workspace( qp , false ) ) {
+   free_workspace();
+   d_dq = std::move( qp );
+   use_data();
+   }
   return;
   }
 
@@ -204,7 +219,289 @@ void DAQPMILPSolver::update_data( void )
 
  if( daqp_update_ldp( DAQP_UPDATE_v | DAQP_UPDATE_d , & d_work , & d_qp ) < 0 )
   d_loaded = true;
+ else
+  ++d_counts.updates;
  }
+
+/*--------------------------------------------------------------------------*/
+
+void DAQPMILPSolver::permute_rows( DenseQP & qp ,
+				   const std::vector< int > & order )
+{
+ const int n = qp.n;
+ const int m = order.size();
+ std::vector< int > row( m );
+ std::vector< double > A( std::size_t( m ) * n ) , rl( m ) , ru( m );
+ for( int t = 0 ; t < m ; ++t ) {
+  const int s = order[ t ];
+  row[ t ] = qp.row[ s ];
+  qp.rpos[ row[ t ] ] = t;
+  rl[ t ] = qp.rl[ s ];
+  ru[ t ] = qp.ru[ s ];
+  std::copy_n( qp.A.begin() + std::size_t( s ) * n , n ,
+	       A.begin() + std::size_t( t ) * n );
+  }
+ qp.row = std::move( row );
+ qp.A = std::move( A );
+ qp.rl = std::move( rl );
+ qp.ru = std::move( ru );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+bool DAQPMILPSolver::reuse_workspace( DenseQP & qp , bool reloaded )
+{
+ if( ( ! d_has_work ) || d_loaded || ( ! d_warm_start ) ||
+     ( qp.sign != d_dq.sign ) || ( qp.n != d_dq.n ) ||
+     ( d_work.n != d_n ) || ( d_work.ms != d_n ) || ( d_work.m != d_m ) )
+  return( false );
+ #ifdef DAQP_IS_REDUCED
+  // the workspace holds, or may form, the LDP of a reduced problem
+  if( DAQP_IS_REDUCED( & d_work ) ||
+      ( d_settings.eq_reduction == DAQP_EQ_REDUCTION_ON ) )
+   return( false );
+ #endif
+
+ const int n = d_n;
+ for( int k = 0 ; k < n ; ++k )
+  if( ( reloaded ? previous_column_index( qp.col[ k ] ) : qp.col[ k ] ) !=
+      d_dq.col[ k ] )
+   return( false );
+ if( qp.H != d_dq.H )
+  return( false );
+
+ // what the reuse does not carry over, in the versions of DAQP that have
+ // it: the weights of the soft constraints, an implicit M, a branch and
+ // bound, an AVI, which are set up from scratch
+ const bool plain = []( const auto & w ) {
+  bool ok = true;
+  if constexpr( requires { w.rho_ls; } )
+   ok = ok && ( w.rho_ls == nullptr );
+  if constexpr( requires { w.Mop; } )
+   ok = ok && ( w.Mop == nullptr );
+  if constexpr( requires { w.bnb; } )
+   ok = ok && ( w.bnb == nullptr );
+  if constexpr( requires { w.avi; } )
+   ok = ok && ( w.avi == nullptr );
+  return( ok );
+  }( d_work );
+ if( ! plain ) {
+  ++d_counts.unsupported;
+  return( false );
+  }
+
+ // the row of d_dq of each row of qp, if any: those of d_dq that are still
+ // there come first, in their order, then the new ones
+ const int om = d_dq.m;
+ const int nm = qp.m;
+ const int onr = d_dq.rpos.size();
+ std::vector< int > here( om , -1 );  // the row of qp of each one of d_dq
+ std::vector< char > old( nm , 0 );
+ for( int s = 0 ; s < nm ; ++s ) {
+  const int i = reloaded ? previous_row_index( qp.row[ s ] ) : qp.row[ s ];
+  const int r = ( ( i >= 0 ) && ( i < onr ) ) ? d_dq.rpos[ i ] : -1;
+  if( ( r >= 0 ) && ( here[ r ] < 0 ) ) {
+   here[ r ] = s;
+   old[ s ] = 1;
+   }
+  }
+ std::vector< int > order;
+ std::vector< int > from;  // the row of d_dq of each row, or -1
+ order.reserve( nm );
+ from.reserve( nm );
+ for( int r = 0 ; r < om ; ++r )
+  if( here[ r ] >= 0 ) {
+   order.push_back( here[ r ] );
+   from.push_back( r );
+   }
+ for( int s = 0 ; s < nm ; ++s )
+  if( ! old[ s ] ) {
+   order.push_back( s );
+   from.push_back( -1 );
+   }
+ bool sorted = true;
+ for( int t = 0 ; t < nm ; ++t )
+  if( order[ t ] != t ) {
+   sorted = false;
+   break;
+   }
+ if( ! sorted )
+  permute_rows( qp , order );
+
+ // the factorization of the working set is kept unless a constraint of it
+ // leaves, changes or stops being fixed, or one becomes fixed; a row out
+ // of it whose coefficients change is transformed again
+ const int m = n + nm;
+ auto oldc = [ & ]( int t ) {  // the constraint of d_dq of each one, or -1
+  return( t < n ? t : ( from[ t - n ] >= 0 ? n + from[ t - n ] : -1 ) );
+  };
+ auto fixed = [ & ]( int t ) {
+  const bool eq = ( t < n ) ? ( qp.lb[ t ] == qp.ub[ t ] )
+                            : ( qp.rl[ t - n ] == qp.ru[ t - n ] );
+  return( eq ? ( DAQP_ACTIVE | DAQP_IMMUTABLE ) : 0 );
+  };
+ bool keep = true;
+ for( int r = 0 ; r < om ; ++r )
+  if( ( here[ r ] < 0 ) && ( d_work.sense[ n + r ] & DAQP_ACTIVE ) )
+   keep = false;
+ std::vector< int > fresh;  // the rows to be transformed
+ for( int t = 0 ; t < m ; ++t ) {
+  const int o = oldc( t );
+  if( o < 0 ) {
+   if( fixed( t ) )
+    keep = false;
+   fresh.push_back( t - n );
+   continue;
+   }
+  if( fixed( t ) != d_fixed[ o ] )
+   keep = false;
+  if( ( t >= n ) &&
+      ( ! std::equal( qp.A.begin() + std::size_t( t - n ) * n ,
+		      qp.A.begin() + std::size_t( t - n + 1 ) * n ,
+		      d_dq.A.begin() + std::size_t( o - n ) * n ) ) ) {
+   if( d_work.sense[ o ] & DAQP_ACTIVE )
+    keep = false;
+   fresh.push_back( t - n );
+   }
+  }
+ std::vector< int > to( d_m , -1 );  // the new index of each constraint
+ for( int t = 0 ; t < m ; ++t )
+  if( const int o = oldc( t ) ; o >= 0 )
+   to[ o ] = t;
+ for( int j = 0 ; keep && ( j < d_work.n_active ) ; ++j )
+  if( to[ d_work.WS[ j ] ] < 0 )
+   keep = false;
+
+ // the data of the workspace on the new constraints, out of the old ones;
+ // the rows to be transformed are left for later, and if the working set
+ // is factorized again all of them are
+ auto alloc = []( std::size_t k , std::size_t size ) {
+  return( std::malloc( std::max( k , std::size_t( 1 ) ) * size ) );
+  };
+ auto M = static_cast< c_float * >( alloc( std::size_t( nm ) * n ,
+                                           sizeof( c_float ) ) );
+ auto scaling = static_cast< c_float * >( alloc( m , sizeof( c_float ) ) );
+ auto dupper = static_cast< c_float * >( alloc( m , sizeof( c_float ) ) );
+ auto dlower = static_cast< c_float * >( alloc( m , sizeof( c_float ) ) );
+ auto sense = static_cast< int * >( alloc( m , sizeof( int ) ) );
+ if( ( ! M ) || ( ! scaling ) || ( ! dupper ) || ( ! dlower ) ||
+     ( ! sense ) ) {
+  std::free( M );
+  std::free( scaling );
+  std::free( dupper );
+  std::free( dlower );
+  std::free( sense );
+  return( false );
+  }
+ for( int t = 0 ; t < m ; ++t ) {
+  const int o = oldc( t );
+  scaling[ t ] = ( o >= 0 ) ? d_work.scaling[ o ] : 1;
+  sense[ t ] = ( o >= 0 ) ? d_work.sense[ o ] : fixed( t );
+  if( ( t >= n ) && ( o >= 0 ) )
+   std::copy_n( d_work.M + std::size_t( o - n ) * n , n ,
+		M + std::size_t( t - n ) * n );
+  }
+
+ if( keep && ( ! fresh.empty() ) ) {
+  // the rows to be transformed, by DAQP on a view of the workspace that
+  // has them alone, together with the bounds, whose scaling it reads
+  const int k = fresh.size();
+  std::vector< c_float > A( std::size_t( k ) * n ) , Mk( A.size() );
+  std::vector< c_float > sc( n + k ) , bu( n + k ) , bl( n + k );
+  std::vector< int > sn( n + k );
+  std::copy_n( d_work.scaling , n , sc.begin() );
+  for( int h = 0 ; h < k ; ++h ) {
+   const int r = fresh[ h ];
+   std::copy_n( qp.A.begin() + std::size_t( r ) * n , n ,
+		A.begin() + std::size_t( h ) * n );
+   bu[ n + h ] = qp.ru[ r ];
+   bl[ n + h ] = qp.rl[ r ];
+   sn[ n + h ] = fixed( n + r );
+   }
+  DAQPProblem vqp = d_qp;
+  vqp.bupper = bu.data();
+  vqp.blower = bl.data();
+  DAQPWorkspace view = d_work;
+  view.qp = & vqp;
+  view.m = n + k;
+  view.M = Mk.data();
+  view.scaling = sc.data();
+  view.sense = sn.data();
+  if( daqp_update_M( & view , A.data() ) < 0 )
+   keep = false;
+  else
+   for( int h = 0 ; h < k ; ++h ) {
+    const int r = fresh[ h ];
+    std::copy_n( Mk.begin() + std::size_t( h ) * n , n ,
+		 M + std::size_t( r ) * n );
+    scaling[ n + r ] = sc[ n + h ];
+    sense[ n + r ] = sn[ n + h ];
+    }
+  }
+
+ // the working set, on the new indices of its constraints
+ if( keep )
+  for( int j = 0 ; j < d_work.n_active ; ++j )
+   d_work.WS[ j ] = to[ d_work.WS[ j ] ];
+
+ std::free( d_work.M );
+ std::free( d_work.scaling );
+ std::free( d_work.dupper );
+ std::free( d_work.dlower );
+ std::free( d_work.sense );
+ d_work.M = M;
+ d_work.scaling = scaling;
+ d_work.dupper = dupper;
+ d_work.dlower = dlower;
+ d_work.sense = sense;
+ [ nm ]( auto & w ) {  // the scratch of the newer versions of DAQP
+  if constexpr( requires { w.Mu; } ) {
+   std::free( w.Mu );
+   w.Mu = ( nm > 0 ) ? static_cast< c_float * >(
+                        std::malloc( std::size_t( nm ) * sizeof( c_float ) ) )
+                     : nullptr;
+   }
+  }( d_work );
+
+ // the new problem, whose constraints are those of the workspace
+ d_dq = std::move( qp );
+ d_m = m;
+ make_sides();
+ d_lam.assign( d_m , 0 );
+ d_exitflag = 0;
+
+ // the working set of a new setup: the constraints the problem fixes and
+ // those of the last working set that it does not fix, unless fixed before
+ d_sense.assign( sense , sense + m );
+ if( ! keep )
+  for( int t = 0 ; t < m ; ++t ) {
+   const int o = oldc( t );
+   const int ws = ( o >= 0 ) ? sense[ t ] : 0;
+   d_sense[ t ] = d_fixed[ t ];
+   if( ( ! d_fixed[ t ] ) && ( ! ( ws & DAQP_IMMUTABLE ) ) )
+    d_sense[ t ] |= ws & ( DAQP_ACTIVE | DAQP_LOWER );
+   }
+
+ d_qp.m = m;
+ d_qp.H = d_dq.H.data();
+ d_qp.f = d_dq.f.data();
+ d_qp.A = d_dq.A.empty() ? nullptr : d_dq.A.data();
+ d_qp.bupper = d_bu.data();
+ d_qp.blower = d_bl.data();
+ d_qp.sense = d_sense.data();
+
+ // the sizes of the arrays just given, whatever daqp_update_ldp() does
+ d_work.m = m;
+ const int mask = keep ? ( DAQP_UPDATE_v | DAQP_UPDATE_d ) :
+  ( DAQP_UPDATE_M | DAQP_UPDATE_v | DAQP_UPDATE_d | DAQP_UPDATE_sense );
+ if( daqp_update_ldp( mask , & d_work , & d_qp ) < 0 )
+  d_loaded = true;  // set up from scratch at the next solve
+ else
+  ++( keep ? d_counts.kept : d_counts.refactor );
+
+ return( true );
+
+ }  // end( DAQPMILPSolver::reuse_workspace )
 
 /*--------------------------------------------------------------------------*/
 /*-------------------- METHODS FOR SOLVING THE MODEL -----------------------*/
@@ -212,11 +509,24 @@ void DAQPMILPSolver::update_data( void )
 
 int DAQPMILPSolver::guts_of_compute( void )
 {
+ const long iter0 = elapsed_iter;
+
  // the data changed in place since the last solve [see updates_in_place()]
  if( f_changed ) {
   update_data();
   f_changed = 0;
   }
+
+ // a bound whose lower side is above the upper one makes the problem
+ // infeasible, and so would a row, were it not an equality already [see
+ // MILPSolver::track_inverted_row()]: DAQP sees it in a solve from scratch,
+ // but a solve from the working set of the previous one after
+ // daqp_update_ldp() may end optimal at a point violating one of the sides
+ for( int i = 0 ; i < d_n ; ++i )
+  if( d_bl[ i ] > d_bu[ i ] ) {
+   d_exitflag = DAQP_EXIT_INFEASIBLE;
+   return( sol_status = decode_exitflag( d_exitflag ) );
+   }
 
  // a solve started from the working set of the previous one may end
  // unbounded or infeasible on a problem that a solve from scratch finds
@@ -228,6 +538,23 @@ int DAQPMILPSolver::guts_of_compute( void )
  // from scratch with 10 and then 100 times as many
  const int cycle_tol = d_settings.cycle_tol;
  int retry = 0;
+
+ // with a singular H, a solve from scratch may also end unbounded on a
+ // problem with an optimum (DAQP 0.11 and 0.12): DAQP takes a step along
+ // the last proximal step d as one with no curvature if d'Hd <= zero_tol
+ // max_j |H_jj| d'd, and the components of d along the zero diagonal of H,
+ // stopped by constraints already active, may make d'd large enough for
+ // this to hold while the others have curvature (the primal master problem
+ // of a bundle method with t small, whose H is 1/t on the directions and 0
+ // on the values of the components): the solve is repeated from scratch
+ // once with zero_tol / max_j |H_jj|, with which a direction with no
+ // curvature at all still has none
+ const double zero_tol = d_settings.zero_tol;
+ double hmax = 0;
+ for( int i = 0 ; i < d_n ; ++i )
+  hmax = std::max( hmax ,
+		   std::abs( d_dq.H[ std::size_t( i ) * d_n + i ] ) );
+ bool tol_retry = false;
  for( bool cold = false ; ; cold = true ) {
   bool warm = false;  // true if the solve starts from a working set
   if( d_loaded || ( ! d_has_work ) || cold ) {
@@ -245,7 +572,7 @@ int DAQPMILPSolver::guts_of_compute( void )
      const int ws = d_ws[ ( i < d_n ) ? d_dq.col[ i ]
                                       : numcols + d_dq.row[ i - d_n ] ];
      if( ( ! d_fixed[ i ] ) && ( ! ( ws & DAQP_IMMUTABLE ) ) ) {
-      d_sense[ i ] |= ws & ( DAQP_ACTIVE | 2 );
+      d_sense[ i ] |= ws & ( DAQP_ACTIVE | DAQP_LOWER );
       if( ws & DAQP_ACTIVE )
        warm = true;
       }
@@ -273,10 +600,12 @@ int DAQPMILPSolver::guts_of_compute( void )
     d_exitflag = flag;
     d_loaded = false;
     d_settings.cycle_tol = cycle_tol;
+    d_settings.zero_tol = zero_tol;
     return( sol_status = decode_exitflag( flag ) );
     }
    d_has_work = true;
    d_loaded = false;
+   ++d_counts.setups;
    }
   else
    warm = true;  // the workspace keeps the working set of its last solve
@@ -301,11 +630,19 @@ int DAQPMILPSolver::guts_of_compute( void )
    continue;
    }
 
+  if( ( d_exitflag == DAQP_EXIT_UNBOUNDED ) && ( cold || ( ! warm ) ) &&
+      ( ! tol_retry ) && ( hmax > 1 ) ) {
+   tol_retry = true;
+   d_settings.zero_tol = zero_tol / hmax;
+   continue;
+   }
+
   if( cold || ( ! warm ) || ( ( d_exitflag != DAQP_EXIT_UNBOUNDED ) &&
                               ( d_exitflag != DAQP_EXIT_INFEASIBLE ) ) )
    break;
   }
  d_settings.cycle_tol = cycle_tol;
+ d_settings.zero_tol = zero_tol;
 
  // with a singular H (the proximal-point iterations) DAQP may take a problem
  // unbounded below for an infeasible one: the rows are feasible if the same
@@ -326,7 +663,20 @@ int DAQPMILPSolver::guts_of_compute( void )
    d_fval += d_x[ i ] * ( d_dq.f[ i ] + Hx / 2 );
    }
 
- return( sol_status = decode_exitflag( d_exitflag ) );
+ sol_status = decode_exitflag( d_exitflag );
+ if( f_log && ( log_verbosity >= 1 ) ) {
+  *f_log << "DAQPMILPSolver: status " << sol_status << ", iterations "
+	 << elapsed_iter - iter0 << "; since the last solve, workspaces "
+	 << "set up " << d_counts.setups - d_logged.setups
+	 << ", reused keeping the factorization "
+	 << d_counts.kept - d_logged.kept << ", factorizing it again "
+	 << d_counts.refactor - d_logged.refactor << ", updated in place "
+	 << d_counts.updates - d_logged.updates << ", not reusable "
+	 << d_counts.unsupported - d_logged.unsupported << std::endl;
+  d_logged = d_counts;
+  }
+
+ return( sol_status );
 
  }  // end( DAQPMILPSolver::guts_of_compute )
 
@@ -446,6 +796,8 @@ Solver::OFValue DAQPMILPSolver::get_ub( void )
 
 bool DAQPMILPSolver::has_var_solution( void )
 {
+ if( stopped_on_inverted_rows() )  // [see MILPSolver::compute()]
+  return( false );
  return( solved() );
  }
 
@@ -471,6 +823,8 @@ void DAQPMILPSolver::get_var_solution( Configuration * solc )
 
 bool DAQPMILPSolver::has_dual_solution( void )
 {
+ if( stopped_on_inverted_rows() )  // [see MILPSolver::compute()]
+  return( false );
  return( solved() );
  }
 
@@ -516,6 +870,7 @@ void DAQPMILPSolver::set_par( idx_type par , int value )
 {
  switch( par ) {
   case( intMaxIter ): d_max_iter = std::max( value , 0 ); return;
+  case( intLogVerb ): log_verbosity = value;              return;
   case( intDAQPWarmStart ):   d_warm_start = bool( value );       return;
   case( intDAQPEqReduction ):
  #ifdef DAQP_EQ_REDUCTION_AUTO
@@ -585,6 +940,7 @@ int DAQPMILPSolver::get_int_par( idx_type par ) const
 {
  switch( par ) {
   case( intMaxIter ): return( d_max_iter );
+  case( intLogVerb ): return( log_verbosity );
   case( intDAQPWarmStart ):   return( d_warm_start );
   case( intDAQPEqReduction ):
  #ifdef DAQP_EQ_REDUCTION_AUTO

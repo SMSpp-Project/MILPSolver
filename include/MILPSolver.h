@@ -85,6 +85,8 @@
 
 #include <span>
 
+#include <stdexcept>
+
 #include <type_traits>
 
 #include <typeinfo>
@@ -197,9 +199,24 @@ class MILPSolver : public CDASolver
 
  /// enum for int parameters
  enum int_par_type_MILP {
-  /// throws exception if there is inconsistency when storing a reduced cost
+  /// whether a reduced cost that cannot be written is an error
+  /**< The reduced cost of a column is written as the dual of one of its
+   * OneVarConstraint [see write_dual_solution()]. If this is nonzero,
+   * write_dual_solution() throws std::logic_error when it cannot be: a
+   * fixed column with a nonzero value and no OneVarConstraint whose two
+   * sides are that value, or a column that is not fixed, has no
+   * OneVarConstraint and has a finite nonzero bound; with 0, that reduced
+   * cost is lost. The default is 0. */
   intThrowReducedCostException = intLastParCDAS ,
-  intUseCustomNames , ///< use custom names for rows/columns
+  /// whether the rows and the columns are given names in the back-end
+  /**< If nonzero, load_problem() makes a name for each row and each column
+   * (out of the name of the group of Constraint or of Variable it comes
+   * from, and of its position in it) and gives it to the back-end, so that
+   * the file of strOutputFile and the log of the back-end can be read; this
+   * costs some memory and time when the problem is loaded, which 0 saves.
+   * CPXMILPSolver, GRBMILPSolver, SCIPMILPSolver, HiGHSMILPSolver and
+   * MOSEKMILPSolver use it, the others ignore it. The default is 1. */
+  intUseCustomNames ,
   /// Relax [M]ILP by removing integrality constraints for integer variables
   /**< Controls how the integrality of integer Variable is treated. Three
    * semantics are supported:
@@ -220,16 +237,30 @@ class MILPSolver : public CDASolver
    *   LP solve, the Block's generate_dynamic_constraints() is called and,
    *   if any new dynamic Constraint is added, the LP is re-solved; the
    *   loop terminates when no new constraint is generated or
-   *   intMaxCutPasses rounds have been performed. This mode does *not*
+   *   intMaxCutPasses rounds have been performed. A solve that ends with
+   *   kLowPrecision (a solution with no proof of optimality) goes on with
+   *   the loop as a kOK one does, its solution being the point to
+   *   separate, and the loop returns the status of its last solve; how
+   *   small a violation is still cut is up to the separator of the Block
+   *   (e.g., its BlockConfig). This mode does *not*
    *   install the MIP cut callback (which would not fire on a pure LP
    *   solve) and is therefore the only one suitable for getting the LP
    *   relaxation value of a Block with non-trivial dynamic constraints
    *   when the underlying Solver does not natively support user-cut
    *   separation on continuous problems. */
   intRelaxIntVars ,
-  intSingleBound , // Force that at maximum one OneVarConstraint can be
-                   // associated to a single variable
-  intConsModification , // Enable/Disable constraint modifications
+  /// whether a column may have at most one OneVarConstraint
+  /**< If nonzero, a column with more than one active OneVarConstraint makes
+   * load_problem() throw std::logic_error, and so does a new
+   * OneVarConstraint on a column that already has one; with 0, the bounds
+   * given to the back-end are the intersection of all the active ones. It
+   * is a check of the model, of no effect on the solve. The default is 0. */
+  intSingleBound ,
+  /// accepted and of no effect
+  /**< Every :MILPSolver processes the Modification of the rows; the
+   * parameter is accepted only so that the configurations that set it are
+   * not refused. The default is 1. */
+  intConsModification ,
   /// parameter for deciding if/when cut separation is done
   /**< If > 0, the Solver may perform user-cut and/or lazy-constraint
    * separation during compute(), calling generate_dynamic_constraints()
@@ -256,7 +287,9 @@ class MILPSolver : public CDASolver
    * iterations performed by the base compute() when intRelaxIntVars == 2.
    * Defaults to 1000. Increase if the separator is known to require very
    * many passes to converge; reduce to limit the time spent in the
-   * separation loop when fast (possibly weaker) bounds are acceptable. */
+   * separation loop when fast (possibly weaker) bounds are acceptable.
+   * Since the count includes the first solve, 1 means that no Constraint
+   * is separated. */
   intMaxCutPasses ,
   /// no longer of any effect, the multipliers of a dual direction are - A' y
   /**< get_dual_direction() writes as the multipliers of the columns those
@@ -300,6 +333,33 @@ class MILPSolver : public CDASolver
    * iterations. The other Solvers ignore it. The default is 0, i.e., the
    * back-end keeps all it has. */
   intFreeWorkspace ,
+  /// at most this many compute() in a row answered by the last optimal basis
+  /**< If positive, a compute() on a continuous problem whose last solve has
+   * ended optimal, and whose Modification since have changed nothing but
+   * the sides of the rows and the bounds of the columns (the fixing of a
+   * Variable included), first tries to certify the optimal basis of that
+   * solve under the new bounds, without running the back-end [see
+   * certify_bounds()]. The basis stays dual feasible, the costs and the
+   * matrix being the same; with \f$ x_N \f$ the nonbasic variables at their
+   * new bounds, one solve with the factorization the back-end already has
+   * gives the new values \f$ x_B = B^{-1} ( b - N x_N ) \f$ of the basic
+   * ones, on the delta of the bounds only. If they are within their bounds
+   * (up to the primal feasibility tolerance of the back-end) the basis is
+   * still optimal, and compute() returns kOK with its solution and its
+   * value, the duals being those of the last solve. If not, the value
+   * \f$ c x \f$ of the basic solution is still that of the dual solution of
+   * the basis, hence a valid lower bound for a minimization (an upper one
+   * for a maximization): if it reaches dblUpCutOff (dblLwCutOff when
+   * maximizing) compute() returns kCutOff, get_lb() (get_ub()) gives the
+   * bound and the dual solution is that of the basis, still feasible;
+   * otherwise the back-end solves the problem as usual, from that basis.
+   * The value is the number of compute() in a row that may be answered in
+   * this way, after which the back-end solves the problem anyway, so that
+   * the rounding of the updates does not pile up. HiGHSMILPSolver
+   * implements it, the others solve as usual whatever the value is [see
+   * get_num_certified() and get_num_solved()]. The default is 0, i.e.,
+   * never. */
+  intCertifyBasis ,
   intLastAlgParMILP  ///< 1st allowed new int parameter for derived classes
   };
 
@@ -365,7 +425,9 @@ class MILPSolver : public CDASolver
    * and its default. A Solver whose back-end has no such tolerance, e.g.
    * SCIPMILPSolver, which has a single feasibility tolerance for the rows
    * and for the integrality, keeps the value and does nothing with it, and
-   * so do the Solver of continuous problems. The default is 1e-5. */
+   * so do the Solver of continuous problems. The default is that of the
+   * back-end where there is one (1e-5 for CPLEX, GUROBI and MOSEK, 1e-6
+   * for HiGHS), and 1e-5 otherwise. */
   dblIntFeasTol ,
   /// First allowed new double parameter for derived classes
   dblLastAlgParMILP
@@ -373,10 +435,25 @@ class MILPSolver : public CDASolver
 
  /// enum for string parameters
  enum str_par_type_MILP {
-  strProblemName = strLastParCDAS ,  ///< problem name
-  strOutputFile ,                    ///< output filename
-  strWarmStartSolution ,             ///< warm start solution filename
-  strWarmStartVariables ,            ///< warm start variables filename
+  /// the name of the problem in the back-end, "MILPSolver_prob" by default
+  strProblemName = strLastParCDAS ,
+  /// the file the problem is written to, "" (none) by default
+  /**< If not empty, each solve of the back-end first writes the problem it
+   * is about to solve in this file, in the format that the back-end infers
+   * from the extension (e.g., .lp or .mps); the file is written again at
+   * each solve, hence it holds the last one, e.g., the last pass of the
+   * loop of intRelaxIntVars == 2. HiGHSMILPSolver drops what follows the
+   * first '.' of the name and writes an .lp file, SCIPMILPSolver writes a
+   * .cip file for a problem with quadratic terms, MOSEKMILPSolver always
+   * writes the LP format. */
+  strOutputFile ,
+  /// accepted and of no effect
+  /**< The value is kept [see get_str_par()] and never read: no :MILPSolver
+   * reads a warm start from a file. A starting point of a MIP can be given
+   * by add_mip_starts(). The default is "". */
+  strWarmStartSolution ,
+  /// accepted and of no effect, as strWarmStartSolution
+  strWarmStartVariables ,
   strLastAlgParMILP  ///< 1st allowed new string parameter for derived classes
   };
 
@@ -677,14 +754,14 @@ class MILPSolver : public CDASolver
   return( 0 );
   }
 
- /**
- * Adds multiple MIP starts to a MIP problem. This function allows the
- * solver to receive multiple sets of starting values by providing vectors of
- * variable indices and corresponding values for each start.
- *
- * NOTE: Partial solutions are allowed. In such cases, the solver will attempt
- * to infer values for the unspecified variables.
- */
+ /// gives the back-end starting solutions of a MIP
+ /** Each start k is given by varidxs[ k ], the indices of the columns of
+  * the problem in the order of index_of_variable(), and varvalues[ k ],
+  * their values; a start may give only some of the columns, the back-end
+  * completing it if it can. The starts are given to the back-end at once,
+  * and they act on its next MIP solve. CPXMILPSolver, GRBMILPSolver and
+  * SCIPMILPSolver implement it, HiGHSMILPSolver and MOSEKMILPSolver with
+  * the first start only, the others throw std::runtime_error. */
  virtual void add_mip_starts(
   std::vector< std::vector< int > > varidxs ,
   std::vector< std::vector< double > > varvalues ) {
@@ -950,8 +1027,9 @@ class MILPSolver : public CDASolver
   *   into the Block Variable (via get_var_solution()),
   *   generate_dynamic_constraints() is called on the Block, and the
   *   resulting new Modification (if any) is processed before the next
-  *   guts_of_compute() iteration. The loop terminates when no new
-  *   Modification is produced or intMaxCutPasses rounds have been done.
+  *   guts_of_compute() iteration, also after a solve that returned
+  *   kLowPrecision. The loop terminates when no new Modification is
+  *   produced or intMaxCutPasses rounds have been done.
   *
   * A MIP solve that the callback of a derived class interrupts because
   * the incumbent or the bound of the search has reached dblUpCutOff or
@@ -962,6 +1040,11 @@ class MILPSolver : public CDASolver
   * search on the other, either of them infinite if the solve has none, and
   * get_var_solution() gives the incumbent. The cutoffs are not checked on
   * a continuous problem, nor with intRelaxIntVars == 2.
+  *
+  * If the Block cannot be locked (or read_lock()-ed, when the solve does
+  * not write in it), compute() returns kBlockLocked without solving, as
+  * Solver::compute() prescribes, and no solution is available until the
+  * next compute().
   *
   * Derived classes should *not* override compute(); they should instead
   * override guts_of_compute(). */
@@ -1095,6 +1178,27 @@ class MILPSolver : public CDASolver
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// the compute() answered without running the back-end
+ /** The number of compute(), since the Solver was constructed, that the
+  * optimal basis of the last solve has answered [see intCertifyBasis]:
+  * those that returned kOK with the certified solution and those that
+  * returned kCutOff with the bound of its dual solution. */
+
+ [[nodiscard]] long get_num_certified( void ) const {
+  return( f_num_certified );
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// the compute() that ran the back-end
+ /** The number of compute(), since the Solver was constructed, that have
+  * given the problem to the back-end, i.e., all those that the optimal
+  * basis of the last solve has not answered [see get_num_certified()]. */
+
+ [[nodiscard]] long get_num_solved( void ) const {
+  return( f_num_solved );
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// the events of MILPSolver, on top of those of ThinComputeInterface
 
  enum event_type_MILPS {
@@ -1154,7 +1258,7 @@ class MILPSolver : public CDASolver
   /** Set the "int" parameters specific of MILPSolver, together with the
   * parameters of MILPSolver that various solver actually "listens to":
   *
-  * - intThrowReducedCostException [1]: it indicates whether an exception must
+  * - intThrowReducedCostException [0]: it indicates whether an exception must
   *                                     be thrown if there is an inconsistency
   *   when a reduced cost is being stored during a call to get_dual_solution()
   *   or get_dual_direction(). The reduced cost of a Variable is stored in at
@@ -1276,6 +1380,20 @@ class MILPSolver : public CDASolver
 /*------------------------- PROTECTED METHODS ------------------------------*/
 /*--------------------------------------------------------------------------*/
 
+ /// refuses the problem being loaded, throwing E( what )
+ /** To be called by load_problem() of a derived class on a problem that its
+  * engine does not take (e.g., quadratic rows, or integer Variable that are
+  * not relaxed): the next compute() loads the problem again, rather than
+  * solving what had been loaded of it, so that it is refused again unless
+  * something (a Modification, or a parameter such as intRelaxIntVars) has
+  * made it acceptable since. */
+
+ template< class E = std::invalid_argument >
+ [[noreturn]] void refuse( const std::string & what ) {
+  load_refused = true;
+  throw( E( what ) );
+  }
+
  /// true if eProgress has a handler, i.e., if progress() is to be called
 
  [[nodiscard]] bool follows_progress( void ) const {
@@ -1337,6 +1455,34 @@ class MILPSolver : public CDASolver
  double variable_weight( const Variable * var , const Constraint * con ) const;
 
 /*--------------------------------------------------------------------------*/
+ /// records whether the row \p con has its lhs above its rhs
+ /** A row whose lhs is above its rhs, and is not relaxed, makes the problem
+  * infeasible, but in the format of sense, rhs and rngval it would read as
+  * the row with the two sides swapped: it is written as an equality at its
+  * rhs and recorded in f_inverted_rows, out of which it goes as soon as its
+  * sides are no longer inverted, and compute() returns kInfeasible without
+  * calling guts_of_compute() as long as there is one. The set is only
+  * looked up when \p con is inverted or the set is not empty. */
+
+ void track_inverted_row( const FRowConstraint * con ) {
+  if( ( ! con->is_relaxed() ) && ( con->get_lhs() > con->get_rhs() ) )
+   f_inverted_rows.insert( con );
+  else
+   if( ! f_inverted_rows.empty() )
+    f_inverted_rows.erase( con );
+  }
+
+/*--------------------------------------------------------------------------*/
+ /// true if the last compute() found a row with its lhs above its rhs
+ /** Then it has returned kInfeasible without calling guts_of_compute(), and
+  * no solution is there, whatever the back-end kept from the solve before
+  * [see track_inverted_row()]. */
+
+ [[nodiscard]] bool stopped_on_inverted_rows( void ) const {
+  return( f_inverted_stop );
+  }
+
+/*--------------------------------------------------------------------------*/
  /// the sides of a row of the problem loaded
  /** Writes in \p lo and \p hi the lower and the upper side of the row
   * \p i, out of sense, rhs and rngval, - Inf< double >() and Inf< double >()
@@ -1391,11 +1537,12 @@ class MILPSolver : public CDASolver
  /** Writes again f, fconst, lb, ub, rl and ru of \p qp, made by
   * make_dense_qp() on the problem loaded, out of the data changed in place
   * since then [see updates_in_place()], in O( nonzeros + columns + rows ),
-  * leaving H and A as they are. Returns false, changing nothing, if the
-  * columns or the rows in \p qp would not be the same (e.g., a column
-  * becomes fixed or stops being so, a row has both sides infinite or stops
-  * having them) or if the sense of the Objective has changed: \p qp is
-  * then to be made again. */
+  * leaving H and A as they are; the rows of \p qp may have been put in
+  * any order (row, rpos, A, rl and ru together). Returns false, changing
+  * nothing, if the columns or the rows in \p qp would not be the same
+  * (e.g., a column becomes fixed or stops being so, a row has both sides
+  * infinite or stops having them) or if the sense of the Objective has
+  * changed: \p qp is then to be made again. */
 
  bool refresh_dense_qp( DenseQP & qp ) const;
 
@@ -1469,6 +1616,21 @@ class MILPSolver : public CDASolver
   * Block (no actual optimisation is performed). */
 
  virtual int guts_of_compute( void ) { return( kOK ); }
+
+/*--------------------------------------------------------------------------*/
+ /// answers compute() from the optimal basis of the last solve, if it can
+ /** Called by MILPSolver::compute() in place of guts_of_compute() when
+  * intCertifyBasis allows it and the Modification processed since the last
+  * compute() have changed nothing but the sides of the rows and the bounds
+  * of the columns; the derived class still checks that its last solve has
+  * left an optimal basis of the problem as it is now, but for the bounds.
+  * It returns kOK if that basis is optimal under the new bounds, kCutOff
+  * if the value of its dual solution reaches the cutoff, both with the
+  * results available as after guts_of_compute(), and kUnEval if it has
+  * answered nothing, in which case compute() calls guts_of_compute(). The
+  * default returns kUnEval. */
+
+ virtual int certify_bounds( void ) { return( kUnEval ); }
 
 /*--------------------------------------------------------------------------*/
  /// scatter a LinearFunction into a CSR row of (index, value) buffers
@@ -1673,12 +1835,9 @@ class MILPSolver : public CDASolver
 
  /// buffers of the scan of the columns, kept for the whole load
  /** Each column is scanned with these rather than with containers of its
-  * own [see scan_variable()]: the rows it is active in, ( row , position )
-  * pairs sorted by row, the ( row , coefficient ) entries of the column and
-  * the bounds it has. */
+  * own [see scan_variable()]: the rows it is active in and the bounds it
+  * has. */
  std::vector< FRowConstraint * > f_scan_rows;
- std::vector< std::pair< int , Index > > f_scan_pos;
- std::vector< std::pair< int , double > > f_scan_sorted;
  std::vector< OneVarConstraint * > f_scan_bounds;
 
  std::string prob_name;    ///< problem name
@@ -1732,8 +1891,17 @@ class MILPSolver : public CDASolver
   * array. If the row is not ranged, the rngval array entry is ignored.
   * If rngval[ i ] > 0, then row i activity is in
   * [ rhs[ i ] , rhs[ i ] + rngval[ i ] ], while if rngval[ i ] <= 0 then
-  * row i activity is in [ rhs[ i ] + rngval[ i ] , rhs[ i ] ] */
+  * row i activity is in [ rhs[ i ] + rngval[ i ] , rhs[ i ] ]. A row whose
+  * lhs is above its rhs is not ranged, but an equality at its rhs [see
+  * track_inverted_row()]. */
  std::vector< double > rngval;
+
+ /// the FRowConstraint whose lhs is above their rhs [see
+ /// track_inverted_row()]
+ std::unordered_set< const FRowConstraint * > f_inverted_rows;
+
+ /// true if the last compute() stopped on f_inverted_rows
+ bool f_inverted_stop = false;
 
  /** An array of length at least numrows containing the sense of each
   * constraint in the constraint matrix. */
@@ -1793,11 +1961,29 @@ class MILPSolver : public CDASolver
  /// whether the memory of the back-end is freed (see intFreeWorkspace)
  bool free_ws = false;
 
+ /// compute() in a row the last optimal basis may answer (intCertifyBasis)
+ int certify_basis = 0;
+
+ /// compute() in a row answered so far by certify_bounds()
+ int f_cert_run = 0;
+
+ /// no Modification but of bounds since the last compute()
+ bool f_bounds_only = false;
+
+ /// compute() answered by certify_bounds() [see get_num_certified()]
+ long f_num_certified = 0;
+
+ /// compute() that ran the back-end [see get_num_solved()]
+ long f_num_solved = 0;
+
  /// objective coefficient removal tolerance (see dblObjRemovalTol)
  double obj_removal_tol = 1e-12;
 
  /// tolerance of the check of the optimality conditions (see dblKKTTol)
  double kkt_tol = 0;
+
+ /// whether the problem loaded last was refused [see refuse()]
+ bool load_refused = false;
 
  /// tolerance of the check of a solution that the back-end may have got wrong
  /** Cleared by compute() before guts_of_compute(), and set by a derived
@@ -1847,14 +2033,10 @@ class MILPSolver : public CDASolver
   * should be reconstructed from scratch. */
  bool f_reset = false;
 
-  /* if true, modification on constraints are enabled. This parameter can
-  *  be useful when dealing with quadratic constraint, where Modification
-  * from some Solver (e.g. CPLEX) are not allowed. */
+ /// the value of intConsModification, which nothing reads
  bool cons_modification = true;
 
- /** This variable indicates whether an exception must be thrown if there is
- * an inconsistency when a reduced cost is being stored during a call to
- * get_dual_solution() or get_dual_direction(). */
+ /// the value of intThrowReducedCostException
  bool throw_reduced_cost_exception;
 
  /** The value the dual objective takes along the unbounded dual direction
@@ -1903,40 +2085,9 @@ class MILPSolver : public CDASolver
  int static_cons{};        ///< Number of static constraints
  int static_quadcons{};    ///< Number of static quadratic constraints
 
- /** Warm start structures used by the solver.
- *
- * These fields store the initial solution data that can be provided to
- * the solver. As described in Solver.h, each warm start is represented
- * as a tuple: (Solution*, std::vector<AbstractPath>).
- *
- * Since multiple warm starts may be supplied, two vectors are maintained:
- * - v_warmstart_sol: stores the Solution* instances
- * - v_warmstart_vars: stores the AbstractPath vectors
- *
- * @note A single std::vector<AbstractPath> can be shared across multiple
- * Solution * instances. To track this association, a std::vector<int>
- * (matching the length of v_warmstart_sol) is used to record which
- * :AbstractPath vector is referenced by each Solution *.
- *
- * Currently, warm starts can be provided in two ways:
- *
- * 1. **Programmatically**, by storing the necessary data structures
- *    directly in the Solver instance using the methods `add_warm_start()`
- *    or `add_warm_starts()`.
- *
- * 2. **Via input files**, using two files of type `eWarmStartFile` and
- *    `eSolutionFile`. The corresponding filenames can be set using the
- *    string parameters:
- *      - "strWarmStartVariables" — path to the file defining set of variables
- *      for which we would like to provide a warm start.
- *      - "strWarmStartSolution"  — path to the file containing the
- *      warm start solution (i.e. initial values for the specified set of
- *      variables).
- *
- *    If a filename follows the format "filename[idx]", only the indexed
- *    structure within the file will be used. Without an explicit index
- *    the loader picks the first structure in the file.
- */
+ /// the values of strWarmStartVariables and strWarmStartSolution
+ /**< Kept only so that get_str_par() gives back what set_par() was given:
+  * no :MILPSolver reads them. */
 
  std::string warmstart_variables; // warm start variables filename
  std::string warmstart_solution;  // warm start solution filename
@@ -2044,6 +2195,15 @@ class MILPSolver : public CDASolver
 
  /// processes all the pending modifications
  void process_modifications( void );
+
+ /// whether \p mod changes nothing but sides of rows and bounds of columns
+ /** True if what \p mod says it changes [see Modification::changes()], or
+  * each Modification of it if it is a GroupModification, is at most the
+  * data of the Variable (their bounds, sign or fixing) and the sides of the
+  * Constraint (relaxing or enforcing them included) [see intCertifyBasis];
+  * a physical Modification that says nothing of the model is not read by
+  * this Solver, and passes. */
+ static bool bounds_only( const Modification * mod );
 
  /// whether a pending Modification makes the problem be loaded again whole
  /** If this returns true, process_modifications() does not change the
@@ -2618,9 +2778,15 @@ class MILPSolver : public CDASolver
  void scan_dynamic_variable( const ColVariable & var , Index & col );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
- /// fills the dictionaries and the matrix with one ColVariable
+ /// fills the dictionaries with one ColVariable, and in the linear case the
+ /// number of entries of its column [see fill_columns_by_rows()]
 
  void scan_variable( const ColVariable & var , Index & col );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// writes the entries of the columns in the linear case, row by row
+
+ void fill_columns_by_rows( void );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /** Scans a dynamic FRowConstraint and fills the dictionaries accordingly.

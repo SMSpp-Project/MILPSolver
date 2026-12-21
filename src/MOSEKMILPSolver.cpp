@@ -850,6 +850,8 @@ Solver::OFValue MOSEKMILPSolver::get_var_value( void )
 
 bool MOSEKMILPSolver::has_var_solution( void )
 {
+ if( stopped_on_inverted_rows() )  // [see MILPSolver::compute()]
+  return( false );
  return( has_primal() );
  }
 
@@ -893,6 +895,8 @@ void MOSEKMILPSolver::get_var_direction( Configuration * dirc )
 
 bool MOSEKMILPSolver::has_dual_solution( void )
 {
+ if( stopped_on_inverted_rows() )  // [see MILPSolver::compute()]
+  return( false );
  if( int_vars > 0 )
   return( false );
 

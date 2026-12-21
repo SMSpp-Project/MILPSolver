@@ -144,7 +144,7 @@ class SMSpp_di_unipi_it::SCIPMILPSolver_CutOff : public scip::ObjEventhdlr
 /*--------------------------------------------------------------------------*/
 
 SCIPMILPSolver::SCIPMILPSolver() :
-MILPSolver() , f_callback_set( false ) ,
+MILPSolver() , f_callback_set( false ) , ComputeDuals( 0 ) ,
 UpCutOff( Inf< double >() ) , LwCutOff( -Inf< double >() ) ,
 f_cutoff_on( false )
 {
@@ -630,9 +630,9 @@ void SCIPMILPSolver::free_workspace( void )
   kept.has_sol = true;
   }
 
- // the duals as get_dual_solution() reads them, which is whether or not
- // SCIP says they are available [see has_dual_solution()]: they are read
- // whatever intComputeDuals says, as get_dual_solution() gives them anyway
+ // the duals, read whatever intComputeDuals says, with whether SCIP says
+ // they are available, which has_dual_solution() and get_dual_solution()
+ // check
  {
   kept.dual_available = SCIPisDualSolAvailable( scip , FALSE );
   kept.pi.resize( numrows );
@@ -780,6 +780,8 @@ Solver::OFValue SCIPMILPSolver::get_ub( void )
 
 bool SCIPMILPSolver::has_var_solution( void )
 {
+ if( stopped_on_inverted_rows() )  // [see MILPSolver::compute()]
+  return( false );
  switch( sol_status ) {
   case( kOK ):
   case( kCutOff ):
@@ -865,6 +867,8 @@ void SCIPMILPSolver::get_var_direction( Configuration * dirc )
 
 bool SCIPMILPSolver::has_dual_solution( void )
 {
+ if( stopped_on_inverted_rows() )  // [see MILPSolver::compute()]
+  return( false );
  SCIP_Bool has_dual_solution;
 
  // Get verbosity of the  Solver
@@ -908,6 +912,17 @@ bool SCIPMILPSolver::is_dual_feasible( void )
 
 void SCIPMILPSolver::get_dual_solution( Configuration * solc )
 {
+ if( ComputeDuals == 0 )
+  throw( std::runtime_error(
+             "SCIPMILPSolver::get_dual_solution: "
+             "to retrieve dual values you must specify the "
+             "intComputeDuals parameter" ) );
+
+ if( ! ( f_kept.valid ? f_kept.dual_available
+                      : SCIPisDualSolAvailable( scip , FALSE ) ) )
+  throw( std::logic_error( "SCIPMILPSolver::get_dual_solution: "
+                           "no dual solution available" ) );
+
  if( f_kept.valid ) {
   if( f_kept.has_duals ) {
    auto pi = f_kept.pi;
@@ -2248,8 +2263,22 @@ void SCIPMILPSolver::set_par( idx_type par, int value )
  // Solver parameters explicitly mapped in SCIP
  switch( par ) {
   case( intComputeDuals ):
-   // Duals need to be computed. 
-   ComputeDuals = value; 
+   if( ( value != 0 ) == ( ComputeDuals != 0 ) ) {
+    ComputeDuals = value;
+    return;
+    }
+   ComputeDuals = value;
+   if( ! value ) {  // the settings switched off below are given back
+    SCIP_CALL_ABORT( SCIPsetPresolving( scip , SCIP_PARAMSETTING_DEFAULT ,
+					TRUE ) );
+    SCIP_CALL_ABORT( SCIPsetHeuristics( scip , SCIP_PARAMSETTING_DEFAULT ,
+					TRUE ) );
+    for( auto name : { "propagating/maxroundsroot" , "propagating/maxrounds" ,
+		       "misc/allowstrongdualreds" , "misc/allowweakdualreds" ,
+		       "limits/maxorigsol" } )
+     SCIP_CALL_ABORT( SCIPresetParam( scip , name ) );
+    return;
+    }
    // Disable all the algorithms that run before the call to the Solver.
    SCIP_CALL_ABORT( SCIPsetPresolving(scip, SCIP_PARAMSETTING_OFF, TRUE) );
    SCIP_CALL_ABORT( SCIPsetIntParam(scip, "propagating/maxroundsroot", 0) );
@@ -2320,25 +2349,24 @@ void SCIPMILPSolver::set_par( idx_type par , double value )
                                  SCIPparamGetRealMax( p ) ) ) );
    return;
    }
-  case( dblRelAcc ):
-   SCIP_CALL_ABORT( SCIPsetRealParam( scip , "numerics/feastol" , value ) );
-   SCIP_CALL_ABORT( SCIPsetRealParam( scip , "numerics/dualfeastol" ,
-                                      value ) );
-   return;
+  case( dblRelAcc ):  // the gaps of Solver are the stopping gaps of SCIP
   case( dblAbsAcc ):
-   SCIP_CALL_ABORT( SCIPsetRealParam( scip , "numerics/epsilon" , value ) );
+  case( dblFAccSol ): {
+   // a value out of the range of the parameter (an infinite gap, say) is
+   // taken as the nearest end of the range, which SCIP would refuse
+   const char * name = par == dblRelAcc ? "limits/gap" :
+                       par == dblAbsAcc ? "limits/absgap" :
+                                          "numerics/feastol";
+   auto p = SCIPgetParam( scip , name );
+   SCIP_CALL_ABORT( SCIPsetRealParam( scip , name ,
+                     std::clamp( value , SCIPparamGetRealMin( p ) ,
+                                 SCIPparamGetRealMax( p ) ) ) );
    return;
+   }
   case( dblUpCutOff ): UpCutOff = value; return;
   case( dblLwCutOff ): LwCutOff = value; return;
-  case( dblRAccSol ):
-   SCIP_CALL_ABORT( SCIPsetRealParam( scip , "limits/gap" , value ) );
-   return;
-  case( dblAAccSol ):
-   SCIP_CALL_ABORT( SCIPsetRealParam( scip , "limits/absgap" , value ) );
-   return;
-  case( dblFAccSol ):
-   SCIP_CALL_ABORT( SCIPsetRealParam( scip , "numerics/feastol" , value ) );
-   return;
+  case( dblRAccSol ):  // SCIP keeps no pool of solutions by their gap
+  case( dblAAccSol ): return;
   }
 
  // SCIP parameters
@@ -2537,19 +2565,15 @@ double SCIPMILPSolver::get_dbl_par( idx_type par ) const
    SCIP_CALL_ABORT( SCIPgetRealParam( scip , "limits/time" , & value ) );
    return( value );
   case( dblRelAcc ):
-   SCIP_CALL_ABORT( SCIPgetRealParam( scip , "numerics/feastol" , & value ) );
+   SCIP_CALL_ABORT( SCIPgetRealParam( scip , "limits/gap" , & value ) );
    return( value );
   case( dblAbsAcc ):
-   SCIP_CALL_ABORT( SCIPgetRealParam( scip , "numerics/epsilon" , & value ) );
+   SCIP_CALL_ABORT( SCIPgetRealParam( scip , "limits/absgap" , & value ) );
    return( value );
   case( dblUpCutOff ): return( UpCutOff );
   case( dblLwCutOff ): return( LwCutOff );
   case( dblRAccSol ):
-   SCIP_CALL_ABORT( SCIPgetRealParam( scip , "limits/gap" , & value ) );
-   return( value );
-  case( dblAAccSol ):
-   SCIP_CALL_ABORT( SCIPgetRealParam( scip , "limits/absgap" , & value ) );
-   return( value );
+  case( dblAAccSol ): return( Inf< double >() );
   case( dblFAccSol ):
    SCIP_CALL_ABORT( SCIPgetRealParam( scip , "numerics/feastol" , & value ) );
    return( value );
@@ -2683,19 +2707,15 @@ double SCIPMILPSolver::get_dflt_dbl_par( idx_type par ) const
    param = SCIPgetParam( scip , "limits/time" );
    return( SCIPparamGetRealDefault( param ) );
   case( dblRelAcc ):
-   param = SCIPgetParam( scip , "numerics/feastol" );
+   param = SCIPgetParam( scip , "limits/gap" );
    return( SCIPparamGetRealDefault( param ) );
   case( dblAbsAcc ):
-   param = SCIPgetParam( scip , "numerics/epsilon" );
+   param = SCIPgetParam( scip , "limits/absgap" );
    return( SCIPparamGetRealDefault( param ) );
   case( dblUpCutOff ): return( Inf< double >() );
   case( dblLwCutOff ): return( -Inf< double >() );
   case( dblRAccSol ):
-   param = SCIPgetParam( scip , "limits/gap" );
-   return( SCIPparamGetRealDefault( param ) );
-  case( dblAAccSol ):
-   param = SCIPgetParam( scip , "limits/absgap" );
-   return( SCIPparamGetRealDefault( param ) );
+  case( dblAAccSol ): return( Inf< double >() );
   case( dblFAccSol ):
    param = SCIPgetParam( scip , "numerics/feastol" );
    return( SCIPparamGetRealDefault( param ) );
