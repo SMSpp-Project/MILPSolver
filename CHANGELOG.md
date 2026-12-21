@@ -410,6 +410,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `HiGHSMILPSolver` multiplies the regularizations of the Hessian with
+  which it solves again a continuous QP that HiGHS has not solved
+  (`QPRegularization`, `QPRetryRegularization` and, if the configuration
+  sets a smaller `qp_regularization_value`, the default 1e-7 of HiGHS
+  before them) by the smallest nonzero diagonal entry of the Hessian in
+  absolute value, when this is below 1, so that such an attempt on a tiny
+  Hessian does not return as optimal the solution of another QP; the
+  documentation of the class says that a QP whose Hessian is not much
+  larger than 1e-7, e.g., the dual master problem of a bundle method with
+  t = 1e-6, needs `qp_regularization_value` 0 in the configuration, since
+  the absolute 1e-7 of HiGHS changes its solution by some 10%
+
 - `GRBMILPSolver` tells an infeasible model from an unbounded one, when the
   presolve of Gurobi finds it infeasible or unbounded (`INF_OR_UNBD`), by
   solving it again with `DualReductions` 0 also for a MIP, as it did for an

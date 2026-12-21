@@ -1087,7 +1087,9 @@ int HiGHSMILPSolver::guts_of_compute( void )
  // a QP the active set has not solved, nor found infeasible or unbounded,
  // is solved again from scratch, which gets it out of a stall, and then,
  // if still not solved, with the larger regularizations of the Hessian
- // QPRegularization and QPRetryRegularization, after which the
+ // QPRegularization and QPRetryRegularization (after the default of
+ // HiGHS, if the configuration sets a smaller one), all of them scaled
+ // to the Hessian [see the class], after which the
  // regularization goes back to what it was; a QP that none of these
  // solves, and that is not unbounded, stops the Solver, rather than
  // leaving whoever called it with a solution that is not there [see
@@ -1128,12 +1130,25 @@ int HiGHSMILPSolver::guts_of_compute( void )
   const std::string asked = solver_option.data();
   const char * other = ( ( asked == "ipm" ) || ( asked == "hipo" ) ) ?
                        "qpasm" : "ipm";
+  // the regularizations are absolute, and they are scaled by the
+  // smallest nonzero diagonal entry of the Hessian in absolute value
+  // (negative in a concave maximization), if below 1, so that they do
+  // not turn a QP whose Hessian is tiny into another one
+  double scale = 1;
+  for( std::size_t j = 0 ; j < q_hessian.size() ; ++j )
+   if( ( ! q_hessian[ j ].empty() ) &&
+       ( q_hessian[ j ].front().first == int( j ) ) &&
+       ( q_hessian[ j ].front().second != 0 ) )
+    scale = std::min( scale , std::abs( q_hessian[ j ].front().second ) );
+  double dflt = 0;
+  Highs_getDoubleOptionValues( highs , "qp_regularization_value" , nullptr ,
+                               nullptr , nullptr , & dflt );
   struct attempt { double r , pt; const char * solver; };
   std::vector< attempt > attempts = { { reg , ptol , solver_option.data() } ,
 				      { reg , ptol , other } };
-  for( double r : { QPRegularization , QPRetryRegularization } )
-   if( r > attempts.back().r )
-    attempts.push_back( { r , ptol , solver_option.data() } );
+  for( double r : { dflt , QPRegularization , QPRetryRegularization } )
+   if( scale * r > attempts.back().r )
+    attempts.push_back( { scale * r , ptol , solver_option.data() } );
   if( QPFeasTol > ptol )
    attempts.push_back( { reg , QPFeasTol , solver_option.data() } );
   for( const auto & [ r , pt , solver ] : attempts ) {

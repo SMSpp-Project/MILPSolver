@@ -158,7 +158,11 @@ Three testers for the `MILPSolver` module, each registered as a separate
   a non-separable objective, minimized and (its opposite) maximized, with
   rows of every kind and finite and infinite bounds, whose value, solution
   and duals are checked (the duals through the stationarity of the KKT
-  conditions too), an MIQP, and a sequence of Modifications of the QP
+  conditions too), an MIQP, a QP whose Hessian is 1e-6 (the master
+  problem of a bundle method with t = 1e-6), which `HiGHSMILPSolver` has
+  to solve to a relative 1e-9 with `qp_regularization_value` 0, and a
+  singular one, which it has to solve to 1e-6 also when HiGHS refuses it
+  with no regularization, and a sequence of Modifications of the QP
   (coefficients of the objective, a side, a row added and removed, a
   variable fixed), each solved again and compared with a fresh Solver; the
   QP is also solved with `dblKKTTol` on, every Solver having to pass the
