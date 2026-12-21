@@ -2244,7 +2244,7 @@ bool HiGHSMILPSolver::change_coefficients(
     if( auto idx = idxs[ i ] ; idx < Inf< Index >() ) {
      auto var = static_cast< const ColVariable * >( modl->vars()[ i ] );
      double value = cp[ idx ].second *
-                    variable_weight( cp[ idx ].first , con );
+                    constraints_weight( cp[ idx ].first , con );
 
      // HiGHS reads a coefficient in ( 0 , 1e-9 ] as a zero and drops the
      // Variable from the row, so it is given the smallest value it keeps
@@ -2778,7 +2778,7 @@ void HiGHSMILPSolver::constraint_function_modification(
  for( auto v :  modl->vars() )
   if( auto idx = *( idxit++ ) ; idx < Inf< Index >() ) {
    double value = cp[ idx ].second *
-                  variable_weight( cp[ idx ].first , con );
+                  constraints_weight( cp[ idx ].first , con );
    int var_idx = index_of_variable( static_cast< const ColVariable * >( v ) );
 
    // HiGHS automatically removes variables from a constraint if their 
@@ -3022,7 +3022,7 @@ void HiGHSMILPSolver::constraint_fvars_modification(
    if( mod->added() ) {
     auto idx = lf->is_active( var );
     value = idx < nav ?
-            lf->get_coefficient( idx ) * variable_weight( var , con ) : 0;
+            lf->get_coefficient( idx ) * constraints_weight( var , con ) : 0;
     }
     
    // HiGHS automatically removes variables from a constraint if their 
@@ -3565,7 +3565,7 @@ void HiGHSMILPSolver::perform_separation( Configuration * cfg ,
   auto vit = rmatval.begin() + sz;
   for( auto & el : lf->get_v_var() ) {
    *( iit++ ) = index_of_variable( el.first );
-   *( vit++ ) = el.second * variable_weight( el.first , con );
+   *( vit++ ) = el.second * constraints_weight( el.first , con );
   }
 
   // get the bounds
@@ -4304,7 +4304,7 @@ void HiGHSMILPSolver::reload_constraint( const LinearFunction * lf )
  for( auto & var : lf->get_v_var() )
   if( auto idx = grb_index_of_variable( var.first ) ; idx < Inf< int >() ) {
    cols.push_back( idx );
-   vals.push_back( var.second * variable_weight( var.first ,
+   vals.push_back( var.second * constraints_weight( var.first ,
     static_cast< const FRowConstraint * >( lf->get_Observer() ) ) );
    }
 

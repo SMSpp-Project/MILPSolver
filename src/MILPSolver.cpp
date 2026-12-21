@@ -98,10 +98,17 @@ void MILPSolver::set_Block( Block * block )
    throw( std::runtime_error(
               "MILPSolver::set_Block: unable to lock the Block" ) );
 
-  // generate abstract representation
-  block->generate_abstract_variables();
-  block->generate_abstract_constraints();
-  block->generate_objective();
+  // generate abstract representation, unlocking the Block if it throws
+  try {
+   block->generate_abstract_variables();
+   block->generate_abstract_constraints();
+   block->generate_objective();
+   }
+  catch( ... ) {
+   if( ! owned )
+    block->unlock( f_id );
+   throw;
+   }
 
   if( ! owned )
    block->unlock( f_id );
@@ -218,6 +225,18 @@ void MILPSolver::load_problem( void )
  if( ( ! owned ) && ( ! f_Block->read_lock() ) )
   throw( std::runtime_error(
              "MILPSolver::load_problem: unable to lock the Block" ) );
+
+ // the read-lock is released however this method is left, also by an
+ // exception (say, std::bad_alloc on a large Block)
+ struct ReadLock {
+  Block * b;
+  void release( void ) {
+   if( b )
+    b->read_unlock();
+   b = nullptr;
+   }
+  ~ReadLock() { release(); }
+  } rlock{ owned ? nullptr : f_Block };
 
  // construct the set of involved Block in BFS order, skipping any
  // sub-Block marked as ignored. The exclusion list is owned by the
@@ -617,8 +636,7 @@ void MILPSolver::load_problem( void )
 
  // unlock the Block- - - - - - - - - - - - - - - - - - - - - - - - - - - - -
  // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
- if( ! owned )
-  f_Block->read_unlock();
+ rlock.release();
 
  DEBUG_LOG( "objective   = " << log_vector( objective ) << std::endl );
  DEBUG_LOG( "q_objective = " << log_vector( q_objective ) << std::endl );
@@ -895,13 +913,13 @@ double MILPSolver::check_kkt( void )
   auto f = rows[ i ]->get_function();
   if( ! memo_cast< LinearFunction * >( f ) )
    linear = false;
-  // the activity of the row in the problem, with the weights of the
-  // Variable [see variable_weight()]
-  if( auto lf = f_var_weighted ? memo_cast< LinearFunction * >( f )
-                               : nullptr ) {
+  // the activity of the row in the problem, with the constraints weights
+  // [see constraints_weight()]
+  if( auto lf = f_cons_weighted ? memo_cast< LinearFunction * >( f )
+                                : nullptr ) {
    act[ i ] = lf->get_constant_term();
    for( const auto & [ var , a ] : lf->get_v_var() )
-    act[ i ] += a * variable_weight( var , rows[ i ] ) * var->get_value();
+    act[ i ] += a * constraints_weight( var , rows[ i ] ) * var->get_value();
    }
   else {
    f->compute();
@@ -979,7 +997,7 @@ double MILPSolver::check_kkt( void )
   for( const auto & [ var , a ] : lf->get_v_var() ) {
    auto j = index_of_variable( var );
    if( ( j >= 0 ) && ( j < numcols ) )
-    z[ j ] -= pi * a * variable_weight( var , rows[ i ] );
+    z[ j ] -= pi * a * constraints_weight( var , rows[ i ] );
    }
   }
 
@@ -1340,7 +1358,7 @@ void MILPSolver::fill_columns_by_rows( void )
    if( j == Inf< int >() )
     continue;  // not a column of this problem
 
-   const double val = coeff * variable_weight( v , con );
+   const double val = coeff * constraints_weight( v , con );
    const auto pos = matbeg[ j ] + filled[ j ];
    if( filled[ j ] && ( matind[ pos - 1 ] == i ) )
     matval[ pos - 1 ] += val;
@@ -1388,14 +1406,15 @@ void MILPSolver::scan_constraint( const FRowConstraint & con , Index & row  )
  if( numquadrows != 0 ) {
   if( auto f = con.get_function() ) {
 
-   // a weight of the Variable [see variable_weight()] is supported in the
-   // linear Constraint only
-   if( f_var_weighted && ( ! memo_cast< const LinearFunction * >( f ) ) )
+   // a constraints weight [see constraints_weight()] has a meaning in a
+   // Constraint separable by Block only, which a quadratic one is not
+   if( f_cons_weighted && ( ! memo_cast< const LinearFunction * >( f ) ) )
     for( Index k = 0 ; k < f->get_num_active_var() ; ++k )
-     if( variable_weight( f->get_active_var( k ) , & con ) != 1 )
-      throw( std::invalid_argument( "MILPSolver::scan_constraint: a weight "
-       "of the Variable [see Block::set_variable_weight()] in a quadratic "
-       "Constraint is not supported" ) );
+     if( constraints_weight( f->get_active_var( k ) , & con ) != 1 )
+      throw( std::invalid_argument( "MILPSolver::scan_constraint: a "
+       "constraints weight [see Block::set_constraints_weight()] in a "
+       "quadratic Constraint, which is not separable by Block, is not "
+       "supported" ) );
 
    /* If the DEBUG is activated, we can check wether a variable appears
    * multiple times in a single constraint, which will clearly produce
@@ -1419,7 +1438,7 @@ void MILPSolver::scan_constraint( const FRowConstraint & con , Index & row  )
         auto idx_v = index_of_variable( v );
 
         matval[ matbeg[ row ] + j ] =
-         std::get< 1 >( el ) * variable_weight( v , & con );
+         std::get< 1 >( el ) * constraints_weight( v , & con );
         matind[ matbeg[ row ] + j ] = idx_v;
 
         #ifdef MILPSolver_DEBUG
@@ -1737,14 +1756,14 @@ void MILPSolver::refresh_weights( void )
    f_obj_weight[ b ] = wb;
   }
 
- // the weight of the Variable of the Block of this Solver concerns the
+ // the constraints weight of the Block of this Solver concerns the
  // Constraint outside of it only, which are not in the problem
- f_var_weight_cache.clear();
- f_var_weighted = std::any_of( v_BFS.begin() , v_BFS.end() ,
-                               [ this ]( const Block * b ) {
-                                return( ( b != f_Block ) &&
-                                        ( b->get_variable_weight() != 1 ) );
-                                } );
+ f_cons_weight_cache.clear();
+ f_cons_weighted = std::any_of( v_BFS.begin() , v_BFS.end() ,
+                                [ this ]( const Block * b ) {
+                                 return( ( b != f_Block ) &&
+                                   ( b->get_constraints_weight() != 1 ) );
+                                 } );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -1838,13 +1857,13 @@ void MILPSolver::weight_modification( const BlockWeightMod * mod )
    return;
   }
 
- /* The weight of the Variable: the coefficient of each Variable of a Block
+ /* The constraints weight: the coefficient of each Variable of a Block
   * below the changed one in each row outside of it, which is the only one
   * whose weight changes, is computed again; a quadratic row is not
-  * supported with a weight of the Variable [see scan_constraint()], and the
+  * supported with a constraints weight [see scan_constraint()], and the
   * problem is then loaded again whole. */
 
- if( mod->which() & BlockWeightMod::eVariable ) {
+ if( mod->which() & BlockWeightMod::eConstraints ) {
   std::vector< const FRowConstraint * > rows;
   std::vector< int > cols;
   std::vector< double > vals;
@@ -1874,7 +1893,7 @@ void MILPSolver::weight_modification( const BlockWeightMod * mod )
           c += pr.second;
         rows.push_back( row );
         cols.push_back( col );
-        vals.push_back( c * variable_weight( & var , row ) );
+        vals.push_back( c * constraints_weight( & var , row ) );
         }
        } );
      } );
@@ -1890,10 +1909,10 @@ void MILPSolver::weight_modification( const BlockWeightMod * mod )
 
 /*--------------------------------------------------------------------------*/
 
-double MILPSolver::variable_weight( const Variable * var ,
-                                    const Constraint * con ) const
+double MILPSolver::constraints_weight( const Variable * var ,
+                                       const Constraint * con ) const
 {
- if( ! f_var_weighted )
+ if( ! f_cons_weighted )
   return( 1 );
 
  const Block * vb = var->get_Block();
@@ -1902,12 +1921,12 @@ double MILPSolver::variable_weight( const Variable * var ,
   return( 1 );
 
  const auto key = std::make_pair( vb , cb );
- if( auto it = f_var_weight_cache.find( key ) ; it != f_var_weight_cache.end()
-     )
+ if( auto it = f_cons_weight_cache.find( key ) ;
+     it != f_cons_weight_cache.end() )
   return( it->second );
 
- const double s = vb->get_variable_weight( cb );
- f_var_weight_cache.emplace( key , s );
+ const double s = vb->get_constraints_weight( cb );
+ f_cons_weight_cache.emplace( key , s );
  return( s );
  }
 
@@ -2497,7 +2516,7 @@ void MILPSolver::process_modifications( void )
   * Modification still in the queue have changed already: it is made after
   * all of them, which are processed with the weights the back-end has. The
   * Objective is then built again whole, and the coefficients that the
-  * weights of the Variable change are written again, whatever the
+  * constraints weights change are written again, whatever the
   * Modification before have written in them. */
 
  std::vector< sp_Mod > weights;
@@ -2992,7 +3011,7 @@ bool MILPSolver::read_column_group(
    cns.push_back( con );
    pos.push_back( p );
    val.push_back( k < nav ?
-                  lf->get_coefficient( k ) * variable_weight( var , con ) :
+                  lf->get_coefficient( k ) * constraints_weight( var , con ) :
                   0 );
    }
   }
@@ -3333,7 +3352,7 @@ void MILPSolver::separate_in_callback( Configuration * cfg ,
    if( auto lf = memo_cast< const LinearFunction * >(
                                                     con->get_function() ) )
     for( const auto & el : lf->get_v_var() ) {
-     const double v = el.second * variable_weight( el.first , con ) *
+     const double v = el.second * constraints_weight( el.first , con ) *
                       el.first->get_value();
      act += v;
      size += std::abs( v );

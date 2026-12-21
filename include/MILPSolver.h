@@ -1445,14 +1445,15 @@ class MILPSolver : public CDASolver
  /// the weight of the coefficient of \p var in \p con
  /** Returns the factor by which the coefficient of the Variable \p var in
   * the Constraint \p con, both in the tree of the Block of this Solver,
-  * enters the problem, i.e., the product of the weights of the Variable
-  * [see Block::get_variable_weight( const Block * )] from the Block of
-  * \p var up to the closest Block that also contains the Block of \p con,
-  * the latter excluded; it is 1, with no computation, when no Block of the
-  * tree has a weight of the Variable other than 1. The back-ends multiply
-  * by it whatever coefficient of a row they take out of a Modification. */
+  * enters the problem, i.e., the product of the constraints weights [see
+  * Block::get_constraints_weight( const Block * )] from the Block of \p
+  * var up to the closest Block that also contains the Block of \p con, the
+  * latter excluded; it is 1, with no computation, when no Block of the tree
+  * has a constraints weight other than 1. The back-ends multiply by it
+  * whatever coefficient of a row they take out of a Modification. */
 
- double variable_weight( const Variable * var , const Constraint * con ) const;
+ double constraints_weight( const Variable * var ,
+                            const Constraint * con ) const;
 
 /*--------------------------------------------------------------------------*/
  /// records whether the row \p con has its lhs above its rhs
@@ -1595,9 +1596,9 @@ class MILPSolver : public CDASolver
   }
 
 /*--------------------------------------------------------------------------*/
- /// MILPSolver applies the weights of the Variable [see variable_weight()]
+ /// MILPSolver applies the constraints weights [see constraints_weight()]
 
- [[nodiscard]] bool handles_variable_weight( void ) const override {
+ [[nodiscard]] bool handles_constraints_weight( void ) const override {
   return( true );
   }
 
@@ -1650,7 +1651,7 @@ class MILPSolver : public CDASolver
   * pair of buffers (in conjunction with a separate rmatbeg vector).
   *
   * The coefficients of a row are multiplied by their weight [see
-  * variable_weight()], hence the helper is a member. It is inline so that
+  * constraints_weight()], hence the helper is a member. It is inline so that
   * the resulting code is identical to the hand-rolled loop the derived
   * solvers were carrying around, and a template so the
   * LinearFunction-iteration boilerplate is stated once and the per-back-end
@@ -1664,7 +1665,7 @@ class MILPSolver : public CDASolver
   for( auto & el : lf->get_v_var() )
    if( auto idx = idx_fn( el.first ) ; idx < Inf< int >() ) {
     out_ind.push_back( idx );
-    out_val.push_back( con ? el.second * variable_weight( el.first , con )
+    out_val.push_back( con ? el.second * constraints_weight( el.first , con )
                            : el.second );
     }
   }
@@ -1824,14 +1825,14 @@ class MILPSolver : public CDASolver
   * of its father times its own, and the Block of this Solver 1. */
  std::unordered_map< const Block * , double > f_obj_weight;
 
- /// true if a Block of #v_BFS below the Block of this Solver has a weight
- /// of the Variable other than 1 [see variable_weight()]
- bool f_var_weighted = false;
+ /// true if a Block of #v_BFS below the Block of this Solver has a
+ /// constraints weight other than 1 [see constraints_weight()]
+ bool f_cons_weighted = false;
 
- /// the weight of the Variable of a Block in a Block [see
- /// variable_weight()], by pair of Block, as it is asked
+ /// the constraints weight of a Block in a Block [see
+ /// constraints_weight()], by pair of Block, as it is asked
  mutable std::map< std::pair< const Block * , const Block * > , double >
-  f_var_weight_cache;
+  f_cons_weight_cache;
 
  /// buffers of the scan of the columns, kept for the whole load
  /** Each column is scanned with these rather than with containers of its
@@ -2523,7 +2524,7 @@ class MILPSolver : public CDASolver
  /** The Objective of the problem, and its constant, are built again when
   * the weight of the Objective has changed [see set_linear_objective()], and
   * the coefficients of the Variable of the Block and of those below it in
-  * the rows outside of it when the weight of the Variable has [see
+  * the rows outside of it when the constraints weight has [see
   * set_matrix_coefficients()]; the diagonal of the quadratic part of the
   * Objective changes only in the columns of a Block below the changed one
   * whose quadratic coefficient is not 0 [see set_quadratic_objective()].
@@ -2566,8 +2567,8 @@ class MILPSolver : public CDASolver
   }
 
  /// computes the weights of the Block of v_BFS
- /** Fills f_obj_weight and f_var_weighted out of the weights of the Block
-  * of v_BFS [see objective_weight() and variable_weight()]. */
+ /** Fills f_obj_weight and f_cons_weighted out of the weights of the
+  * Block of v_BFS [see objective_weight() and constraints_weight()]. */
  void refresh_weights( void );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */

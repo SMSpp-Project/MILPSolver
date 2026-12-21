@@ -148,6 +148,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- breaking: the weight of the Variable of a `Block` is renamed its
+  constraints weight [see `Block::set_constraints_weight()`], with no alias
+  for the old names: `MILPSolver::variable_weight()` is
+  `constraints_weight()` and `handles_variable_weight()` is
+  `handles_constraints_weight()`, and a constraints weight other than 1 in
+  a quadratic Constraint is refused saying that the Constraint is not
+  separable by `Block`, the only kind in which the weight has a meaning
+
 - `tools/install_milp_backends.sh` and `.ps1` pin HiGHS 1.16.1, SCIP 9.2.4
   and Gurobi 13.0.4, the latest patch releases of their versions, in place
   of 1.16.0, 9.2.1 and 13.0.1
@@ -306,6 +314,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   being used
 
 ### Fixed
+
+- `GRBMILPSolver` tells an infeasible model from an unbounded one, when the
+  presolve of Gurobi finds it infeasible or unbounded (`INF_OR_UNBD`), by
+  solving it again with `DualReductions` 0 also for a MIP, as it did for an
+  LP: a MIP so found got `kUnbounded`, also when it was infeasible.
+
+- `MILPSolver` releases the lock of its `Block` also when loading the
+  problem or generating its abstract representation throws (e.g.,
+  `std::bad_alloc` on a large `Block`), so that the `Block` can still be
+  locked by the next `Solver` while the exception goes up
 
 - the tests that have nothing to run in a build without the commercial
   back-ends are skipped instead of failing: `test_qcp_dual` exits with 77

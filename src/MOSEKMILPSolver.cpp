@@ -1416,7 +1416,7 @@ bool MOSEKMILPSolver::change_coefficients(
      rows.push_back( row );
      cols.push_back( index_of_variable( var ) );
      vals.push_back( cp[ idx ].second *
-                     variable_weight( cp[ idx ].first , con ) );
+                     constraints_weight( cp[ idx ].first , con ) );
      }
 
    continue;
@@ -1850,7 +1850,7 @@ void MOSEKMILPSolver::constraint_function_modification(
    cols.push_back( index_of_variable(
                                static_cast< const ColVariable * >( v ) ) );
    vals.push_back( cp[ idx ].second *
-                   variable_weight( cp[ idx ].first , con ) );
+                   constraints_weight( cp[ idx ].first , con ) );
    }
 
  if( ! rows.empty() )
@@ -2034,7 +2034,7 @@ void MOSEKMILPSolver::constraint_fvars_modification(
    if( mod->added() ) {
     auto idx = lf->is_active( var );
     value = idx < nav ?
-            lf->get_coefficient( idx ) * variable_weight( var , con ) : 0;
+            lf->get_coefficient( idx ) * constraints_weight( var , con ) : 0;
     }
    rows.push_back( cidx );
    cols.push_back( vidx );

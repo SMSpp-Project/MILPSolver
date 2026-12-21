@@ -1593,7 +1593,7 @@ void SCIPMILPSolver::constraint_function_modification(
  for( auto v :  modl->vars() )
   if( auto idx = *(idxit++) ; idx < Inf< Index >() ) {
    SCIP_Real new_coeff = cp[ idx ].second *
-                         variable_weight( cp[ idx ].first , con );
+                         constraints_weight( cp[ idx ].first , con );
    auto var_idx = index_of_variable( static_cast< const ColVariable * >( v ) );
    SCIP_CALL_ABORT( SCIPchgCoefLinear( scip , scip_con , vars[ var_idx ] ,
 				       new_coeff ) );
@@ -1843,7 +1843,8 @@ void SCIPMILPSolver::constraint_fvars_modification(
      SCIP_CALL_ABORT( SCIPaddCoefLinear( scip , scip_con , scip_var ,
                                          idx < nav ?
                                          lf->get_coefficient( idx ) *
-                                         variable_weight( var , con ) : 0 ) );
+                                         constraints_weight( var , con ) :
+                                         0 ) );
      }
     else
      SCIP_CALL_ABORT( SCIPdelCoefLinear( scip , scip_con , scip_var ) );
@@ -1902,7 +1903,7 @@ void SCIPMILPSolver::add_dynamic_constraints(
    for( auto & el : lf->get_v_var() )
     if( auto idx = index_of_variable( el.first ) ; idx < Inf< int >() ) {
      rvar.push_back( vars[ idx ] );
-     rval.push_back( el.second * variable_weight( el.first , con ) );
+     rval.push_back( el.second * constraints_weight( el.first , con ) );
      }
 
   const SCIP_Real con_lhs = con->get_lhs() == -Inf< double >() ?
@@ -2200,7 +2201,7 @@ void SCIPMILPSolver::perform_separation( Configuration * cfg ,
    auto vit = rmatval.begin() + sz;
    for( auto & el : lf->get_v_var() ) {
     *(iit++) = index_of_variable( el.first );
-    *(vit++) = el.second * variable_weight( el.first , con );
+    *(vit++) = el.second * constraints_weight( el.first , con );
     }
 
    // get the bounds
