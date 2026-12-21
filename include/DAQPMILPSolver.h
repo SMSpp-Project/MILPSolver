@@ -31,7 +31,7 @@
 #include <string>
 #include <vector>
 
-#include "MILPSolver.h"
+#include "MILPRelaxationSolver.h"
 
 #include <daqp/api.h>
 
@@ -120,6 +120,15 @@ namespace SMSpp_di_unipi_it
  *   of 1 may come out as 0.999999; the value of the solution is computed
  *   from it rather than taken from DAQP;
  *
+ * - DAQP does not detect that a problem whose H is singular is unbounded
+ *   below, its proximal-point iterations then running to the iteration
+ *   limit: a solve that ends there, or cycling, is unbounded (kUnbounded)
+ *   if the problem has a feasible point and a direction of recession d
+ *   with H d = 0 along which the objective decreases, which is looked for
+ *   in the kernel of H as the projection of the opposite of the linear
+ *   term on the cone of the finite bounds and sides, and checked on the
+ *   problem [see descent_ray()]; it keeps its status otherwise;
+ *
  * - no unbounded ray or infeasibility certificate is provided, i.e., the
  *   has_var_direction() / has_dual_direction() interface of CDASolver is
  *   not implemented.
@@ -129,7 +138,7 @@ namespace SMSpp_di_unipi_it
  * recursive LDL^T updates", IEEE Trans. Automat. Control 67(8), 2022,
  * 4362-4369, doi:10.1109/TAC.2022.3176430. */
 
-class DAQPMILPSolver : public MILPSolver
+class DAQPMILPSolver : public MILPRelaxationSolver
 {
 /*--------------------------------------------------------------------------*/
 /*----------------------- PUBLIC PART OF THE CLASS -------------------------*/
@@ -155,7 +164,7 @@ class DAQPMILPSolver : public MILPSolver
    * previous one, on the variables and rows that are still there [see
    * MILPSolver::previous_column_index()], the new ones inactive; if 0,
    * each solve starts from the empty working set. */
-  intDAQPWarmStart = intLastAlgParMILP ,
+  intDAQPWarmStart = intLastAlgParMRS ,
   /// how the equality constraints are eliminated before the solve
   /**< The value of eq_reduction in DAQPSettings: -1 never, 0 [default]
    * only in a solve from scratch, 1 also in a warm-started one; ignored by
@@ -263,6 +272,28 @@ class DAQPMILPSolver : public MILPSolver
 
  void get_var_solution( Configuration * solc = nullptr ) override;
 
+ /// the primal solution of the last compute(), by column [see
+ /// MILPSolver::get_col_solution()]
+ void get_col_solution( std::vector< double > & x ) override;
+
+ /// the working set of the last solve
+ /** A MILPSolverState whose statuses are the senses of DAQP (active, at
+  * the upper side) of the columns and then of the rows of MILPSolver, in
+  * col_stat, with row_stat empty; nullptr if no solve has been done. */
+
+ [[nodiscard]] State * get_State( void ) const override;
+
+ /// the working set the next solve starts from
+ /** A MILPSolverState of a DAQPMILPSolver of the same columns and rows,
+  * which the next solve starts from as from the working set of a previous
+  * solve; DAQP is then set up again, i.e., its factorization is made from
+  * scratch. Any other State is ignored. */
+
+ void put_State( const State & state ) override;
+
+ /// as put_State( const State & ), moving the statuses
+ void put_State( State && state ) override;
+
  /// returns true if a dual solution is available
 
  bool has_dual_solution( void ) override;
@@ -303,8 +334,8 @@ class DAQPMILPSolver : public MILPSolver
  void set_par( idx_type par , double value ) override;
 
  [[nodiscard]] idx_type get_num_int_par( void ) const override {
-  return( MILPSolver::get_num_int_par()
-	  + intLastAlgParDAQP - intLastAlgParMILP );
+  return( MILPRelaxationSolver::get_num_int_par()
+	  + intLastAlgParDAQP - intLastAlgParMRS );
   }
 
  [[nodiscard]] idx_type get_num_dbl_par( void ) const override {
@@ -413,6 +444,18 @@ class DAQPMILPSolver : public MILPSolver
   * semidefinite, on a workspace of its own. */
 
  bool rows_feasible( void );
+
+ /// true if the problem has a direction of recession of descent
+ /** Looks for a direction d with H d = 0 (up to 1e-9 times the largest
+  * eigenvalue of H), f' d < 0 and d in the cone of the finite bounds and
+  * sides (d_j >= 0 for a finite lower bound, A_i d <= 0 for a finite upper
+  * side, and so on): the projection of - f on that cone within the kernel
+  * of H, a strictly convex QP solved by DAQP, is such a direction if it is
+  * not 0. The direction is then checked on the problem, up to the
+  * primal_tol of DAQP. Along it, from a feasible point, the objective of
+  * the problem decreases without bound. */
+
+ bool descent_ray( void );
 
  /// true if the last solve has given a primal solution
 

@@ -357,7 +357,8 @@ int GRBMILPSolver::optimize_model( long & iter )
 /*--------------------------------------------------------------------------*/
 
 GRBMILPSolver::GRBMILPSolver( void ) :
- MILPSolver() , env( nullptr ) , model( nullptr ) , f_callback_set( false ) ,
+ MILPRelaxationSolver() , env( nullptr ) , model( nullptr ) ,
+ f_callback_set( false ) ,
  last_static_rng_con( -1 ) ,
  UpCutOff( Inf< double >() ) , LwCutOff( - Inf< double >() )
 {
@@ -423,7 +424,7 @@ void GRBMILPSolver::clear_problem( unsigned int what )
  f_kept = KeptSolution();
  f_vbasis.clear();
  f_cbasis.clear();
- f_basis_lost = f_q_changed = f_lin_changed = false;
+ f_basis_given = f_basis_lost = f_q_changed = f_lin_changed = false;
  }
 
  /*--------------------------------------------------------------------------*/
@@ -773,10 +774,60 @@ void GRBMILPSolver::free_workspace( void )
 
 /*--------------------------------------------------------------------------*/
 
+State * GRBMILPSolver::get_State( void ) const
+{
+ if( f_vbasis.empty() )
+  return( MILPSolver::get_State() );
+
+ auto st = new MILPSolverState();
+ st->solver = classname();
+ st->col_stat = f_vbasis;
+ st->row_stat = f_cbasis;
+ get_col_bounds( *st );
+ return( st );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void GRBMILPSolver::put_State( const State & state )
+{
+ auto st = dynamic_cast< const MILPSolverState * >( & state );
+ if( ( ! st ) || ( st->solver != classname() ) )
+  return;
+
+ put_col_bounds( *st );
+ if( st->col_stat.empty() )
+  return;
+
+ f_vbasis = st->col_stat;
+ f_cbasis = st->row_stat;
+ f_basis_given = true;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void GRBMILPSolver::put_State( State && state )
+{
+ auto st = dynamic_cast< MILPSolverState * >( & state );
+ if( ( ! st ) || ( st->solver != classname() ) )
+  return;
+
+ put_col_bounds( *st );
+ if( st->col_stat.empty() )
+  return;
+
+ f_vbasis = std::move( st->col_stat );
+ f_cbasis = std::move( st->row_stat );
+ f_basis_given = true;
+ }
+
+/*--------------------------------------------------------------------------*/
+
 void GRBMILPSolver::restore_basis( void )
 {
- const bool give = f_basis_lost || ( f_q_changed && ( ! f_lin_changed ) );
- f_basis_lost = f_q_changed = f_lin_changed = false;
+ const bool give = f_basis_given || f_basis_lost ||
+                   ( f_q_changed && ( ! f_lin_changed ) );
+ f_basis_given = f_basis_lost = f_q_changed = f_lin_changed = false;
 
  if( f_vbasis.empty() )
   return;
@@ -2085,7 +2136,7 @@ Solver::OFValue GRBMILPSolver::get_lb( void )
    break;
   }
 
- return( lower_bound );
+ return( safe_bound_or( lower_bound , true ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2223,7 +2274,7 @@ Solver::OFValue GRBMILPSolver::get_ub( void )
              "GRBMILPSolver::get_ub: Objective type not yet defined" ) );
  }
 
- return( upper_bound );
+ return( safe_bound_or( upper_bound , false ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2265,17 +2316,17 @@ Solver::OFValue GRBMILPSolver::get_var_value( void )
 
 /*--------------------------------------------------------------------------*/
 
-void GRBMILPSolver::get_var_solution( Configuration * solc )
+void GRBMILPSolver::get_col_solution( std::vector< double > & x )
 {
  int n_ranged_con = map_rng_con_aux_var.size();
  int n_aux_quad_var = grb_idx_aux_qvar.size();
  int tot_grb_vars = numcols + n_ranged_con + n_aux_quad_var;
- std::vector< double > x( numcols , 0 );
+ x.assign( numcols , 0 );
  std::vector< double > x_grb( tot_grb_vars, 0 );
 
  if( sol_dbl_attrarray( GRB_DBL_ATTR_X , 0 , tot_grb_vars , x_grb.data() ) )
   throw( std::runtime_error(
-             "GRBMILPSolver::get_var_solution: "
+             "GRBMILPSolver::get_col_solution: "
              "unable to get the solution with GRB_DBL_ATTR_X" ) );
 
  if( tot_grb_vars == numcols ) { // there are no auxiliary variables in Gurobi.
@@ -2306,7 +2357,14 @@ void GRBMILPSolver::get_var_solution( Configuration * solc )
     }
    }
   }
+ }
 
+/*--------------------------------------------------------------------------*/
+
+void GRBMILPSolver::get_var_solution( Configuration * solc )
+{
+ std::vector< double > x;
+ get_col_solution( x );
  MILPSolver::write_var_solution( x , solc );
  }
 
@@ -3258,6 +3316,23 @@ void GRBMILPSolver::bound_modification( const OneVarConstraintMod * mod )
  // the model has changed, GUROBI will digest it at the first read
  f_model_dirty = f_lin_changed = true;
  }  // end( GRBMILPSolver::bound_modification )
+
+/*--------------------------------------------------------------------------*/
+
+bool GRBMILPSolver::write_col_bounds( const ColVariable & var )
+{
+ auto vi = grb_index_of_variable( & var );
+ if( vi == Inf< int >() )
+  return( false );
+ if( var.is_fixed() )  // the fixed value wins [see var_modification()]
+  return( true );
+ vi = grb_col( vi );
+ auto bd = GRBMILPSolver::get_problem_bounds( var );
+ GRBsetdblattrelement( model , GRB_DBL_ATTR_LB , vi , bd[ 0 ] );
+ GRBsetdblattrelement( model , GRB_DBL_ATTR_UB , vi , bd[ 1 ] );
+ f_model_dirty = f_lin_changed = true;
+ return( true );
+ }
 
 /*--------------------------------------------------------------------------*/
 
@@ -5795,7 +5870,7 @@ void GRBMILPSolver::set_par( idx_type par , int value )
   //                              " not correctly converted in Gurobi" ) );
   
 
- MILPSolver::set_par( par, value );
+ MILPRelaxationSolver::set_par( par, value );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -5825,7 +5900,7 @@ void GRBMILPSolver::set_par( idx_type par , double value )
   return;
   }
 
- MILPSolver::set_par( par , value );
+ MILPRelaxationSolver::set_par( par , value );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -5852,7 +5927,7 @@ void GRBMILPSolver::set_par( idx_type par , std::string && value )
   return;
   }
 
- MILPSolver::set_par( par, std::move( value ) );
+ MILPRelaxationSolver::set_par( par, std::move( value ) );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -5908,8 +5983,8 @@ void GRBMILPSolver::set_par( idx_type par ,
 /*--------------------------------------------------------------------------*/
 
 Solver::idx_type GRBMILPSolver::get_num_int_par( void ) const {
- return( MILPSolver::get_num_int_par()
-	 + intLastAlgParGRBS - intLastAlgParMILP );
+ return( MILPRelaxationSolver::get_num_int_par()
+	 + intLastAlgParGRBS - intLastAlgParMRS );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -5922,8 +5997,8 @@ Solver::idx_type GRBMILPSolver::get_num_dbl_par( void ) const {
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
 
 Solver::idx_type GRBMILPSolver::get_num_str_par( void ) const {
- return( MILPSolver::get_num_str_par()
-	 + strLastAlgParGRBS - strLastAlgParMILP );
+ return( MILPRelaxationSolver::get_num_str_par()
+	 + strLastAlgParGRBS - strLastAlgParMRS );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -5954,7 +6029,7 @@ int GRBMILPSolver::get_dflt_int_par( idx_type par ) const
    return( value );
   }
 
- return( MILPSolver::get_dflt_int_par( par ) );
+ return( MILPRelaxationSolver::get_dflt_int_par( par ) );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -6001,7 +6076,7 @@ const std::string & GRBMILPSolver::get_dflt_str_par( idx_type par ) const
   return( value[ i ] );
   }
 
- return( MILPSolver::get_dflt_str_par( par ) );
+ return( MILPRelaxationSolver::get_dflt_str_par( par ) );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -6050,7 +6125,7 @@ int GRBMILPSolver::get_int_par( idx_type par ) const
    return( value );
   }
 
- return( MILPSolver::get_int_par( par ) );
+ return( MILPRelaxationSolver::get_int_par( par ) );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -6105,7 +6180,7 @@ const std::string & GRBMILPSolver::get_str_par( idx_type par ) const
   return( value );
   }
 
- return( MILPSolver::get_str_par( par ) );
+ return( MILPRelaxationSolver::get_str_par( par ) );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
@@ -6138,7 +6213,7 @@ Solver::idx_type GRBMILPSolver::int_par_str2idx(
 
  /* In GRBMILPSolver::*_par_str2idx() methods we check with MILPSolver first */
 
- idx_type idx = MILPSolver::int_par_str2idx( name );
+ idx_type idx = MILPRelaxationSolver::int_par_str2idx( name );
  if( idx < Inf< idx_type >() )
   return( idx );
 
@@ -6175,7 +6250,7 @@ const std::string & GRBMILPSolver::int_par_idx2str( idx_type idx ) const
   return( par_name );
   }
 
- return( MILPSolver::int_par_idx2str( idx ) );
+ return( MILPRelaxationSolver::int_par_idx2str( idx ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -6229,7 +6304,7 @@ Solver::idx_type GRBMILPSolver::str_par_str2idx( const std::string & name )
 {
  /* In GRBMILPSolver::*_par_str2idx() methods we check with MILPSolver first */
 
- idx_type idx = MILPSolver::str_par_str2idx( name );
+ idx_type idx = MILPRelaxationSolver::str_par_str2idx( name );
  if( idx < Inf< idx_type >() )
   return( idx );
 
@@ -6263,7 +6338,7 @@ const std::string & GRBMILPSolver::str_par_idx2str( idx_type idx ) const
   return( par_name );
   }
 
- return( MILPSolver::str_par_idx2str( idx ) );
+ return( MILPRelaxationSolver::str_par_idx2str( idx ) );
  }
 
 /*--------------------------------------------------------------------------*/

@@ -29,6 +29,8 @@
 #include <limits>
 #include <stdexcept>
 
+#include <Eigen/Dense>
+
 #include "DAQPMILPSolver.h"
 
 #include <daqp/utils.h>
@@ -50,6 +52,9 @@ static const std::array< std::string , 5 > DAQP_dbl_pars_str = {
  "dblDAQPDualTol" , "dblDAQPZeroTol" , "dblDAQPPivotTol" ,
  "dblDAQPEpsProx" , "dblDAQPEtaProx" };
 
+// an eigenvalue of H up to this times the largest one is 0 [see descent_ray()]
+static constexpr double DAQP_KER_TOL = 1e-9;
+
 /*--------------------------------------------------------------------------*/
 /*------------------------- FACTORY MANAGEMENT -----------------------------*/
 /*--------------------------------------------------------------------------*/
@@ -60,7 +65,7 @@ SMSpp_insert_in_factory_cpp_0( DAQPMILPSolver );
 /*--------------------- CONSTRUCTOR AND DESTRUCTOR -------------------------*/
 /*--------------------------------------------------------------------------*/
 
-DAQPMILPSolver::DAQPMILPSolver( void ) : MILPSolver()
+DAQPMILPSolver::DAQPMILPSolver( void ) : MILPRelaxationSolver()
 {
  daqp_default_settings( & d_settings );
  }
@@ -651,6 +656,14 @@ int DAQPMILPSolver::guts_of_compute( void )
  if( ( d_exitflag == DAQP_EXIT_INFEASIBLE ) && rows_feasible() )
   d_exitflag = DAQP_EXIT_UNBOUNDED;
 
+ // nor does DAQP tell that a problem whose H is singular is unbounded below:
+ // its proximal-point iterations drift along a direction of recession
+ // until the iteration limit, or cycle [see descent_ray()]
+ if( ( ( d_exitflag == DAQP_EXIT_ITERLIMIT ) ||
+       ( d_exitflag == DAQP_EXIT_CYCLE ) ) && descent_ray() &&
+     rows_feasible() )
+  d_exitflag = DAQP_EXIT_UNBOUNDED;
+
  // the value is computed here rather than taken from DAQP, whose value of a
  // problem solved by proximal-point iterations (e.g., a Linear Program) is
  // not that of the problem
@@ -730,6 +743,158 @@ bool DAQPMILPSolver::rows_feasible( void )
 
 /*--------------------------------------------------------------------------*/
 
+State * DAQPMILPSolver::get_State( void ) const
+{
+ auto st = new MILPSolverState();
+ st->solver = classname();
+ if( d_has_work ) {  // as free_workspace() takes it
+  const int nc = d_dq.pos.size();
+  st->col_stat.assign( nc + d_dq.rpos.size() , 0 );
+  for( int k = 0 ; k < d_work.m ; ++k )
+   st->col_stat[ ( k < d_work.n ) ? d_dq.col[ k ]
+		                  : nc + d_dq.row[ k - d_work.n ] ] =
+    d_work.sense[ k ];
+  }
+ else
+  if( d_ws_n == numcols )
+   st->col_stat = d_ws;
+
+ get_col_bounds( *st );
+ if( st->col_stat.empty() && st->bnd_col.empty() ) {
+  delete st;
+  return( nullptr );
+  }
+ return( st );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void DAQPMILPSolver::put_State( const State & state )
+{
+ auto st = dynamic_cast< const MILPSolverState * >( & state );
+ if( ( ! st ) || ( st->solver != classname() ) )
+  return;
+
+ put_col_bounds( *st );
+ if( st->col_stat.size() != std::size_t( numcols + numrows ) )
+  return;
+
+ free_workspace();  // which would otherwise overwrite d_ws
+ d_ws = st->col_stat;
+ d_ws_n = numcols;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void DAQPMILPSolver::put_State( State && state )
+{
+ auto st = dynamic_cast< MILPSolverState * >( & state );
+ if( ( ! st ) || ( st->solver != classname() ) )
+  return;
+
+ put_col_bounds( *st );
+ if( st->col_stat.size() != std::size_t( numcols + numrows ) )
+  return;
+
+ free_workspace();  // which would otherwise overwrite d_ws
+ d_ws = std::move( st->col_stat );
+ d_ws_n = numcols;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+bool DAQPMILPSolver::descent_ray( void )
+{
+ const int n = d_n;
+ if( n == 0 )
+  return( false );
+
+ using RowMatrix = Eigen::Matrix< double , Eigen::Dynamic , Eigen::Dynamic ,
+				  Eigen::RowMajor >;
+ const Eigen::Map< const RowMatrix > H( d_dq.H.data() , n , n );
+ const Eigen::Map< const Eigen::VectorXd > f( d_dq.f.data() , n );
+
+ // an orthonormal basis N of the kernel of H
+ const Eigen::SelfAdjointEigenSolver< Eigen::MatrixXd > es( H );
+ if( es.info() != Eigen::Success )
+  return( false );
+ const auto & ev = es.eigenvalues();  // in increasing order
+ const double ktol = DAQP_KER_TOL *
+                     std::max( 1.0 , std::abs( ev( n - 1 ) ) );
+ int k = 0;
+ while( ( k < n ) && ( ev( k ) <= ktol ) )
+  ++k;
+ if( k == 0 )
+  return( false );
+ const Eigen::MatrixXd N = es.eigenvectors().leftCols( k );
+
+ // the cone of the finite bounds and sides as G y <= 0, d = N y, the
+ // bounds first and then the rows, as in d_bl and d_bu
+ const Eigen::Map< const RowMatrix > A( d_dq.A.empty() ? nullptr
+                                                     : d_dq.A.data() ,
+                                        d_m - n , n );
+ const RowMatrix AN = A * N;
+ std::vector< double > G;
+ for( int i = 0 ; i < d_m ; ++i )
+  for( double s : { -1.0 , 1.0 } ) {
+   if( ( s < 0 ) ? ( d_bl[ i ] <= - DAQP_INF ) : ( d_bu[ i ] >= DAQP_INF ) )
+    continue;
+   for( int h = 0 ; h < k ; ++h )
+    G.push_back( s * ( ( i < n ) ? N( i , h ) : AN( i - n , h ) ) );
+   }
+ const int mg = G.size() / k;
+
+ // the projection of - f on the cone: min f' N y + y' y / 2 : G y <= 0
+ Eigen::MatrixXd I = Eigen::MatrixXd::Identity( k , k );
+ Eigen::VectorXd g = N.transpose() * f;
+ std::vector< double > gu( mg , 0 ) , gl( mg , - DAQP_INF );
+ std::vector< int > sense( mg , 0 );
+ DAQPProblem qp{};
+ qp.n = k;
+ qp.m = mg;
+ qp.ms = 0;
+ qp.H = I.data();
+ qp.f = g.data();
+ qp.A = G.empty() ? nullptr : G.data();
+ qp.bupper = gu.data();
+ qp.blower = gl.data();
+ qp.sense = sense.data();
+ DAQPSettings settings;
+ daqp_default_settings( & settings );
+ Eigen::VectorXd y = Eigen::VectorXd::Zero( k );
+ std::vector< double > lam( mg , 0 );
+ DAQPResult res{};
+ res.x = y.data();
+ res.lam = lam.data();
+ daqp_quadprog( & res , & qp , & settings );
+ elapsed_iter += res.iter;
+ if( decode_exitflag( res.exitflag ) != kOK )
+  return( false );
+
+ // the direction, scaled to unit infinity norm, checked on the problem
+ Eigen::VectorXd d = N * y;
+ const double dn = d.lpNorm< Eigen::Infinity >();
+ const double ptol = settings.primal_tol;
+ if( dn <= ptol )
+  return( false );
+ d /= dn;
+ if( f.dot( d ) >= - ptol * std::max( 1.0 , f.lpNorm< Eigen::Infinity >() ) )
+  return( false );
+ if( ( H * d ).lpNorm< Eigen::Infinity >() >
+     ktol * std::sqrt( double( n ) ) )
+  return( false );
+ const Eigen::VectorXd Ad = A * d;
+ for( int i = 0 ; i < d_m ; ++i ) {
+  const double di = ( i < n ) ? d( i ) : Ad( i - n );
+  if( ( ( d_bl[ i ] > - DAQP_INF ) && ( di < - ptol ) ) ||
+      ( ( d_bu[ i ] < DAQP_INF ) && ( di > ptol ) ) )
+   return( false );
+  }
+ return( true );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 void DAQPMILPSolver::free_workspace( void )
 {
  if( ! d_has_work )
@@ -765,7 +930,7 @@ bool DAQPMILPSolver::solved( void ) const
 Solver::OFValue DAQPMILPSolver::get_lb( void )
 {
  if( solved() )
-  return( d_sign * d_fval + constant_value );
+  return( safe_bound_or( d_sign * d_fval + constant_value , true ) );
 
  switch( sol_status ) {
   case( kInfeasible ): return( objsense == -1 ? - Inf< OFValue >()
@@ -781,7 +946,7 @@ Solver::OFValue DAQPMILPSolver::get_lb( void )
 Solver::OFValue DAQPMILPSolver::get_ub( void )
 {
  if( solved() )
-  return( d_sign * d_fval + constant_value );
+  return( safe_bound_or( d_sign * d_fval + constant_value , false ) );
 
  switch( sol_status ) {
   case( kInfeasible ): return( objsense == -1 ? - Inf< OFValue >()
@@ -810,13 +975,22 @@ Solver::OFValue DAQPMILPSolver::get_var_value( void )
 
 /*--------------------------------------------------------------------------*/
 
-void DAQPMILPSolver::get_var_solution( Configuration * solc )
+void DAQPMILPSolver::get_col_solution( std::vector< double > & x )
 {
  if( ! solved() )
-  throw( std::logic_error( "DAQPMILPSolver::get_var_solution: "
+  throw( std::logic_error( "DAQPMILPSolver::get_col_solution: "
 			   "no solution available" ) );
 
- MILPSolver::write_var_solution( dense_qp_x( d_dq , d_x.data() ) , solc );
+ x = dense_qp_x( d_dq , d_x.data() );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void DAQPMILPSolver::get_var_solution( Configuration * solc )
+{
+ std::vector< double > x;
+ get_col_solution( x );
+ MILPSolver::write_var_solution( x , solc );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -880,7 +1054,7 @@ void DAQPMILPSolver::set_par( idx_type par , int value )
   case( intDAQPCycleTol ):    d_settings.cycle_tol = value;       return;
   }
 
- MILPSolver::set_par( par , value );
+ MILPRelaxationSolver::set_par( par , value );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -897,7 +1071,7 @@ void DAQPMILPSolver::set_par( idx_type par , double value )
   case( dblDAQPEtaProx ): d_settings.eta_prox = value;    return;
   }
 
- MILPSolver::set_par( par , value );
+ MILPRelaxationSolver::set_par( par , value );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -915,7 +1089,7 @@ int DAQPMILPSolver::get_dflt_int_par( idx_type par ) const
   case( intDAQPCycleTol ):    return( DAQP_DEFAULT_CYCLE_TOL );
   }
 
- return( MILPSolver::get_dflt_int_par( par ) );
+ return( MILPRelaxationSolver::get_dflt_int_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -951,7 +1125,7 @@ int DAQPMILPSolver::get_int_par( idx_type par ) const
   case( intDAQPCycleTol ):    return( d_settings.cycle_tol );
   }
 
- return( MILPSolver::get_int_par( par ) );
+ return( MILPRelaxationSolver::get_int_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -979,19 +1153,19 @@ Solver::idx_type DAQPMILPSolver::int_par_str2idx( const std::string & name )
  auto it = std::find( DAQP_int_pars_str.begin() , DAQP_int_pars_str.end() ,
 		      name );
  if( it != DAQP_int_pars_str.end() )
-  return( intLastAlgParMILP + ( it - DAQP_int_pars_str.begin() ) );
+  return( intLastAlgParMRS + ( it - DAQP_int_pars_str.begin() ) );
 
- return( MILPSolver::int_par_str2idx( name ) );
+ return( MILPRelaxationSolver::int_par_str2idx( name ) );
  }
 
 /*--------------------------------------------------------------------------*/
 
 const std::string & DAQPMILPSolver::int_par_idx2str( idx_type idx ) const
 {
- if( ( idx >= intLastAlgParMILP ) && ( idx < intLastAlgParDAQP ) )
-  return( DAQP_int_pars_str[ idx - intLastAlgParMILP ] );
+ if( ( idx >= intLastAlgParMRS ) && ( idx < intLastAlgParDAQP ) )
+  return( DAQP_int_pars_str[ idx - intLastAlgParMRS ] );
 
- return( MILPSolver::int_par_idx2str( idx ) );
+ return( MILPRelaxationSolver::int_par_idx2str( idx ) );
  }
 
 /*--------------------------------------------------------------------------*/

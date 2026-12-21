@@ -35,7 +35,7 @@
 #include <Eigen/Core>
 #include <Eigen/SparseCore>
 
-#include "MILPSolver.h"
+#include "MILPRelaxationSolver.h"
 
 /*--------------------------------------------------------------------------*/
 /*--------------------------- NAMESPACE ------------------------------------*/
@@ -121,7 +121,7 @@ namespace SMSpp_di_unipi_it
  * solver", 62nd IEEE Conference on Decision and Control, 2023, 1088-1093,
  * doi:10.1109/CDC49753.2023.10383915. */
 
-class PIQPMILPSolver : public MILPSolver
+class PIQPMILPSolver : public MILPRelaxationSolver
 {
 /*--------------------------------------------------------------------------*/
 /*----------------------- PUBLIC PART OF THE CLASS -------------------------*/
@@ -142,7 +142,7 @@ class PIQPMILPSolver : public MILPSolver
   * extended by derived classes. */
  enum int_par_type_PIQP {
   /// the backend of PIQP: 0 [default] dense, 1 sparse
-  intPIQPBackend = intLastAlgParMILP ,
+  intPIQPBackend = intLastAlgParMRS ,
   /// whether the duality gap is also checked by the stopping criterion
   intPIQPCheckDualityGap ,
   /// maximum number of iterations of the Ruiz equilibration of the data
@@ -287,8 +287,8 @@ class PIQPMILPSolver : public MILPSolver
  void set_par( idx_type par , double value ) override;
 
  [[nodiscard]] idx_type get_num_int_par( void ) const override {
-  return( MILPSolver::get_num_int_par()
-	  + intLastAlgParPIQP - intLastAlgParMILP );
+  return( MILPRelaxationSolver::get_num_int_par()
+	  + intLastAlgParPIQP - intLastAlgParMRS );
   }
 
  [[nodiscard]] idx_type get_num_dbl_par( void ) const override {

@@ -26,6 +26,7 @@
 
 #include <cstring>
 #include <cmath>
+#include <utility>
 #include <vector>
 #include <map>
 #include <mutex>
@@ -119,6 +120,188 @@ HighsInt below( const std::vector< HighsInt > & del , HighsInt i )
                    del.begin() ) );
  }
 
+/// the continuous model of a Highs instance, by columns, with the lower
+/// triangle of its Hessian
+struct HiGHSModel {
+ HighsInt nc = 0 , nr = 0 , nnz = 0 , qnnz = 0 , sense = 1;
+ double offset = 0 , inf = 0;
+ std::vector< double > cost , lower , upper , rlower , rupper , value ,
+                       qvalue;
+ std::vector< HighsInt > start , index , qstart , qindex , integrality;
+ };
+
+/// reads the model of highs in M, false if it cannot
+bool get_model( void * highs , HiGHSModel & M )
+{
+ M.nc = Highs_getNumCol( highs );
+ M.nr = Highs_getNumRow( highs );
+ M.nnz = Highs_getNumNz( highs );
+ M.qnnz = Highs_getHessianNumNz( highs );
+ M.inf = Highs_getInfinity( highs );
+ M.cost.resize( M.nc );
+ M.lower.resize( M.nc );
+ M.upper.resize( M.nc );
+ M.rlower.resize( M.nr );
+ M.rupper.resize( M.nr );
+ M.start.resize( M.nc + 1 );
+ M.index.resize( M.nnz );
+ M.value.resize( M.nnz );
+ M.qstart.resize( M.nc + 1 , 0 );
+ M.qindex.resize( M.qnnz );
+ M.qvalue.resize( M.qnnz );
+ M.integrality.resize( M.nc );
+ return( Highs_getModel( highs , kHighsMatrixFormatColwise ,
+                         kHighsHessianFormatTriangular , & M.nc , & M.nr ,
+                         & M.nnz , & M.qnnz , & M.sense , & M.offset ,
+                         M.cost.data() , M.lower.data() , M.upper.data() ,
+                         M.rlower.data() , M.rupper.data() ,
+                         M.start.data() , M.index.data() , M.value.data() ,
+                         M.qstart.data() , M.qindex.data() ,
+                         M.qvalue.data() , M.integrality.data() )
+         != kHighsStatusError );
+ }
+
+/// solves the LP of M with the given costs, columns and rows on a Highs of
+/// its own, writing its solution in x; returns its model status
+HighsInt solve_lp( const HiGHSModel & M , HighsInt nr ,
+                   const std::vector< double > & cost ,
+                   const std::vector< double > & lower ,
+                   const std::vector< double > & upper ,
+                   const std::vector< double > & rlower ,
+                   const std::vector< double > & rupper ,
+                   const std::vector< HighsInt > & start ,
+                   const std::vector< HighsInt > & index ,
+                   const std::vector< double > & value ,
+                   std::vector< double > & x )
+{
+ auto lp = Highs_create();
+ Highs_setBoolOptionValue( lp , "output_flag" , 0 );
+ HighsInt status = kHighsModelStatusNotset;
+ if( Highs_passLp( lp , M.nc , nr , HighsInt( index.size() ) ,
+                   kHighsMatrixFormatColwise , M.sense , 0 , cost.data() ,
+                   lower.data() , upper.data() , rlower.data() ,
+                   rupper.data() , start.data() , index.data() ,
+                   value.data() ) != kHighsStatusError ) {
+  Highs_run( lp );
+  status = Highs_getModelStatus( lp );
+  x.assign( M.nc , 0 );
+  if( status == kHighsModelStatusOptimal ) {
+   std::vector< double > xd( M.nc ) , rv( nr ) , rd( nr );
+   Highs_getSolution( lp , x.data() , xd.data() , rv.data() , rd.data() );
+   }
+  }
+ Highs_destroy( lp );
+ return( status );
+ }
+
+/// 1 if the rows and the bounds of M admit a point, 0 if they do not, -1 if
+/// HiGHS cannot tell
+int feasible_point( const HiGHSModel & M )
+{
+ std::vector< double > x;
+ const auto status = solve_lp( M , M.nr , std::vector< double >( M.nc , 0 ) ,
+                               M.lower , M.upper , M.rlower , M.rupper ,
+                               M.start , M.index , M.value , x );
+ if( ( status == kHighsModelStatusOptimal ) ||
+     ( status == kHighsModelStatusModelEmpty ) )
+  return( 1 );
+ return( status == kHighsModelStatusInfeasible ? 0 : -1 );
+ }
+
+/// true if M has a direction of recession d along which its objective
+/// decreases, with H d = 0: the solution of the LP min c' d : H d = 0, d
+/// in the cone of the finite bounds and sides, - 1 <= d <= 1, checked on
+/// M [see HiGHSMILPSolver]
+bool descent_ray( const HiGHSModel & M )
+{
+ if( M.nc == 0 )
+  return( false );
+
+ const double inf = M.inf;
+ std::vector< double > lower( M.nc ) , upper( M.nc );
+ for( HighsInt j = 0 ; j < M.nc ; ++j ) {
+  lower[ j ] = ( M.lower[ j ] > - inf ) ? 0 : -1;
+  upper[ j ] = ( M.upper[ j ] < inf ) ? 0 : 1;
+  }
+
+ // the entries of column j of H, from its lower triangle
+ std::vector< std::vector< std::pair< HighsInt , double > > > hcol( M.nc );
+ for( HighsInt j = 0 ; j < M.nc ; ++j )
+  for( HighsInt k = M.qstart[ j ] ; k < M.qstart[ j + 1 ] ; ++k ) {
+   const HighsInt i = M.qindex[ k ];
+   hcol[ j ].emplace_back( i , M.qvalue[ k ] );
+   if( i != j )
+    hcol[ i ].emplace_back( j , M.qvalue[ k ] );
+   }
+
+ // the rows of M, then H d = 0 on the rows of H that are not empty
+ std::vector< HighsInt > hrow( M.nc , -1 );
+ HighsInt nr = M.nr;
+ for( HighsInt j = 0 ; j < M.nc ; ++j )
+  for( auto & [ i , v ] : hcol[ j ] )
+   if( hrow[ i ] < 0 )
+    hrow[ i ] = nr++;
+ std::vector< double > rlower( nr , 0 ) , rupper( nr , 0 );
+ for( HighsInt i = 0 ; i < M.nr ; ++i ) {
+  rlower[ i ] = ( M.rlower[ i ] > - inf ) ? 0 : - inf;
+  rupper[ i ] = ( M.rupper[ i ] < inf ) ? 0 : inf;
+  }
+ std::vector< HighsInt > start( M.nc + 1 , 0 ) , index;
+ std::vector< double > value;
+ for( HighsInt j = 0 ; j < M.nc ; ++j ) {
+  for( HighsInt k = M.start[ j ] ; k < M.start[ j + 1 ] ; ++k ) {
+   index.push_back( M.index[ k ] );
+   value.push_back( M.value[ k ] );
+   }
+  for( auto & [ i , v ] : hcol[ j ] ) {
+   index.push_back( hrow[ i ] );
+   value.push_back( v );
+   }
+  start[ j + 1 ] = index.size();
+  }
+
+ std::vector< double > d;
+ if( solve_lp( M , nr , M.cost , lower , upper , rlower , rupper , start ,
+               index , value , d ) != kHighsModelStatusOptimal )
+  return( false );
+
+ // the check of d, scaled to unit infinity norm, on M
+ static constexpr double tol = 1e-7;
+ double dn = 0 , cn = 1 , hn = 1 , cd = 0;
+ for( HighsInt j = 0 ; j < M.nc ; ++j ) {
+  dn = std::max( dn , std::abs( d[ j ] ) );
+  cn = std::max( cn , std::abs( M.cost[ j ] ) );
+  }
+ if( dn <= tol )
+  return( false );
+ for( HighsInt j = 0 ; j < M.nc ; ++j ) {
+  d[ j ] /= dn;
+  cd += M.cost[ j ] * d[ j ];
+  if( ( ( M.lower[ j ] > - inf ) && ( d[ j ] < - tol ) ) ||
+      ( ( M.upper[ j ] < inf ) && ( d[ j ] > tol ) ) )
+   return( false );
+  }
+ if( M.sense * cd >= - tol * cn )
+  return( false );
+ std::vector< double > Ad( M.nr , 0 ) , Hd( M.nc , 0 );
+ for( HighsInt j = 0 ; j < M.nc ; ++j ) {
+  for( HighsInt k = M.start[ j ] ; k < M.start[ j + 1 ] ; ++k )
+   Ad[ M.index[ k ] ] += M.value[ k ] * d[ j ];
+  for( auto & [ i , v ] : hcol[ j ] ) {
+   Hd[ i ] += v * d[ j ];
+   hn = std::max( hn , std::abs( v ) );
+   }
+  }
+ for( HighsInt i = 0 ; i < M.nr ; ++i )
+  if( ( ( M.rlower[ i ] > - inf ) && ( Ad[ i ] < - tol ) ) ||
+      ( ( M.rupper[ i ] < inf ) && ( Ad[ i ] > tol ) ) )
+   return( false );
+ const double htol = 1e-9 * hn * std::sqrt( double( M.nc ) );
+ return( std::all_of( Hd.begin() , Hd.end() ,
+                      [ htol ]( double h ) { return( std::abs( h ) <= htol ); }
+                      ) );
+ }
+
 }  // end( anonymous namespace )
 
 /*--------------------------------------------------------------------------*/
@@ -126,7 +309,7 @@ HighsInt below( const std::vector< HighsInt > & del , HighsInt i )
 /*--------------------------------------------------------------------------*/
 
 HiGHSMILPSolver::HiGHSMILPSolver( void ) :
- MILPSolver() , highs( nullptr ) , f_callback_set( false ) ,
+ MILPRelaxationSolver() , highs( nullptr ) , f_callback_set( false ) ,
  UpCutOff( Inf< double >() ) , LwCutOff( - Inf< double >() ) ,
  n_free_slacks( 0 )
 {
@@ -476,6 +659,68 @@ bool HiGHSMILPSolver::ipm_on_lp( void )
 
 /*--------------------------------------------------------------------------*/
 
+State * HiGHSMILPSolver::get_State( void ) const
+{
+ HighsInt validity = 0;
+ if( ( q_hessian_nnz > 0 ) ||
+     ( Highs_getIntInfoValue( highs , "basis_validity" , & validity ) !=
+       kHighsStatusOk ) || ( validity != kHighsBasisValidityValid ) )
+  return( MILPSolver::get_State() );
+
+ std::vector< HighsInt > cb( Highs_getNumCol( highs ) );
+ std::vector< HighsInt > rb( Highs_getNumRow( highs ) );
+ if( Highs_getBasis( highs , cb.data() , rb.data() ) != kHighsStatusOk )
+  return( MILPSolver::get_State() );
+
+ auto st = new MILPSolverState();
+ st->solver = classname();
+ st->col_stat.assign( cb.begin() , cb.end() );
+ st->row_stat.assign( rb.begin() , rb.end() );
+ get_col_bounds( *st );
+ return( st );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void HiGHSMILPSolver::put_State( const State & state )
+{
+ auto st = dynamic_cast< const MILPSolverState * >( & state );
+ if( ( ! st ) || ( st->solver != classname() ) )
+  return;
+
+ put_col_bounds( *st );
+ f_col_basis.assign( st->col_stat.begin() , st->col_stat.end() );
+ f_row_basis.assign( st->row_stat.begin() , st->row_stat.end() );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void HiGHSMILPSolver::put_State( State && state )
+{
+ put_State( static_cast< const State & >( state ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void HiGHSMILPSolver::restore_basis( void )
+{
+ auto cb = std::move( f_col_basis );
+ auto rb = std::move( f_row_basis );
+ f_col_basis.clear();
+ f_row_basis.clear();
+
+ if( cb.empty() || ( q_hessian_nnz > 0 ) ||
+     ( HighsInt( cb.size() ) != Highs_getNumCol( highs ) ) ||
+     ( HighsInt( rb.size() ) != Highs_getNumRow( highs ) ) )
+  return;
+
+ // a basis HiGHS refuses leaves it with its own, which is all there is to
+ // do about it
+ Highs_setBasis( highs , cb.data() , rb.data() );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 void HiGHSMILPSolver::bind_free_rows( void )
 {
  const HighsInt nrow = Highs_getNumRow( highs );
@@ -704,6 +949,8 @@ int HiGHSMILPSolver::guts_of_compute( void )
  if( ipx_misplaces_free_rows && ipm_on_lp() )
   bind_free_rows();
 
+ restore_basis();
+
  f_lp_cutoff_stop = false;
  f_roundoff_optimum = false;
  const bool lp_cutoff = set_lp_cutoff();
@@ -790,9 +1037,11 @@ int HiGHSMILPSolver::guts_of_compute( void )
  // least) can stop at a basis that is not dual feasible, starting from the
  // basis of the previous solve or from the presolved LP, and call the LP
  // unbounded, which the solve from scratch of the LP as it is either
- // confirms or corrects
- if( ( m_status == kHighsModelStatusUnbounded ) && ( int_vars == 0 ) &&
-     ( q_hessian_nnz == 0 ) ) {
+ // confirms or corrects; so is one that the presolve calls unbounded or
+ // infeasible, which the simplex tells apart
+ if( ( ( m_status == kHighsModelStatusUnbounded ) ||
+       ( m_status == kHighsModelStatusUnboundedOrInfeasible ) ) &&
+     ( int_vars == 0 ) && ( q_hessian_nnz == 0 ) ) {
   std::array< char , kHighsMaximumStringLength > presolve = {};
   Highs_getStringOptionValue( highs , "presolve" , presolve.data() );
   Highs_setStringOptionValue( highs , "presolve" , "off" );
@@ -806,62 +1055,102 @@ int HiGHSMILPSolver::guts_of_compute( void )
   m_status = Highs_getModelStatus( highs );
   }
 
+ // a continuous problem is unbounded if it has a feasible point and a
+ // direction of recession along which the objective decreases, checked on
+ // the model [see descent_ray()], which is looked for only when HiGHS has
+ // not proved the problem bounded, and once: it is the problem that is
+ // unbounded, not a solve of it
+ int unbounded = -1;  // -1 = not checked yet
+ int feasible = -2;   // -2 = not checked yet [see feasible_point()]
+ HiGHSModel model;
+ bool has_model = false;
+ const auto read_model = [ & ]( void ) {
+  if( ! has_model )
+   has_model = get_model( highs , model );
+  return( has_model );
+  };
+ const auto is_feasible = [ & ]( void ) {
+  if( feasible == -2 )
+   feasible = read_model() ? feasible_point( model ) : -1;
+  return( feasible );
+  };
+ const auto is_unbounded = [ & ]( void ) {
+  if( unbounded < 0 )
+   unbounded = ( int_vars == 0 ) && read_model() && descent_ray( model ) &&
+               ( is_feasible() > 0 );
+  return( unbounded > 0 );
+  };
+
  // a QP the active set has not solved, nor found infeasible or unbounded,
  // is solved again from scratch, which gets it out of a stall, and then,
  // if still not solved, with the larger regularizations of the Hessian
  // QPRegularization and QPRetryRegularization, after which the
  // regularization goes back to what it was; a QP that none of these
- // solves stops the Solver, rather than leaving whoever called it with a
- // solution that is not there [see QPWorkaround]
+ // solves, and that is not unbounded, stops the Solver, rather than
+ // leaving whoever called it with a solution that is not there [see
+ // QPWorkaround]
  //
- // a QP whose columns are all bounded cannot be unbounded, and this answer
- // is taken as one of a QP the active set has not solved: it gives it (up
- // to 1.15.1 at least) for some convex QP, which it takes for a nonconvex
- // one; the bounds are read only for such an answer, and once
- int bounded = -1;  // -1 = not read yet
- const auto is_bounded = [ & ]( void ) {
-  if( bounded < 0 ) {
-   bounded = 0;
-   if( qp_help ) {
-    const HighsInt nc = Highs_getNumCol( highs );
-    std::vector< double > lower( nc ) , upper( nc );
-    HighsInt num , nz;
-    Highs_getColsByRange( highs , 0 , nc - 1 , & num , nullptr ,
-                          lower.data() , upper.data() , & nz , nullptr ,
-                          nullptr , nullptr );
-    const double inf = Highs_getInfinity( highs );
-    bounded = std::all_of( lower.begin() , lower.end() ,
-                           [ inf ]( double l ) { return( l > - inf ); } ) &&
-              std::all_of( upper.begin() , upper.end() ,
-                           [ inf ]( double u ) { return( u < inf ); } );
-    }
-   }
-  return( bounded > 0 );
-  };
+ // the answer unbounded is taken only if checked: the active set (up to
+ // 1.15.1 at least) gives it for some convex QP, which it takes for a
+ // nonconvex one, even with all its columns bounded
  const auto definite = [ & ]( int status ) {
   return( ( status == kHighsModelStatusOptimal ) ||
           ( status == kHighsModelStatusInfeasible ) ||
           ( ( ( status == kHighsModelStatusUnbounded ) ||
               ( status == kHighsModelStatusUnboundedOrInfeasible ) ) &&
-            ( ! is_bounded() ) ) ||
+            is_unbounded() ) ||
           ( status == kHighsModelStatusTimeLimit ) );
   };
+ //
+ // the attempt after the one from scratch is made with the other kind of
+ // QP solver of HiGHS: the interior point ("solver" = "ipm"), which HiGHS
+ // (from 1.16 on) has for QPs and which solves some that the active set
+ // ends with a solution that is not optimal, if the configuration asks for
+ // the active set (or lets HiGHS choose), and the active set ("qpasm")
+ // if it asks for an interior point ("ipm" or "hipo"), whose status on
+ // some masters of a bundle with a level is neither optimal nor any other
+ // answer; the last one has the regularization of the configuration
+ // and the primal feasibility tolerance QPFeasTol: the active set (up to
+ // 1.15.1 at least) ends some QPs at a point that violates a row by more
+ // than the tolerance, which HiGHS calls a solve error; its solution is
+ // checked by compute() with QPFeasTol [see QPFeasTol]
  if( qp_help && ( ! definite( m_status ) ) ) {
   double reg = 0;
+  double ptol = 0;
+  std::array< char , kHighsMaximumStringLength > solver_option = {};
   Highs_getDoubleOptionValue( highs , "qp_regularization_value" , & reg );
-  std::vector< double > attempts = { reg };
+  Highs_getDoubleOptionValue( highs , "primal_feasibility_tolerance" ,
+			      & ptol );
+  Highs_getStringOptionValue( highs , "solver" , solver_option.data() );
+  const std::string asked = solver_option.data();
+  const char * other = ( ( asked == "ipm" ) || ( asked == "hipo" ) ) ?
+                       "qpasm" : "ipm";
+  struct attempt { double r , pt; const char * solver; };
+  std::vector< attempt > attempts = { { reg , ptol , solver_option.data() } ,
+				      { reg , ptol , other } };
   for( double r : { QPRegularization , QPRetryRegularization } )
-   if( r > attempts.back() )
-    attempts.push_back( r );
-  for( double r : attempts ) {
+   if( r > attempts.back().r )
+    attempts.push_back( { r , ptol , solver_option.data() } );
+  if( QPFeasTol > ptol )
+   attempts.push_back( { reg , QPFeasTol , solver_option.data() } );
+  for( const auto & [ r , pt , solver ] : attempts ) {
    Highs_clearSolver( highs );
    Highs_setDoubleOptionValue( highs , "qp_regularization_value" , r );
+   Highs_setDoubleOptionValue( highs , "primal_feasibility_tolerance" ,
+			       pt );
+   Highs_setStringOptionValue( highs , "solver" , solver );
    run_highs();
    m_status = Highs_getModelStatus( highs );
-   if( definite( m_status ) )
+   if( definite( m_status ) ) {
+    if( ( pt > ptol ) && ( m_status == kHighsModelStatusOptimal ) )
+     check_tol = std::max( check_tol , pt );
     break;
+    }
    }
   Highs_setDoubleOptionValue( highs , "qp_regularization_value" , reg );
+  Highs_setDoubleOptionValue( highs , "primal_feasibility_tolerance" ,
+			      ptol );
+  Highs_setStringOptionValue( highs , "solver" , solver_option.data() );
   }
 
  if( qp_iter_set )
@@ -869,24 +1158,57 @@ int HiGHSMILPSolver::guts_of_compute( void )
 
  // an optimal QP whose primal and dual values do not agree may not have
  // been solved, e.g., an unbounded one that the active set has stopped at a
- // finite point, or have been solved with a wrong dual value: compute()
- // checks the optimality conditions of the solution [see QPWorkaround]
+ // finite point, which is then unbounded if checked, or have been solved
+ // with a wrong dual value: compute() checks the optimality conditions of
+ // the solution [see QPWorkaround]
  if( qp_help && ( m_status == kHighsModelStatusOptimal ) ) {
   double pd_error = 0;
   if( ( Highs_getDoubleInfoValue( highs , "primal_dual_objective_error" ,
 				  & pd_error ) == kHighsStatusOk ) &&
-      ( pd_error > QPObjectiveError ) )
-   check_tol = QPCheckTol;
+      ( pd_error > QPObjectiveError ) ) {
+   if( is_unbounded() )
+    m_status = kHighsModelStatusUnbounded;
+   else
+    check_tol = std::max( check_tol , QPCheckTol );
+   }
   }
 
- if( qp_help && ( ! definite( m_status ) ) )
-  throw( std::runtime_error(
-    "HiGHSMILPSolver::guts_of_compute: the active set QP solver of HiGHS "
-    "has not solved a convex QP, neither from scratch nor with a larger "
-    "regularization of the Hessian; solve it with another "
-    "Solver (e.g., GRBMILPSolver or CPXMILPSolver), or, if it is the "
-    "master problem of a bundle, use a stabilization whose master is a "
-    "linear program (the trust region, intMPStbl 4)" ) );
+ if( qp_help && ( ! definite( m_status ) ) && is_unbounded() )
+  m_status = kHighsModelStatusUnbounded;
+
+ // a continuous problem still unbounded or infeasible is infeasible if it
+ // has no feasible point, unbounded if checked to be, and not solved
+ // otherwise
+ if( ( m_status == kHighsModelStatusUnboundedOrInfeasible ) &&
+     ( int_vars == 0 ) ) {
+  if( is_feasible() == 0 )
+   m_status = kHighsModelStatusInfeasible;
+  else
+   m_status = is_unbounded() ? kHighsModelStatusUnbounded
+                             : kHighsModelStatusUnknown;
+  }
+
+ // a QP that none of the attempts has solved ends with kError, the log
+ // saying which Solver or stabilization to use instead: the caller decides
+ // what to do with it
+ if( qp_help && ( ! definite( m_status ) ) ) {
+  if( f_log && ( log_verbosity >= 1 ) ) {
+   std::array< char , kHighsMaximumStringLength > solver_option = {};
+   Highs_getStringOptionValue( highs , "solver" , solver_option.data() );
+   const std::string asked = solver_option.data();
+   const bool interior = ( asked == "ipm" ) || ( asked == "hipo" );
+   *f_log << "HiGHSMILPSolver::guts_of_compute: the QP solvers of HiGHS ("
+	  << asked << ( interior ? " and the active set"
+		                 : " and the interior point" )
+	  << ") have not solved a convex QP, neither from scratch nor with a"
+	     " larger regularization of the Hessian or feasibility tolerance;"
+	     " solve it with another Solver (e.g., GRBMILPSolver or"
+	     " CPXMILPSolver), or, if it is the master problem of a bundle,"
+	     " use a stabilization whose master is a linear program (the"
+	     " trust region, intMPStbl 4)" << std::endl;
+   }
+  m_status = kHighsModelStatusSolveError;
+  }
 
  // An LP that is neither solved nor proved anything is solved once more
  // with the other algorithm, the simplex if an interior point was asked for
@@ -1513,7 +1835,7 @@ Solver::OFValue HiGHSMILPSolver::get_lb( void )
               "HiGHSMILPSolver::get_lb: Objective type not yet defined" ) );
   }
 
- return( lower_bound );
+ return( safe_bound_or( lower_bound , true ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -1589,7 +1911,7 @@ Solver::OFValue HiGHSMILPSolver::get_ub( void )
               "HiGHSMILPSolver::get_ub: Objective type not yet defined" ) );
   }
 
- return( upper_bound );
+ return( safe_bound_or( upper_bound , false ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -1638,12 +1960,11 @@ Solver::OFValue HiGHSMILPSolver::get_var_value( void )
 
 /*--------------------------------------------------------------------------*/
 
-void HiGHSMILPSolver::get_var_solution( Configuration * solc )
+void HiGHSMILPSolver::get_col_solution( std::vector< double > & x )
 {
  if( f_cert_answer ) {  // the kept solution [see certify_bounds()]
-  std::vector< double > x( f_cert.col_value.begin() ,
-                           f_cert.col_value.begin() + numcols );
-  MILPSolver::write_var_solution( x , solc );
+  x.assign( f_cert.col_value.begin() ,
+            f_cert.col_value.begin() + numcols );
   return;
   }
 
@@ -1656,22 +1977,30 @@ void HiGHSMILPSolver::get_var_solution( Configuration * solc )
 
  // sized as the model of HiGHS, which may have the slacks of the free rows
  // after the columns of the Block [see bind_free_rows()]
- std::vector< double > col_value( Highs_getNumCol( highs ) );
- std::vector< double > col_dual( col_value.size() );
+ x.resize( Highs_getNumCol( highs ) );
+ std::vector< double > col_dual( x.size() );
  std::vector< double > row_value( Highs_getNumRow( highs ) );
  std::vector< double > row_dual( row_value.size() );
 
  int status;
- status = Highs_getSolution( highs , col_value.data() , col_dual.data() ,
+ status = Highs_getSolution( highs , x.data() , col_dual.data() ,
                             row_value.data() , row_dual.data() );
 
  if( status == kHighsStatusError )
   throw( std::runtime_error(
-             "HiGHSMILPSolver::get_var_solution: "
+             "HiGHSMILPSolver::get_col_solution: "
              "an error occurred in Highs_getSolution()" ) );
 
- col_value.resize( numcols );
- MILPSolver::write_var_solution( col_value , solc );
+ x.resize( numcols );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void HiGHSMILPSolver::get_var_solution( Configuration * solc )
+{
+ std::vector< double > x;
+ get_col_solution( x );
+ MILPSolver::write_var_solution( x , solc );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2105,6 +2434,20 @@ void HiGHSMILPSolver::bound_modification( const OneVarConstraintMod * mod )
               "invalid type of OneVarConstraintMod" ) );
   }
  }  // end( HiGHSMILPSolver::bound_modification )
+
+/*--------------------------------------------------------------------------*/
+
+bool HiGHSMILPSolver::write_col_bounds( const ColVariable & var )
+{
+ auto vi = index_of_variable( & var );
+ if( vi == Inf< int >() )
+  return( false );
+ if( var.is_fixed() )  // the fixed value wins [see var_modification()]
+  return( true );
+ auto bd = HiGHSMILPSolver::get_problem_bounds( var );
+ Highs_changeColBounds( highs , vi , bd[ 0 ] , bd[ 1 ] );
+ return( true );
+ }
 
 /*--------------------------------------------------------------------------*/
 
@@ -3688,7 +4031,7 @@ void HiGHSMILPSolver::set_par( idx_type par , int value )
    //     " not correctly converted in HiGHS" ) );
   
 
- MILPSolver::set_par( par, value );
+ MILPRelaxationSolver::set_par( par, value );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -3718,7 +4061,7 @@ void HiGHSMILPSolver::set_par( idx_type par , double value )
   return;
   }
 
- MILPSolver::set_par( par , value );
+ MILPRelaxationSolver::set_par( par , value );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -3738,7 +4081,7 @@ void HiGHSMILPSolver::set_par( idx_type par , std::string && value )
   return;
   }
 
- MILPSolver::set_par( par, std::move( value ) );
+ MILPRelaxationSolver::set_par( par, std::move( value ) );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -3794,8 +4137,8 @@ void HiGHSMILPSolver::set_par( idx_type par ,
 /*--------------------------------------------------------------------------*/
 
 Solver::idx_type HiGHSMILPSolver::get_num_int_par( void ) const {
- return( MILPSolver::get_num_int_par()
-	 + intLastAlgParHiGHS - intLastAlgParMILP );
+ return( MILPRelaxationSolver::get_num_int_par()
+	 + intLastAlgParHiGHS - intLastAlgParMRS );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -3808,8 +4151,8 @@ Solver::idx_type HiGHSMILPSolver::get_num_dbl_par( void ) const {
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
 
 Solver::idx_type HiGHSMILPSolver::get_num_str_par( void ) const {
- return( MILPSolver::get_num_str_par()
-	 + strLastAlgParHiGHS - strLastAlgParMILP );
+ return( MILPRelaxationSolver::get_num_str_par()
+	 + strLastAlgParHiGHS - strLastAlgParMRS );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -3854,7 +4197,7 @@ int HiGHSMILPSolver::get_dflt_int_par( idx_type par ) const
    return( default_value );
   }
 
- return( MILPSolver::get_dflt_int_par( par ) );
+ return( MILPRelaxationSolver::get_dflt_int_par( par ) );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -3925,7 +4268,7 @@ const std::string & HiGHSMILPSolver::get_dflt_str_par( idx_type par ) const
   return( default_value[ i ] );
   }
 
- return( MILPSolver::get_dflt_str_par( par ) );
+ return( MILPRelaxationSolver::get_dflt_str_par( par ) );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -3980,7 +4323,7 @@ int HiGHSMILPSolver::get_int_par( idx_type par ) const
    return( value );
   }
 
- return( MILPSolver::get_int_par( par ) );
+ return( MILPRelaxationSolver::get_int_par( par ) );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -4016,7 +4359,7 @@ const std::string & HiGHSMILPSolver::get_str_par( idx_type par ) const
   return( value );
   }
 
- return( MILPSolver::get_str_par( par ) );
+ return( MILPRelaxationSolver::get_str_par( par ) );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
@@ -4051,7 +4394,7 @@ Solver::idx_type HiGHSMILPSolver::int_par_str2idx(
  /* In HiGHSMILPSolver::*_par_str2idx() methods we check with MILPSolver
     first */
 
- idx_type idx = MILPSolver::int_par_str2idx( name );
+ idx_type idx = MILPRelaxationSolver::int_par_str2idx( name );
  if( idx < Inf< idx_type >() )
   return( idx );
 
@@ -4088,7 +4431,7 @@ const std::string & HiGHSMILPSolver::int_par_idx2str( idx_type idx ) const
   return( par_name );
   }
 
- return( MILPSolver::int_par_idx2str( idx ) );
+ return( MILPRelaxationSolver::int_par_idx2str( idx ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -4144,7 +4487,7 @@ Solver::idx_type HiGHSMILPSolver::str_par_str2idx( const std::string & name )
  /* In HiGHSMILPSolver::*_par_str2idx() methods we check with MILPSolver
     first */
 
- idx_type idx = MILPSolver::str_par_str2idx( name );
+ idx_type idx = MILPRelaxationSolver::str_par_str2idx( name );
  if( idx < Inf< idx_type >() )
   return( idx );
 
@@ -4178,7 +4521,7 @@ const std::string & HiGHSMILPSolver::str_par_idx2str( idx_type idx ) const
   return( par_name );
   }
 
- return( MILPSolver::str_par_idx2str( idx ) );
+ return( MILPRelaxationSolver::str_par_idx2str( idx ) );
  }
 
 /*--------------------------------------------------------------------------*/

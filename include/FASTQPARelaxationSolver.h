@@ -150,12 +150,14 @@ class FASTQPARelaxationSolverState : public State
  * FASTQPAMILPSolver.h] that, rather than exploring a tree of its own, gives
  * the bound and the children of one node at a time to a branch-and-bound
  * driver such as BranchAndXSolver, of which it is a RelaxationSolver [see
- * ChangeSolver.h]; it is registered in the Solver factory, hence it can be
- * named ("FASTQPARelaxationSolver") in the BlockSolverConfig of the inner
- * Solver of the driver. The problem, its restrictions, the shift of a
- * singular Hessian, the data of every depth and the parameters are those of
- * FASTQPAMILPSolver, and so is the order in which the integer variables
- * \f$ x_0 , \ldots , x_{n_1 - 1} \f$ are fixed.
+ * ChangeSolver.h], whose methods of MILPRelaxationSolver it redefines with
+ * those of the search of FASTQPAMILPSolver; it is registered in the Solver
+ * factory, hence it can be named ("FASTQPARelaxationSolver") in the
+ * BlockSolverConfig of the inner Solver of the driver. The problem, its
+ * restrictions, the shift of a singular Hessian, the data of every depth and
+ * the parameters are those of FASTQPAMILPSolver, and so is the order in
+ * which the integer variables \f$ x_0 , \ldots , x_{n_1 - 1} \f$ are
+ * fixed.
  *
  * A node is at depth \f$ d \f$, i.e., \f$ x_0 , \ldots , x_{d-1} \f$ are
  * fixed, and it is either the root, where \f$ x_d \f$ is free, or a SIDE,
@@ -270,8 +272,7 @@ class FASTQPARelaxationSolverState : public State
  * of the Solver; the other nodes have none. The FAST-QPA iterations of the
  * node are given by get_elapsed_iterations(). */
 
-class FASTQPARelaxationSolver : public FASTQPAMILPSolver ,
-				public RelaxationSolver
+class FASTQPARelaxationSolver : public FASTQPAMILPSolver
 {
 /*--------------------------------------------------------------------------*/
 /*----------------------- PUBLIC PART OF THE CLASS -------------------------*/
