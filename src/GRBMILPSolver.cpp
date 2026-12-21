@@ -3636,7 +3636,7 @@ void GRBMILPSolver::constraint_function_modification( const FunctionMod *mod )
 
  for( auto v :  modl->vars() )
   if( auto idx = *(idxit++) ; idx < Inf< Index >() ) {
-   *(nvit++) = cp[ idx ].second * variable_weight( cp[ idx ].first , con );
+   *(nvit++) = cp[ idx ].second * constraints_weight( cp[ idx ].first , con );
    *(cidxit++) =
     grb_index_of_variable( static_cast< const ColVariable * >( v ) );
    }
@@ -4030,7 +4030,7 @@ void GRBMILPSolver::constraint_fvars_modification(
    if( mod->added() ) {
     auto idx = lf->is_active( var );
     values.push_back( idx < nav ? lf->get_coefficient( idx ) *
-                      variable_weight( var , con ) : 0 );
+                      constraints_weight( var , con ) : 0 );
     }
    else
     values.push_back( 0 );
@@ -4702,7 +4702,7 @@ bool GRBMILPSolver::change_coefficients(
      rows.push_back( row );
      cols.push_back( grb_index_of_variable( var ) );
      vals.push_back( cp[ idx ].second *
-                     variable_weight( cp[ idx ].first , con ) );
+                     constraints_weight( cp[ idx ].first , con ) );
      }
 
    continue;
@@ -5670,7 +5670,7 @@ void GRBMILPSolver::perform_separation( Configuration * cfg ,
   auto vit = rmatval.begin() + sz;
   for( auto & el : lf->get_v_var() ) {
    *(iit++) = grb_index_of_variable( el.first );
-   *(vit++) = el.second * variable_weight( el.first , con );
+   *(vit++) = el.second * constraints_weight( el.first , con );
    }
 
   // get the bounds
@@ -6399,7 +6399,7 @@ void CPXMILPSolver::reload_constraint( const LinearFunction * lf )
  for( auto & var : lf->get_v_var() )
   if( auto idx = grb_index_of_variable( var.first ) ; idx < Inf< int >() ) {
    cols.push_back( idx );
-   vals.push_back( var.second * variable_weight( var.first ,
+   vals.push_back( var.second * constraints_weight( var.first ,
     static_cast< const FRowConstraint * >( lf->get_Observer() ) ) );
    }
 

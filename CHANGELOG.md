@@ -148,6 +148,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- the weight of the Variable of a `Block` is its constraints weight
+  [see `Block::set_constraints_weight()`]: `MILPSolver::variable_weight()`
+  is `constraints_weight()` and `handles_variable_weight()` is
+  `handles_constraints_weight()`, and a constraints weight other than 1 in
+  a quadratic Constraint is refused saying that the Constraint is not
+  separable by `Block`, the only kind in which the weight has a meaning
+
 - `MILPSolver::load_problem()` writes the entries of the columns of a linear
   problem in one pass over the rows, which gives them sorted by row and with
   the repeated occurrences of a variable in a row already summed, instead of
