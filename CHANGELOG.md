@@ -148,6 +148,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `GRBMILPSolver` needs Gurobi 11.0.0 or later, as `GRBcopymodeltoenv()`,
+  with which an environment refused by the license is replaced, is there
+  only since that release; CMake asks for it
 - breaking: the weight of the Variable of a `Block` is renamed its
   constraints weight [see `Block::set_constraints_weight()`], with no alias
   for the old names: `MILPSolver::variable_weight()` is
