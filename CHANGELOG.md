@@ -405,6 +405,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `:MILPSolver` has; that of `intThrowReducedCostException` says when
   `write_dual_solution()` throws; that of `dblIntFeasTol` says that its
   default is that of the back-end
+- `HiGHSMILPSolver` tries again a QP that the interior point of HiGHS
+  (`solver` `ipm` or `hipo`) has not solved with the active set (`qpasm`),
+  instead of with the interior point once more, and its message names the
+  QP solvers it has tried, instead of the active set alone.
+
+- `HiGHSMILPSolver` returns `kError` on a QP that none of its attempts has
+  solved, writing in the log which Solver or stabilization to use instead,
+  rather than throwing `std::runtime_error`, which ended the whole process
+  when the QP was, e.g., the master problem of a bundle.
 
 - a problem that a `:MILPSolver` refuses when it is loaded (quadratic rows,
   or integer variables not relaxed, in the convex QP back-ends) is loaded
@@ -452,6 +461,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - the `makefile` builds `FASTQPAMILPSolver`, whose object a second
   definition of `MILPSOBJ` left out
+- `HiGHSMILPSolver` solves again a continuous QP that the active set of
+  HiGHS has not solved, after the attempt from scratch, with the interior
+  point that HiGHS has for QPs from 1.16 on, and last with the primal
+  feasibility tolerance `QPFeasTol` (1e-5), its solution checked by
+  `compute()` at that tolerance: the active set ends some QPs with a dual
+  solution that is not feasible (1.16.1) or at a point that violates a row
+  (1.15.1), which HiGHS calls a solve error, and the continuous
+  relaxations of some nodes of a convex MIQP threw, so that the
+  branch-and-bound stopped. With HiGHS 1.15.1 some still throw, its active
+  set reaching NaN on them.
+
+- `HiGHSMILPSolver` returns `kUnbounded` on an unbounded continuous QP
+  whose Hessian is singular, checked on a feasible point and a direction
+  of recession `d` along which the objective decreases with `H d = 0`:
+  HiGHS ended such a QP at a finite point called optimal, and `compute()`
+  returned `kError`, or called it unbounded or infeasible. An answer
+  unbounded of HiGHS that the check does not confirm is no longer taken as
+  such.
+
+- `DAQPMILPSolver` returns `kUnbounded` on an unbounded QP whose Hessian is
+  singular, which DAQP ended at its iteration limit, when a feasible point
+  and a direction of recession `d` along which the objective decreases
+  with `H d = 0` are found and checked
+
+- `SCIPMILPSolver` solves convex MIQPs whose Hessian is not diagonal, or
+  whose variables are unbounded: with no LAPACK SCIP took the products of
+  the objective for nonconvex terms, and its LP relaxation was unbounded,
+  so that it branched with no end and stopped at the time limit with no
+  bound. A non-separable Hessian on at most `QObjCutMaxVars` (1000)
+  variables is given to SCIP as a sum of squares from its
+  eigen-decomposition, which SCIP proves convex, and gradient cuts at the
+  minimum of the objective on the range of the Hessian and around it bound
+  the LP relaxation.
 
 - `HiGHSMILPSolver` takes as solved an LP that HiGHS leaves Unknown, or
   calls optimal with a primal solution that is not feasible, if its dual
