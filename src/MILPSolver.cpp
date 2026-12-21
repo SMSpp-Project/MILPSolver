@@ -517,9 +517,7 @@ void MILPSolver::load_problem( void )
   }
  catch( const std::invalid_argument & e ) {
   v_cone.clear();
-  if( ! owned )
-   f_Block->read_unlock();
-  refuse( e.what() );
+  refuse( e.what() );  // the read-lock is released by rlock
   }
  m_cone_slot.reserve( v_cone.size() );
  for( int i = 0 ; i < int( v_cone.size() ) ; ++i )
