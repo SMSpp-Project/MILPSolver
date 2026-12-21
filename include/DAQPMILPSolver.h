@@ -31,7 +31,7 @@
 #include <string>
 #include <vector>
 
-#include "MILPSolver.h"
+#include "MILPRelaxationSolver.h"
 
 #include <daqp/api.h>
 
@@ -138,7 +138,7 @@ namespace SMSpp_di_unipi_it
  * recursive LDL^T updates", IEEE Trans. Automat. Control 67(8), 2022,
  * 4362-4369, doi:10.1109/TAC.2022.3176430. */
 
-class DAQPMILPSolver : public MILPSolver
+class DAQPMILPSolver : public MILPRelaxationSolver
 {
 /*--------------------------------------------------------------------------*/
 /*----------------------- PUBLIC PART OF THE CLASS -------------------------*/
@@ -164,7 +164,7 @@ class DAQPMILPSolver : public MILPSolver
    * previous one, on the variables and rows that are still there [see
    * MILPSolver::previous_column_index()], the new ones inactive; if 0,
    * each solve starts from the empty working set. */
-  intDAQPWarmStart = intLastAlgParMILP ,
+  intDAQPWarmStart = intLastAlgParMRS ,
   /// how the equality constraints are eliminated before the solve
   /**< The value of eq_reduction in DAQPSettings: -1 never, 0 [default]
    * only in a solve from scratch, 1 also in a warm-started one; ignored by
@@ -272,6 +272,28 @@ class DAQPMILPSolver : public MILPSolver
 
  void get_var_solution( Configuration * solc = nullptr ) override;
 
+ /// the primal solution of the last compute(), by column [see
+ /// MILPSolver::get_col_solution()]
+ void get_col_solution( std::vector< double > & x ) override;
+
+ /// the working set of the last solve
+ /** A MILPSolverState whose statuses are the senses of DAQP (active, at
+  * the upper side) of the columns and then of the rows of MILPSolver, in
+  * col_stat, with row_stat empty; nullptr if no solve has been done. */
+
+ [[nodiscard]] State * get_State( void ) const override;
+
+ /// the working set the next solve starts from
+ /** A MILPSolverState of a DAQPMILPSolver of the same columns and rows,
+  * which the next solve starts from as from the working set of a previous
+  * solve; DAQP is then set up again, i.e., its factorization is made from
+  * scratch. Any other State is ignored. */
+
+ void put_State( const State & state ) override;
+
+ /// as put_State( const State & ), moving the statuses
+ void put_State( State && state ) override;
+
  /// returns true if a dual solution is available
 
  bool has_dual_solution( void ) override;
@@ -312,8 +334,8 @@ class DAQPMILPSolver : public MILPSolver
  void set_par( idx_type par , double value ) override;
 
  [[nodiscard]] idx_type get_num_int_par( void ) const override {
-  return( MILPSolver::get_num_int_par()
-	  + intLastAlgParDAQP - intLastAlgParMILP );
+  return( MILPRelaxationSolver::get_num_int_par()
+	  + intLastAlgParDAQP - intLastAlgParMRS );
   }
 
  [[nodiscard]] idx_type get_num_dbl_par( void ) const override {

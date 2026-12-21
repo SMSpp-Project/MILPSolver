@@ -28,7 +28,7 @@
 #include <string>
 #include <vector>
 
-#include "MILPSolver.h"
+#include "MILPRelaxationSolver.h"
 
 /*--------------------------------------------------------------------------*/
 /*--------------------------- NAMESPACE ------------------------------------*/
@@ -99,7 +99,7 @@ namespace SMSpp_di_unipi_it
  * numerically stable dual method for solving strictly convex quadratic
  * programs", Math. Program. 27(1), 1983, 1-33, doi:10.1007/BF02591962. */
 
-class QPMADMILPSolver : public MILPSolver
+class QPMADMILPSolver : public MILPRelaxationSolver
 {
 /*--------------------------------------------------------------------------*/
 /*----------------------- PUBLIC PART OF THE CLASS -------------------------*/
@@ -123,7 +123,7 @@ class QPMADMILPSolver : public MILPSolver
   /**< If 1 [default], the Cholesky factor of H computed by a solve is given
    * to the next one, as long as H (and the regularization) has not changed;
    * if 0, each solve factorizes H again. */
-  intQPMADReuseFactor = intLastAlgParMILP ,
+  intQPMADReuseFactor = intLastAlgParMRS ,
   /// first allowed new int parameter for derived classes
   intLastAlgParQPMAD
   };
@@ -230,8 +230,8 @@ class QPMADMILPSolver : public MILPSolver
  void set_par( idx_type par , double value ) override;
 
  [[nodiscard]] idx_type get_num_int_par( void ) const override {
-  return( MILPSolver::get_num_int_par()
-	  + intLastAlgParQPMAD - intLastAlgParMILP );
+  return( MILPRelaxationSolver::get_num_int_par()
+	  + intLastAlgParQPMAD - intLastAlgParMRS );
   }
 
  [[nodiscard]] idx_type get_num_dbl_par( void ) const override {

@@ -32,7 +32,7 @@
 #include <string>
 #include <vector>
 
-#include "MILPSolver.h"
+#include "MILPRelaxationSolver.h"
 
 /*--------------------------------------------------------------------------*/
 /*--------------------------- NAMESPACE ------------------------------------*/
@@ -130,7 +130,7 @@ namespace SMSpp_di_unipi_it
  * Lecture Notes in Computer Science 9611, Springer, 2016, 101-115,
  * doi:10.1007/978-3-319-40361-8_7. */
 
-class PERMONMILPSolver : public MILPSolver
+class PERMONMILPSolver : public MILPRelaxationSolver
 {
 /*--------------------------------------------------------------------------*/
 /*----------------------- PUBLIC PART OF THE CLASS -------------------------*/
@@ -156,7 +156,7 @@ class PERMONMILPSolver : public MILPSolver
    * their bound closest to 0), and the slack of each row at the value of
    * the row there; if 0, each solve starts from the point of the variables
    * at 0 (or at their bound closest to 0). */
-  intPERMONWarmStart = intLastAlgParMILP ,
+  intPERMONWarmStart = intLastAlgParMRS ,
   /// first allowed new int parameter for derived classes
   intLastAlgParPERMON
   };
@@ -261,8 +261,8 @@ class PERMONMILPSolver : public MILPSolver
  void set_par( idx_type par , double value ) override;
 
  [[nodiscard]] idx_type get_num_int_par( void ) const override {
-  return( MILPSolver::get_num_int_par() + intLastAlgParPERMON -
-	   intLastAlgParMILP );
+  return( MILPRelaxationSolver::get_num_int_par() + intLastAlgParPERMON -
+	   intLastAlgParMRS );
   }
 
  [[nodiscard]] idx_type get_num_dbl_par( void ) const override {

@@ -39,7 +39,7 @@
 
 #include <Highs.h>
 
-#include "MILPSolver.h"
+#include "MILPRelaxationSolver.h"
 
 #include <boost/preprocessor/cat.hpp>
 #include <boost/preprocessor/stringize.hpp>
@@ -211,7 +211,7 @@ namespace SMSpp_di_unipi_it {
  * "Parallelizing the dual revised simplex method", Math. Program. Comput.
  * 10(1), 2018, 119-142, doi:10.1007/s12532-017-0130-5. */
 
-class HiGHSMILPSolver : public MILPSolver {
+class HiGHSMILPSolver : public MILPRelaxationSolver {
 
 /*--------------------------------------------------------------------------*/
 /*----------------------- PUBLIC PART OF THE CLASS -------------------------*/
@@ -228,7 +228,7 @@ class HiGHSMILPSolver : public MILPSolver {
  /// enum for integer parameters (options in HiGHS)
  enum int_par_type_HiGHS {
   // note: intCutSepPar has moved to MILPSolver base (enum int_par_type_MILP)
-  intFirstHiGHSPar = intLastAlgParMILP ,  ///< first HiGHS int/bool parameter
+  intFirstHiGHSPar = intLastAlgParMRS ,   ///< first HiGHS int/bool parameter
   /// first allowed new int parameter for derived classes
   intLastAlgParHiGHS = intFirstHiGHSPar + HiGHS_NUM_INT_PARS
   };
@@ -293,7 +293,7 @@ class HiGHSMILPSolver : public MILPSolver {
  /// enum for string parameters (options in HiGHS)
  enum str_par_type_HiGHS {
   /// first HiGHS string parameter
-  strFirstHiGHSPar = strLastAlgParMILP,
+  strFirstHiGHSPar = strLastAlgParMRS,
   /// first allowed new string parameter for derived classes
   strLastAlgParHiGHS = strFirstHiGHSPar + HiGHS_NUM_STR_PARS
   };
@@ -360,6 +360,31 @@ class HiGHSMILPSolver : public MILPSolver {
   * a time limit hit before any solution), rather than writing in the
   * Block the zeros or the stale values that HiGHS then keeps. */
  void get_var_solution( Configuration * solc = nullptr ) override;
+
+ /// the primal solution of the last compute(), by column [see
+ /// MILPSolver::get_col_solution()]
+ void get_col_solution( std::vector< double > & x ) override;
+
+ /// the basis of the last solve of an LP
+ /** A MILPSolverState with the statuses of the columns and of the rows of
+  * the model of HiGHS (the slacks of the free rows included [see
+  * bind_free_rows()]), nullptr if HiGHS has no valid basis or the problem
+  * has a quadratic objective: the QP solver of HiGHS starts from a basis
+  * only together with a primal solution that is feasible for the new
+  * bounds [see qp_allow_hot_start], which that of another node (say, the
+  * father of a node of a branch-and-bound) is not. */
+
+ [[nodiscard]] State * get_State( void ) const override;
+
+ /// the basis the next solve of an LP starts from
+ /** A MILPSolverState of a HiGHSMILPSolver of the same size as the model,
+  * which the next solve gives HiGHS (Highs_setBasis()), unless the problem
+  * has a quadratic objective by then; any other State is ignored. */
+
+ void put_State( const State & state ) override;
+
+ /// as put_State( const State & ), moving the statuses
+ void put_State( State && state ) override;
 
  /// writes a given solution vector in the Block
  /** Implementation of get_var_solution() taking the values of the solution
@@ -782,6 +807,11 @@ void add_mip_starts(
  /// handles a bound (OneVarConstraint) Modification
  void bound_modification( const OneVarConstraintMod * mod ) override;
 
+ /// writes the bounds of the column of \p var in the solver only
+ bool write_col_bounds( const ColVariable & var ) override;
+
+ bool can_write_col_bounds( void ) override { return( true ); }
+
  /// changes the linear coefficients of a whole group in one operation
  /** The costs go out with one Highs_changeColsCostBySet(), with the old cost
   * of each column read once for the whole group and the deltas of a column
@@ -996,6 +1026,14 @@ void add_mip_starts(
 
  /// true if q_hessian has changed since it was last passed to HiGHS
  bool f_hessian_changed = false;
+
+ /// the basis given by put_State(), until the next solve [see
+ /// restore_basis()]
+ std::vector< HighsInt > f_col_basis;
+ std::vector< HighsInt > f_row_basis;
+
+ /// gives HiGHS the basis of put_State(), if any, on an LP of its size
+ void restore_basis( void );
 
  /// the linear costs of the columns of HiGHS, one element per column
  /** What HiGHS has, so that a change by a delta needs not read the old cost

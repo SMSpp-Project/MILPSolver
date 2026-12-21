@@ -64,7 +64,10 @@ Currently available derived classes are:
 - `MOSEKMILPSolver`, providing the interface with the commercial
   [MOSEK](https://www.mosek.com) (LP, convex QP and convex QCQP problems,
   i.e., with linear or convex quadratic constraints, and their
-  mixed-integer versions, no semi-continuous variables)
+  mixed-integer versions, no semi-continuous variables; the
+  `ConeConstraint` of the four cones of SMS++, with no quadratic row and
+  with a separable quadratic objective, which is given to MOSEK as one more
+  rotated cone)
 
 - `PIPSMILPSolver`, providing the interface with the open-source parallel
   interior-point solver
@@ -112,8 +115,9 @@ Currently available derived classes are:
 
 - `ClarabelMILPSolver`, providing the interface with the open-source
   interior-point solver [Clarabel](https://clarabel.org) (convex QP and LP
-  problems with linear constraints, sparse, no integer variables, with the
-  unbounded rays and the Farkas certificates of infeasible problems)
+  problems with linear constraints and the `ConeConstraint` of the four
+  cones of SMS++, sparse, no integer variables, with the unbounded rays and
+  the Farkas certificates of infeasible problems)
 
 - `ProxQPMILPSolver`, providing the interface with the open-source proximal
   augmented Lagrangian solver ProxQP of
@@ -170,6 +174,19 @@ is checked under the new bounds by one solve with the factorization the
 back-end has, and if it is still primal feasible `compute()` returns its
 solution and value at once (`HiGHSMILPSolver` only, the others solve as
 usual).
+
+Every back-end derives from `MILPRelaxationSolver`, which makes it a
+`RelaxationSolver` of a branch-and-bound driver such as `BranchAndXSolver`:
+named in the `BlockSolverConfig` of the driver with `intRelaxIntVars` 1 in
+its `ComputeConfig`, the back-end solves the continuous relaxation of each
+node, the branchings change the bounds of the integer variables in the
+solver only, with no `Modification` (in the `Block` for a back-end that
+cannot write them there), the variable is chosen by the `BranchingRule` of
+SMS++ (the most fractional one, strong branching, a learned rule, with the
+estimates of the pseudocosts), and each node starts from the basis of its
+father [see `MILPSolverState`] with `GRBMILPSolver`, `CPXMILPSolver`,
+`DAQPMILPSolver` and, for an LP, `HiGHSMILPSolver`. A back-end that is not
+driven as a `RelaxationSolver` solves as a plain `:MILPSolver`.
 
 Recent versions of every underlying solver are supported via a mechanism
 that auto-generates the `*_defs.h` and `*_maps.h` files for the version

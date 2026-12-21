@@ -53,6 +53,8 @@
 
 #include <ColVariable.h>
 
+#include <ConeConstraint.h>
+
 #include <FRealObjective.h>
 
 #include <FRowConstraint.h>
@@ -102,6 +104,97 @@
 /// namespace for the Structured Modeling System++ (SMS++)
 namespace SMSpp_di_unipi_it
 {
+/*--------------------------------------------------------------------------*/
+/*------------------------- CLASS MILPSolverState --------------------------*/
+/*--------------------------------------------------------------------------*/
+/// the statuses of the columns and of the rows of a back-end of MILPSolver
+/** The State that a :MILPSolver gives [see MILPSolver::get_State()] so that
+ * a solve of a problem with the same columns and rows (the same one with
+ * other bounds, say, or a copy of it) starts where its last solve ended: the
+ * basis of a simplex method (GRBMILPSolver, CPXMILPSolver, HiGHSMILPSolver
+ * on an LP), or the working set of an active-set method (DAQPMILPSolver),
+ * one status per column and one per row of the model of the back-end, in
+ * its own codes, together with the bounds of the columns that are in the
+ * solver only [see MILPSolver::write_col_bounds()]. The State is only good
+ * for the back-end that has given it, whose classname() it carries, and
+ * the back-ends ignore any other. */
+
+class MILPSolverState : public State
+{
+/*--------------------------------------------------------------------------*/
+/*----------------------- PUBLIC PART OF THE CLASS -------------------------*/
+/*--------------------------------------------------------------------------*/
+
+ public:
+
+/*--------------------------------------------------------------------------*/
+/*------------- CONSTRUCTING AND DESTRUCTING THE STATE ---------------------*/
+/*--------------------------------------------------------------------------*/
+
+ /// constructor: an empty State, to be filled or deserialize()-d
+ MILPSolverState( void ) : State() {}
+
+ /// destructor: does nothing
+ ~MILPSolverState() override = default;
+
+/*--------------------------------------------------------------------------*/
+/*-------- METHODS DESCRIBING THE BEHAVIOR OF THE STATE --------------------*/
+/*--------------------------------------------------------------------------*/
+
+ /// read the State from the given netCDF::NcGroup
+ /** The format is that of serialize(). */
+
+ void deserialize( const netCDF::NcGroup & group ) override;
+
+ /// write the State into the given netCDF::NcGroup
+ /** Besides what State::serialize() writes, the group has the attribute
+  * "MILPS_Solver" with the classname() of the back-end, the dimensions
+  * "MILPS_NumCol" and "MILPS_NumRow" and the variables "MILPS_ColStat",
+  * indexed over the first, and "MILPS_RowStat", indexed over the second,
+  * both of type netCDF::NcInt, with the statuses (a variable whose
+  * dimension is 0 is not there); if there are bounds in the solver only,
+  * the dimension "MILPS_NumBnd" and the variables "MILPS_BndCol", of type
+  * netCDF::NcInt, "MILPS_BndLB" and "MILPS_BndUB", of type
+  * netCDF::NcDouble, indexed over it, with the columns and their bounds. */
+
+ void serialize( netCDF::NcGroup & group ) const override;
+
+/*--------------------------------------------------------------------------*/
+/*---------------------------- PUBLIC FIELDS -------------------------------*/
+/*--------------------------------------------------------------------------*/
+
+ std::string solver;           ///< the classname() of the back-end
+ std::vector< int > col_stat;  ///< the statuses of the columns
+ std::vector< int > row_stat;  ///< the statuses of the rows
+
+ /// the columns with bounds in the solver only [see
+ /// MILPSolver::write_col_bounds()], with their lower and upper ones
+ std::vector< int > bnd_col;
+ std::vector< double > bnd_lb;  ///< the lower bounds of bnd_col
+ std::vector< double > bnd_ub;  ///< the upper bounds of bnd_col
+
+/*--------------------------------------------------------------------------*/
+/*--------------------- PROTECTED PART OF THE CLASS ------------------------*/
+/*--------------------------------------------------------------------------*/
+
+ protected:
+
+ /// print a short description of the State
+ void print( std::ostream & output ) const override {
+  output << "MILPSolverState [" << this << "] of " << solver << " with "
+	 << col_stat.size() << " columns and " << row_stat.size() << " rows";
+  }
+
+/*--------------------------------------------------------------------------*/
+/*---------------------- PRIVATE PART OF THE CLASS -------------------------*/
+/*--------------------------------------------------------------------------*/
+
+ private:
+
+ SMSpp_insert_in_factory_h;
+
+ };  // end( class( MILPSolverState ) )
+
 /*--------------------------------------------------------------------------*/
 /*------------------------- CLASS MILPSolver -------------------------------*/
 /*--------------------------------------------------------------------------*/
@@ -360,6 +453,36 @@ class MILPSolver : public CDASolver
    * get_num_certified() and get_num_solved()]. The default is 0, i.e.,
    * never. */
   intCertifyBasis ,
+  /// whether a safe bound is computed out of the duals [see get_safe_bound()]
+  /**< If nonzero, whenever the solve of a continuous problem (or one with
+   * intRelaxIntVars != 0) with linear rows and an Objective whose Function
+   * is a convex C05Function returns kOK, compute() writes the solution and
+   * the duals in the Block, as for dblKKTTol, and computes out of them a
+   * lower bound on the optimal value of a minimization (an upper one of a
+   * maximization) that does not depend on the tolerances of the back-end.
+   * For the problem written as \f$ \min \{ f(x) : l \leq A x \leq u ,
+   * \underline{x} \leq x \leq \overline{x} \} \f$, with \f$ \hat{x} \f$
+   * the solution, \f$ g = \nabla f( \hat{x} ) \f$, \f$ \pi \f$ the
+   * multipliers of the rows of dblKKTTol, each one set to 0 if its sign
+   * points to an infinite side, and \f$ z = g - A^\top \pi \f$, the
+   * convexity of f gives, for any feasible x,
+   * \f[
+   *  f( x ) \geq f( \hat{x} ) - g^\top \hat{x} + \sum_i \min \{ \pi_i
+   *  l_i , \pi_i u_i \} + \sum_j \min \{ z_j \underline{x}_j , z_j
+   *  \overline{x}_j \}
+   * \f]
+   * whatever \f$ \hat{x} \f$ and \f$ \pi \f$ are, a term with a zero
+   * multiplier being 0; the bound is therefore valid however inexact the
+   * solution is, up to the rounding of these sums, and it is \f$ - \infty
+   * \f$ as soon as a \f$ z_j \neq 0 \f$ points to an infinite bound, which
+   * happens on any variable with no bound on one side (integer or not)
+   * unless \f$ z_j \f$ is exactly 0. A finite safe bound replaces the
+   * get_lb() of a minimization (the get_ub() of a maximization) of
+   * GRBMILPSolver, CPXMILPSolver, HiGHSMILPSolver, SCIPMILPSolver and
+   * DAQPMILPSolver, which is how a driver such as BranchAndXSolver bounds a
+   * node with it [see MILPRelaxationSolver]. The default is 0, i.e., no
+   * bound is computed and the Block is not written. */
+  intSafeBound ,
   intLastAlgParMILP  ///< 1st allowed new int parameter for derived classes
   };
 
@@ -1248,6 +1371,71 @@ class MILPSolver : public CDASolver
  [[nodiscard]] const std::array< double , 3 > & get_kkt_residuals( void )
   const { return( kkt_residuals ); }
 
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// the safe bound of the last compute() [see intSafeBound]
+ /** A lower bound on the optimal value of a minimization (an upper one of a
+  * maximization) computed out of the solution and the duals of the last
+  * compute() as intSafeBound says, - infinity (+ infinity) if a multiplier
+  * of a bound points to an infinite one, NaN if it was not computed
+  * (intSafeBound is 0, the solve did not return kOK, or the problem is not
+  * one for which it is computed). */
+
+ [[nodiscard]] double get_safe_bound( void ) const { return( f_safe_bound ); }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// whether the back-end takes the ConeConstraint \p c
+ /** A ConeConstraint [see ConeConstraint.h] is not a row of the matrix:
+  * a back-end that takes it loads F x + g in K as a conic constraint of its
+  * own, and this method tells whether it takes \p c, in its kind and in its
+  * dimension. The base class takes none, and load_problem() and the
+  * addition of a ConeConstraint to a loaded problem throw
+  * std::invalid_argument, before changing anything, on a ConeConstraint
+  * that the back-end does not take; a cone is never dropped silently. The
+  * same happens on a ConeConstraint whose dimension is not valid for its
+  * cone and on one with a constraints weight [see constraints_weight()]
+  * other than 1. */
+
+ [[nodiscard]] virtual bool supports_cone( const ConeConstraint & c ) const {
+  return( false );
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// the primal solution of the last compute(), by column
+ /** Writes in \p x the value of each column in the solution, in the
+  * natural format of write_var_solution(), i.e., x[ i ] is the value of the
+  * ColVariable of the i-th column [see variable_with_index()]; with no
+  * solution it throws as get_var_solution() does. GRBMILPSolver,
+  * CPXMILPSolver, HiGHSMILPSolver, SCIPMILPSolver and DAQPMILPSolver read
+  * it from the back-end, with nothing written in the Block, so that a
+  * caller that only reads the values (say, to choose a variable to branch
+  * upon) needs no lock on it, and their get_var_solution() is this method
+  * followed by write_var_solution(); the base class writes the solution in
+  * the Block with get_var_solution() and reads it back. */
+
+ virtual void get_col_solution( std::vector< double > & x );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// the State of the MILPSolver: the bounds in the solver only, if any
+ /** A MILPSolverState with the bounds that the solver has and the Block has
+  * not [see write_col_bounds()], nullptr if there are none; a back-end
+  * that gives the statuses of its columns and of its rows adds them to the
+  * same State. */
+
+ [[nodiscard]] State * get_State( void ) const override;
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// gives the MILPSolver the bounds in the solver only of a State
+ /** A MILPSolverState of this back-end replaces the bounds that the solver
+  * has and the Block has not with its own [see get_State()]; any other
+  * State is ignored. */
+
+ void put_State( const State & state ) override;
+
+ /// as put_State( const State & )
+ void put_State( State && state ) override {
+  MILPSolver::put_State( static_cast< const State & >( state ) );
+  }
+
 /** @} ---------------------------------------------------------------------*/
 /*------------------- METHODS FOR HANDLING THE PARAMETERS ------------------*/
 /*--------------------------------------------------------------------------*/
@@ -1767,6 +1955,36 @@ class MILPSolver : public CDASolver
  std::vector< const FRowConstraint * > f_brows;
  std::vector< sp_Mod > f_held;
 
+ /// the ConeConstraint of the problem, by slot [see cone_slot()]
+ /** A slot is the index of a ConeConstraint for the back-end; the slot of
+  * a removed ConeConstraint is nullptr and goes in #v_cone_free, to be
+  * taken by the next ConeConstraint added. */
+ std::vector< ConeConstraint * > v_cone;
+
+ /// the slot of each ConeConstraint of the problem
+ std::unordered_map< const ConeConstraint * , int > m_cone_slot;
+
+ /// the free slots of #v_cone
+ std::vector< int > v_cone_free;
+
+ /// the ConeConstraint added by the queue being processed
+ std::vector< ConeConstraint * > f_cadd;
+
+ /// the ConeConstraint changed, relaxed or enforced by the queue
+ std::unordered_set< ConeConstraint * > f_cchg;
+
+ /// the ConeConstraint removed by the queue
+ /** They are owned by their BlockModRmv, which the entries of #f_cheld keep
+  * alive until the end of the queue, so that their addresses cannot be
+  * taken by a new ConeConstraint meanwhile. */
+ std::unordered_set< const ConeConstraint * > f_crmv;
+
+ /// the entries of the queue containing a removal of ConeConstraint
+ std::vector< sp_Mod > f_cheld;
+
+ /// whether the last Modification processed removed ConeConstraint
+ bool f_cone_rmv = false;
+
  /// the bounds of a variable beyond the one in svar_to_bound/dvar_to_bound
  std::unordered_map< const ColVariable * ,
                      std::vector< OneVarConstraint * > > m_more_bounds;
@@ -1977,6 +2195,17 @@ class MILPSolver : public CDASolver
  /// compute() that ran the back-end [see get_num_solved()]
  long f_num_solved = 0;
 
+ /// whether the safe bound is computed (see intSafeBound)
+ bool safe_bound = false;
+
+ /// the safe bound of the last compute() [see get_safe_bound()]
+ double f_safe_bound = std::numeric_limits< double >::quiet_NaN();
+
+ /// bounds of columns in the solver only, intersected with those of the
+ /// Block by get_problem_bounds() [see write_col_bounds()]
+ std::unordered_map< const ColVariable * , std::array< double , 2 > >
+  f_col_bounds;
+
  /// objective coefficient removal tolerance (see dblObjRemovalTol)
  double obj_removal_tol = 1e-12;
 
@@ -2108,7 +2337,8 @@ class MILPSolver : public CDASolver
   *
   * The following two methods retrieve the upper and lower bound for the
   * given variable considering both the Variable bounds and all the active
-  * OneVarConstraints active for that Variable.
+  * OneVarConstraints active for that Variable, intersected with the bounds
+  * that the solver has and the Block has not [see write_col_bounds()].
   * @{ */
 
  /// gets the LB for the given variable in the problem
@@ -2120,14 +2350,37 @@ class MILPSolver : public CDASolver
  /// gets both bounds for the given variable in the problem
  /// checks the optimality conditions of the solution [see dblKKTTol]
  /** Writes the solution in the Block, measures the residuals in
-  * #kkt_residuals and returns the largest of them. */
+  * #kkt_residuals and returns the largest of them; with intSafeBound, it
+  * also computes #f_safe_bound out of the same duals. */
 
  double check_kkt( void );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// the bound \p bound of a back-end, or the safe bound in its place
+ /** Returns #f_safe_bound if it is finite and it is a bound on the side
+  * of \p bound, i.e., \p lower is true (\p bound is the get_lb() of the
+  * back-end) and the problem is a minimization, or \p lower is false and
+  * it is a maximization; \p bound otherwise [see intSafeBound]. */
+
+ [[nodiscard]] OFValue safe_bound_or( OFValue bound , bool lower ) const {
+  return( std::isfinite( f_safe_bound ) && ( lower == ( objsense >= 0 ) ) ?
+	  OFValue( f_safe_bound ) : bound );
+  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
 
  virtual std::array< double , 2 > get_problem_bounds(
 					     const ColVariable & var ) const;
+
+ /// the bounds of \p var in the Block: those of its type and of all its
+ /// OneVarConstraint, without those in the solver only
+ static std::array< double , 2 > block_bounds( const ColVariable & var );
+
+ /// writes in \p st the bounds in the solver only [see write_col_bounds()]
+ void get_col_bounds( MILPSolverState & st ) const;
+
+ /// replaces the bounds in the solver only with those of \p st
+ void put_col_bounds( const MILPSolverState & st );
 
  /// restricts the bounds \p bd of the column of \p var to its value if fixed
  static void fix_bounds( const ColVariable & var ,
@@ -2474,6 +2727,30 @@ class MILPSolver : public CDASolver
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// whether write_col_bounds() writes the bounds of a column in the solver
+ /** The base class answers true for a back-end that loads the problem again
+  * whole and changes its data in place [see reload_on_modification() and
+  * updates_in_place()]; GRBMILPSolver, CPXMILPSolver, HiGHSMILPSolver and
+  * SCIPMILPSolver answer true with their own calls. */
+
+ virtual bool can_write_col_bounds( void ) {
+  return( reload_on_modification() && updates_in_place() );
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// writes in the solver the bounds of the column of \p var
+ /** Writes in the solver, and only there, the bounds that
+  * get_problem_bounds() gives for \p var, i.e., those of the Block
+  * intersected with the ones of #f_col_bounds, the value of \p var if it is
+  * fixed; it is what the back-end does when it processes a
+  * OneVarConstraintMod, with no Modification. Returns false, with nothing
+  * done, if \p var has no column or the back-end cannot do it [see
+  * can_write_col_bounds()]; the base class writes them in lb and ub, for
+  * the next solve of a back-end that changes its data in place. */
+
+ virtual bool write_col_bounds( const ColVariable & var );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// Checks if the given function is an objective function
  /** This method is meant to be used by process_modifications() when a
   * FunctionMod is catched, in order to discriminate between a modification
@@ -2519,6 +2796,78 @@ class MILPSolver : public CDASolver
 
  /// handles a dynamic modification
  virtual void dynamic_modification( const BlockModAD * mod );
+
+ /// handles a change, a relaxation or an enforcement of a ConeConstraint
+ /** The ConeConstraint is recorded in #f_cchg, whatever the Modification:
+  * its data are read at the end of the queue [see flush_cones()]. */
+ void cone_modification( const ConeConstraint * cone );
+
+ /// throws if the back-end does not take the ConeConstraint \p c
+ /** Throws std::invalid_argument, with \p where in the message, if the
+  * dimension of \p c is not valid for its cone, if supports_cone() is
+  * false, or if a Variable of \p c has a weight other than 1. */
+ void check_cone( const ConeConstraint & c , const char * where ) const;
+
+ /// whether \p mod adds or removes ConeConstraint
+ [[nodiscard]] static bool is_cone_mod( const BlockModAD * mod );
+
+ /// whether the problem has a ConeConstraint
+ [[nodiscard]] bool has_cones( void ) const {
+  return( m_cone_slot.size() + f_cadd.size() > 0 );
+  }
+
+ /// gives the ConeConstraint of the queue to the back-end
+ /** Called at the end of the queue of the Modification, if the problem has
+  * not been loaded again while processing it: the ConeConstraint added and
+  * not removed take a slot and are passed to add_cones(), then those
+  * changed, relaxed or enforced, that have a slot and were not just added,
+  * are passed to change_cones(); then the structures of the queue are
+  * emptied and the removed ConeConstraint are released. */
+ void flush_cones( void );
+
+ /// empties the structures of the queue and releases the removed cones
+ void clear_cone_queue( void );
+
+ /// loads the ConeConstraint in the slots \p slots
+ /** The ConeConstraint in the slots of \p slots, in increasing order, are
+  * new for the back-end, which loads them [see cone_map()], with the free
+  * domain if they are relaxed. A slot may have been used by a removed
+  * ConeConstraint [see release_cone()]. load_problem() fills the slots
+  * [ 0 , v_cone.size() ) and calls no hook: the load_problem() of a
+  * back-end that takes ConeConstraint gives them all to this method once
+  * its own problem is loaded. The method of the base class throws
+  * std::logic_error, since supports_cone() is false for any cone. */
+ virtual void add_cones( const std::vector< int > & slots );
+
+ /// loads again the data of the ConeConstraint in the slots \p slots
+ /** The rows of F, g, the parameter of the cone and whether it is relaxed
+  * may have changed. The method of the base class throws
+  * std::logic_error. */
+ virtual void change_cones( const std::vector< int > & slots );
+
+ /// releases the slot \p slot of a removed ConeConstraint
+ /** Called when the BlockModRmv is processed, before the slot is freed: the
+  * back-end makes the conic constraint of the slot void (e.g., by giving
+  * it the free domain), and may reuse it for the next ConeConstraint given
+  * to add_cones() in the same slot. The ConeConstraint is still alive, but
+  * its data are not to be read. The method of the base class throws
+  * std::logic_error. */
+ virtual void release_cone( int slot );
+
+ /// the affine map of the ConeConstraint in the slot \p slot
+ /** Writes the k rows of F in CSR form, row i being in [ beg[ i ] ,
+  * beg[ i + 1 ] ) of \p ind (the columns) and \p val, the weights of the
+  * Variable not being applied [see check_cone()], and g in \p g, always
+  * of size k. Throws std::logic_error if a Variable has no column. */
+ void cone_map( int slot , std::vector< int > & beg ,
+                std::vector< int > & ind , std::vector< double > & val ,
+                std::vector< double > & g ) const;
+
+ /// the slot of the ConeConstraint \p c, or -1 if it has none
+ [[nodiscard]] int cone_slot( const ConeConstraint * c ) const {
+  auto it = m_cone_slot.find( c );
+  return( it == m_cone_slot.end() ? -1 : it->second );
+  }
 
  /// handles a change of the weights of a Block [see BlockWeightMod]
  /** The Objective of the problem, and its constant, are built again when

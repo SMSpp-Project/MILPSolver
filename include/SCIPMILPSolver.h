@@ -34,7 +34,7 @@
 /*------------------------------ INCLUDES ----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
-#include "MILPSolver.h"
+#include "MILPRelaxationSolver.h"
 
 #include <array>
 #include <map>
@@ -162,7 +162,7 @@ class SCIPMILPSolver_CutOff;  // the event handler of the cutoffs
  * current version in S. Bolusani et al., "The SCIP Optimization Suite
  * 9.0", arXiv:2402.17702, 2024. */
 
-class SCIPMILPSolver : public MILPSolver
+class SCIPMILPSolver : public MILPRelaxationSolver
 {
 /*--------------------------------------------------------------------------*/
 /*----------------------- PUBLIC PART OF THE CLASS -------------------------*/
@@ -203,7 +203,7 @@ class SCIPMILPSolver : public MILPSolver
    * solve (limits/maxorigsol 0); setting it back to 0 gives all of them
    * their defaults in SCIP, while setting it to 0 when it is 0 changes
    * nothing in SCIP. The default is 0. */
-  intComputeDuals = intLastAlgParMILP ,
+  intComputeDuals = intLastAlgParMRS ,
   /// First SCIP int/long parameter
   intFirstSCIPPar ,
   /// First allowed new int parameter for derived classes
@@ -221,7 +221,7 @@ class SCIPMILPSolver : public MILPSolver
  /// Types of string parameters
  enum str_par_type_SCPS {
   /// First SCIP string parameter
-  strFirstSCIPPar = strLastAlgParMILP ,
+  strFirstSCIPPar = strLastAlgParMRS ,
   /// First allowed new string parameter for derived classes
   strLastAlgParSCPS = strFirstSCIPPar + SCIP_NUM_STR_PARS
   };
@@ -288,6 +288,10 @@ class SCIPMILPSolver : public MILPSolver
 
  /// writes the current solution in the Block
  void get_var_solution( Configuration * solc = nullptr ) override;
+
+ /// the primal solution of the last compute(), by column [see
+ /// MILPSolver::get_col_solution()]
+ void get_col_solution( std::vector< double > & x ) override;
 
  /// writes a given solution vector in the Block
  /** Implementation of get_var_solution(9 taking the values of the solution
@@ -769,6 +773,11 @@ class SCIPMILPSolver : public MILPSolver
 
  /// handles a bound modification
  void bound_modification( const OneVarConstraintMod * mod ) override;
+
+ /// writes the bounds of the column of \p var in the solver only
+ bool write_col_bounds( const ColVariable & var ) override;
+
+ bool can_write_col_bounds( void ) override { return( true ); }
 
  /// handles a function modification applied to the objective
  void objective_function_modification( const FunctionMod * mod ) override;

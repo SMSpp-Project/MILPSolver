@@ -9,6 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The `ConeConstraint` of SMS++ (the second-order, rotated second-order,
+  exponential and power cones) in `MOSEKMILPSolver` and
+  `ClarabelMILPSolver`, static or dynamic, with the dual of each cone
+  written in it (`VectorConeConstraint::set_dual()`) by
+  `get_dual_solution()` and `get_dual_direction()`, and checked with the
+  rows by `dblKKTTol`. `MILPSolver::supports_cone()` says whether a class
+  takes a given cone, and every other class refuses a `Block` holding one,
+  or a cone added to it, with `std::invalid_argument` naming the cone, as
+  it does a cone of a dimension not valid for it or on a weighted
+  `Variable`. MOSEK takes no quadratic part of the objective together with
+  cones: a separable one is written as one more column and one rotated cone,
+  changed in place and balanced at the values of the `ColVariable`s before
+  each solve, and a non-separable one, as quadratic rows with cones,
+  is refused. Tested by `test_cone`.
+- `dblFAccSol` of `MOSEKMILPSolver` sets also the primal feasibility
+  tolerance of the conic interior point (`MSK_DPAR_INTPNT_CO_TOL_PFEAS`),
+  which solves the problems with cones or quadratic rows.
+
 - `FASTQPAMILPSolver`, a `:MILPSolver` for convex MIQPs with linear
   constraints that needs no external solver: a depth-first branch-and-bound
   that fixes the integer variables one at a time in a fixed order, the
@@ -62,6 +80,62 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the incumbent of the node, and the data of every depth are shared by the
   solvers on the same problem in the `GlobalInformation`, under
   `FASTQPARelaxationSolver::str_FQDepthData`
+
+- `MILPRelaxationSolver`, between `MILPSolver` and all the back-ends, which
+  makes each of them a `RelaxationSolver` and a `BranchEstimator`, so that
+  a branch-and-bound driver such as `BranchAndXSolver` has a back-end named
+  in its `BlockSolverConfig` solve the relaxation of its nodes, with its own
+  `Modification`, warm start and parameters: the continuous relaxation with
+  `intRelaxIntVars` 1 in the `ComputeConfig` of the back-end, the problem
+  itself with 0; nothing of the solve changes, hence a back-end that is not
+  driven as a `RelaxationSolver` solves exactly as before. The branchings
+  are `MILPRelaxationChange`, i.e., `AbstractChange` (`eChgLB`, `eChgUB`,
+  or `eFixX` on a variable whose type bounds it), which `apply()` applies
+  to the bounds of the column in the solver only, with no `Modification`,
+  when the back-end can write them there [see
+  `MILPSolver::write_col_bounds()`], and to the `Block` otherwise, an
+  integer variable needing then a `BoxConstraint` (or an `LBConstraint` and
+  an `UBConstraint`); the variable branched upon is chosen among the
+  fractional integer ones by the `BranchingRule` of SMS++
+  (`intBranchStrategy`, `intStrongCands`, `strStrongLog`,
+  `strBranchModel`), its children are given the nearer side
+  first, with the estimates of the pseudocosts with `intBranchEstimate`
+  (`strEstimateModel`); the `State` of a node is that of the back-end, with
+  the bounds of the branchings, and a node with all the integer variables
+  within `dblIntFeasTol` gives its solution rounded as a true one
+
+- `MILPSolverState`, the `State` of a `:MILPSolver` (registered in the
+  factory): the status of each column and row, which `GRBMILPSolver` and
+  `CPXMILPSolver` give as their basis, `DAQPMILPSolver` as its working set
+  and `HiGHSMILPSolver` as its basis for an LP (HiGHS starts a QP from a
+  basis only together with a primal point feasible for the new bounds, so it
+  gives none for a QP); `get_State()` returns `nullptr` when there is no
+  basis, and `put_State()` gives the next solve its basis
+
+- `MILPSolver::write_col_bounds()`, which writes the bounds of a column in
+  the solver only, with no `Modification`: `GRBMILPSolver`,
+  `CPXMILPSolver`, `HiGHSMILPSolver` and `SCIPMILPSolver` with their own
+  calls, the back-ends that change their data in place through the base
+  class [see `can_write_col_bounds()`]; these bounds are intersected with
+  those of the `Block` [see `get_problem_bounds()`], hence a later
+  `Modification` of a bound of the `Block` keeps them, and the
+  `MILPSolverState` carries them (`bnd_col`, `bnd_lb`, `bnd_ub`), the one
+  of `MILPSolver::get_State()` having only them
+
+- `MILPSolver::get_col_solution()`, the primal solution by column, read
+  with nothing written in the `Block` by `GRBMILPSolver`, `CPXMILPSolver`,
+  `HiGHSMILPSolver`, `SCIPMILPSolver` and `DAQPMILPSolver`, whose
+  `get_var_solution()` is now it followed by `write_var_solution()`, and by
+  the other back-ends written in the `Block` and read back
+
+- `intSafeBound` of `MILPSolver`: with it, `compute()` of a continuous
+  problem (or one with `intRelaxIntVars`) computes out of the duals that
+  `check_kkt()` reads a Lagrangian bound that does not depend on the
+  tolerances of the back-end [see `get_safe_bound()`], - infinity when a
+  variable with an infinite bound has a reduced cost that is not 0; a finite
+  one is the `get_lb()` of a minimization (the `get_ub()` of a
+  maximization) of `GRBMILPSolver`, `CPXMILPSolver`, `HiGHSMILPSolver`,
+  `SCIPMILPSolver` and `DAQPMILPSolver`
 
 - `tools/install_milp_backends.sh`, which installs one back-end per call
   (`--backend=highs`, `scip` with PaPILO, `mosek`, `pips`, `daqp`,
@@ -192,6 +266,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   constraints a new setup would start from, the factor of the Hessian
   being kept. `MILPSolver::refresh_dense_qp()` accepts the rows of a
   `DenseQP` in any order
+
+- all the back-ends (`FASTQPAMILPSolver` included) derive from
+  `MILPRelaxationSolver` instead of `MILPSolver`, so that the int
+  parameters of their own start at `MILPRelaxationSolver::intLastAlgParMRS`
+  and the string ones at `strLastAlgParMRS`; a parameter keeps its name.
+  `FASTQPARelaxationSolver` redefines the methods of the `RelaxationSolver`
+  that it has from `MILPRelaxationSolver`, with the same nodes, Changes and
+  logs as before
 
 - the default of `intMaxThread` of `PIPSMILPSolver` stays 0, i.e., the
   OpenMP runtime as it is, now that the default of `Solver` is 1; the other
@@ -459,6 +541,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   deletions of columns effective, could change: the row was added on the
   wrong columns
 
+- `CPXMILPSolver` solves again from no basis a QP that the simplex, started
+  from a basis, calls optimal at a point that violates a linear row by more
+  than 1e-5 (relative to the largest of 1 and its right-hand side): CPLEX
+  does so on a QP with ranged rows, by the whole range, which made the
+  `BranchAndXSolver` on `CPXMILPSolver` of `tests/MILPSolver/ConvexMIQP`
+  give a wrong optimum on the instances with ranged rows
+
 - the `makefile` builds `FASTQPAMILPSolver`, whose object a second
   definition of `MILPSOBJ` left out
 - `HiGHSMILPSolver` solves again a continuous QP that the active set of
@@ -524,7 +613,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Lagrangian dual of the `HQPDistBlock` of `random 5` in the
   `batch-generated` of `tests/HQPBlock` stall in a sequence of null steps
   and stop with `kLowPrecision`. A coefficient of the linear objective is
-  written only if it changes.
+  written only if it changes. A basis given by `put_State()` is given to
+  the next solve whatever has changed.
 
 - `HiGHSMILPSolver` no longer returns `kOK` for an LP that HiGHS calls
   optimal with a solution that is not primal feasible, for which
