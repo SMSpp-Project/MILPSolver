@@ -292,8 +292,10 @@ structures for representing quadratic `Objective` / `Constraint`.
 
 The open-source back-ends, MOSEK and Gurobi are installed, one per call,
 by `tools/install_milp_backends.sh --backend=<name>` (e.g., `highs`,
-`scip`, `gurobi`), each at the release that the script pins (or the one of
-`--version`), under `$HOME/<dir>` or the `--prefix` given, and on Windows
+`scip`, `gurobi`), each at its latest release, or at the fallback of its
+record in `deps.tsv` of the umbrella when the latest cannot be read (or
+at the one of `--version`), under `$HOME/<dir>` or the `--prefix` given,
+and on Windows
 SCIP, MOSEK, Gurobi and Clarabel, which vcpkg does not give, by
 `tools/install_milp_backends.ps1`; the installation scripts of the umbrella
 call them, and their headers list the back-ends, the arguments and the

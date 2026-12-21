@@ -148,6 +148,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `tools/install_milp_backends.sh` and `.ps1` take each backend at its latest
+  release at run time (SCIP, MOSEK and Gurobi within the major.minor version
+  of their cap), and at its fallback when the latest cannot be read, both
+  from its record of `deps.tsv` of the umbrella, which they read by the
+  helpers shared by every installer, in place of the version written in them;
+  PETSc is taken within the minor version of PERMON
+
 - `GRBMILPSolver` needs Gurobi 11.0.0 or later, as `GRBcopymodeltoenv()`,
   with which an environment refused by the license is replaced, is there
   only since that release; CMake asks for it

@@ -13,28 +13,28 @@
 #                                                                             #
 #    The backends, with their <dir> and the variable of their prefix, are:    #
 #                                                                             #
-#        highs      HiGHS       HiGHS_ROOT      release 1.16.1, with HiPO     #
-#        scip       scip        SCIP_ROOT       archive 9.2.4, with PaPILO    #
-#        mosek      mosek       MOSEK_ROOT      tools 12.0.3                  #
-#        gurobi     gurobi      GUROBI_ROOT     archive 13.0.4                #
-#        pips       pips-ipmpp  PIPS_ROOT       release 0.3.1, Linux          #
-#        daqp       daqp        DAQP_ROOT       release 0.12.1                #
-#        qpoases    qpOASES     qpOASES_ROOT    release 3.2.2                 #
-#        proxsuite  proxsuite   proxsuite_ROOT  release 0.8.4, headers        #
-#        piqp       piqp        piqp_ROOT       release 0.8.2                 #
-#        osqp       osqp        osqp_ROOT       release 1.0.0                 #
-#        qpmad      qpmad       qpmad_ROOT      release 1.5.1, headers        #
-#        hpipm      hpipm       HPIPM_ROOT      0.1.4, BLASFEO 0.1.4.3        #
-#        permon     permon      PERMON_ROOT     3.26.1, PETSc 3.26.2          #
-#        quadprog   quadprog    quadprog_ROOT   0.1.14, under the GPL         #
-#        clarabel   clarabel    Clarabel_ROOT   release 0.11.1, by cargo      #
+#        highs      HiGHS       HiGHS_ROOT      release, with HiPO            #
+#        scip       scip        SCIP_ROOT       archive, with PaPILO          #
+#        mosek      mosek       MOSEK_ROOT      tools                         #
+#        gurobi     gurobi      GUROBI_ROOT     archive                       #
+#        pips       pips-ipmpp  PIPS_ROOT       release, Linux                #
+#        daqp       daqp        DAQP_ROOT       release                       #
+#        qpoases    qpOASES     qpOASES_ROOT    release                       #
+#        proxsuite  proxsuite   proxsuite_ROOT  release, headers              #
+#        piqp       piqp        piqp_ROOT       release                       #
+#        osqp       osqp        osqp_ROOT       release                       #
+#        qpmad      qpmad       qpmad_ROOT      release, headers              #
+#        hpipm      hpipm       HPIPM_ROOT      release, with BLASFEO         #
+#        permon     permon      PERMON_ROOT     release, with PETSc           #
+#        quadprog   quadprog    quadprog_ROOT   release, under the GPL        #
+#        clarabel   clarabel    Clarabel_ROOT   release, by cargo             #
 #                                                                             #
-#    Each backend is pinned at the version above, the latest release when the #
-#    pin was last moved (for HiGHS, the one that vcpkg.json of the umbrella   #
-#    gives on Windows), which --version overrides [see                        #
-#    packaging/third_party.py of the umbrella, whose bump moves the pins]. A  #
-#    backend cloned from its repository is built again only when the clone    #
-#    has moved, and SCIP, MOSEK and Gurobi, unpacked from an archive, are     #
+#    Each backend is taken at its latest release (SCIP, MOSEK and Gurobi      #
+#    within the major.minor version of their cap), and at the fallback when   #
+#    the latest cannot be read, both from the records of deps.tsv of the      #
+#    umbrella; --version asks for another one. A backend cloned from its      #
+#    repository is built again only when the clone has moved, and SCIP,       #
+#    MOSEK and Gurobi, unpacked from an archive, are                          #
 #    installed again when their version changes; the license of MOSEK and     #
 #    Gurobi is left to the user. With --system (when run as root on Linux) it #
 #    installs by apt the packages that a backend needs (OpenBLAS for HiGHS,   #
@@ -59,7 +59,7 @@ set -Eeuo pipefail
 # ----- BEGIN smspp installer helpers --------------------------------------- #
 # The same in every tools/install_*.sh of the modules of SMS++, as the CI of  #
 # the umbrella checks: the version marker, the set-aside of an installation   #
-# replaced, and the clone at a pinned reference.                              #
+# replaced, and the clone at a reference.                                     #
 # --------------------------------------------------------------------------- #
 
 # the installation that an error puts back [see set_aside], and the one that
@@ -123,7 +123,7 @@ mark_version() {
 }
 
 # Clone the repository $1 into $2, or bring the clone to the reference $3 (a
-# tag or a commit, the pin of the installer, which --version overrides),
+# tag or a commit, the version of deps.tsv or the one of --version),
 # and say whether there is something new to build (0) or not (1)
 git_at() {
   local url=$1 dir=$2 ref=$3 fresh=0 before after
@@ -173,6 +173,172 @@ env_out() {
   fi
 }
 # ----- END smspp installer helpers ----------------------------------------- #
+
+# ----- BEGIN smspp deps helpers -------------------------------------------- #
+# The same in INSTALL.sh and in every tools/install_*.sh of the modules of    #
+# SMS++, as the CI of the umbrella checks: the version and the file of a      #
+# dependency, read from deps.tsv of the umbrella [see its head].              #
+# --------------------------------------------------------------------------- #
+
+# deps.tsv: $SMSPP_DEPS, the one of the checkout that this script is in, or
+# the one of the develop of the umbrella, downloaded
+if [ -z "${SMSPP_DEPS:-}" ] || [ ! -f "${SMSPP_DEPS:-}" ]; then
+  SMSPP_DEPS=""
+  smspp_here=$(cd "$(dirname "${BASH_SOURCE[0]:-.}")" 2> /dev/null && pwd)
+  for smspp_f in "${smspp_here}/deps.tsv" "${smspp_here}/../../deps.tsv"; do
+    if [ -f "$smspp_f" ]; then
+      SMSPP_DEPS="$(cd "$(dirname "$smspp_f")" && pwd)/deps.tsv"
+      break
+    fi
+  done
+  if [ -z "$SMSPP_DEPS" ]; then
+    SMSPP_DEPS=$(mktemp)
+    curl -fsL -o "$SMSPP_DEPS" \
+         https://gitlab.com/smspp/smspp-project/-/raw/develop/deps.tsv ||
+      { rm -f "$SMSPP_DEPS"; SMSPP_DEPS=""; }
+  fi
+  export SMSPP_DEPS
+fi
+
+# The field $2 (name, kind, source, tag, cap, fallback, linux, macos or
+# windows) of the record $1 of deps.tsv, nothing if it is "-"
+dep_field() {
+  local n
+  case "$2" in
+    name) n=1 ;; kind) n=2 ;; source) n=3 ;; tag) n=4 ;; cap) n=5 ;;
+    fallback) n=6 ;; linux) n=7 ;; macos) n=8 ;; windows) n=9 ;;
+    *) return 1 ;;
+  esac
+  [ -n "${SMSPP_DEPS:-}" ] || return 0
+  awk -v d="$1" -v n="$n" '
+    sub( /\\$/ , "" ) { line = line $0 " " ; next }
+    { $0 = line $0 ; line = "" }
+    $1 == d { if( $n != "-" ) print $n ; exit }' "$SMSPP_DEPS"
+}
+
+# The system: linux, macos or windows
+dep_os() {
+  case "$(uname -s)" in
+    Darwin) echo macos ;;
+    MINGW* | MSYS* | CYGWIN*) echo windows ;;
+    *) echo linux ;;
+  esac
+}
+
+# The template $2 of the record $1 for the version $3, with the other
+# {<key>} given as key=value by the arguments after it [see deps.tsv]
+dep_expand() {
+  local d=$1 s=$2 v=${3:-} re cap tag kv key
+  shift 2
+  [ $# -gt 0 ] && shift
+  re=$(dep_field "$d" tag)
+  cap=$(dep_field "$d" cap)
+  tag=$v
+  if [ -n "$re" ] && [ -n "$v" ]; then
+    tag=${re#^}
+    tag=${tag%\$}
+    tag="${tag%%(*}${v}${tag#*)}"
+    tag=${tag//\\/}
+  fi
+  s=${s//\{v\}/$v}
+  s=${s//\{tag\}/$tag}
+  s=${s//\{cap\}/$cap}
+  s=${s//\{vnodot\}/${v//./}}
+  for kv in "$@"; do
+    s=${s//\{${kv%%=*}\}/${kv#*=}}
+  done
+  re='\{([a-z0-9-]+)\}'
+  while [[ $s =~ $re ]]; do
+    key=${BASH_REMATCH[1]}
+    s=${s//\{$key\}/$(dep_field "$key" source)}
+  done
+  echo "$s"
+}
+
+# The repository or the address of the record $1
+dep_source() {
+  dep_expand "$1" "$(dep_field "$1" source)" ""
+}
+
+# The address of the file of the record $1 at the version $2 for this
+# system, with the {<key>} given as key=value by the arguments after it
+dep_url() {
+  local d=$1 v=$2 t
+  shift 2
+  t=$(dep_field "$d" "$(dep_os)")
+  [ -n "$t" ] || return 0
+  dep_expand "$d" "$t" "$v" "$@"
+}
+
+# Whether the address $1 answers
+dep_answers() {
+  curl -fsIL --max-time 60 -o /dev/null "$1" 2> /dev/null
+}
+
+# The version of the record $1 to install: the latest [see deps.tsv], or
+# its fallback if the latest cannot be read or has no file for this system;
+# the arguments after $1 are the {<key>} of its file, as key=value, and
+# $DEP_CAP, if set, is the cap in place of that of the record
+dep_version() {
+  local d=$1 kind src re cap fb v="" t n
+  shift
+  kind=$(dep_field "$d" kind)
+  src=$(dep_source "$d")
+  re=$(dep_field "$d" tag)
+  cap=${DEP_CAP:-$(dep_field "$d" cap)}
+  fb=$(dep_field "$d" fallback)
+  case "$kind" in
+    release)
+      t=$(curl -fsSIL --max-time 60 -o /dev/null -w '%{url_effective}' \
+               "https://github.com/${src}/releases/latest" 2> /dev/null ||
+          true)
+      t=${t##*/tag/}
+      if [[ $t =~ $re ]]; then
+        v=${BASH_REMATCH[1]:-$t}
+      fi
+      ;;
+    tag)
+      for t in $(git ls-remote --tags --refs --sort=-v:refname "$src" \
+                   2> /dev/null | sed 's|^.*refs/tags/||' |
+                   grep -E "$re" || true); do
+        [[ $t =~ $re ]] || continue
+        t=${BASH_REMATCH[1]:-$t}
+        if [ -z "$cap" ] || [ "${t#"$cap".}" != "$t" ]; then
+          v=$t
+          break
+        fi
+      done
+      ;;
+    probe)
+      v=$fb
+      n=0
+      if [ "${fb%.*}" = "$cap" ]; then
+        n=${fb##*.}
+      fi
+      while dep_answers "$(dep_url "$d" "${cap}.$((n + 1))" "$@")"; do
+        n=$((n + 1))
+        v="${cap}.${n}"
+      done
+      ;;
+    text)
+      t=$(curl -fsSL --max-time 60 "$src" 2> /dev/null | tr -d '[:space:]' ||
+          true)
+      if [ "${t%.*}" = "$cap" ]; then
+        v=$t
+      fi
+      ;;
+    commit) v=$fb ;;
+  esac
+  # a version whose file for this system is not there is not taken
+  if [ -n "$v" ] && [ "$v" != "$fb" ] && [ "$kind" != probe ]; then
+    t=$(dep_url "$d" "$v" "$@")
+    if [ -n "$t" ] && ! dep_answers "$t"; then
+      v=""
+    fi
+  fi
+  echo "${v:-$fb}"
+}
+# ----- END smspp deps helpers ---------------------------------------------- #
 
 if [ "${#rest[@]}" -gt 0 ]; then
   echo "unknown argument: ${rest[0]}" >&2
@@ -256,7 +422,7 @@ cmake_install() {
 # lib/libopenblas.so that does not exist), on macOS the Accelerate
 # framework, which needs nothing
 install_highs() {
-  local ver=${version:-1.16.1}
+  local ver=${version:-$(dep_version highs)}
   local blas=()
   echo "Installing or updating HiGHS..."
   if [ "$os" = "Linux" ]; then
@@ -281,7 +447,9 @@ install_highs() {
 # papilo, cloned into it), TBB and OpenMP; gfortran and TBB come from apt on
 # Linux, gcc and TBB from Homebrew on macOS
 install_scip() {
-  local release="scip-${version:-9.2.4}" papilo=3.0.2
+  local release papilo
+  release="scip-${version:-$(dep_version scip)}"
+  papilo=$(dep_version papilo)
   echo "Installing or updating SCIP..."
   if version_differs "$prefix" "$release"; then
     set_aside "$prefix"
@@ -329,7 +497,7 @@ install_mosek() {
     *) platform=osxaarch64 ;;
   esac
   echo "Installing or updating MOSEK..."
-  version=${version:-12.0.3}
+  version=${version:-$(dep_version mosek plat="$platform")}
   if version_differs "$prefix" "$version"; then
     set_aside "$prefix"
     if [ "$os" = "Linux" ]; then
@@ -366,12 +534,13 @@ install_mosek() {
 # installation and no root, and the library takes its new path as its
 # install name. The version marker is the name of the archive
 install_gurobi() {
-  local ver=${version:-13.0.4} platform archive home lib payload
+  local ver=${version:-} platform archive home lib payload
   case "${os}/$(uname -m)" in
     Linux/aarch64) platform=armlinux64 ;;
     Linux/*) platform=linux64 ;;
     *) platform=macos_universal2 ;;
   esac
+  ver=${ver:-$(dep_version gurobi plat="$platform")}
   archive="gurobi${ver}_${platform}.tar.gz"
   if [ "$os" = "Darwin" ]; then
     archive="gurobi${ver}_${platform}.pkg"
@@ -416,7 +585,7 @@ install_gurobi() {
 # step; the fully open-source build takes MUMPS as its inner linear solver,
 # which comes from apt with MPI
 install_pips() {
-  local ver=${version:-0.3.1}
+  local ver=${version:-$(dep_version pips)}
   if [ "$os" != "Linux" ]; then
     echo "Skipping PIPS-IPM++ (Linux only)." >&2
     exit 3
@@ -439,7 +608,7 @@ install_pips() {
 # by default where the processor has them (e.g., on arm64) and with which
 # DAQP finds infeasible some degenerate problems that are not
 install_daqp() {
-  local ver=${version:-0.12.1}
+  local ver=${version:-$(dep_version daqp)}
   echo "Installing or updating DAQP..."
   if follow https://github.com/darnstrom/daqp.git "$prefix" \
             "v${ver}"; then
@@ -460,7 +629,7 @@ install_daqp() {
 # of the BLAS and LAPACK of the other libraries; its CMakeLists.txt asks
 # for a CMake older than 3.5, which CMake 4 refuses unless told otherwise
 install_qpoases() {
-  local ver=${version:-3.2.2}
+  local ver=${version:-$(dep_version qpoases)}
   echo "Installing or updating qpOASES..."
   if follow https://github.com/coin-or/qpOASES.git "$prefix" \
             "releases/${ver}"; then
@@ -483,7 +652,7 @@ install_qpoases() {
 # that would need cereal, and only its headers and its CMake configuration
 # are installed
 install_proxsuite() {
-  local ver=${version:-0.8.4}
+  local ver=${version:-$(dep_version proxsuite)}
   echo "Installing or updating ProxSuite..."
   if follow https://github.com/Simple-Robotics/proxsuite.git "$prefix" \
             "v${ver}"; then
@@ -504,7 +673,7 @@ install_proxsuite() {
 # library of its common templates and its headers), without the C, Python
 # and Matlab interfaces, the tests and the benchmarks
 install_piqp() {
-  local ver=${version:-0.8.2}
+  local ver=${version:-$(dep_version piqp)}
   echo "Installing or updating PIQP..."
   if follow https://github.com/PREDICT-EPFL/piqp.git "$prefix" \
             "v${ver}"; then
@@ -525,7 +694,7 @@ install_piqp() {
 # double precision, without the demo and the unit tests; the version is
 # given to its CMake, which otherwise writes 0.0.0 in it
 install_osqp() {
-  local ver=${version:-1.0.0}
+  local ver=${version:-$(dep_version osqp)}
   local tag
   echo "Installing or updating OSQP..."
   if follow https://github.com/osqp/osqp.git "$prefix" \
@@ -546,7 +715,7 @@ install_osqp() {
 # qpmad is header-only: it is configured from its release, and only
 # its headers and its CMake configuration are installed
 install_qpmad() {
-  local ver=${version:-1.5.1}
+  local ver=${version:-$(dep_version qpmad)}
   echo "Installing or updating qpmad..."
   if follow https://github.com/asherikov/qpmad.git "$prefix" \
             "${ver}"; then
@@ -567,7 +736,8 @@ install_qpmad() {
 # than the one it was built on, and the library of HPIPM finds that of
 # BLASFEO next to it by its run-time path
 install_hpipm() {
-  local ver=${version:-0.1.4} blasfeo=0.1.4.3
+  local ver=${version:-$(dep_version hpipm)} blasfeo
+  blasfeo=$(dep_version blasfeo)
   local blasfeo_new=0 origin='$ORIGIN'
   if [ "$os" = "Darwin" ]; then
     origin=@loader_path
@@ -641,7 +811,8 @@ build_permon() {
 # with PETSc [see build_permon]; the library of PERMON finds that of PETSc
 # in the same directory
 install_permon() {
-  local ver=${version:-3.26.1} petsc=3.26.2
+  local ver=${version:-$(dep_version permon)} petsc
+  petsc=$(DEP_CAP="${ver%.*}" dep_version petsc)
   local lib=libpermon.so
   if [ "$os" = "Darwin" ]; then
     lib=libpermon.dylib
@@ -665,7 +836,7 @@ install_permon() {
 # since the others have names (dot, axpy, ...) that other libraries export.
 # It is under the GPL, hence a MILPSolver built with it is too
 install_quadprog() {
-  local ver=${version:-0.1.14}
+  local ver=${version:-$(dep_version quadprog)}
   local sources=( quadprog/solve.QP.c quadprog/linear-algebra.c
                   quadprog/qr-update.c )
   echo "Installing or updating quadprog..."
@@ -697,7 +868,7 @@ install_quadprog() {
 # from its include directory and the library is copied into its lib
 # directory, on macOS with its own path as its install name
 install_clarabel() {
-  local ver=${version:-0.11.1}
+  local ver=${version:-$(dep_version clarabel)}
   echo "Installing or updating Clarabel..."
   if ! command -v cargo > /dev/null 2>&1; then
     if [ "$os" = "Darwin" ]; then
