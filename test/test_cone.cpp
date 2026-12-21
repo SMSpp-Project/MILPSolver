@@ -304,8 +304,8 @@ static bool solve( bool dynamic , bool max , const std::string & solver_name )
  * with value 2 q + sqrt( 2 ) and the same dual of the cone; q is 1, then 2
  * and 1e4, changed in the Objective (the last one moving the balance of the
  * cone of MOSEK [see MOSEKMILPSolver::scale_tau()]), then -1, which makes
- * the Objective nonconvex and must not give kOK. A :MILPSolver that does not take the cone must
- * refuse it, as in solve(). */
+ * the Objective nonconvex and must not give kOK. A :MILPSolver that does
+ * not take the cone must refuse it, as in solve(). */
 
 static bool solve_quadratic( bool max , const std::string & solver_name )
 {
