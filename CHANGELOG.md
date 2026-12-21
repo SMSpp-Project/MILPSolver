@@ -310,6 +310,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `MILPSolver` releases the lock of its `Block` also when loading the
+  problem or generating its abstract representation throws (e.g.,
+  `std::bad_alloc` on a large `Block`), so that the `Block` can still be
+  locked by the next `Solver` while the exception goes up
 - `FASTQPAMILPSolver` solves the leaves with a singular Hessian whose
   proximal term is large, e.g., the primal master problems of a bundle
   method with a small `t` (1e-6), which ended with `intFQMaxProxIter`
