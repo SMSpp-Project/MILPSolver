@@ -189,6 +189,7 @@ void MILPSolver::set_Block( Block * block )
   if( ! owned )
    block->unlock( f_id );
 
+  PhaseTimer timer( *this , ePhaseModel );
   load_problem();
   }
  }
@@ -2604,6 +2605,7 @@ void MILPSolver::progress( double incumbent , double bound , long nodes )
 
 void MILPSolver::get_col_solution( std::vector< double > & x )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  get_var_solution( nullptr );
  x.resize( numcols );
  for( int i = 0 ; i < numcols ; ++i ) {
@@ -2617,6 +2619,9 @@ void MILPSolver::get_col_solution( std::vector< double > & x )
 int MILPSolver::compute( bool changedvars )
 {
  lock();  // lock the Solver mutex
+ PhaseTimer timer( *this , ePhaseCompute );
+ PhaseTimer no_sol( *this , ePhaseSolution , false );  // in ePhaseCompute
+ const auto times = f_phase_time;  // for the log at the end
 
  // whatever certificate the previous solve left behind is stale
  f_dual_direction_value = std::numeric_limits< OFValue >::quiet_NaN();
@@ -2649,6 +2654,7 @@ int MILPSolver::compute( bool changedvars )
  // a Modification, throws, the locks are given back before the exception
  // leaves
  try {
+  PhaseTimer model( *this , ePhaseModel );
   if( load_refused )
    load_problem();
   MILPSolver::process_modifications();
@@ -2697,9 +2703,9 @@ int MILPSolver::compute( bool changedvars )
  else {
   if( ( certify_basis > 0 ) && f_bounds_only && ( relax_int_vars != 2 ) &&
       ( f_cert_run < certify_basis ) )
-   sts = certify_bounds();
+   sts = timed( ePhaseGuts , [ this ] { return( certify_bounds() ); } );
   if( sts == kUnEval ) {
-   sts = guts_of_compute();
+   sts = timed( ePhaseGuts , [ this ] { return( guts_of_compute() ); } );
    ++f_num_solved;
    f_cert_run = 0;
    }
@@ -2753,10 +2759,10 @@ int MILPSolver::compute( bool changedvars )
 
    // process the new Modification (each will call the derived class's
    // add_dynamic_constraint() and update the back-end model)
-   MILPSolver::process_modifications();
+   timed( ePhaseModel , [ this ] { MILPSolver::process_modifications(); } );
 
    // re-solve with the augmented model
-   sts = guts_of_compute();
+   sts = timed( ePhaseGuts , [ this ] { return( guts_of_compute() ); } );
    }
 
   if( log_verb >= 2 ) {
@@ -2791,6 +2797,19 @@ int MILPSolver::compute( bool changedvars )
 
  // the back-end has now the problem it has last solved
  f_bounds_only = true;
+
+ // the seconds of the phases in this compute() [see get_phase_time()]
+ if( log_verb >= 2 ) {
+  auto savprec = f_log->precision( 6 );
+  *f_log << "MILPSolver::compute: seconds in the model "
+	 << f_phase_time[ ePhaseModel ] - times[ ePhaseModel ]
+	 << ", in guts_of_compute() "
+	 << f_phase_time[ ePhaseGuts ] - times[ ePhaseGuts ]
+	 << " (setup " << f_phase_time[ ePhaseSetup ] - times[ ePhaseSetup ]
+	 << ", solve " << f_phase_time[ ePhaseSolve ] - times[ ePhaseSolve ]
+	 << ")" << std::endl;
+  f_log->precision( savprec );
+  }
 
  if( ( ! owned ) && may_separate )
   f_Block->unlock( f_id );       // release the write lock at the end

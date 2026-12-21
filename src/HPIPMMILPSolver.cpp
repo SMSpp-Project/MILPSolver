@@ -446,7 +446,11 @@ int HPIPMMILPSolver::guts_of_compute( void )
  int ws = warm ? 1 : 0;
  d_dense_qp_ipm_arg_set_warm_start( &ws , &hp.arg );
 
- d_dense_qp_ipm_solve( &hp.qp , &hp.sol , &hp.arg , &hp.ws );
+ const auto solve = [ & ] {
+  PhaseTimer timer( *this , ePhaseSolve );
+  d_dense_qp_ipm_solve( &hp.qp , &hp.sol , &hp.arg , &hp.ws );
+  };
+ solve();
 
  int st , iter;
  d_dense_qp_ipm_get_status( &hp.ws , &st );
@@ -459,7 +463,7 @@ int HPIPMMILPSolver::guts_of_compute( void )
  if( warm && ( st != SUCCESS ) ) {
   ws = 0;
   d_dense_qp_ipm_arg_set_warm_start( &ws , &hp.arg );
-  d_dense_qp_ipm_solve( &hp.qp , &hp.sol , &hp.arg , &hp.ws );
+  solve();
   d_dense_qp_ipm_get_status( &hp.ws , &st );
   d_dense_qp_ipm_get_iter( &hp.ws , &iter );
   elapsed_iter += iter;
@@ -559,6 +563,7 @@ Solver::OFValue HPIPMMILPSolver::get_var_value( void )
 
 void HPIPMMILPSolver::get_var_solution( Configuration * solc )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  if( ! solved() )
   throw( std::logic_error( "HPIPMMILPSolver::get_var_solution: "
 			   "no solution available" ) );
@@ -586,6 +591,7 @@ bool HPIPMMILPSolver::is_dual_feasible( void )
 
 void HPIPMMILPSolver::get_dual_solution( Configuration * solc )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  if( ! solved() )
   throw( std::logic_error( "HPIPMMILPSolver::get_dual_solution: "
 			   "no solution available" ) );

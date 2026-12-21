@@ -583,7 +583,8 @@ int HiGHSMILPSolver::run_highs( void )
   highs_scheduler_threads = threads;
   }
 
- const HighsInt status = Highs_run( highs );
+ const HighsInt status = timed( ePhaseSolve , [ this ] {
+					  return( Highs_run( highs ) ); } );
 
  // the iterations of the run, of every algorithm it has used
  for( const char * info : { "simplex_iteration_count" ,
@@ -1071,12 +1072,14 @@ int HiGHSMILPSolver::guts_of_compute( void )
   };
  const auto is_feasible = [ & ]( void ) {
   if( feasible == -2 )
-   feasible = read_model() ? feasible_point( model ) : -1;
+   feasible = read_model() ? timed( ePhaseSolve , [ & ] {
+    return( feasible_point( model ) ); } ) : -1;
   return( feasible );
   };
  const auto is_unbounded = [ & ]( void ) {
   if( unbounded < 0 )
-   unbounded = ( int_vars == 0 ) && read_model() && descent_ray( model ) &&
+   unbounded = ( int_vars == 0 ) && read_model() &&
+    timed( ePhaseSolve , [ & ] { return( descent_ray( model ) ); } ) &&
                ( is_feasible() > 0 );
   return( unbounded > 0 );
   };
@@ -1962,6 +1965,7 @@ Solver::OFValue HiGHSMILPSolver::get_var_value( void )
 
 void HiGHSMILPSolver::get_col_solution( std::vector< double > & x )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  if( f_cert_answer ) {  // the kept solution [see certify_bounds()]
   x.assign( f_cert.col_value.begin() ,
             f_cert.col_value.begin() + numcols );
@@ -1998,6 +2002,7 @@ void HiGHSMILPSolver::get_col_solution( std::vector< double > & x )
 
 void HiGHSMILPSolver::get_var_solution( Configuration * solc )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  std::vector< double > x;
  get_col_solution( x );
  MILPSolver::write_var_solution( x , solc );
@@ -2094,6 +2099,7 @@ bool HiGHSMILPSolver::is_dual_feasible( void )
 
 void HiGHSMILPSolver::get_dual_solution( Configuration * solc )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  if( f_cert_answer ) {  // the duals of the kept basis [see certify_bounds()]
   std::vector< double > pi( f_cert.row_dual.begin() ,
                             f_cert.row_dual.begin() + numrows );

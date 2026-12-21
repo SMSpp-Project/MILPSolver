@@ -239,8 +239,9 @@ int QPMADMILPSolver::guts_of_compute( void )
  Eigen::VectorXd x( d_n );
  qpmad::Solver::ReturnStatus ret;
  try {
-  ret = d_qp->solver.solve( x , d_qp->Hf , h , lb , ub , A , lbA , ubA ,
-			    param );
+  ret = timed( ePhaseSolve , [ & ] {
+	 return( d_qp->solver.solve( x , d_qp->Hf , h , lb , ub , A , lbA ,
+				     ubA , param ) ); } );
   elapsed_iter += long( d_qp->solver.getNumberOfInequalityIterations() );
   }
  catch( std::runtime_error & e ) {
@@ -390,6 +391,7 @@ Solver::OFValue QPMADMILPSolver::get_var_value( void )
 
 void QPMADMILPSolver::get_var_solution( Configuration * solc )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  if( ! solved() )
   throw( std::logic_error( "QPMADMILPSolver::get_var_solution: "
 			   "no solution available" ) );
@@ -417,6 +419,7 @@ bool QPMADMILPSolver::is_dual_feasible( void )
 
 void QPMADMILPSolver::get_dual_solution( Configuration * solc )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  if( ! solved() )
   throw( std::logic_error( "QPMADMILPSolver::get_dual_solution: "
 			   "no solution available" ) );

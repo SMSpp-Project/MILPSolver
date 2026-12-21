@@ -522,7 +522,11 @@ int MOSEKMILPSolver::guts_of_compute( void )
   }
 
  MSKrescodee trm = MSK_RES_OK;
- MSKrescodee r = MSK_optimizetrm( task , & trm );
+ const auto optimize = [ & ] {
+  PhaseTimer timer( *this , ePhaseSolve );
+  return( MSK_optimizetrm( task , & trm ) );
+  };
+ MSKrescodee r = optimize();
 
  if( ipm_fallback_set ) {
   MSK_putintparam( task , MSK_IPAR_SIM_MAX_ITERATIONS , sim_limit );
@@ -532,7 +536,7 @@ int MOSEKMILPSolver::guts_of_compute( void )
    MSK_getintinf( task , MSK_IINF_SIM_DUAL_ITER , & dual );
    elapsed_iter += long( prim ) + dual;
    MSK_putintparam( task , MSK_IPAR_OPTIMIZER , MSK_OPTIMIZER_INTPNT );
-   r = MSK_optimizetrm( task , & trm );
+   r = optimize();
    MSK_putintparam( task , MSK_IPAR_OPTIMIZER , optimizer );
    }
   }
@@ -559,7 +563,7 @@ int MOSEKMILPSolver::guts_of_compute( void )
    shift += d;
    f_hessian_full = true;
    pass_hessian();
-   r = MSK_optimizetrm( task , & trm );
+   r = optimize();
    if( ! refused( r ) )
     break;
    }
@@ -937,6 +941,7 @@ bool MOSEKMILPSolver::has_var_solution( void )
 
 void MOSEKMILPSolver::get_var_solution( Configuration * solc )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  std::vector< double > x( numcols , 0 );
  if( numcols > 0 )
   check( MSK_getxxslice( task , f_soltype , 0 , numcols , x.data() ) ,
@@ -1000,6 +1005,7 @@ bool MOSEKMILPSolver::is_dual_feasible( void )
 
 void MOSEKMILPSolver::get_dual_solution( Configuration * solc )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  if( int_vars > 0 )
   throw( std::logic_error( "MOSEKMILPSolver::get_dual_solution: "
 			   "no dual solution for a MIP" ) );

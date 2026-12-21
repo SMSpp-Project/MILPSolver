@@ -436,11 +436,12 @@ int OSQPMILPSolver::guts_of_compute( void )
    const bool newP = d_Px != d_sPx;
    const bool newA = d_Ax != d_sAx;
    if( ( ! setup ) && ( newP || newA ) )
-    setup = osqp_update_data_mat( d_solver ,
-				  newP ? d_Px.data() : OSQP_NULL ,
-				  OSQP_NULL , d_Px.size() ,
-				  newA ? d_Ax.data() : OSQP_NULL ,
-				  OSQP_NULL , d_Ax.size() ) != 0;
+    setup = timed( ePhaseSetup , [ & ] {
+     return( osqp_update_data_mat( d_solver ,
+				   newP ? d_Px.data() : OSQP_NULL ,
+				   OSQP_NULL , d_Px.size() ,
+				   newA ? d_Ax.data() : OSQP_NULL ,
+				   OSQP_NULL , d_Ax.size() ) ); } ) != 0;
    if( ! setup ) {
     d_sPx = d_Px;
     d_sAx = d_Ax;
@@ -464,8 +465,10 @@ int OSQPMILPSolver::guts_of_compute( void )
 			  d_Pi.data() , d_Pp.data() );
   OSQPCscMatrix_set_data( &A , d_m , d_n , d_Ax.size() , d_Ax.data() ,
 			  d_Ai.data() , d_Ap.data() );
-  if( osqp_setup( &d_solver , &P , d_q.data() , &A , d_l.data() ,
-		  d_u.data() , d_m , d_n , &d_settings ) != 0 ) {
+  if( timed( ePhaseSetup , [ & ] {
+	return( osqp_setup( &d_solver , &P , d_q.data() , &A , d_l.data() ,
+			    d_u.data() , d_m , d_n , &d_settings ) );
+	} ) != 0 ) {
    free_solver();
    d_loaded = true;
    d_status = OSQP_setup_failed;
@@ -492,7 +495,7 @@ int OSQPMILPSolver::guts_of_compute( void )
  if( ws )
   osqp_warm_start( d_solver , d_x.data() , d_y.data() );
 
- osqp_solve( d_solver );
+ timed( ePhaseSolve , [ this ] { osqp_solve( d_solver ); } );
 
  d_status = d_solver->info->status_val;
  d_iter_limit = d_solver->info->iter >= d_settings.max_iter;
@@ -630,6 +633,7 @@ Solver::OFValue OSQPMILPSolver::get_var_value( void )
 
 void OSQPMILPSolver::get_var_solution( Configuration * solc )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  if( ! has_solution() )
   throw( std::logic_error( "OSQPMILPSolver::get_var_solution: "
 			   "no solution available" ) );
@@ -658,6 +662,7 @@ bool OSQPMILPSolver::is_dual_feasible( void )
 
 void OSQPMILPSolver::get_dual_solution( Configuration * solc )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  if( ! has_solution() )
   throw( std::logic_error( "OSQPMILPSolver::get_dual_solution: "
 			   "no solution available" ) );

@@ -220,6 +220,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   answered so and those that ran the back-end; `test_certify_basis` checks
   both answers against a solve from scratch
 
+- `MILPSolver::get_phase_time()`, the wall-clock seconds spent since the
+  construction (or `reset_phase_times()`) in `compute()`, in loading the
+  problem and processing the `Modification`, in `guts_of_compute()`, in
+  the calls of the library of the back-end that set it up and factorize
+  (`ePhaseSetup`) and that solve (`ePhaseSolve`), and in
+  `get_var_solution()` and `get_dual_solution()`, which tell the time of
+  the back-end from that of the interface between the `Block` and it; each
+  back-end wraps its calls with `MILPSolver::timed()`, and with
+  `intLogVerb` >= 2 `compute()` writes a line with those of each solve
+
 ### Changed
 
 - `GRBMILPSolver` needs Gurobi 11.0.0 or later, as `GRBcopymodeltoenv()`,

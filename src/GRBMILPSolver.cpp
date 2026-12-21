@@ -320,7 +320,8 @@ int GRBMILPSolver::optimize_model( long & iter )
  GRBgetdblparam( GRBgetenv( updated_model() ) , GRB_DBL_PAR_TIMELIMIT ,
                  & limit );
  const auto start = std::chrono::steady_clock::now();
- int status = optimize( model , iter );
+ int status = timed( ePhaseSolve , [ & ] {
+  return( optimize( model , iter ) ); } );
  if( ! is_license_refusal( status ) )
   return( status );
 
@@ -344,7 +345,7 @@ int GRBMILPSolver::optimize_model( long & iter )
  const bool lowered = rest < limit;
  if( lowered )
   GRBsetdblparam( GRBgetenv( model ) , GRB_DBL_PAR_TIMELIMIT , rest );
- status = optimize( model , iter );
+ status = timed( ePhaseSolve , [ & ] { return( optimize( model , iter ) ); } );
  if( lowered )
   GRBsetdblparam( GRBgetenv( model ) , GRB_DBL_PAR_TIMELIMIT , limit );
 
@@ -2318,6 +2319,7 @@ Solver::OFValue GRBMILPSolver::get_var_value( void )
 
 void GRBMILPSolver::get_col_solution( std::vector< double > & x )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  int n_ranged_con = map_rng_con_aux_var.size();
  int n_aux_quad_var = grb_idx_aux_qvar.size();
  int tot_grb_vars = numcols + n_ranged_con + n_aux_quad_var;
@@ -2363,6 +2365,7 @@ void GRBMILPSolver::get_col_solution( std::vector< double > & x )
 
 void GRBMILPSolver::get_var_solution( Configuration * solc )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  std::vector< double > x;
  get_col_solution( x );
  MILPSolver::write_var_solution( x , solc );
@@ -2580,6 +2583,7 @@ bool GRBMILPSolver::is_dual_feasible( void )
 
 void GRBMILPSolver::get_dual_solution( Configuration * solc )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  // Number of quadratic constraints with linear part null.
  // They have been simply added like x^T Q x <= q_0 and so 
  // there is no dual value available with GRB_DBL_ATTR_PI 

@@ -222,7 +222,9 @@ void DAQPMILPSolver::update_data( void )
  if( d_loaded )
   return;
 
- if( daqp_update_ldp( DAQP_UPDATE_v | DAQP_UPDATE_d , & d_work , & d_qp ) < 0 )
+ if( timed( ePhaseSetup , [ this ] {
+	    return( daqp_update_ldp( DAQP_UPDATE_v | DAQP_UPDATE_d , & d_work ,
+				     & d_qp ) ); } ) < 0 )
   d_loaded = true;
  else
   ++d_counts.updates;
@@ -432,7 +434,8 @@ bool DAQPMILPSolver::reuse_workspace( DenseQP & qp , bool reloaded )
   view.M = Mk.data();
   view.scaling = sc.data();
   view.sense = sn.data();
-  if( daqp_update_M( & view , A.data() ) < 0 )
+  if( timed( ePhaseSetup , [ & ] {
+	     return( daqp_update_M( & view , A.data() ) ); } ) < 0 )
    keep = false;
   else
    for( int h = 0 ; h < k ; ++h ) {
@@ -499,7 +502,8 @@ bool DAQPMILPSolver::reuse_workspace( DenseQP & qp , bool reloaded )
  d_work.m = m;
  const int mask = keep ? ( DAQP_UPDATE_v | DAQP_UPDATE_d ) :
   ( DAQP_UPDATE_M | DAQP_UPDATE_v | DAQP_UPDATE_d | DAQP_UPDATE_sense );
- if( daqp_update_ldp( mask , & d_work , & d_qp ) < 0 )
+ if( timed( ePhaseSetup , [ & ] {
+	    return( daqp_update_ldp( mask , & d_work , & d_qp ) ); } ) < 0 )
   d_loaded = true;  // set up from scratch at the next solve
  else
   ++( keep ? d_counts.kept : d_counts.refactor );
@@ -597,7 +601,8 @@ int DAQPMILPSolver::guts_of_compute( void )
    d_work = DAQPWorkspace{};
    d_work.settings = & d_settings;
    double setup_time = 0;
-   const int flag = setup_daqp( & d_qp , & d_work , & setup_time );
+   const int flag = timed( ePhaseSetup , [ & ] {
+    return( setup_daqp( & d_qp , & d_work , & setup_time ) ); } );
    if( flag < 0 ) {
     d_work.settings = nullptr;
     free_daqp_workspace( & d_work );
@@ -626,7 +631,7 @@ int DAQPMILPSolver::guts_of_compute( void )
   d_res = DAQPResult{};
   d_res.x = d_x.data();
   d_res.lam = d_lam.data();
-  daqp_solve( & d_res , & d_work );
+  timed( ePhaseSolve , [ this ] { daqp_solve( & d_res , & d_work ); } );
   d_exitflag = d_res.exitflag;
   elapsed_iter += d_res.iter;
 
@@ -735,7 +740,7 @@ bool DAQPMILPSolver::rows_feasible( void )
  DAQPResult res{};
  res.x = x.data();
  res.lam = lam.data();
- daqp_quadprog( &res , &qp , &settings );
+ timed( ePhaseSolve , [ & ] { daqp_quadprog( &res , &qp , &settings ); } );
  elapsed_iter += res.iter;
  const bool feasible = ( decode_exitflag( res.exitflag ) == kOK );
  return( feasible );
@@ -866,7 +871,8 @@ bool DAQPMILPSolver::descent_ray( void )
  DAQPResult res{};
  res.x = y.data();
  res.lam = lam.data();
- daqp_quadprog( & res , & qp , & settings );
+ timed( ePhaseSolve , [ & ] {
+	 daqp_quadprog( & res , & qp , & settings ); } );
  elapsed_iter += res.iter;
  if( decode_exitflag( res.exitflag ) != kOK )
   return( false );
@@ -977,6 +983,7 @@ Solver::OFValue DAQPMILPSolver::get_var_value( void )
 
 void DAQPMILPSolver::get_col_solution( std::vector< double > & x )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  if( ! solved() )
   throw( std::logic_error( "DAQPMILPSolver::get_col_solution: "
 			   "no solution available" ) );
@@ -988,6 +995,7 @@ void DAQPMILPSolver::get_col_solution( std::vector< double > & x )
 
 void DAQPMILPSolver::get_var_solution( Configuration * solc )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  std::vector< double > x;
  get_col_solution( x );
  MILPSolver::write_var_solution( x , solc );
@@ -1013,6 +1021,7 @@ bool DAQPMILPSolver::is_dual_feasible( void )
 
 void DAQPMILPSolver::get_dual_solution( Configuration * solc )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  if( ! solved() )
   throw( std::logic_error( "DAQPMILPSolver::get_dual_solution: "
 			   "no solution available" ) );
