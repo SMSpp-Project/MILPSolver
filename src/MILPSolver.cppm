@@ -49,7 +49,6 @@ module;
 #if defined( MILPSolver_MODULE_HiGHS )
  #include "HiGHSMILPSolver.h"
 #endif
-#include "MILPRelaxationSolver.h"
 #if defined( MILPSolver_MODULE_MOSEK )
  #include "MOSEKMILPSolver.h"
 #endif
