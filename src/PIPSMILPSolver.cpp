@@ -502,7 +502,8 @@ int PIPSMILPSolver::guts_of_compute( void )
   }
 
  try {
-  sol_status = decode_pips_status( pips_interface->run() );
+  sol_status = decode_pips_status( timed( ePhaseSolve , [ this ] {
+   return( pips_interface->run() ); } ) );
   }
  catch( ... ) {
   if( qp ) {
@@ -568,6 +569,7 @@ int PIPSMILPSolver::decode_pips_status( TerminationStatus status )
 
 void PIPSMILPSolver::get_var_solution( Configuration * solc )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  if( ! pips_interface )
   throw( std::runtime_error( "PIPSMILPSolver::get_var_solution: the PIPS "
 			     "problem has not been loaded" ) );
@@ -623,6 +625,7 @@ bool PIPSMILPSolver::is_dual_feasible( void )
 
 void PIPSMILPSolver::get_dual_solution( Configuration * solc )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  if( ! pips_interface )
   throw( std::runtime_error( "PIPSMILPSolver::get_dual_solution: the PIPS "
 			     "problem has not been loaded" ) );

@@ -97,6 +97,8 @@
 
 #include <unordered_set>
 
+#include <utility>
+
 /*--------------------------------------------------------------------------*/
 /*----------------------------- NAMESPACE ----------------------------------*/
 /*--------------------------------------------------------------------------*/
@@ -1322,6 +1324,59 @@ class MILPSolver : public CDASolver
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// the phases in which the time of the Solver is split
+ /** The phases of get_phase_time(), which tell the time spent in the
+  * library of the back-end (ePhaseSetup and ePhaseSolve) from the time
+  * spent by MILPSolver and by the derived class to give the problem to it
+  * and to take its solution back. */
+
+ enum phase_type {
+  ePhaseCompute = 0 ,  ///< all of compute()
+  ePhaseModel ,        ///< loading the problem, processing the Modification
+                       /**< load_problem(), in set_Block() and in
+   * compute(), and the processing of the Modification in compute(); for a
+   * back-end whose model is changed in place (e.g., GRBMILPSolver) it
+   * includes the calls of its library that change the model. */
+  ePhaseGuts ,         ///< guts_of_compute() and certify_bounds()
+                       /**< All of them, ePhaseSetup and ePhaseSolve
+   * included, and what the derived class does before and after them: for
+   * a back-end that takes the problem as arrays of its own (e.g.,
+   * DAQPMILPSolver), building them. */
+  ePhaseSetup ,        ///< the library of the back-end setting it up
+                       /**< The calls of the library that set up its data
+   * and factorize them before a solve, when they are distinct from it (e.g.,
+   * osqp_setup(), setup_daqp() and daqp_update_ldp()), within ePhaseGuts;
+   * 0 for a back-end that does it within the solve (e.g., GRBoptimize()). */
+  ePhaseSolve ,        ///< the library of the back-end solving
+                       /**< The calls of the library that solve (e.g.,
+   * GRBoptimize() and daqp_solve()), within ePhaseGuts, with what the
+   * callbacks of the back-end do while it runs; for FASTQPAMILPSolver, whose
+   * algorithm is not in a library, all of guts_of_compute(). */
+  ePhaseSolution ,     ///< get_var_solution() and get_dual_solution()
+  e_last_phase         ///< the number of phases
+  };
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// the wall-clock seconds spent in a phase [see phase_type]
+ /** The seconds spent in the phase since the Solver was constructed, or
+  * since the last call of reset_phase_times(), out of one reading of
+  * std::chrono::steady_clock at each end of the phase; a phase within
+  * another one of the same kind (e.g., load_problem() called by compute())
+  * is not counted twice. The time of the interface between the Block and
+  * the back-end is then that of ePhaseCompute and of ePhaseSolution less
+  * that of ePhaseSetup and of ePhaseSolve, plus that of the load_problem()
+  * of set_Block(), which is in ePhaseModel only. */
+
+ [[nodiscard]] double get_phase_time( phase_type phase ) const {
+  return( f_phase_time[ phase ] );
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// sets to 0 the seconds of all the phases [see get_phase_time()]
+
+ void reset_phase_times( void ) { f_phase_time.fill( 0 ); }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// the events of MILPSolver, on top of those of ThinComputeInterface
 
  enum event_type_MILPS {
@@ -1822,6 +1877,55 @@ class MILPSolver : public CDASolver
  virtual int certify_bounds( void ) { return( kUnEval ); }
 
 /*--------------------------------------------------------------------------*/
+ /// adds the time from its construction to its destruction to a phase
+ /** The wall-clock time from the construction of the object to its
+  * destruction is added to the phase of the MILPSolver [see
+  * get_phase_time()], unless the phase is already being timed by another
+  * PhaseTimer (e.g., a load_problem() within compute()), so that no time
+  * is counted twice. With time == false nothing is added, and the phase is
+  * not timed while the object lives (e.g., the solution read within
+  * compute(), whose time is in ePhaseCompute already). */
+
+ class PhaseTimer {
+ public:
+  PhaseTimer( MILPSolver & s , phase_type p , bool time = true ) :
+   f_s( s ) , f_p( p ) , f_on( ( s.f_phase_depth[ p ]++ == 0 ) && time ) {
+   if( f_on )
+    f_start = std::chrono::steady_clock::now();
+   }
+
+  ~PhaseTimer() {
+   using sec = std::chrono::duration< double >;
+   if( f_on )
+    f_s.f_phase_time[ f_p ] +=
+     sec( std::chrono::steady_clock::now() - f_start ).count();
+   --f_s.f_phase_depth[ f_p ];
+   }
+
+  PhaseTimer( const PhaseTimer & ) = delete;
+  PhaseTimer & operator=( const PhaseTimer & ) = delete;
+
+ private:
+  MILPSolver & f_s;   ///< the MILPSolver
+  phase_type f_p;     ///< the phase
+  bool f_on;          ///< false if the phase was already being timed
+  std::chrono::steady_clock::time_point f_start;  ///< the construction
+  };
+
+/*--------------------------------------------------------------------------*/
+ /// calls f(), adding the time of the call to the phase p
+ /** What f() returns is returned; a derived class wraps with it the calls
+  * of the library of its back-end that set it up (ePhaseSetup) and that
+  * solve (ePhaseSolve), e.g., timed( ePhaseSolve , [ & ] { return(
+  * GRBoptimize( model ) ); } ). */
+
+ template< class F >
+ decltype( auto ) timed( phase_type p , F && f ) {
+  PhaseTimer timer( *this , p );
+  return( std::forward< F >( f )() );
+  }
+
+/*--------------------------------------------------------------------------*/
  /// scatter a LinearFunction into a CSR row of (index, value) buffers
  /** Iterate over the (variable, coefficient) pairs of \p lf and push,
   * into the back of \p out_ind / \p out_val, the (back-end column
@@ -2309,6 +2413,12 @@ class MILPSolver : public CDASolver
 
  /// serializes the calls of progress() from the threads of the back-end
  std::mutex f_progress_mutex;
+
+ /// the seconds of each phase [see get_phase_time()]
+ std::array< double , e_last_phase > f_phase_time{};
+
+ /// how many PhaseTimer are timing each phase [see PhaseTimer]
+ std::array< int , e_last_phase > f_phase_depth{};
 
  int int_vars{};           ///< Number of integer variables
  int static_vars{};        ///< Number of static variables

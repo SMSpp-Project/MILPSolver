@@ -2005,6 +2005,9 @@ void FASTQPAMILPSolver::post_solve( FQPath & P )
 
 int FASTQPAMILPSolver::guts_of_compute( void )
 {
+ // the algorithm is all here, not in a library
+ PhaseTimer timer( *this , ePhaseSolve );
+
  const auto t0 = std::chrono::steady_clock::now();
  auto elapsed = [ & ]() {
   return(
@@ -2181,6 +2184,7 @@ Solver::OFValue FASTQPAMILPSolver::get_var_value( void )
 
 void FASTQPAMILPSolver::get_var_solution( Configuration * solc )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  if( ! f_has_sol )
   throw( std::logic_error( "FASTQPAMILPSolver::get_var_solution: "
 			   "no solution available" ) );
@@ -2192,6 +2196,7 @@ void FASTQPAMILPSolver::get_var_solution( Configuration * solc )
 
 void FASTQPAMILPSolver::get_dual_solution( Configuration * solc )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  if( ! f_has_sol )
   throw( std::logic_error( "FASTQPAMILPSolver::get_dual_solution: "
 			   "no solution available" ) );

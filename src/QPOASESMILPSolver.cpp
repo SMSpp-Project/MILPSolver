@@ -326,21 +326,23 @@ int QPOASESMILPSolver::solve_from_scratch( bool guess )
  qpOASES::real_t time = d_max_time;
  const bool timed = d_max_time < Inf< double >();
 
- const auto ret = guess ?
-  d_qp->init( d_qpH[ 0 ].data() , d_dq.f.data() ,
-	      d_nc ? d_qpA[ 0 ].data() : nullptr ,
-	      d_dq.lb.data() , d_dq.ub.data() ,
-	      d_nc ? d_dq.rl.data() : nullptr ,
-	      d_nc ? d_dq.ru.data() : nullptr ,
-	      done , timed ? & time : nullptr ,
-	      d_guess_x.data() , d_guess_y.data() ,
-	      d_guess_b.get() , d_guess_c.get() ) :
-  d_qp->init( d_qpH[ 0 ].data() , d_dq.f.data() ,
-	      d_nc ? d_qpA[ 0 ].data() : nullptr ,
-	      d_dq.lb.data() , d_dq.ub.data() ,
-	      d_nc ? d_dq.rl.data() : nullptr ,
-	      d_nc ? d_dq.ru.data() : nullptr ,
-	      done , timed ? & time : nullptr );
+ // qpOASES solves the problem within init()
+ const auto ret = MILPSolver::timed( ePhaseSolve , [ & ] {
+  return( guess ?
+   d_qp->init( d_qpH[ 0 ].data() , d_dq.f.data() ,
+	       d_nc ? d_qpA[ 0 ].data() : nullptr ,
+	       d_dq.lb.data() , d_dq.ub.data() ,
+	       d_nc ? d_dq.rl.data() : nullptr ,
+	       d_nc ? d_dq.ru.data() : nullptr ,
+	       done , timed ? & time : nullptr ,
+	       d_guess_x.data() , d_guess_y.data() ,
+	       d_guess_b.get() , d_guess_c.get() ) :
+   d_qp->init( d_qpH[ 0 ].data() , d_dq.f.data() ,
+	       d_nc ? d_qpA[ 0 ].data() : nullptr ,
+	       d_dq.lb.data() , d_dq.ub.data() ,
+	       d_nc ? d_dq.rl.data() : nullptr ,
+	       d_nc ? d_dq.ru.data() : nullptr ,
+	       done , timed ? & time : nullptr ) ); } );
  elapsed_iter += done;
 
  return( decode( ret , nwsr , done ) );
@@ -360,10 +362,12 @@ int QPOASESMILPSolver::hot_start( void )
 
  if( ! d_new_mat )
   // only the vectors have changed, if anything
-  ret = d_qp->hotstart( d_dq.f.data() , d_dq.lb.data() , d_dq.ub.data() ,
-			d_nc ? d_dq.rl.data() : nullptr ,
-			d_nc ? d_dq.ru.data() : nullptr ,
-			done , timed ? & time : nullptr );
+  ret = MILPSolver::timed( ePhaseSolve , [ & ] {
+   return( d_qp->hotstart( d_dq.f.data() , d_dq.lb.data() ,
+			   d_dq.ub.data() ,
+			   d_nc ? d_dq.rl.data() : nullptr ,
+			   d_nc ? d_dq.ru.data() : nullptr ,
+			   done , timed ? & time : nullptr ) ); } );
  else {
   // the new matrices go into the other copy, the current one being still
   // read by qpOASES while it moves to the new ones
@@ -371,12 +375,13 @@ int QPOASESMILPSolver::hot_start( void )
   d_qpH[ nxt ] = d_dq.H;
   d_qpA[ nxt ] = d_dq.A;
   d_new_mat = false;
-  ret = d_qp->hotstart( d_qpH[ nxt ].data() , d_dq.f.data() ,
-			d_nc ? d_qpA[ nxt ].data() : nullptr ,
-			d_dq.lb.data() , d_dq.ub.data() ,
-			d_nc ? d_dq.rl.data() : nullptr ,
-			d_nc ? d_dq.ru.data() : nullptr ,
-			done , timed ? & time : nullptr );
+  ret = MILPSolver::timed( ePhaseSolve , [ & ] {
+   return( d_qp->hotstart( d_qpH[ nxt ].data() , d_dq.f.data() ,
+			   d_nc ? d_qpA[ nxt ].data() : nullptr ,
+			   d_dq.lb.data() , d_dq.ub.data() ,
+			   d_nc ? d_dq.rl.data() : nullptr ,
+			   d_nc ? d_dq.ru.data() : nullptr ,
+			   done , timed ? & time : nullptr ) ); } );
   d_cur = nxt;
   }
  elapsed_iter += done;
@@ -552,6 +557,7 @@ Solver::OFValue QPOASESMILPSolver::get_var_value( void )
 
 void QPOASESMILPSolver::get_var_solution( Configuration * solc )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  if( ! solved() )
   throw( std::logic_error( "QPOASESMILPSolver::get_var_solution: "
 			   "no solution available" ) );
@@ -580,6 +586,7 @@ bool QPOASESMILPSolver::is_dual_feasible( void )
 
 void QPOASESMILPSolver::get_dual_solution( Configuration * solc )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  if( ! solved() )
   throw( std::logic_error( "QPOASESMILPSolver::get_dual_solution: "
 			   "no solution available" ) );

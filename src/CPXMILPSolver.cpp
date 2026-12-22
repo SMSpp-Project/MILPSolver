@@ -620,7 +620,8 @@ int CPXMILPSolver::guts_of_compute( void )
     current_Cntx_id = 0;
     }
 
-  if( int status = CPXmipopt( env , lp ) ) {  // error
+  if( int status = timed( ePhaseSolve , [ this ] {
+				 return( CPXmipopt( env , lp ) ); } ) ) {
    if( status == CPXERR_SUBPROB_SOLVE )
     sol_status = decode_lqp_status( CPXgetsubstat( env , lp ) );
    else
@@ -647,7 +648,8 @@ int CPXMILPSolver::guts_of_compute( void )
 
  restore_basis();
  const bool lp_cutoff = set_lp_cutoff();
- const int status = optimize_ipm_fallback( is_qp );
+ const int status = timed( ePhaseSolve , [ & ] {
+			     return( optimize_ipm_fallback( is_qp ) ); } );
  if( lp_cutoff )
   reset_lp_cutoff();
 
@@ -674,7 +676,8 @@ int CPXMILPSolver::guts_of_compute( void )
   int advance = 1;
   CPXgetintparam( env , CPXPARAM_Advance , & advance );
   CPXsetintparam( env , CPXPARAM_Advance , 0 );
-  const int status2 = optimize_ipm_fallback( is_qp );
+  const int status2 = timed( ePhaseSolve , [ & ] {
+			      return( optimize_ipm_fallback( is_qp ) ); } );
   CPXsetintparam( env , CPXPARAM_Advance , advance );
   if( status2 ) {
    sol_status = decode_cpx_error( status2 );
@@ -2036,6 +2039,7 @@ Solver::OFValue CPXMILPSolver::get_var_value( void )
 
 void CPXMILPSolver::get_col_solution( std::vector< double > & x )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  x.assign( numcols , 0 );
  if( numquadrows > 0 ) {
   // if we have a QCP model, we need also to retrieve the objective values of
@@ -2071,6 +2075,7 @@ void CPXMILPSolver::get_col_solution( std::vector< double > & x )
 
 void CPXMILPSolver::get_var_solution( Configuration * solc )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  std::vector< double > x;
  get_col_solution( x );
  MILPSolver::write_var_solution( x , solc );
@@ -2150,6 +2155,7 @@ bool CPXMILPSolver::is_dual_feasible( void )
 
 void CPXMILPSolver::get_dual_solution( Configuration * solc )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  // Number of quadratic constraints with linear part null.
  // They have been simply added like x^T Q x <= q_0 and so 
  // there is no dual value available with CPXgetpi (only for

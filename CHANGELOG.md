@@ -220,6 +220,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   answered so and those that ran the back-end; `test_certify_basis` checks
   both answers against a solve from scratch
 
+- `MILPSolver::get_phase_time()`, the wall-clock seconds spent since the
+  construction (or `reset_phase_times()`) in `compute()`, in loading the
+  problem and processing the `Modification`, in `guts_of_compute()`, in
+  the calls of the library of the back-end that set it up and factorize
+  (`ePhaseSetup`) and that solve (`ePhaseSolve`), and in
+  `get_var_solution()` and `get_dual_solution()`, which tell the time of
+  the back-end from that of the interface between the `Block` and it; each
+  back-end wraps its calls with `MILPSolver::timed()`, and with
+  `intLogVerb` >= 2 `compute()` writes a line with those of each solve
+
 ### Changed
 
 - `tools/install_milp_backends.sh` and `.ps1` take each backend at its latest
@@ -406,6 +416,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   being used
 
 ### Fixed
+
+- `HiGHSMILPSolver` multiplies the regularizations of the Hessian with
+  which it solves again a continuous QP that HiGHS has not solved
+  (`QPRegularization`, `QPRetryRegularization` and, if the configuration
+  sets a smaller `qp_regularization_value`, the default 1e-7 of HiGHS
+  before them) by the smallest nonzero diagonal entry of the Hessian in
+  absolute value, when this is below 1, so that such an attempt on a tiny
+  Hessian does not return as optimal the solution of another QP; the
+  documentation of the class says that a QP whose Hessian is not much
+  larger than 1e-7, e.g., the dual master problem of a bundle method with
+  t = 1e-6, needs `qp_regularization_value` 0 in the configuration, since
+  the absolute 1e-7 of HiGHS changes its solution by some 10%
 
 - `GRBMILPSolver` tells an infeasible model from an unbounded one, when the
   presolve of Gurobi finds it infeasible or unbounded (`INF_OR_UNBD`), by

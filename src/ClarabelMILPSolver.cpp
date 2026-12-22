@@ -550,16 +550,19 @@ int ClarabelMILPSolver::guts_of_compute( void )
    cones.push_back( c );
    }
 
-  d_solver = clarabel_DefaultSolver_f64_new( & P , nonnull( d_q ) , & A ,
-					     nonnull( d_b ) , cones.size() ,
-					     nonnull( cones ) , & settings );
+  d_solver = timed( ePhaseSetup , [ & ] {
+   return( clarabel_DefaultSolver_f64_new( & P , nonnull( d_q ) , & A ,
+					   nonnull( d_b ) , cones.size() ,
+					   nonnull( cones ) ,
+					   & settings ) ); } );
   if( ! d_solver )  // the data are not accepted (Clarabel says why)
    return( sol_status = kError );
   d_key = key;
   d_loaded = false;
   }
 
- clarabel_DefaultSolver_f64_solve( d_solver );
+ timed( ePhaseSolve , [ this ] {
+	 clarabel_DefaultSolver_f64_solve( d_solver ); } );
  const auto sol = clarabel_DefaultSolver_f64_solution( d_solver );
  d_status = sol.status;
  // x is also the ray of a dual infeasible problem, and z the certificate of
@@ -663,6 +666,7 @@ Solver::OFValue ClarabelMILPSolver::get_var_value( void )
 
 void ClarabelMILPSolver::get_var_solution( Configuration * solc )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  if( ! solved() )
   throw( std::logic_error( "ClarabelMILPSolver::get_var_solution: "
 			   "no solution available" ) );
@@ -690,6 +694,7 @@ bool ClarabelMILPSolver::is_dual_feasible( void )
 
 void ClarabelMILPSolver::get_dual_solution( Configuration * solc )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  if( ! solved() )
   throw( std::logic_error( "ClarabelMILPSolver::get_dual_solution: "
 			   "no solution available" ) );

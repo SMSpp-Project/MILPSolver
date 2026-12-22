@@ -576,7 +576,7 @@ int SCIPMILPSolver::guts_of_compute( void )
  // what free_workspace() kept is the solution of the previous solve
  f_kept.valid = false;
 
- auto st =  SCIPsolve( scip ) ;
+ auto st = timed( ePhaseSolve , [ this ] { return( SCIPsolve( scip ) ); } );
 
  // the LP iterations of the solve, if it got as far as solving LPs
  if( ( SCIPgetStage( scip ) >= SCIP_STAGE_PRESOLVED ) &&
@@ -818,6 +818,7 @@ Solver::OFValue SCIPMILPSolver::get_var_value( void )
 
 void SCIPMILPSolver::get_col_solution( std::vector< double > & x )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  x.clear();
  if( f_kept.valid ) {
   if( f_kept.has_sol )
@@ -842,6 +843,7 @@ void SCIPMILPSolver::get_col_solution( std::vector< double > & x )
 
 void SCIPMILPSolver::get_var_solution( Configuration * solc )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  std::vector< double > x;
  get_col_solution( x );
  MILPSolver::write_var_solution( x , solc );
@@ -922,6 +924,7 @@ bool SCIPMILPSolver::is_dual_feasible( void )
 
 void SCIPMILPSolver::get_dual_solution( Configuration * solc )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  if( ComputeDuals == 0 )
   throw( std::runtime_error(
              "SCIPMILPSolver::get_dual_solution: "

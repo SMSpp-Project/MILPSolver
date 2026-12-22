@@ -644,7 +644,7 @@ int PERMONMILPSolver::guts_of_compute( void )
 
  d_status = 0;
  permon_error.clear();
- if( setup() || solve() ) {
+ if( timed( ePhaseSetup , setup ) || timed( ePhaseSolve , solve ) ) {
   if( f_log && ( log_verbosity > 0 ) )
    *f_log << "PERMONMILPSolver: error of PETSc in " << permon_error
 	  << std::endl;
@@ -717,6 +717,7 @@ Solver::OFValue PERMONMILPSolver::get_var_value( void )
 
 void PERMONMILPSolver::get_var_solution( Configuration * solc )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  if( ! solved() )
   throw( std::logic_error( "PERMONMILPSolver::get_var_solution: "
 			   "no solution available" ) );
@@ -744,6 +745,7 @@ bool PERMONMILPSolver::is_dual_feasible( void )
 
 void PERMONMILPSolver::get_dual_solution( Configuration * solc )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  if( ! solved() )
   throw( std::logic_error( "PERMONMILPSolver::get_dual_solution: "
 			   "no solution available" ) );

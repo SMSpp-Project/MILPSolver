@@ -409,8 +409,9 @@ int ProxQPMILPSolver::guts_of_compute( void )
    d_dqp = std::make_unique< DQP >( d_n , d_neq , d_nin , true , db , ht );
    set( d_dqp->settings );
    const Eigen::MatrixXd H( d_H ) , A( d_A ) , C( d_C );
-   d_dqp->init( H , d_g , A , d_b , C , d_l , d_u , d_lbox , d_ubox ,
-		true , d_rho , d_mu_eq , d_mu_in );
+   timed( ePhaseSetup , [ & ] {
+	  d_dqp->init( H , d_g , A , d_b , C , d_l , d_u , d_lbox , d_ubox ,
+		       true , d_rho , d_mu_eq , d_mu_in ); } );
    }
   else {                  // sparse, with the finite bounds as rows of C
    Eigen::VectorXd l , u;
@@ -427,8 +428,9 @@ int ProxQPMILPSolver::guts_of_compute( void )
 
    d_sqp = std::make_unique< SQP >( d_n , d_neq , r );
    set( d_sqp->settings );
-   d_sqp->init( d_H , d_g , d_A , d_b , C , l , u ,
-		true , d_rho , d_mu_eq , d_mu_in );
+   timed( ePhaseSetup , [ & ] {
+	  d_sqp->init( d_H , d_g , d_A , d_b , C , l , u ,
+		       true , d_rho , d_mu_eq , d_mu_in ); } );
    }
   d_loaded = false;
   }
@@ -476,10 +478,12 @@ int ProxQPMILPSolver::guts_of_compute( void )
    pqp::InitialGuessStatus::EQUALITY_CONSTRAINED_INITIAL_GUESS :
    pqp::InitialGuessStatus::NO_INITIAL_GUESS;
 
- if( d_dqp )
-  d_dqp->solve();
- else
-  d_sqp->solve();
+ timed( ePhaseSolve , [ this ] {
+	 if( d_dqp )
+	  d_dqp->solve();
+	 else
+	  d_sqp->solve();
+	 } );
 
  d_status = int( res.info.status );
  elapsed_iter += int( res.info.iter );
@@ -589,6 +593,7 @@ Solver::OFValue ProxQPMILPSolver::get_var_value( void )
 
 void ProxQPMILPSolver::get_var_solution( Configuration * solc )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  if( ! solved() )
   throw( std::logic_error( "ProxQPMILPSolver::get_var_solution: "
 			   "no solution available" ) );
@@ -617,6 +622,7 @@ bool ProxQPMILPSolver::is_dual_feasible( void )
 
 void ProxQPMILPSolver::get_dual_solution( Configuration * solc )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  if( ! solved() )
   throw( std::logic_error( "ProxQPMILPSolver::get_dual_solution: "
 			   "no solution available" ) );

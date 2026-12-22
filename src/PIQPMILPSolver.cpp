@@ -397,14 +397,17 @@ int PIQPMILPSolver::guts_of_compute( void )
    set_setup( s->settings() );
    set_solve( s->settings() );
    const Eigen::MatrixXd P( d_P ) , A( d_A ) , G( d_G );
-   s->setup( P , d_c , A , d_b , G , d_hl , d_hu , d_xl , d_xu );
+   timed( ePhaseSetup , [ & ] {
+	   s->setup( P , d_c , A , d_b , G , d_hl , d_hu , d_xl , d_xu ); } );
    }
   else {
    auto & s = d_slv->sparse;
    s = std::make_unique< piqp::SparseSolver< double , int > >();
    set_setup( s->settings() );
    set_solve( s->settings() );
-   s->setup( d_P , d_c , d_A , d_b , d_G , d_hl , d_hu , d_xl , d_xu );
+   timed( ePhaseSetup , [ & ] {
+	   s->setup( d_P , d_c , d_A , d_b , d_G , d_hl , d_hu , d_xl ,
+		     d_xu ); } );
    }
   d_loaded = false;
   }
@@ -413,12 +416,12 @@ int PIQPMILPSolver::guts_of_compute( void )
  const piqp::Result< double > * res;
  if( d_slv->dense ) {
   set_solve( d_slv->dense->settings() );
-  st = d_slv->dense->solve();
+  st = timed( ePhaseSolve , [ this ] { return( d_slv->dense->solve() ); } );
   res = & d_slv->dense->result();
   }
  else {
   set_solve( d_slv->sparse->settings() );
-  st = d_slv->sparse->solve();
+  st = timed( ePhaseSolve , [ this ] { return( d_slv->sparse->solve() ); } );
   res = & d_slv->sparse->result();
   }
 
@@ -529,6 +532,7 @@ Solver::OFValue PIQPMILPSolver::get_var_value( void )
 
 void PIQPMILPSolver::get_var_solution( Configuration * solc )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  if( ! solved() )
   throw( std::logic_error( "PIQPMILPSolver::get_var_solution: "
 			   "no solution available" ) );
@@ -557,6 +561,7 @@ bool PIQPMILPSolver::is_dual_feasible( void )
 
 void PIQPMILPSolver::get_dual_solution( Configuration * solc )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  if( ! solved() )
   throw( std::logic_error( "PIQPMILPSolver::get_dual_solution: "
 			   "no solution available" ) );

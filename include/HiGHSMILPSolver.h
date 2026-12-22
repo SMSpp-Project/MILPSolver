@@ -135,8 +135,10 @@ namespace SMSpp_di_unipi_it {
  *   asks for the active set, and the active set ("qpasm") if it asks for
  *   an interior point ("ipm" or "hipo"), which ends some masters of a
  *   bundle with a level with no definite status; then with the larger
- *   regularizations QPRegularization and
- *   QPRetryRegularization of the Hessian in turn, and last with the
+ *   regularizations QPRegularization and QPRetryRegularization of the
+ *   Hessian in turn, after the default of HiGHS if the configuration sets
+ *   a smaller one, all of them scaled to the Hessian [see below], and last
+ *   with the
  *   regularization of the configuration and primal_feasibility_tolerance
  *   raised to QPFeasTol, after which all go back to what they were, the
  *   solution of the last attempt being checked by compute() as with
@@ -176,6 +178,26 @@ namespace SMSpp_di_unipi_it {
  *
  * Both options only act on QPs, and they can be set to any value in the
  * configuration as any other one.
+ *
+ * The active set QP solver of HiGHS adds qp_regularization_value to every
+ * diagonal entry that the Hessian H has (HiGHS gives one to each column), so
+ * that the Cholesky factor of the reduced Hessian, which it refuses as
+ * non-convex as soon as a pivot is not positive, survives the rounding of a
+ * singular one: some primal master problems of a bundle method, whose H is
+ * diagonal and singular, are refused, or stall, with a regularization below
+ * 1e-7. The value is absolute, and it changes the solution by as much relative
+ * to the curvature: a QP whose Hessian is not much larger than 1e-7 is not the
+ * QP it was, e.g., the dual master problem of a bundle method with t = 1e-6,
+ * whose Hessian is - t I on the direction, is solved with a step shorter by
+ * some 10%, which then violates the rows of the master, so that the bundle
+ * method never enters the domain of the function; even a Hessian of unit scale
+ * is perturbed by 1e-7, which is too much for some master problems. Such a QP
+ * needs qp_regularization_value 0 in the configuration (or a value scaled to
+ * its Hessian), with which the active set solves it whenever it can factorize
+ * the reduced Hessian, and otherwise fails, which leads to the attempts above,
+ * whose larger regularizations, which come only after a failure, are anyway
+ * multiplied by min{ 1 , min_j { |H_jj| : H_jj != 0 } }, so that an attempt on
+ * a tiny Hessian does not return as optimal the solution of another QP.
  *
  * A continuous problem (LP or QP) is checked to be unbounded if it has a
  * feasible point and a direction of recession d along which the objective
