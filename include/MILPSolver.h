@@ -1715,16 +1715,16 @@ class MILPSolver : public CDASolver
                  std::vector< double > * x = nullptr );
 
 /*--------------------------------------------------------------------------*/
- /// the bounds of the problem loaded, out of the vectors of MILPSolver
+ /// the bounds of the problem loaded, as the Block has them now
  /** Writes in \p cl and \p cu the bounds of the columns and in \p rl and
-  * \p ru the sides of the rows [see row_sides()] as lb, ub, sense, rhs and
-  * rngval have them now, i.e., with the Modification already processed,
-  * \p inf (with its sign) standing for an infinite one. This is for a
-  * back-end that loses the factorization of the kept basis when it
-  * digests the Modification in its own model [see move_basis()], and that
-  * checks, when it keeps the basis, that the bounds of its model are
-  * these. Returns false if the problem loaded has not \p nc columns and
-  * \p nr rows. */
+  * \p ru the sides of the rows [see row_bounds()] that the Block has now,
+  * in the order of the problem loaded [see problem_columns_rows()] and
+  * with the Modification already processed, \p inf (with its sign)
+  * standing for an infinite one. This is for a back-end that loses the
+  * factorization of the kept basis when it digests the Modification in
+  * its own model [see move_basis()], and that checks, when it keeps the
+  * basis, that the bounds of its model are these. Returns false if the
+  * problem loaded has not \p nc columns and \p nr rows. */
 
  bool problem_bounds( std::size_t nc , std::size_t nr , double inf ,
                       std::vector< double > & cl ,
@@ -2236,6 +2236,12 @@ class MILPSolver : public CDASolver
   * #kkt_residuals and returns the largest of them. */
 
  double check_kkt( void );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// the columns and the rows of the problem loaded, in its order
+
+ void problem_columns_rows( std::vector< ColVariable * > & cols ,
+                            std::vector< FRowConstraint * > & rows ) const;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
 
@@ -2919,6 +2925,14 @@ class MILPSolver : public CDASolver
  /// writes the bounds of the column \p col of \p var in lb and ub
 
  void read_column_bounds( const ColVariable & var , int col );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// the sides \p lo and \p hi of the row of \p con
+ /** A relaxed \p con is free, and one with LHS >= RHS has both sides at
+  * RHS [see track_inverted_row()]. */
+
+ static void row_bounds( const FRowConstraint & con , double & lo ,
+                         double & hi );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// writes the sides of the row \p row of \p con in sense, rhs, rngval

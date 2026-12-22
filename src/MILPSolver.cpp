@@ -834,6 +834,32 @@ double MILPSolver::get_problem_ub( const ColVariable & var ) const
 
 /*--------------------------------------------------------------------------*/
 
+void MILPSolver::problem_columns_rows( std::vector< ColVariable * > & cols ,
+				       std::vector< FRowConstraint * > & rows )
+ const
+{
+ cols.clear();
+ rows.clear();
+ for( auto qb : v_BFS ) {
+  for( const auto & group : qb->get_static_variable_groups() )
+   if( group )
+    group->for_each_as< ColVariable >( [ & cols ]( ColVariable & v ) {
+      cols.push_back( & v ); } );
+  for( const auto & group : qb->get_static_constraint_groups() )
+   if( group )
+    group->for_each_as< FRowConstraint >( [ & rows ]( FRowConstraint & c ) {
+      rows.push_back( & c ); } );
+  }
+ for( auto v : idx_to_dvar )
+  if( v )
+   cols.push_back( const_cast< ColVariable * >( v ) );
+ for( auto c : idx_to_dcon )
+  if( c )
+   rows.push_back( const_cast< FRowConstraint * >( c ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 double MILPSolver::check_kkt( void )
 {
  const double NaN = std::numeric_limits< double >::quiet_NaN();
@@ -853,25 +879,9 @@ double MILPSolver::check_kkt( void )
 	  ( v < l ? scale( l ) : scale( u ) ) );
   };
 
- // walk the columns and the rows of the problem in the order of the solver
  std::vector< ColVariable * > cols;
  std::vector< FRowConstraint * > rows;
- for( auto qb : v_BFS ) {
-  for( const auto & group : qb->get_static_variable_groups() )
-   if( group )
-    group->for_each_as< ColVariable >( [ & cols ]( ColVariable & v ) {
-      cols.push_back( & v ); } );
-  for( const auto & group : qb->get_static_constraint_groups() )
-   if( group )
-    group->for_each_as< FRowConstraint >( [ & rows ]( FRowConstraint & c ) {
-      rows.push_back( & c ); } );
-  }
- for( auto v : idx_to_dvar )
-  if( v )
-   cols.push_back( const_cast< ColVariable * >( v ) );
- for( auto c : idx_to_dcon )
-  if( c )
-   rows.push_back( const_cast< FRowConstraint * >( c ) );
+ problem_columns_rows( cols , rows );
 
  // primal residual - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
  bool mip = false;
@@ -1574,47 +1584,52 @@ void MILPSolver::read_column_bounds( const ColVariable & var , int col )
 
 /*--------------------------------------------------------------------------*/
 
+void MILPSolver::row_bounds( const FRowConstraint & con , double & lo ,
+			     double & hi )
+{
+ // a relaxed constraint is free, and LHS <= function <= RHS with LHS >= RHS
+ // is function = RHS [see track_inverted_row()]
+ lo = con.get_lhs();
+ hi = con.get_rhs();
+ if( con.is_relaxed() ) {
+  lo = - Inf< double >();
+  hi = Inf< double >();
+  }
+ else
+  if( lo >= hi )
+   lo = hi;
+ }
+
+/*--------------------------------------------------------------------------*/
+
 void MILPSolver::read_row_sides( const FRowConstraint & con , int row )
 {
- /* We need to define the sense of the constraint.
-  * In SMS++ FRowConstraints are defined as:
-  * LHS <= ( some function from Variables to reals ) <= RHS
-  * Here we rather use the rhs + rngval approach */
-
- auto con_lhs = con.get_lhs();
- auto con_rhs = con.get_rhs();
+ // the sides become sense, rhs and the range of the row: L for
+ // -inf <= function <= RHS, G for LHS <= function <= inf, E for
+ // LHS = RHS and R, with range = RHS - LHS, for the others
+ double lo , hi;
+ row_bounds( con , lo , hi );
  rngval[ row ] = 0;
  track_inverted_row( & con );
 
- if( con.is_relaxed() ) {  // a relaxed constraint becomes: function >= -Inf
-  sense[ row ] = 'L';
-  rhs[ row ] = Inf< double >();
+ if( lo == hi ) {
+  sense[ row ] = 'E';
+  rhs[ row ] = hi;
   }
  else
-  if( con_lhs >= con_rhs ) {
-   // LHS <= function <= RHS, with LHS = RHS becomes: function = RHS, and so
-   // does it with LHS > RHS, which f_inverted_rows records
-   // [see track_inverted_row()]
-   sense[ row ] = 'E';
-   rhs[ row ] = con_rhs;
+  if( lo == -Inf< double >() ) {
+   sense[ row ] = 'L';
+   rhs[ row ] = hi;
    }
   else
-   if( con_lhs == -Inf< double >() ) {
-    // -inf <= function <= RHS becomes: function <= RHS
-    sense[ row ] = 'L';
-    rhs[ row ] = con_rhs;
-    }
-   else if( con_rhs == Inf< double >() ) {
-    // LHS <= function <= inf becomes function >= LHS
+   if( hi == Inf< double >() ) {
     sense[ row ] = 'G';
-    rhs[ row ] = con_lhs;
+    rhs[ row ] = lo;
     }
    else {
-    // LHS <= function <= RHS becomes: LHS <= function <= LHS + (range),
-    // with range = RHS - LHS
     sense[ row ] = 'R';
-    rhs[ row ] = con_lhs;
-    rngval[ row ] = con_rhs - con_lhs;
+    rhs[ row ] = lo;
+    rngval[ row ] = hi - lo;
     }
  }
 
@@ -2772,9 +2787,12 @@ bool MILPSolver::problem_bounds( std::size_t nc , std::size_t nr ,
                                  std::vector< double > & rl ,
                                  std::vector< double > & ru ) const
 {
- if( ( nc != std::size_t( numcols ) ) || ( nr != std::size_t( numrows ) ) ||
-     ( lb.size() < nc ) || ( ub.size() < nc ) || ( sense.size() < nr ) ||
-     ( rhs.size() < nr ) || ( rngval.size() < nr ) )
+ // the bounds are read in the Block, since a back-end may have given back
+ // the vectors of MILPSolver after loading [see clear_problem()]
+ std::vector< ColVariable * > cols;
+ std::vector< FRowConstraint * > rows;
+ problem_columns_rows( cols , rows );
+ if( ( cols.size() != nc ) || ( rows.size() != nr ) )
   return( false );
 
  auto cap = [ inf ]( double v ) {
@@ -2788,15 +2806,17 @@ bool MILPSolver::problem_bounds( std::size_t nc , std::size_t nr ,
  cl.resize( nc );
  cu.resize( nc );
  for( std::size_t j = 0 ; j < nc ; ++j ) {
-  cl[ j ] = cap( lb[ j ] );
-  cu[ j ] = cap( ub[ j ] );
+  auto bd = MILPSolver::get_problem_bounds( * cols[ j ] );
+  fix_bounds( * cols[ j ] , bd );
+  cl[ j ] = cap( bd[ 0 ] );
+  cu[ j ] = cap( bd[ 1 ] );
   }
 
  rl.resize( nr );
  ru.resize( nr );
  for( std::size_t i = 0 ; i < nr ; ++i ) {
   double lo , hi;
-  row_sides( int( i ) , lo , hi );
+  row_bounds( * rows[ i ] , lo , hi );
   rl[ i ] = cap( lo );
   ru[ i ] = cap( hi );
   }
