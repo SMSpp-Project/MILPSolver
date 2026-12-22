@@ -398,7 +398,7 @@ void MILPSolver::load_problem( void )
 
    throw( std::invalid_argument(
               "MILPSolver::load_problem: static constraint is neither "
-              "FRowConstraint nor OneVarConstraint" ) );
+              "FRowConstraint, OneVarConstraint nor ConeConstraint" ) );
    }
 
   // Dynamic constraints
@@ -429,7 +429,7 @@ void MILPSolver::load_problem( void )
 
    throw( std::invalid_argument(
               "MILPSolver::load_problem: dynamic constraint is neither "
-              "FRowConstraint nor OneVarConstraint" ) );
+              "FRowConstraint, OneVarConstraint nor ConeConstraint" ) );
    }
 
   auto counter_static_lin_quad_row = [ this , & nst_linrow, & nst_quadrow ]
