@@ -1497,6 +1497,12 @@ class MILPSolver : public CDASolver
 /** @name Methods for handling parameters
  * @{ */
 
+ using CDASolver::set_par;  // restore the hidden overloaded methods
+ using CDASolver::get_int_par;
+ using CDASolver::get_dbl_par;
+ using CDASolver::get_str_par;
+ using CDASolver::get_vstr_par;
+
  /// sets an integer parameter with the given value
   /** Set the "int" parameters specific of MILPSolver, together with the
   * parameters of MILPSolver that various solver actually "listens to":

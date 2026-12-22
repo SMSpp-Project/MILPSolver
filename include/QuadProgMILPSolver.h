@@ -221,6 +221,10 @@ class QuadProgMILPSolver : public MILPRelaxationSolver
 /** @} ---------------------------------------------------------------------*/
 /*------------------ METHODS FOR HANDLING THE PARAMETERS -------------------*/
 /*--------------------------------------------------------------------------*/
+ using MILPRelaxationSolver::set_par;  // restore the hidden overloaded methods
+ using MILPRelaxationSolver::get_int_par;
+ using MILPRelaxationSolver::get_dbl_par;
+
 /** @name Handling the parameters of QuadProgMILPSolver
  *
  * Besides those of MILPSolver, only those of quadprog above are handled.

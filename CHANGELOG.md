@@ -417,6 +417,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `MILPSolver`, `MILPRelaxationSolver` and all the `:MILPSolver` of the
+  backends keep in view all the `set_par()` and `get_*_par()` of their base,
+  by index and by name, which those they redefine hid when the class is the
+  static type of the call (e.g., `set_par( "intMaxIter" , 5 )` did not
+  compile)
+
 - `HiGHSMILPSolver` multiplies the regularizations of the Hessian with
   which it solves again a continuous QP that HiGHS has not solved
   (`QPRegularization`, `QPRetryRegularization` and, if the configuration

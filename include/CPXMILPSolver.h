@@ -338,6 +338,13 @@ class CPXMILPSolver : public MILPRelaxationSolver {
 /** @name Methods for handling parameters
  * @{ */
 
+ using MILPRelaxationSolver::set_par;  // restore the hidden overloaded methods
+ using MILPRelaxationSolver::get_int_par;
+ using MILPRelaxationSolver::get_dbl_par;
+ using MILPRelaxationSolver::get_str_par;
+ using MILPRelaxationSolver::get_vint_par;
+ using MILPRelaxationSolver::get_vstr_par;
+
  /// sets an integer parameter with the given value
  /** Set the "int" parameters specific of CPXMILPSolver, together with the
   * parameters of MILPSolver that CPXMILPSolver actually "listens to" and all

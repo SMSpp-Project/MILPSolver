@@ -255,6 +255,11 @@ class PIPSMILPSolver : public MILPRelaxationSolver
  * not thread safe.
  * @{ */
 
+ using MILPRelaxationSolver::set_par;  // restore the hidden overloaded methods
+ using MILPRelaxationSolver::get_int_par;
+ using MILPRelaxationSolver::get_dbl_par;
+ using MILPRelaxationSolver::get_str_par;
+
  /// sets an integer parameter with the given value
  /** Sets an integer parameter with the given value. Besides the PIPS
   * options, the following MILPSolver / Solver parameters are mapped into

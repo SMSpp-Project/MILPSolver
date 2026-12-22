@@ -292,6 +292,8 @@ class MILPRelaxationSolver : public MILPSolver , public RelaxationSolver ,
  * @{ */
 
  using MILPSolver::set_par;  // keep the other set_par() visible
+ using MILPSolver::get_int_par;
+ using MILPSolver::get_str_par;
 
  void set_par( idx_type par , int value ) override;
 
