@@ -143,7 +143,7 @@ std::mutex MOSEKMILPSolver::f_env_mutex;
 /*--------------------------------------------------------------------------*/
 
 MOSEKMILPSolver::MOSEKMILPSolver( void ) :
- MILPSolver() , env( nullptr ) , task( nullptr ) ,
+ MILPRelaxationSolver() , env( nullptr ) , task( nullptr ) ,
  f_cb_bound( - Inf< double >() ) , f_cb_incumbent( Inf< double >() ) ,
  UpCutOff( Inf< double >() ) , LwCutOff( - Inf< double >() )
 {
@@ -225,6 +225,16 @@ void MOSEKMILPSolver::clear_problem( unsigned int what )
  check( MSK_putqobj( task , 0 , nullptr , nullptr , nullptr ) ,
 	"clear_problem" );
 
+ release_all_cones();
+ f_tau = -1;
+ f_tau_acc = -1;
+ f_tau_afe.clear();
+ f_tau_supp.clear();
+ f_tau_pos.clear();
+ f_tau_neg = 0;
+ f_tau_q.clear();
+ f_tau_r = 1;
+
  q_hessian.clear();
  q_hessian_nnz = 0;
  f_hessian_changed = false;
@@ -241,6 +251,46 @@ void MOSEKMILPSolver::load_problem( void )
 
  // the problems MOSEKMILPSolver does not take are refused before anything
  // reaches the task
+ if( ( numquadrows > 0 ) && ( ! v_cone.empty() ) )
+  refuse( "MOSEKMILPSolver::load_problem: quadratic rows together with "
+	  "ConeConstraint are not supported by MOSEK, use the cone form of "
+	  "the Block" );
+ if( ( ! v_cone.empty() ) && ( ! ndq_objective.empty() ) )
+  refuse( "MOSEKMILPSolver::load_problem: a non-diagonal quadratic "
+	  "Objective together with ConeConstraint is not supported by "
+	  "MOSEK" );
+
+ // with ConeConstraint, the support of the quadratic part of the Objective:
+ // the columns of the Variable of each DQuadFunction or QuadFunction, zero
+ // coefficients included, so that a coefficient that becomes 0 or comes
+ // back is changed in place [see f_tau]
+ f_tau = -1;
+ f_tau_supp.clear();
+ f_tau_pos.assign( numcols , -1 );
+ if( ! v_cone.empty() )
+  for( auto qb : v_BFS ) {
+   if( is_objective_excluded( qb ) )
+    continue;
+   auto o = memo_cast< const FRealObjective * >( qb->get_objective() );
+   if( ! o )
+    continue;
+   auto add = [ this ]( const auto * f ) {
+    for( const auto & el : f->get_v_var() ) {
+     const int j = index_of_variable( std::get< 0 >( el ) );
+     if( ( j >= 0 ) && ( j < numcols ) && ( f_tau_pos[ j ] < 0 ) ) {
+      f_tau_pos[ j ] = f_tau_supp.size();
+      f_tau_supp.push_back( j );
+      }
+     }
+    };
+   if( auto qf = memo_cast< const QuadFunction * >( o->get_function() ) )
+    add( qf );
+   else
+    if( auto df = memo_cast< const DQuadFunction * >( o->get_function() ) )
+     add( df );
+   }
+ if( ! f_tau_supp.empty() )
+  f_tau = numcols;
  for( int j = 0 ; j < numcols ; ++j )
   if( ( xctype[ j ] == 'S' ) || ( xctype[ j ] == 'N' ) )
    throw( std::invalid_argument(
@@ -271,8 +321,9 @@ void MOSEKMILPSolver::load_problem( void )
 
  if( numrows > 0 )
   check( MSK_appendcons( task , numrows ) , "load_problem" );
- if( numcols > 0 )
-  check( MSK_appendvars( task , numcols ) , "load_problem" );
+ if( numcols + ( f_tau >= 0 ) > 0 )
+  check( MSK_appendvars( task , numcols + ( f_tau >= 0 ) ) ,
+	 "load_problem" );
 
  if( numcols > 0 ) {
   check( MSK_putcslice( task , 0 , numcols , objective.data() ) ,
@@ -350,7 +401,9 @@ void MOSEKMILPSolver::load_problem( void )
 			       bu.data() ) , "load_problem" );
   }
 
- // the quadratic part of the objective
+ // the quadratic part of the objective, written as the cone of tau if
+ // there is a ConeConstraint
+ load_tau();
  generate_qobj_hessian();
  pass_hessian();
 
@@ -381,6 +434,14 @@ void MOSEKMILPSolver::load_problem( void )
     MSK_putconname( task , i , rowname[ i ] );
   }
 
+ // the ConeConstraint, in the ACC that the previous problem has left and
+ // that clear_problem() has made free
+ if( ! v_cone.empty() ) {
+  std::vector< int > slots( v_cone.size() );
+  std::iota( slots.begin() , slots.end() , 0 );
+  add_cones( slots );
+  }
+
  f_soltype = MSK_SOL_ITR;
 
  // the base representation isn't needed anymore
@@ -400,6 +461,16 @@ int MOSEKMILPSolver::guts_of_compute( void )
 
  // the changes to the quadratic objective go to MOSEK in one go
  pass_hessian();
+ scale_tau();
+
+ // the cone of tau holds only for a convex objective, which MOSEK would
+ // otherwise check [see f_tau]: one that is not is never solved as another
+ if( ( f_tau >= 0 ) && ( f_tau_neg > 0 ) ) {
+  if( f_log && ( log_verbosity >= 1 ) )
+   *f_log << "MOSEKMILPSolver::guts_of_compute: an objective that is not "
+	  << "convex, which MOSEK does not take" << std::endl;
+  return( sol_status = kError );
+  }
 
  if( ! output_file.empty() )
   write_lp( output_file );
@@ -451,7 +522,11 @@ int MOSEKMILPSolver::guts_of_compute( void )
   }
 
  MSKrescodee trm = MSK_RES_OK;
- MSKrescodee r = MSK_optimizetrm( task , & trm );
+ const auto optimize = [ & ] {
+  PhaseTimer timer( *this , ePhaseSolve );
+  return( MSK_optimizetrm( task , & trm ) );
+  };
+ MSKrescodee r = optimize();
 
  if( ipm_fallback_set ) {
   MSK_putintparam( task , MSK_IPAR_SIM_MAX_ITERATIONS , sim_limit );
@@ -461,7 +536,7 @@ int MOSEKMILPSolver::guts_of_compute( void )
    MSK_getintinf( task , MSK_IINF_SIM_DUAL_ITER , & dual );
    elapsed_iter += long( prim ) + dual;
    MSK_putintparam( task , MSK_IPAR_OPTIMIZER , MSK_OPTIMIZER_INTPNT );
-   r = MSK_optimizetrm( task , & trm );
+   r = optimize();
    MSK_putintparam( task , MSK_IPAR_OPTIMIZER , optimizer );
    }
   }
@@ -488,7 +563,7 @@ int MOSEKMILPSolver::guts_of_compute( void )
    shift += d;
    f_hessian_full = true;
    pass_hessian();
-   r = MSK_optimizetrm( task , & trm );
+   r = optimize();
    if( ! refused( r ) )
     break;
    }
@@ -513,25 +588,32 @@ int MOSEKMILPSolver::guts_of_compute( void )
   elapsed_iter += long( prim ) + dual + ipm;
   }
 
- // the solution to read: the integer one of a MIP, the basic one if the
- // solve has produced one, which the simplex algorithms and the basis
- // identification after the interior point do, the interior point one
- // otherwise
+ // the solution to read: the integer one of a MIP, the interior point one
+ // of a conic problem, i.e., one with an ACC, which only the interior point
+ // solves (a basic one may be left there by a previous solve), the basic
+ // one if the solve has produced one, which the simplex algorithms and the
+ // basis identification after the interior point do, the interior point
+ // one otherwise
  MSKbooleant def = 0;
+ MSKint64t nacc = 0;
+ MSK_getnumacc( task , & nacc );
  if( mip )
   f_soltype = MSK_SOL_ITG;
  else
-  if( ( MSK_solutiondef( task , MSK_SOL_BAS , & def ) == MSK_RES_OK ) &&
-      def ) {
-   MSKsolstae sta = MSK_SOL_STA_UNKNOWN;
-   MSK_getsolsta( task , MSK_SOL_BAS , & sta );
-   MSKbooleant itr = 0;
-   MSK_solutiondef( task , MSK_SOL_ITR , & itr );
-   f_soltype = ( ( sta != MSK_SOL_STA_UNKNOWN ) || ( ! itr ) ) ?
-               MSK_SOL_BAS : MSK_SOL_ITR;
-   }
-  else
+  if( nacc > 0 )
    f_soltype = MSK_SOL_ITR;
+  else
+   if( ( MSK_solutiondef( task , MSK_SOL_BAS , & def ) == MSK_RES_OK ) &&
+       def ) {
+    MSKsolstae sta = MSK_SOL_STA_UNKNOWN;
+    MSK_getsolsta( task , MSK_SOL_BAS , & sta );
+    MSKbooleant itr = 0;
+    MSK_solutiondef( task , MSK_SOL_ITR , & itr );
+    f_soltype = ( ( sta != MSK_SOL_STA_UNKNOWN ) || ( ! itr ) ) ?
+                MSK_SOL_BAS : MSK_SOL_ITR;
+    }
+   else
+    f_soltype = MSK_SOL_ITR;
 
  sol_status = decode_status( r , trm );
  return( sol_status );
@@ -859,9 +941,11 @@ bool MOSEKMILPSolver::has_var_solution( void )
 
 void MOSEKMILPSolver::get_var_solution( Configuration * solc )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  std::vector< double > x( numcols , 0 );
  if( numcols > 0 )
-  check( MSK_getxx( task , f_soltype , x.data() ) , "get_var_solution" );
+  check( MSK_getxxslice( task , f_soltype , 0 , numcols , x.data() ) ,
+	 "get_var_solution" );
 
  MILPSolver::write_var_solution( x , solc );
  }
@@ -886,7 +970,8 @@ void MOSEKMILPSolver::get_var_direction( Configuration * dirc )
  // the solution
  std::vector< double > x( numcols , 0 );
  if( numcols > 0 )
-  check( MSK_getxx( task , f_soltype , x.data() ) , "get_var_direction" );
+  check( MSK_getxxslice( task , f_soltype , 0 , numcols , x.data() ) ,
+	 "get_var_direction" );
 
  MILPSolver::write_var_solution( x , dirc );
  }
@@ -920,6 +1005,7 @@ bool MOSEKMILPSolver::is_dual_feasible( void )
 
 void MOSEKMILPSolver::get_dual_solution( Configuration * solc )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  if( int_vars > 0 )
   throw( std::logic_error( "MOSEKMILPSolver::get_dual_solution: "
 			   "no dual solution for a MIP" ) );
@@ -936,6 +1022,7 @@ void MOSEKMILPSolver::get_dual_solution( Configuration * solc )
 	 "get_dual_solution" );
 
  MILPSolver::write_dual_solution( pi , rc , solc );
+ get_cone_duals( nullptr );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -968,8 +1055,10 @@ void MOSEKMILPSolver::get_dual_direction( Configuration * dirc )
 
  std::vector< double > slx( numcols , 0 ) , sux( numcols , 0 );
  if( numcols > 0 ) {
-  check( MSK_getslx( task , f_soltype , slx.data() ) , "get_dual_direction" );
-  check( MSK_getsux( task , f_soltype , sux.data() ) , "get_dual_direction" );
+  check( MSK_getslxslice( task , f_soltype , 0 , numcols , slx.data() ) ,
+	 "get_dual_direction" );
+  check( MSK_getsuxslice( task , f_soltype , 0 , numcols , sux.data() ) ,
+	 "get_dual_direction" );
   }
 
  // the value of the certificate, over the finite sides
@@ -1023,6 +1112,10 @@ void MOSEKMILPSolver::get_dual_direction( Configuration * dirc )
    }
   }
 
+ // the ConeConstraint: - F' doty in the multipliers of the columns, and
+ // - g' doty in the value
+ value -= get_cone_duals( & dj );
+
  f_dual_direction_value = value;
 
  MILPSolver::write_dual_solution( y , dj , dirc );
@@ -1038,7 +1131,7 @@ void MOSEKMILPSolver::write_lp( const std::string & filename )
  // none is written as an LP
  std::string name = filename;
  if( name.find_last_of( '.' ) == std::string::npos )
-  name += ".lp";
+  name += has_cones() ? ".ptf" : ".lp";
 
  // names the LP format does not take (say, with brackets) are replaced by
  // the generic ones MOSEK makes up
@@ -1162,7 +1255,7 @@ void MOSEKMILPSolver::add_mip_starts(
  std::vector< double > x( numcols , 0 );
  MSKbooleant def = 0;
  if( ( MSK_solutiondef( task , MSK_SOL_ITG , & def ) == MSK_RES_OK ) && def )
-  MSK_getxx( task , MSK_SOL_ITG , x.data() );
+  MSK_getxxslice( task , MSK_SOL_ITG , 0 , numcols , x.data() );
 
  const auto & idx = varidxs[ 0 ];
  const auto & val = varvalues[ 0 ];
@@ -1170,7 +1263,8 @@ void MOSEKMILPSolver::add_mip_starts(
   if( ( idx[ k ] >= 0 ) && ( idx[ k ] < numcols ) )
    x[ idx[ k ] ] = val[ k ];
 
- check( MSK_putxx( task , MSK_SOL_ITG , x.data() ) , "add_mip_starts" );
+ check( MSK_putxxslice( task , MSK_SOL_ITG , 0 , numcols , x.data() ) ,
+	"add_mip_starts" );
  check( MSK_putintparam( task , MSK_IPAR_MIO_CONSTRUCT_SOL , MSK_ON ) ,
 	"add_mip_starts" );
  }
@@ -1212,6 +1306,14 @@ void MOSEKMILPSolver::objective_modification( const ObjectiveMod * mod )
 {
  // call the method of MILPSolver to update sense direction
  MILPSolver::objective_modification( mod );
+
+ // the cost of tau and the entries of its cone have the sign of the sense
+ if( f_tau >= 0 ) {
+  check( MSK_putcj( task , f_tau , objsense == -1 ? -1 : 1 ) ,
+	 "objective_modification" );
+  f_hessian_full = true;
+  f_hessian_changed = true;
+  }
 
  switch( mod->type() ) {
   case( ObjectiveMod::eSetMin ):
@@ -1416,7 +1518,7 @@ bool MOSEKMILPSolver::change_coefficients(
      rows.push_back( row );
      cols.push_back( index_of_variable( var ) );
      vals.push_back( cp[ idx ].second *
-                     variable_weight( cp[ idx ].first , con ) );
+                     constraints_weight( cp[ idx ].first , con ) );
      }
 
    continue;
@@ -1850,7 +1952,7 @@ void MOSEKMILPSolver::constraint_function_modification(
    cols.push_back( index_of_variable(
                                static_cast< const ColVariable * >( v ) ) );
    vals.push_back( cp[ idx ].second *
-                   variable_weight( cp[ idx ].first , con ) );
+                   constraints_weight( cp[ idx ].first , con ) );
    }
 
  if( ! rows.empty() )
@@ -2034,7 +2136,7 @@ void MOSEKMILPSolver::constraint_fvars_modification(
    if( mod->added() ) {
     auto idx = lf->is_active( var );
     value = idx < nav ?
-            lf->get_coefficient( idx ) * variable_weight( var , con ) : 0;
+            lf->get_coefficient( idx ) * constraints_weight( var , con ) : 0;
     }
    rows.push_back( cidx );
    cols.push_back( vidx );
@@ -2128,6 +2230,13 @@ void MOSEKMILPSolver::add_dynamic_variables(
 {
  if( vars.empty() )
   return;
+
+ // a column would come after tau, which is the last one: the problem is
+ // loaded again, with tau last
+ if( f_tau >= 0 ) {
+  f_reset = true;
+  return;
+  }
 
  // the columns are appended at the end of the task, in the order of vars,
  // which is the one the dictionaries give them
@@ -2236,6 +2345,12 @@ void MOSEKMILPSolver::remove_dynamic_variables(
  if( vars.empty() )
   return;
 
+ // as in add_dynamic_variables(), the index of tau would change
+ if( f_tau >= 0 ) {
+  f_reset = true;
+  return;
+  }
+
  // the columns to delete, with the indices of the task as it is now
  std::vector< int > del;
  del.reserve( vars.size() );
@@ -2285,6 +2400,464 @@ void MOSEKMILPSolver::remove_dynamic_bound( const OneVarConstraint * con )
 /*------------------- METHODS FOR HANDLING THE PARAMETERS ------------------*/
 /*--------------------------------------------------------------------------*/
 
+void MOSEKMILPSolver::dynamic_modification( const BlockModAD * mod )
+{
+ if( ( numquadrows > 0 ) && is_cone_mod( mod ) && mod->is_added() )
+  throw( std::invalid_argument( "MOSEKMILPSolver::dynamic_modification: "
+   "quadratic rows together with ConeConstraint are not supported by "
+   "MOSEK, use the cone form of the Block" ) );
+
+ // a quadratic Objective given to MOSEK as such is to be written as the
+ // cone of tau [see f_tau], which loading the problem again does
+ if( ( f_tau < 0 ) && ( q_hessian_nnz > 0 ) && is_cone_mod( mod ) &&
+     mod->is_added() ) {
+  f_reset = true;
+  return;
+  }
+ MILPSolver::dynamic_modification( mod );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+MSKint64t MOSEKMILPSolver::cone_domain( const ConeConstraint & c )
+{
+ const MSKint64t k = c.get_dimension();
+ if( c.is_relaxed() ) {
+  auto it = m_free_domain.find( k );
+  if( it != m_free_domain.end() )
+   return( it->second );
+  MSKint64t dom = 0;
+  check( MSK_appendrdomain( task , k , & dom ) , "cone_domain" );
+  m_free_domain.emplace( k , dom );
+  return( dom );
+  }
+
+ const int kind = c.get_cone_kind();
+ double par = 0;
+ if( kind == ConeConstraint::ePowerCone )
+  par = static_cast< const PowerConeConstraint & >( c ).get_alpha();
+ const auto key = std::make_tuple( kind , k , par );
+ auto it = m_domain.find( key );
+ if( it != m_domain.end() )
+  return( it->second );
+
+ MSKint64t dom = 0;
+ switch( kind ) {
+  case( ConeConstraint::eSOCone ):
+   check( MSK_appendquadraticconedomain( task , k , & dom ) , "cone_domain" );
+   break;
+  case( ConeConstraint::eRotatedSOCone ):
+   check( MSK_appendrquadraticconedomain( task , k , & dom ) ,
+	  "cone_domain" );
+   break;
+  case( ConeConstraint::eExpCone ):
+   check( MSK_appendprimalexpconedomain( task , & dom ) , "cone_domain" );
+   break;
+  case( ConeConstraint::ePowerCone ): {
+   const double alpha[ 2 ] = { par , 1 - par };
+   check( MSK_appendprimalpowerconedomain( task , k , 2 , alpha , & dom ) ,
+	  "cone_domain" );
+   break;
+   }
+  default:
+   throw( std::logic_error( "MOSEKMILPSolver::cone_domain: unknown cone" ) );
+  }
+ m_domain.emplace( key , dom );
+ return( dom );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MOSEKMILPSolver::release_all_cones( void )
+{
+ // every ACC of the task gets the free domain, and every row of F is
+ // emptied, with its g zeroed
+ MSKint64t nacc = 0;
+ MSKint64t nafe = 0;
+ MSK_getnumacc( task , & nacc );
+ MSK_getnumafe( task , & nafe );
+
+ v_free_acc.clear();
+ v_free_afe.clear();
+ v_slot_acc.clear();
+ for( MSKint64t a = 0 ; a < nacc ; ++a ) {
+  const auto & afe = v_acc_afe[ a ];
+  auto it = m_free_domain.find( afe.size() );
+  MSKint64t dom = 0;
+  if( it != m_free_domain.end() )
+   dom = it->second;
+  else {
+   check( MSK_appendrdomain( task , afe.size() , & dom ) ,
+	  "release_all_cones" );
+   m_free_domain.emplace( afe.size() , dom );
+   }
+  check( MSK_putacc( task , a , dom , afe.size() , afe.data() , nullptr ) ,
+	 "release_all_cones" );
+  }
+ // the last ones first, so that they are taken in increasing order
+ for( MSKint64t a = nacc ; a-- > 0 ; )
+  v_free_acc.push_back( a );
+
+ if( nafe > 0 ) {
+  std::vector< MSKint64t > afe( nafe );
+  std::iota( afe.begin() , afe.end() , 0 );
+  check( MSK_emptyafefrowlist( task , nafe , afe.data() ) ,
+	 "release_all_cones" );
+  std::vector< double > zero( nafe , 0 );
+  check( MSK_putafeglist( task , nafe , afe.data() , zero.data() ) ,
+	 "release_all_cones" );
+  for( MSKint64t r = nafe ; r-- > 0 ; )
+   v_free_afe.push_back( r );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MOSEKMILPSolver::add_cones( const std::vector< int > & slots )
+{
+ put_cones( slots , true );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MOSEKMILPSolver::change_cones( const std::vector< int > & slots )
+{
+ put_cones( slots , false );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MOSEKMILPSolver::put_cones( const std::vector< int > & slots ,
+				 bool fresh )
+{
+ if( v_slot_acc.size() < v_cone.size() )
+  v_slot_acc.resize( v_cone.size() , -1 );
+
+ // the rows of F of each cone, its own ones if it has an ACC, as many as
+ // its dimension, taken from the free ones and then appended
+ std::vector< MSKint64t > afe;        // all the rows, cone after cone
+ std::vector< MSKint32t > nnz;        // the nonzeros of each row
+ std::vector< MSKint64t > ptr;        // the start of each row
+ std::vector< MSKint32t > ind;        // the columns
+ std::vector< double > val;           // the coefficients
+ std::vector< double > g;             // the constants
+ std::vector< MSKint64t > dom;        // the domain of each cone
+ std::vector< MSKint64t > first;      // where its rows start in afe
+ std::vector< int > beg , cind;
+ std::vector< double > cval , cg;
+ MSKint64t nafe = 0;
+ MSK_getnumafe( task , & nafe );
+ MSKint64t appended = 0;
+
+ for( auto slot : slots ) {
+  const auto c = v_cone[ slot ];
+  const MSKint64t k = c->get_dimension();
+  cone_map( slot , beg , cind , cval , cg );
+
+  first.push_back( afe.size() );
+  const MSKint64t acc = fresh ? -1 : v_slot_acc[ slot ];
+  if( acc >= 0 ) {
+   // a changed cone keeps its rows, as many as its dimension
+   auto & mine = v_acc_afe[ acc ];
+   while( MSKint64t( mine.size() ) > k ) {
+    v_free_afe.push_back( mine.back() );
+    mine.pop_back();
+    }
+   afe.insert( afe.end() , mine.begin() , mine.end() );
+   }
+  for( MSKint64t i = afe.size() - first.back() ; i < k ; ++i )
+   if( ! v_free_afe.empty() ) {
+    afe.push_back( v_free_afe.back() );
+    v_free_afe.pop_back();
+    }
+   else
+    afe.push_back( nafe + appended++ );
+
+  for( MSKint64t i = 0 ; i < k ; ++i ) {
+   ptr.push_back( ind.size() + beg[ i ] );
+   nnz.push_back( beg[ i + 1 ] - beg[ i ] );
+   }
+  ind.insert( ind.end() , cind.begin() , cind.end() );
+  val.insert( val.end() , cval.begin() , cval.end() );
+  g.insert( g.end() , cg.begin() , cg.end() );
+  dom.push_back( cone_domain( *c ) );
+  }
+
+ if( appended > 0 )
+  check( MSK_appendafes( task , appended ) , "put_cones" );
+ if( ! afe.empty() ) {
+  check( MSK_putafefrowlist( task , afe.size() , afe.data() , nnz.data() ,
+			     ptr.data() , ind.size() , ind.data() ,
+			     val.data() ) , "put_cones" );
+  check( MSK_putafeglist( task , afe.size() , afe.data() , g.data() ) ,
+	 "put_cones" );
+  }
+
+ // the ACC: the cone's own, a free one, or a new one, these appended in one
+ // call
+ std::vector< MSKint64t > ndom , nafe_list;
+ std::vector< int > nslot;
+ for( std::size_t i = 0 ; i < slots.size() ; ++i ) {
+  const int slot = slots[ i ];
+  const MSKint64t k = v_cone[ slot ]->get_dimension();
+  const MSKint64t * rows = afe.data() + first[ i ];
+  MSKint64t acc = fresh ? -1 : v_slot_acc[ slot ];
+  if( ( acc < 0 ) && ( ! v_free_acc.empty() ) ) {
+   acc = v_free_acc.back();
+   v_free_acc.pop_back();
+   }
+  if( acc >= 0 ) {
+   check( MSK_putacc( task , acc , dom[ i ] , k , rows , nullptr ) ,
+	  "put_cones" );
+   v_acc_afe[ acc ].assign( rows , rows + k );
+   v_slot_acc[ slot ] = acc;
+   }
+  else {
+   ndom.push_back( dom[ i ] );
+   nafe_list.insert( nafe_list.end() , rows , rows + k );
+   nslot.push_back( slot );
+   }
+  }
+
+ if( ! nslot.empty() ) {
+  MSKint64t nacc = 0;
+  MSK_getnumacc( task , & nacc );
+  check( MSK_appendaccs( task , ndom.size() , ndom.data() ,
+			 nafe_list.size() , nafe_list.data() , nullptr ) ,
+	 "put_cones" );
+  std::size_t pos = 0;
+  for( auto slot : nslot ) {
+   const auto k = v_cone[ slot ]->get_dimension();
+   v_acc_afe.emplace_back( nafe_list.begin() + pos ,
+			   nafe_list.begin() + pos + k );
+   pos += k;
+   v_slot_acc[ slot ] = nacc++;
+   }
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MOSEKMILPSolver::take_afes( MSKint64t k ,
+				 std::vector< MSKint64t > & rows )
+{
+ rows.clear();
+ for( ; ( MSKint64t( rows.size() ) < k ) && ( ! v_free_afe.empty() ) ; ) {
+  rows.push_back( v_free_afe.back() );
+  v_free_afe.pop_back();
+  }
+ if( MSKint64t( rows.size() ) < k ) {
+  MSKint64t nafe = 0;
+  MSK_getnumafe( task , & nafe );
+  const MSKint64t more = k - rows.size();
+  check( MSK_appendafes( task , more ) , "take_afes" );
+  for( MSKint64t r = 0 ; r < more ; ++r )
+   rows.push_back( nafe + r );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+
+MSKint64t MOSEKMILPSolver::take_acc( MSKint64t dom ,
+				     const std::vector< MSKint64t > & rows )
+{
+ MSKint64t acc = 0;
+ if( ! v_free_acc.empty() ) {
+  acc = v_free_acc.back();
+  v_free_acc.pop_back();
+  check( MSK_putacc( task , acc , dom , rows.size() , rows.data() ,
+		     nullptr ) , "take_acc" );
+  v_acc_afe[ acc ] = rows;
+  return( acc );
+  }
+ MSK_getnumacc( task , & acc );
+ check( MSK_appendacc( task , dom , rows.size() , rows.data() , nullptr ) ,
+	"take_acc" );
+ v_acc_afe.push_back( rows );
+ return( acc );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MOSEKMILPSolver::load_tau( void )
+{
+ f_tau_acc = -1;
+ f_tau_afe.clear();
+ f_tau_neg = 0;
+ f_tau_q.clear();
+ f_tau_r = 1;
+ if( f_tau < 0 )
+  return;
+
+ // the column, free, with cost s
+ check( MSK_putvarbound( task , f_tau , MSK_BK_FR , - MSK_INFINITY ,
+			 MSK_INFINITY ) , "load_tau" );
+ check( MSK_putcj( task , f_tau , objsense == -1 ? -1 : 1 ) , "load_tau" );
+
+ // the cone ( tau , 1/2 , ... ), the entries of the support being written
+ // by pass_tau()
+ const MSKint64t k = f_tau_supp.size() + 2;
+ take_afes( k , f_tau_afe );
+ const MSKint32t col = f_tau;
+ const double one = 1;
+ const double half = 0.5;
+ check( MSK_putafefentrylist( task , 1 , f_tau_afe.data() , & col , & one ) ,
+	"load_tau" );
+ check( MSK_putafeglist( task , 1 , f_tau_afe.data() + 1 , & half ) ,
+	"load_tau" );
+
+ MSKint64t dom = 0;
+ const auto key = std::make_tuple( int( ConeConstraint::eRotatedSOCone ) ,
+				   k , 0.0 );
+ if( auto it = m_domain.find( key ) ; it != m_domain.end() )
+  dom = it->second;
+ else {
+  check( MSK_appendrquadraticconedomain( task , k , & dom ) , "load_tau" );
+  m_domain.emplace( key , dom );
+  }
+ f_tau_acc = take_acc( dom , f_tau_afe );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MOSEKMILPSolver::pass_tau( void )
+{
+ // q_j is half the diagonal of q_hessian, which has nothing else [see
+ // mark_hessian()]; sqrt( s q_j ) is written only for s q_j >= 0, since a
+ // nonconvex objective is not to be solved as another one, and those that
+ // are below 0 beyond the rounding are counted [see guts_of_compute()]
+ const double s = ( objsense == -1 ) ? -1 : 1;
+ const std::size_t n = f_tau_supp.size();
+ std::vector< double > q( n , 0 );
+ double big = 0;
+ for( std::size_t i = 0 ; i < n ; ++i ) {
+  const int j = f_tau_supp[ i ];
+  if( j < int( q_hessian.size() ) )
+   for( const auto & e : q_hessian[ j ] ) {
+    if( e.first != j )
+     throw( std::logic_error( "MOSEKMILPSolver::pass_tau: an off-diagonal "
+			      "term with ConeConstraint" ) );
+    q[ i ] = s * e.second / 2;
+    }
+  big = std::max( big , std::abs( q[ i ] ) );
+  }
+
+ f_tau_neg = 0;
+ std::vector< double > val( n );
+ for( std::size_t i = 0 ; i < n ; ++i ) {
+  if( q[ i ] < - 1e-12 * big )
+   ++f_tau_neg;
+  val[ i ] = std::sqrt( std::max( 0.0 , q[ i ] ) );
+  }
+ f_tau_q = q;
+
+ if( n > 0 )
+  check( MSK_putafefentrylist( task , n , f_tau_afe.data() + 2 ,
+			       f_tau_supp.data() , val.data() ) ,
+	 "pass_tau" );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MOSEKMILPSolver::scale_tau( void )
+{
+ if( ( f_tau < 0 ) || ( f_tau_afe.size() < 2 ) )
+  return;
+
+ // sum_j s q_j x_j^2 at the values of the ColVariable in the Block
+ double est = 0;
+ for( std::size_t i = 0 ; i < f_tau_supp.size() ; ++i )
+  if( i < f_tau_q.size() )
+   if( auto var = variable_with_index( f_tau_supp[ i ] ) ) {
+    const double x = var->get_value();
+    if( std::isfinite( x ) )
+     est += std::max( 0.0 , f_tau_q[ i ] ) * x * x;
+    }
+
+ const double r = ( est > 0 ) ? std::sqrt( 2 * est ) : 1;
+ if( ( r < 4 * f_tau_r ) && ( r > f_tau_r / 4 ) )
+  return;
+
+ // ( tau / r , r / 2 , ... ): 2 ( tau / r ) ( r / 2 ) = tau
+ f_tau_r = r;
+ const MSKint32t col = f_tau;
+ const double inv = 1 / r;
+ const double half = r / 2;
+ check( MSK_putafefentrylist( task , 1 , f_tau_afe.data() , & col ,
+			      & inv ) , "scale_tau" );
+ check( MSK_putafeglist( task , 1 , f_tau_afe.data() + 1 , & half ) ,
+	"scale_tau" );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MOSEKMILPSolver::release_cone( int slot )
+{
+ const MSKint64t acc = v_slot_acc[ slot ];
+ if( acc < 0 )
+  return;
+ auto & afe = v_acc_afe[ acc ];
+ const MSKint64t k = afe.size();
+
+ auto it = m_free_domain.find( k );
+ MSKint64t dom = 0;
+ if( it != m_free_domain.end() )
+  dom = it->second;
+ else {
+  check( MSK_appendrdomain( task , k , & dom ) , "release_cone" );
+  m_free_domain.emplace( k , dom );
+  }
+ check( MSK_putacc( task , acc , dom , k , afe.data() , nullptr ) ,
+	"release_cone" );
+ if( k > 0 ) {
+  check( MSK_emptyafefrowlist( task , k , afe.data() ) , "release_cone" );
+  std::vector< double > zero( k , 0 );
+  check( MSK_putafeglist( task , k , afe.data() , zero.data() ) ,
+	 "release_cone" );
+  }
+
+ v_free_afe.insert( v_free_afe.end() , afe.begin() , afe.end() );
+ v_free_acc.push_back( acc );
+ v_slot_acc[ slot ] = -1;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+double MOSEKMILPSolver::get_cone_duals( std::vector< double > * dj )
+{
+ double gd = 0;
+ std::vector< double > doty;
+ std::vector< int > beg , ind;
+ std::vector< double > val , g;
+ for( std::size_t slot = 0 ; slot < v_cone.size() ; ++slot ) {
+  auto c = memo_cast< VectorConeConstraint * >( v_cone[ slot ] );
+  if( ( ! c ) || ( slot >= v_slot_acc.size() ) || ( v_slot_acc[ slot ] < 0 ) )
+   continue;
+  if( c->is_relaxed() ) {
+   c->set_dual( nullptr );
+   continue;
+   }
+  const auto k = c->get_dimension();
+  doty.resize( k );
+  check( MSK_getaccdoty( task , f_soltype , v_slot_acc[ slot ] ,
+			 doty.data() ) , "get_cone_duals" );
+  if( dj ) {
+   cone_map( slot , beg , ind , val , g );
+   for( Index i = 0 ; i < k ; ++i ) {
+    gd += g[ i ] * doty[ i ];
+    for( int p = beg[ i ] ; p < beg[ i + 1 ] ; ++p )
+     ( *dj )[ ind[ p ] ] -= val[ p ] * doty[ i ];
+    }
+   }
+  for( auto & d : doty )
+   d = - d;
+  c->set_dual( doty );
+  }
+ return( gd );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 std::string MOSEKMILPSolver::msk_int_par_map( idx_type par ) const
 {
  switch( par ) {
@@ -2312,7 +2885,8 @@ std::vector< std::string > MOSEKMILPSolver::msk_dbl_par_map( idx_type par )
   case( dblAbsAcc ):  return( v_str{ "MSK_DPAR_MIO_TOL_ABS_GAP" } );
   case( dblFAccSol ):
    return( v_str{ "MSK_DPAR_INTPNT_TOL_PFEAS" ,
-		  "MSK_DPAR_INTPNT_QO_TOL_PFEAS" , "MSK_DPAR_BASIS_TOL_X" ,
+		  "MSK_DPAR_INTPNT_QO_TOL_PFEAS" ,
+		  "MSK_DPAR_INTPNT_CO_TOL_PFEAS" , "MSK_DPAR_BASIS_TOL_X" ,
 		  "MSK_DPAR_MIO_TOL_FEAS" } );
   case( dblIntFeasTol ):
    return( v_str{ "MSK_DPAR_MIO_TOL_ABS_RELAX_INT" } );
@@ -2346,7 +2920,7 @@ void MOSEKMILPSolver::set_par( idx_type par , int value )
   return;
   }
 
- MILPSolver::set_par( par , value );
+ MILPRelaxationSolver::set_par( par , value );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
@@ -2377,7 +2951,7 @@ void MOSEKMILPSolver::set_par( idx_type par , double value )
   return;
   }
 
- MILPSolver::set_par( par , value );
+ MILPRelaxationSolver::set_par( par , value );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
@@ -2410,14 +2984,14 @@ void MOSEKMILPSolver::set_par( idx_type par , std::string && value )
   return;
   }
 
- MILPSolver::set_par( par , std::move( value ) );
+ MILPRelaxationSolver::set_par( par , std::move( value ) );
  }
 
 /*--------------------------------------------------------------------------*/
 
 Solver::idx_type MOSEKMILPSolver::get_num_int_par( void ) const {
- return( MILPSolver::get_num_int_par()
-	 + intLastAlgParMOSEKS - intLastAlgParMILP );
+ return( MILPRelaxationSolver::get_num_int_par()
+	 + intLastAlgParMOSEKS - intLastAlgParMRS );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
@@ -2430,8 +3004,8 @@ Solver::idx_type MOSEKMILPSolver::get_num_dbl_par( void ) const {
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
 
 Solver::idx_type MOSEKMILPSolver::get_num_str_par( void ) const {
- return( MILPSolver::get_num_str_par()
-	 + strLastAlgParMOSEKS - strLastAlgParMILP );
+ return( MILPRelaxationSolver::get_num_str_par()
+	 + strLastAlgParMOSEKS - strLastAlgParMRS );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2488,7 +3062,7 @@ int MOSEKMILPSolver::get_dflt_int_par( idx_type par ) const
     return( value );
    }
 
- return( MILPSolver::get_dflt_int_par( par ) );
+ return( MILPRelaxationSolver::get_dflt_int_par( par ) );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
@@ -2537,7 +3111,7 @@ const std::string & MOSEKMILPSolver::get_dflt_str_par( idx_type par ) const
   return( value );
   }
 
- return( MILPSolver::get_dflt_str_par( par ) );
+ return( MILPRelaxationSolver::get_dflt_str_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2554,7 +3128,7 @@ int MOSEKMILPSolver::get_int_par( idx_type par ) const
    return( value );
   }
 
- return( MILPSolver::get_int_par( par ) );
+ return( MILPRelaxationSolver::get_int_par( par ) );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
@@ -2606,7 +3180,7 @@ const std::string & MOSEKMILPSolver::get_str_par( idx_type par ) const
   return( value );
   }
 
- return( MILPSolver::get_str_par( par ) );
+ return( MILPRelaxationSolver::get_str_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2614,7 +3188,7 @@ const std::string & MOSEKMILPSolver::get_str_par( idx_type par ) const
 Solver::idx_type MOSEKMILPSolver::int_par_str2idx(
 					     const std::string & name ) const
 {
- idx_type idx = MILPSolver::int_par_str2idx( name );
+ idx_type idx = MILPRelaxationSolver::int_par_str2idx( name );
  if( idx < Inf< idx_type >() )
   return( idx );
 
@@ -2634,7 +3208,7 @@ const std::string & MOSEKMILPSolver::int_par_idx2str( idx_type idx ) const
  if( ( idx >= intFirstMOSEKPar ) && ( idx < intLastAlgParMOSEKS ) )
   return( SMSpp_to_MOSEK_int_pars[ idx - intFirstMOSEKPar ] );
 
- return( MILPSolver::int_par_idx2str( idx ) );
+ return( MILPRelaxationSolver::int_par_idx2str( idx ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2670,7 +3244,7 @@ const std::string & MOSEKMILPSolver::dbl_par_idx2str( idx_type idx ) const
 Solver::idx_type MOSEKMILPSolver::str_par_str2idx(
 					     const std::string & name ) const
 {
- idx_type idx = MILPSolver::str_par_str2idx( name );
+ idx_type idx = MILPRelaxationSolver::str_par_str2idx( name );
  if( idx < Inf< idx_type >() )
   return( idx );
 
@@ -2700,7 +3274,7 @@ const std::string & MOSEKMILPSolver::str_par_idx2str( idx_type idx ) const
  if( ( idx >= strFirstMOSEKPar ) && ( idx < strFirstMOSEKSymPar ) )
   return( SMSpp_to_MOSEK_str_pars[ idx - strFirstMOSEKPar ] );
 
- return( MILPSolver::str_par_idx2str( idx ) );
+ return( MILPRelaxationSolver::str_par_idx2str( idx ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2711,9 +3285,9 @@ void MOSEKMILPSolver::check_status( void )
 {
  MSKint32t n = 0;
  MSK_getnumvar( task , & n );
- if( numcols != n )
-  DEBUG_LOG( "numcols is " << numcols << " but MSK_getnumvar returns "
-	     << n << std::endl );
+ if( numcols + ( f_tau >= 0 ) != n )
+  DEBUG_LOG( "numcols is " << numcols << ( f_tau >= 0 ? " plus tau" : "" )
+	     << " but MSK_getnumvar returns " << n << std::endl );
 
  MSK_getnumcon( task , & n );
  if( numrows != n )
@@ -2942,6 +3516,19 @@ void MOSEKMILPSolver::set_hessian( int i , int j , double value )
 
 void MOSEKMILPSolver::mark_hessian( int i , int j )
 {
+ // with ConeConstraint the quadratic part is the cone of tau [see f_tau]:
+ // only a diagonal term of its support is changed in place, any other one
+ // has the problem loaded again, an off-diagonal one being refused there
+ if( has_cones() ) {
+  if( ( f_tau >= 0 ) && ( i != j ) )
+   throw( std::invalid_argument( "MOSEKMILPSolver::mark_hessian: a "
+    "non-diagonal quadratic Objective together with ConeConstraint is not "
+    "supported by MOSEK" ) );
+  if( ( f_tau < 0 ) || ( j >= int( f_tau_pos.size() ) ) ||
+      ( f_tau_pos[ j ] < 0 ) )
+   f_reset = true;
+  }
+
  f_hessian_changed = true;
  if( f_hessian_full )
   return;
@@ -3060,6 +3647,13 @@ void MOSEKMILPSolver::pass_hessian( void )
   return;
 
  f_hessian_changed = false;
+
+ if( f_tau >= 0 ) {
+  f_hessian_full = false;
+  f_hessian_dirty.clear();
+  pass_tau();
+  return;
+  }
 
  // a few changed entries are given one by one, with their present value,
  // zero for one that is gone

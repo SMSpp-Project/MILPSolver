@@ -18,7 +18,11 @@ Three testers for the `MILPSolver` module, each registered as a separate
 
 - `test_dual` verifies that the dual solution returned by a `:MILPSolver`
   respects the convention established by `RowConstraint`. The solver is
-  configured by `LPPar-dual.txt`.
+  configured by `LPPar-dual.txt`. It also verifies that
+  `get_dual_solution()` throws, and `compute()` gives `kOK`, for each
+  `:MILPSolver` of `LPPar-nodual.txt` that has no dual solution to give,
+  and that `get_var_solution()` of `HiGHSMILPSolver` throws on an
+  infeasible MIP.
 
 - `test_farkas` verifies that the certificate of infeasibility of each
   `:MILPSolver` of `LPPar-farkas.txt` that the build has, with the
@@ -39,7 +43,8 @@ Three testers for the `MILPSolver` module, each registered as a separate
 - `test_reduced_costs` verifies that the reduced costs become the duals of
   the bounds of the right Variable when the model has dynamic Variable in a
   Block that comes before the static ones, every registered `:MILPSolver`
-  solving a small LP whose duals are known.
+  solving a small LP whose duals are known, and that a new one of each has
+  `intThrowReducedCostException` at its default.
 
 - `test_stopped_bounds` verifies that each `:MILPSolver` of the build,
   stopped by its time limit on a continuous problem, gives on the side of
@@ -153,7 +158,11 @@ Three testers for the `MILPSolver` module, each registered as a separate
   a non-separable objective, minimized and (its opposite) maximized, with
   rows of every kind and finite and infinite bounds, whose value, solution
   and duals are checked (the duals through the stationarity of the KKT
-  conditions too), an MIQP, and a sequence of Modifications of the QP
+  conditions too), an MIQP, a QP whose Hessian is 1e-6 (the master
+  problem of a bundle method with t = 1e-6), which `HiGHSMILPSolver` has
+  to solve to a relative 1e-9 with `qp_regularization_value` 0, and a
+  singular one, which it has to solve to 1e-6 also when HiGHS refuses it
+  with no regularization, and a sequence of Modifications of the QP
   (coefficients of the objective, a side, a row added and removed, a
   variable fixed), each solved again and compared with a fresh Solver; the
   QP is also solved with `dblKKTTol` on, every Solver having to pass the

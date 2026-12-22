@@ -9,6 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The `ConeConstraint` of SMS++ (the second-order, rotated second-order,
+  exponential and power cones) in `MOSEKMILPSolver` and
+  `ClarabelMILPSolver`, static or dynamic, with the dual of each cone
+  written in it (`VectorConeConstraint::set_dual()`) by
+  `get_dual_solution()` and `get_dual_direction()`, and checked with the
+  rows by `dblKKTTol`. `MILPSolver::supports_cone()` says whether a class
+  takes a given cone, and every other class refuses a `Block` holding one,
+  or a cone added to it, with `std::invalid_argument` naming the cone, as
+  it does a cone of a dimension not valid for it or on a weighted
+  `Variable`. MOSEK takes no quadratic part of the objective together with
+  cones: a separable one is written as one more column and one rotated cone,
+  changed in place and balanced at the values of the `ColVariable`s before
+  each solve, and a non-separable one, as quadratic rows with cones,
+  is refused. Tested by `test_cone`.
+- `dblFAccSol` of `MOSEKMILPSolver` sets also the primal feasibility
+  tolerance of the conic interior point (`MSK_DPAR_INTPNT_CO_TOL_PFEAS`),
+  which solves the problems with cones or quadratic rows.
+
 - `FASTQPAMILPSolver`, a `:MILPSolver` for convex MIQPs with linear
   constraints that needs no external solver: a depth-first branch-and-bound
   that fixes the integer variables one at a time in a fixed order, the
@@ -63,18 +81,77 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   solvers on the same problem in the `GlobalInformation`, under
   `FASTQPARelaxationSolver::str_FQDepthData`
 
+- `MILPRelaxationSolver`, between `MILPSolver` and all the back-ends, which
+  makes each of them a `RelaxationSolver` and a `BranchEstimator`, so that
+  a branch-and-bound driver such as `BranchAndXSolver` has a back-end named
+  in its `BlockSolverConfig` solve the relaxation of its nodes, with its own
+  `Modification`, warm start and parameters: the continuous relaxation with
+  `intRelaxIntVars` 1 in the `ComputeConfig` of the back-end, the problem
+  itself with 0; nothing of the solve changes, hence a back-end that is not
+  driven as a `RelaxationSolver` solves exactly as before. The branchings
+  are `MILPRelaxationChange`, i.e., `AbstractChange` (`eChgLB`, `eChgUB`,
+  or `eFixX` on a variable whose type bounds it), which `apply()` applies
+  to the bounds of the column in the solver only, with no `Modification`,
+  when the back-end can write them there [see
+  `MILPSolver::write_col_bounds()`], and to the `Block` otherwise, an
+  integer variable needing then a `BoxConstraint` (or an `LBConstraint` and
+  an `UBConstraint`); the variable branched upon is chosen among the
+  fractional integer ones by the `BranchingRule` of SMS++
+  (`intBranchStrategy`, `intStrongCands`, `strStrongLog`,
+  `strBranchModel`), its children are given the nearer side
+  first, with the estimates of the pseudocosts with `intBranchEstimate`
+  (`strEstimateModel`); the `State` of a node is that of the back-end, with
+  the bounds of the branchings, and a node with all the integer variables
+  within `dblIntFeasTol` gives its solution rounded as a true one
+
+- `MILPSolverState`, the `State` of a `:MILPSolver` (registered in the
+  factory): the status of each column and row, which `GRBMILPSolver` and
+  `CPXMILPSolver` give as their basis, `DAQPMILPSolver` as its working set
+  and `HiGHSMILPSolver` as its basis for an LP (HiGHS starts a QP from a
+  basis only together with a primal point feasible for the new bounds, so it
+  gives none for a QP); `get_State()` returns `nullptr` when there is no
+  basis, and `put_State()` gives the next solve its basis
+
+- `MILPSolver::write_col_bounds()`, which writes the bounds of a column in
+  the solver only, with no `Modification`: `GRBMILPSolver`,
+  `CPXMILPSolver`, `HiGHSMILPSolver` and `SCIPMILPSolver` with their own
+  calls, the back-ends that change their data in place through the base
+  class [see `can_write_col_bounds()`]; these bounds are intersected with
+  those of the `Block` [see `get_problem_bounds()`], hence a later
+  `Modification` of a bound of the `Block` keeps them, and the
+  `MILPSolverState` carries them (`bnd_col`, `bnd_lb`, `bnd_ub`), the one
+  of `MILPSolver::get_State()` having only them
+
+- `MILPSolver::get_col_solution()`, the primal solution by column, read
+  with nothing written in the `Block` by `GRBMILPSolver`, `CPXMILPSolver`,
+  `HiGHSMILPSolver`, `SCIPMILPSolver` and `DAQPMILPSolver`, whose
+  `get_var_solution()` is now it followed by `write_var_solution()`, and by
+  the other back-ends written in the `Block` and read back
+
+- `intSafeBound` of `MILPSolver`: with it, `compute()` of a continuous
+  problem (or one with `intRelaxIntVars`) computes out of the duals that
+  `check_kkt()` reads a Lagrangian bound that does not depend on the
+  tolerances of the back-end [see `get_safe_bound()`], - infinity when a
+  variable with an infinite bound has a reduced cost that is not 0; a finite
+  one is the `get_lb()` of a minimization (the `get_ub()` of a
+  maximization) of `GRBMILPSolver`, `CPXMILPSolver`, `HiGHSMILPSolver`,
+  `SCIPMILPSolver` and `DAQPMILPSolver`
+
 - `tools/install_milp_backends.sh`, which installs one back-end per call
   (`--backend=highs`, `scip` with PaPILO, `mosek`, `pips`, `daqp`,
   `qpoases`, `proxsuite`, `piqp`, `osqp`, `qpmad`, `hpipm` with BLASFEO,
   `permon` with PETSc, `quadprog`, `clarabel`) on Linux and macOS, in place
-  of the code of `INSTALL.sh` of the umbrella, which calls it: the same
-  versions, options of CMake and directories (`$HOME/<dir>` by default),
-  with the contract of the installers of the modules of SMS++ (`--prefix`,
-  `--version`, `--jobs`, `--system`, `--env-file`, the version marker, the
-  set-aside of the old installation, exit 3 where a back-end is not
-  installed); `tools/install_milp_backends.ps1` installs SCIP, MOSEK and
-  Clarabel on Windows, in place of the code of `INSTALL.ps1`, and takes
-  SCIP 9.2.1, the version of Linux and macOS, in place of 9.0.0
+  of the code of `INSTALL.sh` of the umbrella, which calls it: each back-end
+  at a release that the script pins and its header lists (the latest one,
+  `--version` another one), in place of the head of the branch of HiGHS and
+  PIPS-IPM++ and of the latest tag at installation time, the same options of
+  CMake and directories (`$HOME/<dir>` by default), with the contract of the
+  installers of the modules of SMS++ (`--prefix`, `--version`, `--jobs`,
+  `--system`, `--env-file`, the version marker, the set-aside of the old
+  installation, exit 3 where a back-end is not installed);
+  `tools/install_milp_backends.ps1` installs SCIP, MOSEK and Clarabel on
+  Windows, in place of the code of `INSTALL.ps1`, and takes SCIP 9.2.1, the
+  version of Linux and macOS, in place of 9.0.0
 
 - `--backend=gurobi` of `tools/install_milp_backends.sh` and `.ps1`, which
   install Gurobi 13.0.1 (`--version` for another one) in place of the code
@@ -149,13 +226,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   they answer nothing; the logic is shared by the three back-ends in
   `MILPSolver::move_basis()`, which works on the rows by their activity,
   and `test_certify_basis` requires the three to answer some steps;
-  `GRBMILPSolver` takes the new bounds from `MILPSolver::problem_bounds()`
-  and digests them in its model only after `GRBBSolve()`, since
-  `GRBupdatemodel()` discards the factorization, and keeps the basis only
-  where the bounds of its model are those of `MILPSolver` (not with ranged
-  rows, whose auxiliary columns `MILPSolver` does not have)
+  `GRBMILPSolver` takes the new bounds from `MILPSolver::problem_bounds()`,
+  which reads them in the `Block`, and digests them in its model only
+  after `GRBBSolve()`, since `GRBupdatemodel()` discards the
+  factorization, and keeps the basis only where the bounds of its model
+  are those of the `Block` (not with ranged rows, whose auxiliary columns
+  the `Block` does not have)
+- `MILPSolver::get_phase_time()`, the wall-clock seconds spent since the
+  construction (or `reset_phase_times()`) in `compute()`, in loading the
+  problem and processing the `Modification`, in `guts_of_compute()`, in
+  the calls of the library of the back-end that set it up and factorize
+  (`ePhaseSetup`) and that solve (`ePhaseSolve`), and in
+  `get_var_solution()` and `get_dual_solution()`, which tell the time of
+  the back-end from that of the interface between the `Block` and it; each
+  back-end wraps its calls with `MILPSolver::timed()`, and with
+  `intLogVerb` >= 2 `compute()` writes a line with those of each solve
 
 ### Changed
+
+- `tools/install_milp_backends.sh` and `.ps1` take each backend at its latest
+  release at run time (SCIP, MOSEK and Gurobi within the major.minor version
+  of their cap), and at its fallback when the latest cannot be read, both
+  from its record of `deps.tsv` of the umbrella, which they read by the
+  helpers shared by every installer, in place of the version written in them;
+  PETSc is taken within the minor version of PERMON
+
+- `GRBMILPSolver` needs Gurobi 11.0.0 or later, as `GRBcopymodeltoenv()`,
+  with which an environment refused by the license is replaced, is there
+  only since that release; CMake asks for it
+- breaking: the weight of the Variable of a `Block` is renamed its
+  constraints weight [see `Block::set_constraints_weight()`], with no alias
+  for the old names: `MILPSolver::variable_weight()` is
+  `constraints_weight()` and `handles_variable_weight()` is
+  `handles_constraints_weight()`, and a constraints weight other than 1 in
+  a quadratic Constraint is refused saying that the Constraint is not
+  separable by `Block`, the only kind in which the weight has a meaning
+
+- `tools/install_milp_backends.sh` and `.ps1` pin HiGHS 1.16.1, SCIP 9.2.4
+  and Gurobi 13.0.4, the latest patch releases of their versions, in place
+  of 1.16.0, 9.2.1 and 13.0.1
+
+- `MILPSolver::load_problem()` writes the entries of the columns of a linear
+  problem in one pass over the rows, which gives them sorted by row and with
+  the repeated occurrences of a variable in a row already summed, instead of
+  looking for each variable in every row it is active in; the matrix is the
+  same, but the load costs as much as the number of nonzeros rather than
+  the sum of the squares of the lengths of the rows, which made the long
+  rows of the DP formulation of `ThermalUnitBlock` the bulk of its
+  generation time
 
 - the Doxygen of `CPXMILPSolver`, `GRBMILPSolver`, `HiGHSMILPSolver` and
   `SCIPMILPSolver` lists the parameter of the engine onto which each
@@ -185,6 +303,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   constraints a new setup would start from, the factor of the Hessian
   being kept. `MILPSolver::refresh_dense_qp()` accepts the rows of a
   `DenseQP` in any order
+
+- all the back-ends (`FASTQPAMILPSolver` included) derive from
+  `MILPRelaxationSolver` instead of `MILPSolver`, so that the int
+  parameters of their own start at `MILPRelaxationSolver::intLastAlgParMRS`
+  and the string ones at `strLastAlgParMRS`; a parameter keeps its name.
+  `FASTQPARelaxationSolver` redefines the methods of the `RelaxationSolver`
+  that it has from `MILPRelaxationSolver`, with the same nodes, Changes and
+  logs as before
 
 - the default of `intMaxThread` of `PIPSMILPSolver` stays 0, i.e., the
   OpenMP runtime as it is, now that the default of `Solver` is 1; the other
@@ -303,6 +429,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `HiGHSMILPSolver` multiplies the regularizations of the Hessian with
+  which it solves again a continuous QP that HiGHS has not solved
+  (`QPRegularization`, `QPRetryRegularization` and, if the configuration
+  sets a smaller `qp_regularization_value`, the default 1e-7 of HiGHS
+  before them) by the smallest nonzero diagonal entry of the Hessian in
+  absolute value, when this is below 1, so that such an attempt on a tiny
+  Hessian does not return as optimal the solution of another QP; the
+  documentation of the class says that a QP whose Hessian is not much
+  larger than 1e-7, e.g., the dual master problem of a bundle method with
+  t = 1e-6, needs `qp_regularization_value` 0 in the configuration, since
+  the absolute 1e-7 of HiGHS changes its solution by some 10%
+
+- `GRBMILPSolver` tells an infeasible model from an unbounded one, when the
+  presolve of Gurobi finds it infeasible or unbounded (`INF_OR_UNBD`), by
+  solving it again with `DualReductions` 0 also for a MIP, as it did for an
+  LP: a MIP so found got `kUnbounded`, also when it was infeasible.
+
+- `MILPSolver` releases the lock of its `Block` also when loading the
+  problem or generating its abstract representation throws (e.g.,
+  `std::bad_alloc` on a large `Block`), so that the `Block` can still be
+  locked by the next `Solver` while the exception goes up
+
+- the tests that have nothing to run in a build without the commercial
+  back-ends are skipped instead of failing: `test_qcp_dual` exits with 77
+  when the build has none of the back-ends of `LPPar-qcp.txt`, the batches
+  `batch-cuts`, `batch-dynamic` and `batch-dynamic-L` pass on the 77 of
+  their program, and `MILPPar.txt` of `test_cuts` names no
+  `HiGHSMILPSolver`, which separates no user cut
+
+- `tools/install_milp_backends.ps1` runs the installers of SCIP, MOSEK and
+  Gurobi unattended and stops when one of them fails: before, they waited
+  for a click, and a run where nobody clicks (a CI job) never ended.
+
 - `FASTQPAMILPSolver` solves the leaves with a singular Hessian whose
   proximal term is large, e.g., the primal master problems of a bundle
   method with a small `t` (1e-6), which ended with `intFQMaxProxIter`
@@ -318,6 +477,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   dual simplex of HiGHS 1.15.1 does so on a badly scaled LP warm-started
   from the basis of the previous one (a component of a Lagrangian dual in
   the backward pass of SDDP), and solves it from scratch
+- `tools/install_milp_backends.sh` builds DAQP with `-ffp-contract=off`,
+  so that its arithmetic is not contracted into fused multiply-adds, as
+  clang does by default where the processor has them (e.g., on arm64), with
+  which DAQP found infeasible a degenerate hierarchy of the unit test of
+  `HQPBlock` that is not
+
 - `MILPSolver::compute()` returns `kBlockLocked`, as `Solver` prescribes,
   when the Block cannot be locked, rather than throwing with the mutex of
   the Solver still held; the exceptions of `write_dual_solution()` are
@@ -352,6 +517,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   passed to getOptionName is not in the valid range"), and frees the name
   that `Highs_getOptionName()` allocates
 
+- `HPIPMMILPSolver` returns `kError` on a problem too large for the dense
+  matrices of HPIPM, instead of a segmentation fault: BLASFEO keeps the size
+  in bytes of a matrix in an int, which wraps around beyond `INT_MAX`
+  (e.g., the matrix of `n_v (2 n_v + n_g)` entries of the LQ factorization
+  of the default mode, beyond about 11500 variables, which the dual master
+  problem of the trust region with 10000 variables has), and HPIPM then
+  wrote out of the memory it was given
+
 - `PERMONMILPSolver` solves the master problems that it declared divergent
   at once and those whose Hessian is zero: its divergence test, turned off
   by a divergence tolerance of `PETSC_MAX_REAL`, is `rnorm >= divtol ||b||`,
@@ -384,6 +557,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `:MILPSolver` has; that of `intThrowReducedCostException` says when
   `write_dual_solution()` throws; that of `dblIntFeasTol` says that its
   default is that of the back-end
+- `HiGHSMILPSolver` tries again a QP that the interior point of HiGHS
+  (`solver` `ipm` or `hipo`) has not solved with the active set (`qpasm`),
+  instead of with the interior point once more, and its message names the
+  QP solvers it has tried, instead of the active set alone.
+
+- `HiGHSMILPSolver` returns `kError` on a QP that none of its attempts has
+  solved, writing in the log which Solver or stabilization to use instead,
+  rather than throwing `std::runtime_error`, which ended the whole process
+  when the QP was, e.g., the master problem of a bundle.
 
 - a problem that a `:MILPSolver` refuses when it is loaded (quadratic rows,
   or integer variables not relaxed, in the convex QP back-ends) is loaded
@@ -429,8 +611,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   deletions of columns effective, could change: the row was added on the
   wrong columns
 
+- `CPXMILPSolver` solves again from no basis a QP that the simplex, started
+  from a basis, calls optimal at a point that violates a linear row by more
+  than 1e-5 (relative to the largest of 1 and its right-hand side): CPLEX
+  does so on a QP with ranged rows, by the whole range, which made the
+  `BranchAndXSolver` on `CPXMILPSolver` of `tests/MILPSolver/ConvexMIQP`
+  give a wrong optimum on the instances with ranged rows
+
 - the `makefile` builds `FASTQPAMILPSolver`, whose object a second
   definition of `MILPSOBJ` left out
+- `HiGHSMILPSolver` solves again a continuous QP that the active set of
+  HiGHS has not solved, after the attempt from scratch, with the interior
+  point that HiGHS has for QPs from 1.16 on, and last with the primal
+  feasibility tolerance `QPFeasTol` (1e-5), its solution checked by
+  `compute()` at that tolerance: the active set ends some QPs with a dual
+  solution that is not feasible (1.16.1) or at a point that violates a row
+  (1.15.1), which HiGHS calls a solve error, and the continuous
+  relaxations of some nodes of a convex MIQP threw, so that the
+  branch-and-bound stopped. With HiGHS 1.15.1 some still throw, its active
+  set reaching NaN on them.
+
+- `HiGHSMILPSolver` returns `kUnbounded` on an unbounded continuous QP
+  whose Hessian is singular, checked on a feasible point and a direction
+  of recession `d` along which the objective decreases with `H d = 0`:
+  HiGHS ended such a QP at a finite point called optimal, and `compute()`
+  returned `kError`, or called it unbounded or infeasible. An answer
+  unbounded of HiGHS that the check does not confirm is no longer taken as
+  such.
+
+- `DAQPMILPSolver` returns `kUnbounded` on an unbounded QP whose Hessian is
+  singular, which DAQP ended at its iteration limit, when a feasible point
+  and a direction of recession `d` along which the objective decreases
+  with `H d = 0` are found and checked
+
+- `SCIPMILPSolver` solves convex MIQPs whose Hessian is not diagonal, or
+  whose variables are unbounded: with no LAPACK SCIP took the products of
+  the objective for nonconvex terms, and its LP relaxation was unbounded,
+  so that it branched with no end and stopped at the time limit with no
+  bound. A non-separable Hessian on at most `QObjCutMaxVars` (1000)
+  variables is given to SCIP as a sum of squares from its
+  eigen-decomposition, which SCIP proves convex, and gradient cuts at the
+  minimum of the objective on the range of the Hessian and around it bound
+  the LP relaxation.
 
 - `HiGHSMILPSolver` takes as solved an LP that HiGHS leaves Unknown, or
   calls optimal with a primal solution that is not feasible, if its dual
@@ -461,7 +683,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Lagrangian dual of the `HQPDistBlock` of `random 5` in the
   `batch-generated` of `tests/HQPBlock` stall in a sequence of null steps
   and stop with `kLowPrecision`. A coefficient of the linear objective is
-  written only if it changes.
+  written only if it changes. A basis given by `put_State()` is given to
+  the next solve whatever has changed.
 
 - `HiGHSMILPSolver` no longer returns `kOK` for an LP that HiGHS calls
   optimal with a solution that is not primal feasible, for which
@@ -584,6 +807,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   problem infeasible, no longer reaches it and stops the solve as if a
   cutoff had been met, which made an infeasible MIP end with `kCutOff`
   whenever the callback was set for another reason
+
+- `SCIPMILPSolver::get_dual_solution()` throws, as `has_dual_solution()`
+  does, when `intComputeDuals` is 0, and when SCIP says that no dual
+  solution is available, rather than writing in the Block the duals of a
+  presolved problem or of the last LP of the search;
+  `HiGHSMILPSolver::get_dual_solution()` throws when HiGHS has no dual
+  information (as after a MIP), rather than writing zeros or stale values,
+  and so does `HiGHSMILPSolver::get_var_solution()` when HiGHS has no
+  primal information (as after an infeasible MIP)
+- the check of the optimality conditions (`dblKKTTol`) measures only the
+  primal residual when `has_dual_solution()` throws, as that of
+  `SCIPMILPSolver` does without `intComputeDuals`, rather than letting the
+  exception out of `compute()`
+- `intThrowReducedCostException` has default 0 in `get_dflt_int_par()` and
+  in the Doxygen, as in the constructor, whereas a `ComputeConfig` with
+  `f_diff == 0` set it to 1 and a new Solver had it at 0
 
 ## [0.12.0] - 2026-11-16
 

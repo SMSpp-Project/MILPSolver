@@ -124,7 +124,7 @@ SMSpp_insert_in_factory_cpp_0( ClarabelMILPSolver );
 /*--------------------- CONSTRUCTOR AND DESTRUCTOR -------------------------*/
 /*--------------------------------------------------------------------------*/
 
-ClarabelMILPSolver::ClarabelMILPSolver( void ) : MILPSolver()
+ClarabelMILPSolver::ClarabelMILPSolver( void ) : MILPRelaxationSolver()
 {
  const auto & dflt = clarabel_defaults();
  d_max_iter = dflt.max_iter;
@@ -150,6 +150,10 @@ void ClarabelMILPSolver::clear_problem( unsigned int what )
 {
  MILPSolver::clear_problem( what );
  free_solver();
+ d_cb.clear();
+ d_cslot.clear();
+ d_crow.clear();
+ d_alpha.clear();
  d_n = d_m = d_meq = 0;
  d_loaded = false;
  d_status = 0;
@@ -207,7 +211,6 @@ void ClarabelMILPSolver::make_data( void )
 
  // the rows of A and their sides
  make_sides( d_up , d_lo , d_b , d_meq );
- d_m = d_b.size();
 
  // the columns of A, from those of MILPSolver and from the bounds
  t.clear();
@@ -227,6 +230,12 @@ void ClarabelMILPSolver::make_data( void )
   for( int k = matbeg[ j ] ; k < matbeg[ j ] + matcnt[ j ] ; ++k )
    add( n + matind[ k ] , j , matval[ k ] );
   }
+
+ // the rows of the cones, after those of the nonnegative orthant
+ make_cones( t , d_b.size() );
+ d_b.insert( d_b.end() , d_cb.begin() , d_cb.end() );
+ d_m = d_b.size();
+
  triplets_to_csc( t , n , d_Abeg , d_Aind , d_Aval );
 
  d_x.assign( n , 0 );
@@ -294,6 +303,116 @@ void ClarabelMILPSolver::make_sides( std::vector< int > & up ,
 
 /*--------------------------------------------------------------------------*/
 
+void ClarabelMILPSolver::make_cones(
+		std::vector< std::pair< std::pair< int , int > , double > > & t ,
+		int row0 )
+{
+ d_cb.clear();
+ d_cslot.clear();
+ d_crow.clear();
+ d_alpha.clear();
+
+ // the row r of Clarabel of a cone is sum_i f_i ( F_i x + g_i ) over the
+ // pairs ( i , f_i ) of the rows of the ConeConstraint that make it
+ const double sq2 = std::sqrt( 2.0 );
+ std::vector< std::pair< int , double > > comb;
+ std::vector< int > beg , ind;
+ std::vector< double > val , g;
+ for( int slot = 0 ; slot < int( v_cone.size() ) ; ++slot ) {
+  const auto c = v_cone[ slot ];
+  if( ( ! c ) || c->is_relaxed() )
+   continue;
+  const int k = c->get_dimension();
+  const int kind = c->get_cone_kind();
+  cone_map( slot , beg , ind , val , g );
+  d_cslot.push_back( slot );
+  d_crow.push_back( row0 + d_cb.size() );
+  const double alpha = ( kind == ConeConstraint::ePowerCone ) ?
+   static_cast< const PowerConeConstraint * >( c )->get_alpha() : 0;
+  d_alpha.push_back( { alpha , 1 - alpha } );
+
+  for( int r = 0 ; r < k ; ++r ) {
+   comb.clear();
+   if( kind == ConeConstraint::eRotatedSOCone ) {
+    if( r < 2 ) {  // u + v and u - v
+     comb.emplace_back( 0 , 1.0 );
+     comb.emplace_back( 1 , r == 0 ? 1.0 : -1.0 );
+     }
+    else
+     comb.emplace_back( r , sq2 );
+    }
+   else
+    if( kind == ConeConstraint::eExpCone )  // ( r , s , t ) in Clarabel
+     comb.emplace_back( 2 - r , 1.0 );
+    else
+     comb.emplace_back( r , 1.0 );
+
+   const int row = row0 + d_cb.size();
+   double b = 0;
+   for( const auto & [ i , f ] : comb ) {
+    b += f * g[ i ];
+    for( int p = beg[ i ] ; p < beg[ i + 1 ] ; ++p )
+     t.push_back( { { ind[ p ] , row } , - f * val[ p ] } );
+    }
+   d_cb.push_back( b );
+   }
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void ClarabelMILPSolver::write_cone_duals( double s ,
+					   std::vector< double > * dj )
+{
+ // the relaxed ones were not given to Clarabel
+ for( auto c : v_cone )
+  if( c && c->is_relaxed() )
+   if( auto vc = memo_cast< VectorConeConstraint * >( c ) )
+    vc->set_dual( nullptr );
+
+ const double sq2 = std::sqrt( 2.0 );
+ std::vector< double > a;
+ std::vector< int > beg , ind;
+ std::vector< double > val , g;
+ for( std::size_t i = 0 ; i < d_cslot.size() ; ++i ) {
+  auto c = memo_cast< VectorConeConstraint * >( v_cone[ d_cslot[ i ] ] );
+  if( ! c )
+   continue;
+  const int k = c->get_dimension();
+  const double * z = d_z.data() + d_crow[ i ];
+
+  // a = M^T z, the multiplier of F x + g
+  a.assign( k , 0 );
+  switch( c->get_cone_kind() ) {
+   case( ConeConstraint::eRotatedSOCone ):
+    a[ 0 ] = z[ 0 ] + z[ 1 ];
+    a[ 1 ] = z[ 0 ] - z[ 1 ];
+    for( int r = 2 ; r < k ; ++r )
+     a[ r ] = sq2 * z[ r ];
+    break;
+   case( ConeConstraint::eExpCone ):
+    for( int r = 0 ; r < k ; ++r )
+     a[ 2 - r ] = z[ r ];
+    break;
+   default:
+    std::copy( z , z + k , a.begin() );
+   }
+
+  if( dj ) {
+   cone_map( d_cslot[ i ] , beg , ind , val , g );
+   for( int r = 0 ; r < k ; ++r )
+    for( int p = beg[ r ] ; p < beg[ r + 1 ] ; ++p )
+     ( *dj )[ ind[ p ] ] -= val[ p ] * a[ r ];
+   }
+
+  for( auto & d : a )
+   d *= - s;
+  c->set_dual( a );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+
 void ClarabelMILPSolver::update_data( void )
 {
  // a new sense changes P as well, and new sides that change which of them
@@ -312,6 +431,7 @@ void ClarabelMILPSolver::update_data( void )
    make_data();
    return;
    }
+  b.insert( b.end() , d_cb.begin() , d_cb.end() );
   d_b = std::move( b );
   }
  if( f_changed & kObj )
@@ -392,23 +512,57 @@ int ClarabelMILPSolver::guts_of_compute( void )
    c.zero_cone_t = d_meq;
    cones.push_back( c );
    }
-  if( d_m > d_meq ) {
+  const int mcone = d_cb.size();
+  if( d_m - mcone > d_meq ) {
    ClarabelSupportedConeT_f64 c{};
    c.tag = ClarabelNonnegativeConeT_Tag;
-   c.nonnegative_cone_t = d_m - d_meq;
+   c.nonnegative_cone_t = d_m - mcone - d_meq;
    cones.push_back( c );
    }
 
-  d_solver = clarabel_DefaultSolver_f64_new( & P , nonnull( d_q ) , & A ,
-					     nonnull( d_b ) , cones.size() ,
-					     nonnull( cones ) , & settings );
+  // the ConeConstraint, whose tags are set by hand since the macros of
+  // Clarabel are compound literals, which C++ does not have
+  for( std::size_t i = 0 ; i < d_cslot.size() ; ++i ) {
+   const auto cone = v_cone[ d_cslot[ i ] ];
+   const auto k = cone->get_dimension();
+   ClarabelSupportedConeT_f64 c{};
+   switch( cone->get_cone_kind() ) {
+    case( ConeConstraint::eSOCone ):
+    case( ConeConstraint::eRotatedSOCone ):
+     c.tag = ClarabelSecondOrderConeT_Tag;
+     c.second_order_cone_t = k;
+     break;
+    case( ConeConstraint::eExpCone ):
+     c.tag = ClarabelExponentialConeT_Tag;
+     break;
+    default:  // the power cone
+     if( k == 3 ) {
+      c.tag = ClarabelPowerConeT_Tag;
+      c.power_cone_t = d_alpha[ i ][ 0 ];
+      }
+     else {
+      c.tag = ClarabelGenPowerConeT_Tag;
+      c.genpow_cone_alpha_t = d_alpha[ i ].data();
+      c.genpow_cone_dim1_t = 2;
+      c.genpow_cone_dim2_t = k - 2;
+      }
+    }
+   cones.push_back( c );
+   }
+
+  d_solver = timed( ePhaseSetup , [ & ] {
+   return( clarabel_DefaultSolver_f64_new( & P , nonnull( d_q ) , & A ,
+					   nonnull( d_b ) , cones.size() ,
+					   nonnull( cones ) ,
+					   & settings ) ); } );
   if( ! d_solver )  // the data are not accepted (Clarabel says why)
    return( sol_status = kError );
   d_key = key;
   d_loaded = false;
   }
 
- clarabel_DefaultSolver_f64_solve( d_solver );
+ timed( ePhaseSolve , [ this ] {
+	 clarabel_DefaultSolver_f64_solve( d_solver ); } );
  const auto sol = clarabel_DefaultSolver_f64_solution( d_solver );
  d_status = sol.status;
  // x is also the ray of a dual infeasible problem, and z the certificate of
@@ -512,6 +666,7 @@ Solver::OFValue ClarabelMILPSolver::get_var_value( void )
 
 void ClarabelMILPSolver::get_var_solution( Configuration * solc )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  if( ! solved() )
   throw( std::logic_error( "ClarabelMILPSolver::get_var_solution: "
 			   "no solution available" ) );
@@ -539,6 +694,7 @@ bool ClarabelMILPSolver::is_dual_feasible( void )
 
 void ClarabelMILPSolver::get_dual_solution( Configuration * solc )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  if( ! solved() )
   throw( std::logic_error( "ClarabelMILPSolver::get_dual_solution: "
 			   "no solution available" ) );
@@ -569,6 +725,7 @@ void ClarabelMILPSolver::get_dual_solution( Configuration * solc )
   pi[ i ] = lam( d_n + i );
 
  MILPSolver::write_dual_solution( pi , rc , solc );
+ write_cone_duals( d_sign , nullptr );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -635,6 +792,9 @@ void ClarabelMILPSolver::get_dual_direction( Configuration * dirc )
   for( int k = matbeg[ j ] ; k < matbeg[ j ] + matcnt[ j ] ; ++k )
    dj[ j ] -= matval[ k ] * pi[ matind[ k ] ];
 
+ // the ConeConstraint, whose b is already in the value
+ write_cone_duals( 1 , & dj );
+
  f_dual_direction_value = value;
 
  MILPSolver::write_dual_solution( pi , dj , dirc );
@@ -651,7 +811,7 @@ void ClarabelMILPSolver::set_par( idx_type par , int value )
   case( intLogVerb ): log_verbosity = value;              return;
   }
 
- MILPSolver::set_par( par , value );
+ MILPRelaxationSolver::set_par( par , value );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -667,7 +827,7 @@ void ClarabelMILPSolver::set_par( idx_type par , double value )
   case( dblClarabelInfeasRelTol ): d_tol_infeas_rel = value; return;
   }
 
- MILPSolver::set_par( par , value );
+ MILPRelaxationSolver::set_par( par , value );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -677,7 +837,7 @@ int ClarabelMILPSolver::get_dflt_int_par( idx_type par ) const
  if( par == intMaxIter )
   return( clarabel_defaults().max_iter );
 
- return( MILPSolver::get_dflt_int_par( par ) );
+ return( MILPRelaxationSolver::get_dflt_int_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -705,7 +865,7 @@ int ClarabelMILPSolver::get_int_par( idx_type par ) const
   case( intLogVerb ): return( log_verbosity );
   }
 
- return( MILPSolver::get_int_par( par ) );
+ return( MILPRelaxationSolver::get_int_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/

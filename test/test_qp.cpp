@@ -61,12 +61,38 @@
  *   are not meant to be accurate (OSQPMILPSolver, ClarabelMILPSolver) or
  *   to take a semidefinite H (QPMADMILPSolver, QuadProgMILPSolver).
  *
+ * - QP with a tiny Hessian: min v + 5e-7 ( z_0^2 + z_1^2 ) s.t.
+ *   v + 0.7 z_0 - 0.3 z_1 >= 0, z_0 + z_1 <= 2e5, whose optimum is -2.8e5
+ *   at v = -5.4e5 and z = ( 6e5 , -4e5 ), as the dual master problem of a
+ *   bundle method with t = 1e-6, whose Hessian is t times that of the
+ *   multipliers; it is also solved as the maximization of the opposite
+ *   (concave) objective, which is the form of that master. With the
+ *   regularization 1e-7 that HiGHS adds by default to the diagonal of the
+ *   Hessian, HiGHSMILPSolver returns z = ( 5.33e5 , -3.33e5 ): it is
+ *   solved, as such a master has to be, with qp_regularization_value 0 in
+ *   the configuration, by HiGHSMILPSolver alone, and checked to TinyTol
+ *   relative.
+ *
+ * - QP with a tiny singular Hessian: min 1e-6 ( x_0^2 + x_1^2 ) + 2 x_0 +
+ *   x_1 - x_2 s.t. 2 x_0 - x_1 - x_2 <= 1e6, -1e7 <= x <= 1e7, whose
+ *   optimum is -1.125e7 at x = ( -1e6 , -5e5 , 1e7 ), also with
+ *   qp_regularization_value 0: the active set of HiGHS 1.15.1 calls it
+ *   non-convex, and HiGHSMILPSolver solves it again with a regularization,
+ *   which has to be scaled to the Hessian (QPRegularization, 1e-5, gives
+ *   x_0 = -1.7e5), while HiGHS 1.16.1 solves it at the first attempt. It
+ *   is solved by HiGHSMILPSolver alone, and checked to RetryTol relative.
+ *
  * - KKT check: the QP is solved again with dblKKTTol set to the tolerance
  *   on the solution of the Solver, which has to return kOK with the
  *   residuals of MILPSolver::get_kkt_residuals() within it (the dual ones
  *   only if the Solver gives the duals); then OSQPMILPSolver, with its
  *   accuracy at 1e-2 and no polishing, has to be caught by a check at 1e-6
  *   and return kError.
+ *
+ * - a QP too large for HPIPM: min sum_i x_i^2 + x_i over 12000 free
+ *   variables, for which a matrix of the LQ factorization of HPIPM would
+ *   take more bytes than an int counts, has to be refused by
+ *   HPIPMMILPSolver rather than make it write out of its memory.
  *
  * Each model is in the only sub-Block of a root Block with an empty
  * objective, as PIPSMILPSolver needs at least one nested Block.
@@ -161,6 +187,16 @@ static const std::vector< Ability > Solvers = {
 /// the tolerance on the values and on the solutions
 
 static constexpr double Eps = 1e-5;
+
+/// the relative tolerance of the QP with a tiny Hessian
+
+static constexpr double TinyTol = 1e-9;
+
+/// the relative tolerance of the QP with a tiny singular Hessian
+/** The regularization of an attempt after the first, scaled to the
+ * Hessian, perturbs the solution by some 1e-7 [see HiGHSMILPSolver]. */
+
+static constexpr double RetryTol = 1e-6;
 
 /// the data of the QP of the file comment
 
@@ -599,6 +635,46 @@ static int test_kkt_sloppy( void )
 
 /*--------------------------------------------------------------------------*/
 
+/// a QP too large for HPIPM: HPIPMMILPSolver has to refuse it, not crash
+
+static int test_hpipm_too_large( void )
+{
+ if( ! Solver::has_Solver( "HPIPMMILPSolver" ) )
+  return( 0 );
+
+ // min sum_i x_i^2 + x_i over 12000 free variables: in the default mode
+ // the LQ factorization of HPIPM has a matrix of 2 n^2 entries, 2.3e9
+ // bytes, more than an int can count
+ const int n = 12000;
+ auto block = new AbstractBlock;
+ auto sub = new AbstractBlock( block );
+ auto x = new std::vector< ColVariable >( n );
+ sub->add_static_variable( * x , "x" );
+ QuadFunction::v_coeff_triple diag;
+ for( int i = 0 ; i < n ; ++i )
+  diag.emplace_back( & ( * x )[ i ] , 1.0 , 1.0 );
+ auto obj = new FRealObjective( sub , new DQuadFunction( std::move( diag ) ) );
+ obj->set_sense( Objective::eMin , eNoMod );
+ sub->set_objective( obj , eNoMod );
+ block->add_nested_Block( sub );
+ auto robj = new FRealObjective( block , new LinearFunction() );
+ robj->set_sense( Objective::eMin , eNoMod );
+ block->set_objective( robj , eNoMod );
+
+ auto s = new_solver( "HPIPMMILPSolver" );
+ const bool ok = refused( "HPIPMMILPSolver" , "a QP too large for HPIPM" ,
+			  s , block );
+ try {
+  block->unregister_Solver( s );
+  }
+ catch( ... ) {}
+ delete s;
+ delete block;
+ return( ! ok );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 /// MIQP: the value against the known optimum
 
 static int test_miqp( const Ability & ab )
@@ -742,6 +818,143 @@ static int test_semidef( const Ability & ab )
  std::cout << ab.name << ", semidefinite QP: ";
  if( why.empty() )
   std::cout << "value = " << value << " (" << val << " expected)";
+ else
+  std::cout << why;
+ std::cout << ( ok ? " -> OK" : " -> KO" ) << std::endl;
+
+ try {
+  block->unregister_Solver( s );
+  }
+ catch( ... ) {}
+ delete s;
+ delete block;
+ return( ! ok );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+/// QP with a tiny Hessian of the file comment: the value and the solution
+
+static int test_tiny_hessian( const Ability & ab , Objective::of_type sense )
+{
+ if( ab.name != "HiGHSMILPSolver" )
+  return( 0 );
+
+ const double sign = ( sense == Objective::eMin ) ? 1 : -1;
+ auto block = new AbstractBlock;
+ auto sub = new AbstractBlock( block );
+ auto x = new std::vector< ColVariable >( 3 );  // v , z_0 , z_1
+ sub->add_static_variable( * x , "x" );
+
+ auto rows = new std::vector< FRowConstraint >( 2 );
+ const double cut[ NV ] = { 1 , 0.7 , -0.3 , 0 , 0 , 0 };
+ make_row( * x , cut , 0 , Inf< double >() , ( * rows )[ 0 ] );
+ const double sum[ NV ] = { 0 , 1 , 1 , 0 , 0 , 0 };
+ make_row( * x , sum , -Inf< double >() , 2e5 , ( * rows )[ 1 ] );
+ sub->add_static_constraint( * rows , "rows" );
+
+ QuadFunction::v_coeff_triple diag = {
+  { & ( * x )[ 0 ] , sign , 0 } ,
+  { & ( * x )[ 1 ] , 0 , sign * 5e-7 } ,
+  { & ( * x )[ 2 ] , 0 , sign * 5e-7 } };
+ auto obj = new FRealObjective( sub , new DQuadFunction( std::move( diag ) ) );
+ obj->set_sense( sense , eNoMod );
+ sub->set_objective( obj , eNoMod );
+
+ block->add_nested_Block( sub );
+ auto robj = new FRealObjective( block , new LinearFunction() );
+ robj->set_sense( sense , eNoMod );
+ block->set_objective( robj , eNoMod );
+
+ const double xs[ 3 ] = { -5.4e5 , 6e5 , -4e5 };
+ const double val = sign * -2.8e5;
+
+ auto s = new_solver( ab.name );
+ (void) s->set_par( std::string( "qp_regularization_value" ) , 0.0 );
+ double value;
+ std::string why;
+ bool ok = run( s , block , true , value , why ) &&
+           ( std::abs( value - val ) <= TinyTol * std::abs( val ) );
+ double err = 0;
+ for( int i = 0 ; i < 3 ; ++i )
+  err = std::max( err , std::abs( ( * x )[ i ].get_value() - xs[ i ] ) /
+                        std::abs( xs[ i ] ) );
+ ok = ok && ( err <= TinyTol );
+ std::cout << ab.name << ", QP with a tiny Hessian"
+	   << ( sense == Objective::eMin ? " min" : " max" ) << ": ";
+ if( why.empty() )
+  std::cout << "value = " << value << " (" << val << " expected), "
+	    << "relative error of the solution " << err;
+ else
+  std::cout << why;
+ std::cout << ( ok ? " -> OK" : " -> KO" ) << std::endl;
+
+ try {
+  block->unregister_Solver( s );
+  }
+ catch( ... ) {}
+ delete s;
+ delete block;
+ return( ! ok );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+/// QP with a tiny singular Hessian of the file comment: value and solution
+
+static int test_tiny_singular( const Ability & ab )
+{
+ if( ab.name != "HiGHSMILPSolver" )
+  return( 0 );
+
+ auto block = new AbstractBlock;
+ auto sub = new AbstractBlock( block );
+ auto x = new std::vector< ColVariable >( 3 );
+ sub->add_static_variable( * x , "x" );
+
+ auto box = new std::vector< BoxConstraint >( 3 );
+ for( int i = 0 ; i < 3 ; ++i ) {
+  ( * box )[ i ].set_variable( & ( * x )[ i ] , eNoMod );
+  ( * box )[ i ].set_lhs( -1e7 , eNoMod );
+  ( * box )[ i ].set_rhs( 1e7 , eNoMod );
+  }
+ sub->add_static_constraint( * box , "box" );
+
+ auto row = new FRowConstraint;
+ const double a[ NV ] = { 2 , -1 , -1 , 0 , 0 , 0 };
+ make_row( * x , a , -Inf< double >() , 1e6 , * row );
+ sub->add_static_constraint( * row , "row" );
+
+ QuadFunction::v_coeff_triple diag = { { & ( * x )[ 0 ] , 2 , 1e-6 } ,
+				       { & ( * x )[ 1 ] , 1 , 1e-6 } ,
+				       { & ( * x )[ 2 ] , -1 , 0 } };
+ auto obj = new FRealObjective( sub , new DQuadFunction( std::move( diag ) ) );
+ obj->set_sense( Objective::eMin , eNoMod );
+ sub->set_objective( obj , eNoMod );
+
+ block->add_nested_Block( sub );
+ auto robj = new FRealObjective( block , new LinearFunction() );
+ robj->set_sense( Objective::eMin , eNoMod );
+ block->set_objective( robj , eNoMod );
+
+ const double xs[ 3 ] = { -1e6 , -5e5 , 1e7 };
+ const double val = -1.125e7;
+
+ auto s = new_solver( ab.name );
+ (void) s->set_par( std::string( "qp_regularization_value" ) , 0.0 );
+ double value;
+ std::string why;
+ bool ok = run( s , block , true , value , why ) &&
+           ( std::abs( value - val ) <= RetryTol * std::abs( val ) );
+ double err = 0;
+ for( int i = 0 ; i < 3 ; ++i )
+  err = std::max( err , std::abs( ( * x )[ i ].get_value() - xs[ i ] ) /
+                        std::abs( xs[ i ] ) );
+ ok = ok && ( err <= RetryTol );
+ std::cout << ab.name << ", QP with a tiny singular Hessian: ";
+ if( why.empty() )
+  std::cout << "value = " << value << " (" << val << " expected), "
+	    << "relative error of the solution " << err;
  else
   std::cout << why;
  std::cout << ( ok ? " -> OK" : " -> KO" ) << std::endl;
@@ -942,6 +1155,11 @@ int main( int argc , char ** argv )
 
   failures += test_semidef( ab );
 
+  for( auto sense : { Objective::eMin , Objective::eMax } )
+   failures += test_tiny_hessian( ab , sense );
+
+  failures += test_tiny_singular( ab );
+
   failures += test_mods( ab );
 
   failures += test_previous_indices( ab );
@@ -954,6 +1172,9 @@ int main( int argc , char ** argv )
 
  if( ( argc <= 1 ) || ( std::string( argv[ 1 ] ) == "OSQPMILPSolver" ) )
   failures += test_kkt_sloppy();
+
+ if( ( argc <= 1 ) || ( std::string( argv[ 1 ] ) == "HPIPMMILPSolver" ) )
+  failures += test_hpipm_too_large();
 
  std::cout << ( failures ? "Shit happened!!" : "All tests passed!!" )
 	   << std::endl;

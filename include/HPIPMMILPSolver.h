@@ -28,7 +28,7 @@
 #include <string>
 #include <vector>
 
-#include "MILPSolver.h"
+#include "MILPRelaxationSolver.h"
 
 /*--------------------------------------------------------------------------*/
 /*--------------------------- NAMESPACE ------------------------------------*/
@@ -86,6 +86,15 @@ namespace SMSpp_di_unipi_it
  *
  * - HPIPM has no time limit, hence dblMaxTime is not handled;
  *
+ * - the matrices of HPIPM are dense, and BLASFEO keeps the size in bytes
+ *   of each of them in an int: a problem for which one of them would take
+ *   more than INT_MAX bytes (e.g., one with \f$ n_v \f$ variables and
+ *   \f$ n_g \f$ general constraints, whose LQ factorization in the modes 2
+ *   and 3 of intHPIPMMode has a matrix of \f$ n_v ( 2 n_v + n_g ) \f$
+ *   entries, beyond about 11500 variables, and about 16000 in the modes 0
+ *   and 1) is not given to HPIPM, which would write out of the memory it
+ *   is given, and compute() returns kError;
+ *
  * - the value of the solution is computed from it, on \f$ H \f$ as loaded;
  *
  * - no unbounded ray or infeasibility certificate is provided, i.e., the
@@ -97,7 +106,7 @@ namespace SMSpp_di_unipi_it
  * control", IFAC-PapersOnLine 53(2), 2020, 6563-6569,
  * doi:10.1016/j.ifacol.2020.12.073. */
 
-class HPIPMMILPSolver : public MILPSolver
+class HPIPMMILPSolver : public MILPRelaxationSolver
 {
 /*--------------------------------------------------------------------------*/
 /*----------------------- PUBLIC PART OF THE CLASS -------------------------*/
@@ -121,7 +130,7 @@ class HPIPMMILPSolver : public MILPSolver
   /**< 0 is SPEED_ABS, 1 SPEED, 2 BALANCE and 3 [default] ROBUST, the modes
    * of HPIPM from the fastest to the most reliable one; each of them sets
    * the iteration limit (15, 15, 30 and 100) when intMaxIter is not set. */
-  intHPIPMMode = intLastAlgParMILP ,
+  intHPIPMMode = intLastAlgParMRS ,
   /// whether a solve starts from the previous solution
   /**< If 1, a solve after the first starts from the primal solution of the
    * previous one, on the variables that are still there [see
@@ -215,8 +224,8 @@ class HPIPMMILPSolver : public MILPSolver
  void set_par( idx_type par , double value ) override;
 
  [[nodiscard]] idx_type get_num_int_par( void ) const override {
-  return( MILPSolver::get_num_int_par()
-	  + intLastAlgParHPIPM - intLastAlgParMILP );
+  return( MILPRelaxationSolver::get_num_int_par()
+	  + intLastAlgParHPIPM - intLastAlgParMRS );
   }
 
  [[nodiscard]] int get_dflt_int_par( idx_type par ) const override;

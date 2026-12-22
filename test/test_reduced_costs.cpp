@@ -35,7 +35,9 @@
  * Every registered :MILPSolver among CPXMILPSolver, GRBMILPSolver,
  * HiGHSMILPSolver, DAQPMILPSolver, QPOASESMILPSolver, ClarabelMILPSolver,
  * ProxQPMILPSolver, PIQPMILPSolver, OSQPMILPSolver and HPIPMMILPSolver
- * solves the program, and the optimal value and the duals are checked.
+ * solves the program, and the optimal value and the duals are checked; a
+ * new one of each has also to have intThrowReducedCostException at the
+ * value that get_dflt_int_par() gives.
  * SCIPMILPSolver is left out because it gives the duals only when
  * intComputeDuals is set, its presolve otherwise solving this program
  * without an LP; the reduced costs are handed to the bounds by
@@ -54,6 +56,7 @@
 #include <cmath>
 #include <iostream>
 #include <list>
+#include <memory>
 #include <vector>
 
 #include "AbstractBlock.h"
@@ -286,6 +289,19 @@ int main( void )
 
   if( ! solve( name ) )
    all_passed = false;
+
+  // a new Solver has the value of intThrowReducedCostException that
+  // get_dflt_int_par() gives, which a ComputeConfig with f_diff == 0 sets
+  {
+   std::unique_ptr< Solver > s( Solver::new_Solver( name ) );
+   const auto p = s->int_par_str2idx( "intThrowReducedCostException" );
+   if( s->get_int_par( p ) != s->get_dflt_int_par( p ) ) {
+    std::cout << name << ": intThrowReducedCostException is "
+	      << s->get_int_par( p ) << ", its default "
+	      << s->get_dflt_int_par( p ) << " -> KO" << std::endl;
+    all_passed = false;
+    }
+   }
 
   for( const double c : { 1.0 , -1.0 } )
    if( ! solve_one_sided( name , c ) )

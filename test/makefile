@@ -11,7 +11,7 @@
 ##############################################################################
 
 # the executables built here
-NAMES = test_batch_fix test_cutoff_status test_cuts test_daqp_reuse \
+NAMES = test_batch_fix test_cone test_cutoff_status test_cuts test_daqp_reuse \
 	test_dual test_dynamic test_fail_feas test_farkas test_free_rows \
 	test_free_workspace test_groups test_infeasible_lp test_ipm_fallback \
 	test_lock_params \
@@ -94,6 +94,9 @@ $(DIR)/test_cuts: $(MOBJ) $(DIR)/test_cuts.o
 
 $(DIR)/test_daqp_reuse: $(MOBJ) $(DIR)/test_daqp_reuse.o
 	$(CC) -o $@ $(DIR)/test_daqp_reuse.o $(MOBJ) $(MLIB) $(SW)
+
+$(DIR)/test_cone: $(MOBJ) $(DIR)/test_cone.o
+	$(CC) -o $@ $(DIR)/test_cone.o $(MOBJ) $(MLIB) $(SW)
 
 $(DIR)/test_dual: $(MOBJ) $(DIR)/test_dual.o
 	$(CC) -o $@ $(DIR)/test_dual.o $(MOBJ) $(MLIB) $(SW)

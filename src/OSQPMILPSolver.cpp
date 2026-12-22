@@ -92,7 +92,7 @@ SMSpp_insert_in_factory_cpp_0( OSQPMILPSolver );
 /*--------------------- CONSTRUCTOR AND DESTRUCTOR -------------------------*/
 /*--------------------------------------------------------------------------*/
 
-OSQPMILPSolver::OSQPMILPSolver( void ) : MILPSolver()
+OSQPMILPSolver::OSQPMILPSolver( void ) : MILPRelaxationSolver()
 {
  d_settings = OSQP_dflt;
  d_settings.verbose = 0;
@@ -436,11 +436,12 @@ int OSQPMILPSolver::guts_of_compute( void )
    const bool newP = d_Px != d_sPx;
    const bool newA = d_Ax != d_sAx;
    if( ( ! setup ) && ( newP || newA ) )
-    setup = osqp_update_data_mat( d_solver ,
-				  newP ? d_Px.data() : OSQP_NULL ,
-				  OSQP_NULL , d_Px.size() ,
-				  newA ? d_Ax.data() : OSQP_NULL ,
-				  OSQP_NULL , d_Ax.size() ) != 0;
+    setup = timed( ePhaseSetup , [ & ] {
+     return( osqp_update_data_mat( d_solver ,
+				   newP ? d_Px.data() : OSQP_NULL ,
+				   OSQP_NULL , d_Px.size() ,
+				   newA ? d_Ax.data() : OSQP_NULL ,
+				   OSQP_NULL , d_Ax.size() ) ); } ) != 0;
    if( ! setup ) {
     d_sPx = d_Px;
     d_sAx = d_Ax;
@@ -464,8 +465,10 @@ int OSQPMILPSolver::guts_of_compute( void )
 			  d_Pi.data() , d_Pp.data() );
   OSQPCscMatrix_set_data( &A , d_m , d_n , d_Ax.size() , d_Ax.data() ,
 			  d_Ai.data() , d_Ap.data() );
-  if( osqp_setup( &d_solver , &P , d_q.data() , &A , d_l.data() ,
-		  d_u.data() , d_m , d_n , &d_settings ) != 0 ) {
+  if( timed( ePhaseSetup , [ & ] {
+	return( osqp_setup( &d_solver , &P , d_q.data() , &A , d_l.data() ,
+			    d_u.data() , d_m , d_n , &d_settings ) );
+	} ) != 0 ) {
    free_solver();
    d_loaded = true;
    d_status = OSQP_setup_failed;
@@ -492,7 +495,7 @@ int OSQPMILPSolver::guts_of_compute( void )
  if( ws )
   osqp_warm_start( d_solver , d_x.data() , d_y.data() );
 
- osqp_solve( d_solver );
+ timed( ePhaseSolve , [ this ] { osqp_solve( d_solver ); } );
 
  d_status = d_solver->info->status_val;
  d_iter_limit = d_solver->info->iter >= d_settings.max_iter;
@@ -630,6 +633,7 @@ Solver::OFValue OSQPMILPSolver::get_var_value( void )
 
 void OSQPMILPSolver::get_var_solution( Configuration * solc )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  if( ! has_solution() )
   throw( std::logic_error( "OSQPMILPSolver::get_var_solution: "
 			   "no solution available" ) );
@@ -658,6 +662,7 @@ bool OSQPMILPSolver::is_dual_feasible( void )
 
 void OSQPMILPSolver::get_dual_solution( Configuration * solc )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  if( ! has_solution() )
   throw( std::logic_error( "OSQPMILPSolver::get_dual_solution: "
 			   "no solution available" ) );
@@ -781,7 +786,7 @@ void OSQPMILPSolver::set_par( idx_type par , int value )
    return;
   }
 
- MILPSolver::set_par( par , value );
+ MILPRelaxationSolver::set_par( par , value );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -807,7 +812,7 @@ void OSQPMILPSolver::set_par( idx_type par , double value )
   case( dblOSQPDelta ):      d_settings.delta = value;        return;
   }
 
- MILPSolver::set_par( par , value );
+ MILPRelaxationSolver::set_par( par , value );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -823,7 +828,7 @@ int OSQPMILPSolver::get_dflt_int_par( idx_type par ) const
   case( intOSQPCheckTermination ): return( OSQP_dflt.check_termination );
   }
 
- return( MILPSolver::get_dflt_int_par( par ) );
+ return( MILPRelaxationSolver::get_dflt_int_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -859,7 +864,7 @@ int OSQPMILPSolver::get_int_par( idx_type par ) const
   case( intOSQPCheckTermination ): return( d_settings.check_termination );
   }
 
- return( MILPSolver::get_int_par( par ) );
+ return( MILPRelaxationSolver::get_int_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -889,19 +894,19 @@ Solver::idx_type OSQPMILPSolver::int_par_str2idx( const std::string & name )
  auto it = std::find( OSQP_int_pars_str.begin() ,
 		      OSQP_int_pars_str.end() , name );
  if( it != OSQP_int_pars_str.end() )
-  return( intLastAlgParMILP + ( it - OSQP_int_pars_str.begin() ) );
+  return( intLastAlgParMRS + ( it - OSQP_int_pars_str.begin() ) );
 
- return( MILPSolver::int_par_str2idx( name ) );
+ return( MILPRelaxationSolver::int_par_str2idx( name ) );
  }
 
 /*--------------------------------------------------------------------------*/
 
 const std::string & OSQPMILPSolver::int_par_idx2str( idx_type idx ) const
 {
- if( ( idx >= intLastAlgParMILP ) && ( idx < intLastAlgParOSQP ) )
-  return( OSQP_int_pars_str[ idx - intLastAlgParMILP ] );
+ if( ( idx >= intLastAlgParMRS ) && ( idx < intLastAlgParOSQP ) )
+  return( OSQP_int_pars_str[ idx - intLastAlgParMRS ] );
 
- return( MILPSolver::int_par_idx2str( idx ) );
+ return( MILPRelaxationSolver::int_par_idx2str( idx ) );
  }
 
 /*--------------------------------------------------------------------------*/

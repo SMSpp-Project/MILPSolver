@@ -21,6 +21,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <iostream>
+#include <limits>
 #include <stdexcept>
 
 #include "HPIPMMILPSolver.h"
@@ -72,11 +74,12 @@ struct HPIPMMILPSolver::HPIPMData {
  std::vector< int > eq_of;       ///< variable or row of each equality
  std::vector< int > g_of;        ///< row of each general constraint
 
- /// (re)creates the structures of HPIPM for the given sizes and mode
- void create( int n_v , int n_e , int n_b , int n_g , int md ) {
+ /// (re)creates the structures of HPIPM for the given sizes and mode,
+ /// false if they are too large for it [see fits()]
+ bool create( int n_v , int n_e , int n_b , int n_g , int md ) {
   if( ( n_v == nv ) && ( n_e == ne ) && ( n_b == nb ) && ( n_g == ng ) &&
       ( md == mode ) )
-   return;
+   return( true );
 
   nv = n_v; ne = n_e; nb = n_b; ng = n_g; mode = md;
 
@@ -87,21 +90,54 @@ struct HPIPMMILPSolver::HPIPMData {
   d_dense_qp_dim_set_nb( n_b , &dim );
   d_dense_qp_dim_set_ng( n_g , &dim );
 
+  // the settings come first, since they decide which matrices the
+  // workspace has
+  arg_mem.resize( d_dense_qp_ipm_arg_memsize( &dim ) );
+  d_dense_qp_ipm_arg_create( &dim , &arg , arg_mem.data() );
+  set_default( md );
+
+  if( ! fits() ) {
+   reset();
+   return( false );
+   }
+
   qp_mem.resize( d_dense_qp_memsize( &dim ) );
   d_dense_qp_create( &dim , &qp , qp_mem.data() );
 
   sol_mem.resize( d_dense_qp_sol_memsize( &dim ) );
   d_dense_qp_sol_create( &dim , &sol , sol_mem.data() );
 
-  arg_mem.resize( d_dense_qp_ipm_arg_memsize( &dim ) );
-  d_dense_qp_ipm_arg_create( &dim , &arg , arg_mem.data() );
-  set_default( md );
-
   // the workspace is sized on the settings, hence it is created after them
   ws_mem.resize( d_dense_qp_ipm_ws_memsize( &dim , &arg ) );
   d_dense_qp_ipm_ws_create( &dim , &arg , &ws , ws_mem.data() );
 
   has_sol = false;
+  return( true );
+  }
+
+ /// true if each matrix of the problem and of the workspace of HPIPM, for
+ /// the sizes and the settings in dim and arg, takes at most INT_MAX
+ /// bytes: BLASFEO keeps the size in bytes of an m x n matrix, its sides
+ /// rounded up to its panels, in an int, which wraps around beyond that,
+ /// and HPIPM then places the next matrices, and writes, out of the memory
+ /// it is given
+ [[nodiscard]] bool fits( void ) const {
+  const auto ok = []( long long m , long long n ) {
+   const auto up = []( long long k ) { return( ( k + 7 ) / 8 * 8 ); };
+   return( ( up( m ) * up( n ) + up( std::min( m , n ) ) ) *
+	   static_cast< long long >( sizeof( double ) ) + 64 <=
+	   std::numeric_limits< int >::max() );
+   };
+  // those of the problem and those that the workspace always has
+  if( ! ( ok( nv + 1 , nv ) && ok( ne , nv + 1 ) && ok( ne , ne ) &&
+	  ok( nv + 1 , ng ) ) )
+   return( false );
+  // those of the LQ factorization
+  if( ( arg.lq_fact > 0 ) && ! ( ok( ne , ne + nv ) &&
+				 ok( nv , 2LL * nv + ng ) ) )
+   return( false );
+  // those of the null-space factorization of the KKT system
+  return( arg.kkt_fact_alg != 0 || ok( nv , nv ) );
   }
 
  /// the settings of the mode, the removal of the dependent equalities of a
@@ -131,7 +167,7 @@ SMSpp_insert_in_factory_cpp_0( HPIPMMILPSolver );
 /*--------------------- CONSTRUCTOR AND DESTRUCTOR -------------------------*/
 /*--------------------------------------------------------------------------*/
 
-HPIPMMILPSolver::HPIPMMILPSolver( void ) : MILPSolver() ,
+HPIPMMILPSolver::HPIPMMILPSolver( void ) : MILPRelaxationSolver() ,
  d_hp( std::make_unique< HPIPMData >() ) , d_tol( HPIPM_dflt_tol ) {}
 
 /*--------------------------------------------------------------------------*/
@@ -364,7 +400,13 @@ int HPIPMMILPSolver::guts_of_compute( void )
  // their arguments, but take them as non-const
  const bool warm = d_warm && d_has_guess &&
                    ( d_guess_x.size() == std::size_t( n ) );
- hp.create( n , ne , nb , ng , d_mode );
+ if( ! hp.create( n , ne , nb , ng , d_mode ) ) {
+  if( f_log && ( log_verbosity > 0 ) )
+   *f_log << "HPIPMMILPSolver: a problem with " << n << " variables, "
+	  << ne << " equalities and " << ng << " general constraints is "
+	  "too large for the dense matrices of HPIPM" << std::endl;
+  return( sol_status = d_status = kError );
+  }
  if( warm )
   d_dense_qp_sol_set_v( d_guess_x.data() , &hp.sol );
 
@@ -404,7 +446,11 @@ int HPIPMMILPSolver::guts_of_compute( void )
  int ws = warm ? 1 : 0;
  d_dense_qp_ipm_arg_set_warm_start( &ws , &hp.arg );
 
- d_dense_qp_ipm_solve( &hp.qp , &hp.sol , &hp.arg , &hp.ws );
+ const auto solve = [ & ] {
+  PhaseTimer timer( *this , ePhaseSolve );
+  d_dense_qp_ipm_solve( &hp.qp , &hp.sol , &hp.arg , &hp.ws );
+  };
+ solve();
 
  int st , iter;
  d_dense_qp_ipm_get_status( &hp.ws , &st );
@@ -417,7 +463,7 @@ int HPIPMMILPSolver::guts_of_compute( void )
  if( warm && ( st != SUCCESS ) ) {
   ws = 0;
   d_dense_qp_ipm_arg_set_warm_start( &ws , &hp.arg );
-  d_dense_qp_ipm_solve( &hp.qp , &hp.sol , &hp.arg , &hp.ws );
+  solve();
   d_dense_qp_ipm_get_status( &hp.ws , &st );
   d_dense_qp_ipm_get_iter( &hp.ws , &iter );
   elapsed_iter += iter;
@@ -517,6 +563,7 @@ Solver::OFValue HPIPMMILPSolver::get_var_value( void )
 
 void HPIPMMILPSolver::get_var_solution( Configuration * solc )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  if( ! solved() )
   throw( std::logic_error( "HPIPMMILPSolver::get_var_solution: "
 			   "no solution available" ) );
@@ -544,6 +591,7 @@ bool HPIPMMILPSolver::is_dual_feasible( void )
 
 void HPIPMMILPSolver::get_dual_solution( Configuration * solc )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  if( ! solved() )
   throw( std::logic_error( "HPIPMMILPSolver::get_dual_solution: "
 			   "no solution available" ) );
@@ -573,7 +621,7 @@ void HPIPMMILPSolver::set_par( idx_type par , int value )
   case( intHPIPMWarmStart ): d_warm = bool( value );                  return;
   }
 
- MILPSolver::set_par( par , value );
+ MILPRelaxationSolver::set_par( par , value );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -585,7 +633,7 @@ void HPIPMMILPSolver::set_par( idx_type par , double value )
   case( dblFAccSol ): d_tol = value;                        return;
   }
 
- MILPSolver::set_par( par , value );
+ MILPRelaxationSolver::set_par( par , value );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -597,7 +645,7 @@ int HPIPMMILPSolver::get_dflt_int_par( idx_type par ) const
   case( intHPIPMWarmStart ): return( 0 );
   }
 
- return( MILPSolver::get_dflt_int_par( par ) );
+ return( MILPRelaxationSolver::get_dflt_int_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -620,7 +668,7 @@ int HPIPMMILPSolver::get_int_par( idx_type par ) const
   case( intHPIPMWarmStart ): return( d_warm );
   }
 
- return( MILPSolver::get_int_par( par ) );
+ return( MILPRelaxationSolver::get_int_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -643,19 +691,19 @@ Solver::idx_type HPIPMMILPSolver::int_par_str2idx(
  auto it = std::find( HPIPM_int_pars_str.begin() ,
 		      HPIPM_int_pars_str.end() , name );
  if( it != HPIPM_int_pars_str.end() )
-  return( intLastAlgParMILP + ( it - HPIPM_int_pars_str.begin() ) );
+  return( intLastAlgParMRS + ( it - HPIPM_int_pars_str.begin() ) );
 
- return( MILPSolver::int_par_str2idx( name ) );
+ return( MILPRelaxationSolver::int_par_str2idx( name ) );
  }
 
 /*--------------------------------------------------------------------------*/
 
 const std::string & HPIPMMILPSolver::int_par_idx2str( idx_type idx ) const
 {
- if( ( idx >= intLastAlgParMILP ) && ( idx < intLastAlgParHPIPM ) )
-  return( HPIPM_int_pars_str[ idx - intLastAlgParMILP ] );
+ if( ( idx >= intLastAlgParMRS ) && ( idx < intLastAlgParHPIPM ) )
+  return( HPIPM_int_pars_str[ idx - intLastAlgParMRS ] );
 
- return( MILPSolver::int_par_idx2str( idx ) );
+ return( MILPRelaxationSolver::int_par_idx2str( idx ) );
  }
 
 /*--------------------------------------------------------------------------*/

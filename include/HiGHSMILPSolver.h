@@ -39,7 +39,7 @@
 
 #include <Highs.h>
 
-#include "MILPSolver.h"
+#include "MILPRelaxationSolver.h"
 
 #include <boost/preprocessor/cat.hpp>
 #include <boost/preprocessor/stringize.hpp>
@@ -128,39 +128,91 @@ namespace SMSpp_di_unipi_it {
  * - a QP whose outcome is neither optimal nor a definite answer (infeasible,
  *   unbounded, time limit) is solved again from scratch, which is what gets
  *   the active set out of a stall, and if it is still not solved with the
- *   larger regularizations QPRegularization and QPRetryRegularization of
- *   the Hessian in turn, after which qp_regularization_value goes back to
- *   what it was; the QPs that HiGHS solves at the first attempt are thus
+ *   other kind of QP solver of HiGHS: the interior point ("solver" =
+ *   "ipm"), which HiGHS has for QPs from 1.16 on and which solves some QPs
+ *   that the active set of 1.16.1 ends with a solution that is not optimal
+ *   (an earlier HiGHS runs the active set again), if the configuration
+ *   asks for the active set, and the active set ("qpasm") if it asks for
+ *   an interior point ("ipm" or "hipo"), which ends some masters of a
+ *   bundle with a level with no definite status; then with the larger
+ *   regularizations QPRegularization and QPRetryRegularization of the
+ *   Hessian in turn, after the default of HiGHS if the configuration sets
+ *   a smaller one, all of them scaled to the Hessian [see below], and last
+ *   with the
+ *   regularization of the configuration and primal_feasibility_tolerance
+ *   raised to QPFeasTol, after which all go back to what they were, the
+ *   solution of the last attempt being checked by compute() as with
+ *   dblKKTTol, with the tolerance QPFeasTol at least: the active set (up
+ *   to 1.15.1 at least) ends some QPs at a point that violates a row by,
+ *   say, 7e-6, which HiGHS then calls a solve error (HiGHS 1.16.1 solves
+ *   them); the QPs that HiGHS solves at the first attempt are thus
  *   solved exactly as they would be anyway, with the regularization of the
  *   configuration (the 1e-7 of HiGHS by default, which a larger one makes
  *   less precise and slower on many QPs);
  *
- * - a QP whose columns are all bounded and that the active set calls
- *   unbounded goes through the same attempts, since it cannot be: the
- *   active set (up to 1.15.1 at least) says so of some convex QP, which it
- *   takes for a nonconvex one;
+ * - a QP that the active set calls unbounded is taken as such only if it
+ *   is checked to be (see below), and goes through the same attempts
+ *   otherwise: the active set (up to 1.16.1 at least) says so of some
+ *   convex QP, which it takes for a nonconvex one, even with all its
+ *   columns bounded;
  *
- * - a QP that none of these attempts solves throws std::runtime_error,
- *   saying which Solver or stabilization to use instead, rather than
- *   returning a solution that is not there;
+ * - a QP that none of these attempts solves is unbounded if checked to
+ *   be, and otherwise compute() returns kError, rather than a solution that
+ *   is not there, and writes in the log (if any, with intLogVerb >= 1)
+ *   which Solver or stabilization to use instead;
  *
  * - a QP that the active set declares optimal with a primal-dual objective
  *   error (the info primal_dual_objective_error of HiGHS) larger than
- *   QPObjectiveError has its solution checked by compute() as with
- *   dblKKTTol, with the tolerance QPCheckTol at least, and compute()
- *   returns kError if it fails: on an unbounded QP whose Hessian is
- *   singular, e.g., the master problem of a bundle with vertical
- *   linearizations, the active set of HiGHS (up to 1.15.1 at least) ends at
- *   a finite point with the status optimal and an error close to 1, which
- *   is not optimal, and solving it again with a larger regularization would
- *   make it bounded, hence give a value just as wrong; on the other hand,
- *   the error of a right solution of the active set is mostly below 1e-5,
- *   but it reaches 1e-3 on some, and it is large on some right ones too
- *   (e.g., 5e-2 on a QP with no rows whose solution is exact), which the
- *   check accepts.
+ *   QPObjectiveError is unbounded if checked to be, and otherwise has its
+ *   solution checked by compute() as with dblKKTTol, with the tolerance
+ *   QPCheckTol at least, and compute() returns kError if it fails: on an
+ *   unbounded QP whose Hessian is singular, e.g., the master problem of a
+ *   bundle with vertical linearizations, the active set of HiGHS (up to
+ *   1.15.1 at least) ends at a finite point with the status optimal and an
+ *   error close to 1, which is not optimal, and solving it again with a
+ *   larger regularization would make it bounded, hence give a value just
+ *   as wrong; on the other hand, the error of a right solution of the
+ *   active set is mostly below 1e-5, but it reaches 1e-3 on some, and it
+ *   is large on some right ones too (e.g., 5e-2 on a QP with no rows whose
+ *   solution is exact), which the check accepts.
  *
  * Both options only act on QPs, and they can be set to any value in the
  * configuration as any other one.
+ *
+ * The active set QP solver of HiGHS adds qp_regularization_value to every
+ * diagonal entry that the Hessian H has (HiGHS gives one to each column), so
+ * that the Cholesky factor of the reduced Hessian, which it refuses as
+ * non-convex as soon as a pivot is not positive, survives the rounding of a
+ * singular one: some primal master problems of a bundle method, whose H is
+ * diagonal and singular, are refused, or stall, with a regularization below
+ * 1e-7. The value is absolute, and it changes the solution by as much relative
+ * to the curvature: a QP whose Hessian is not much larger than 1e-7 is not the
+ * QP it was, e.g., the dual master problem of a bundle method with t = 1e-6,
+ * whose Hessian is - t I on the direction, is solved with a step shorter by
+ * some 10%, which then violates the rows of the master, so that the bundle
+ * method never enters the domain of the function; even a Hessian of unit scale
+ * is perturbed by 1e-7, which is too much for some master problems. Such a QP
+ * needs qp_regularization_value 0 in the configuration (or a value scaled to
+ * its Hessian), with which the active set solves it whenever it can factorize
+ * the reduced Hessian, and otherwise fails, which leads to the attempts above,
+ * whose larger regularizations, which come only after a failure, are anyway
+ * multiplied by min{ 1 , min_j { |H_jj| : H_jj != 0 } }, so that an attempt on
+ * a tiny Hessian does not return as optimal the solution of another QP.
+ *
+ * A continuous problem (LP or QP) is checked to be unbounded if it has a
+ * feasible point and a direction of recession d along which the objective
+ * decreases with H d = 0 (H the Hessian), i.e., if the LP min c' d : H d =
+ * 0, d in the cone of the finite bounds and sides of the problem (d_j >= 0
+ * for a finite lower bound, A_i d <= 0 for a finite upper side, and so on),
+ * - 1 <= d <= 1, solved by HiGHS on a model of its own, has a solution d
+ * that is not 0, which is then checked on the problem itself (c' d < 0, the
+ * cone up to 1e-7 and H d up to 1e-9 times the largest entry of H), and
+ * the feasible point is a solution of the LP with no objective on the rows
+ * and the bounds of the problem. A continuous problem that HiGHS calls
+ * unbounded or infeasible (its presolve has found it dual infeasible),
+ * still so for an LP after a solve without the presolve, is infeasible if
+ * that LP is, unbounded if checked to be, and otherwise taken as left
+ * Unknown by HiGHS (see below for an LP; a QP is not solved, kError).
  *
  * A continuous LP on which HiGHS ends with model status Unknown or Solve
  * error is solved once more with the other algorithm, the simplex if the
@@ -181,7 +233,7 @@ namespace SMSpp_di_unipi_it {
  * "Parallelizing the dual revised simplex method", Math. Program. Comput.
  * 10(1), 2018, 119-142, doi:10.1007/s12532-017-0130-5. */
 
-class HiGHSMILPSolver : public MILPSolver {
+class HiGHSMILPSolver : public MILPRelaxationSolver {
 
 /*--------------------------------------------------------------------------*/
 /*----------------------- PUBLIC PART OF THE CLASS -------------------------*/
@@ -198,7 +250,7 @@ class HiGHSMILPSolver : public MILPSolver {
  /// enum for integer parameters (options in HiGHS)
  enum int_par_type_HiGHS {
   // note: intCutSepPar has moved to MILPSolver base (enum int_par_type_MILP)
-  intFirstHiGHSPar = intLastAlgParMILP ,  ///< first HiGHS int/bool parameter
+  intFirstHiGHSPar = intLastAlgParMRS ,   ///< first HiGHS int/bool parameter
   /// first allowed new int parameter for derived classes
   intLastAlgParHiGHS = intFirstHiGHSPar + HiGHS_NUM_INT_PARS
   };
@@ -236,8 +288,15 @@ class HiGHSMILPSolver : public MILPSolver {
  /// iteration limit of the active set QP solver per row and column
  static constexpr int QPIterationFactor = 10;
 
- /// the regularization of the last attempt at a QP [see the class]
+ /// the regularization of the third attempt at a QP [see the class]
  static constexpr double QPRetryRegularization = 1e-4;
+
+ /// the primal feasibility tolerance of the last attempt at a QP
+ /** The last attempt at a continuous QP that the active set has not solved
+  * has the regularization of the configuration and primal_feasibility_
+  * tolerance raised to QPFeasTol, and its solution, if optimal, is checked
+  * by compute() with the tolerance QPFeasTol at least [see the class]. */
+ static constexpr double QPFeasTol = 1e-5;
 
  /// the largest primal-dual objective error of an optimal QP [see the class]
  static constexpr double QPObjectiveError = 1e-3;
@@ -256,7 +315,7 @@ class HiGHSMILPSolver : public MILPSolver {
  /// enum for string parameters (options in HiGHS)
  enum str_par_type_HiGHS {
   /// first HiGHS string parameter
-  strFirstHiGHSPar = strLastAlgParMILP,
+  strFirstHiGHSPar = strLastAlgParMRS,
   /// first allowed new string parameter for derived classes
   strLastAlgParHiGHS = strFirstHiGHSPar + HiGHS_NUM_STR_PARS
   };
@@ -319,7 +378,35 @@ class HiGHSMILPSolver : public MILPSolver {
  bool has_var_solution( void ) override;
 
  /// writes the current solution in the Block
+ /** It throws std::logic_error if HiGHS has no primal information (e.g.,
+  * a time limit hit before any solution), rather than writing in the
+  * Block the zeros or the stale values that HiGHS then keeps. */
  void get_var_solution( Configuration * solc = nullptr ) override;
+
+ /// the primal solution of the last compute(), by column [see
+ /// MILPSolver::get_col_solution()]
+ void get_col_solution( std::vector< double > & x ) override;
+
+ /// the basis of the last solve of an LP
+ /** A MILPSolverState with the statuses of the columns and of the rows of
+  * the model of HiGHS (the slacks of the free rows included [see
+  * bind_free_rows()]), nullptr if HiGHS has no valid basis or the problem
+  * has a quadratic objective: the QP solver of HiGHS starts from a basis
+  * only together with a primal solution that is feasible for the new
+  * bounds [see qp_allow_hot_start], which that of another node (say, the
+  * father of a node of a branch-and-bound) is not. */
+
+ [[nodiscard]] State * get_State( void ) const override;
+
+ /// the basis the next solve of an LP starts from
+ /** A MILPSolverState of a HiGHSMILPSolver of the same size as the model,
+  * which the next solve gives HiGHS (Highs_setBasis()), unless the problem
+  * has a quadratic objective by then; any other State is ignored. */
+
+ void put_State( const State & state ) override;
+
+ /// as put_State( const State & ), moving the statuses
+ void put_State( State && state ) override;
 
  /// writes a given solution vector in the Block
  /** Implementation of get_var_solution() taking the values of the solution
@@ -340,6 +427,10 @@ class HiGHSMILPSolver : public MILPSolver {
  bool is_dual_feasible( void ) override;
 
  /// writes the current dual solution in the Block
+ /** It throws std::logic_error if HiGHS has no dual information (as after
+  * a MIP), rather than writing in the Block the zeros or the stale values
+  * that HiGHS then keeps; duals that HiGHS has and that are not feasible
+  * are written, is_dual_feasible() telling them apart. */
  void get_dual_solution( Configuration * solc = nullptr ) override;
 
  /// tells whether a dual unbounded direction is available
@@ -738,6 +829,11 @@ void add_mip_starts(
  /// handles a bound (OneVarConstraint) Modification
  void bound_modification( const OneVarConstraintMod * mod ) override;
 
+ /// writes the bounds of the column of \p var in the solver only
+ bool write_col_bounds( const ColVariable & var ) override;
+
+ bool can_write_col_bounds( void ) override { return( true ); }
+
  /// changes the linear coefficients of a whole group in one operation
  /** The costs go out with one Highs_changeColsCostBySet(), with the old cost
   * of each column read once for the whole group and the deltas of a column
@@ -952,6 +1048,14 @@ void add_mip_starts(
 
  /// true if q_hessian has changed since it was last passed to HiGHS
  bool f_hessian_changed = false;
+
+ /// the basis given by put_State(), until the next solve [see
+ /// restore_basis()]
+ std::vector< HighsInt > f_col_basis;
+ std::vector< HighsInt > f_row_basis;
+
+ /// gives HiGHS the basis of put_State(), if any, on an LP of its size
+ void restore_basis( void );
 
  /// the linear costs of the columns of HiGHS, one element per column
  /** What HiGHS has, so that a change by a delta needs not read the old cost

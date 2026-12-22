@@ -40,7 +40,7 @@
 
 #include <gurobi_c.h>
 
-#include "MILPSolver.h"
+#include "MILPRelaxationSolver.h"
 
 // Include the proper Gurobi parameter mapping
 #include <boost/preprocessor/cat.hpp>
@@ -115,7 +115,7 @@ namespace SMSpp_di_unipi_it {
  * defaults of the mapped parameters are those of the back-end, not those
  * of Solver. */
 
-class GRBMILPSolver : public MILPSolver {
+class GRBMILPSolver : public MILPRelaxationSolver {
 
 /*--------------------------------------------------------------------------*/
 /*----------------------- PUBLIC PART OF THE CLASS -------------------------*/
@@ -132,7 +132,7 @@ class GRBMILPSolver : public MILPSolver {
  /// enum for integer parameters
  enum int_par_type_GRBS {
   // note: intCutSepPar has moved to MILPSolver base (enum int_par_type_MILP)
-  intFirstGUROBIPar = intLastAlgParMILP ,  ///< first Gurobi int/long parameter
+  intFirstGUROBIPar = intLastAlgParMRS ,   ///< first Gurobi int/long parameter
   /// first allowed new int parameter for derived classes
   intLastAlgParGRBS = intFirstGUROBIPar + GRB_NUM_INT_PARS
   };
@@ -148,7 +148,7 @@ class GRBMILPSolver : public MILPSolver {
  /// enum for string parameters
  enum str_par_type_GRBS {
   /// first Gurobi string parameter
-  strFirstGUROBIPar = strLastAlgParMILP,
+  strFirstGUROBIPar = strLastAlgParMRS,
   /// first allowed new string parameter for derived classes
   strLastAlgParGRBS = strFirstGUROBIPar + GRB_NUM_STR_PARS
   };
@@ -212,6 +212,30 @@ class GRBMILPSolver : public MILPSolver {
 
  /// writes the current solution in the Block
  void get_var_solution( Configuration * solc = nullptr ) override;
+
+ /// the primal solution of the last compute(), by column [see
+ /// MILPSolver::get_col_solution()]
+ void get_col_solution( std::vector< double > & x ) override;
+
+ /// the basis of the last optimal solve of a continuous model
+ /** A MILPSolverState with the VBasis of the variables and the CBasis of the
+  * linear constraints of the model of GUROBI (auxiliary variables
+  * included), nullptr if the last solve has not ended optimal with a basis
+  * (say, a MIP, or a barrier without crossover). */
+
+ [[nodiscard]] State * get_State( void ) const override;
+
+ /// the basis the next solve of a continuous model starts from
+ /** A MILPSolverState of a GRBMILPSolver, which the next solve gives
+  * GUROBI whatever has changed since the last one [see restore_basis()];
+  * any other State is ignored. A basis is only used by the simplex method:
+  * on a QP, whose default method is the barrier, Method has to be 0 or 1
+  * for it to matter. */
+
+ void put_State( const State & state ) override;
+
+ /// as put_State( const State & ), moving the statuses
+ void put_State( State && state ) override;
 
  /// writes a given solution vector in the Block
  /** Implementation of get_var_solution() taking the values of the solution
@@ -309,7 +333,7 @@ void add_mip_starts(
   * parameters of MILPSolver that GRBMILPSolver actually "listens to" and all
   * parameters supported by Gurobi:
   *
-  * - intThrowReducedCostException [1]: it indicates whether an exception must
+  * - intThrowReducedCostException [0]: it indicates whether an exception must
   *                                     be thrown if there is an inconsistency
   *   when a reduced cost is being stored during a call to get_dual_solution()
   *   or get_dual_direction(). The reduced cost of a Variable is stored in at
@@ -650,6 +674,11 @@ void add_mip_starts(
  /// handles a bound (OneVarConstraint) Modification
  void bound_modification( const OneVarConstraintMod * mod ) override;
 
+ /// writes the bounds of the column of \p var in the solver only
+ bool write_col_bounds( const ColVariable & var ) override;
+
+ bool can_write_col_bounds( void ) override { return( true ); }
+
  /// handles a Function Modification applied to the Objective
  void objective_function_modification( const FunctionMod * mod ) override;
 
@@ -921,7 +950,8 @@ void add_mip_starts(
   * its lower bound, which is how GUROBI warm starts after the same change
   * to a model it has kept; a deletion of rows or columns drops the basis,
   * and so does a model with fewer rows or columns than it, which starts
-  * cold. */
+  * cold. A basis given by put_State() is given back whatever has changed
+  * [see f_basis_given]. */
 
  void restore_basis( void );
 
@@ -1087,6 +1117,13 @@ void add_mip_starts(
 
  /// true if free_workspace() has replaced the model since the last solve
  bool f_basis_lost = false;
+
+ /// true if the basis has been given by put_State() since the last solve
+ /**< Such a basis is that of another node of a search (say, the father of
+  * the node of the next solve, after a jump of the exploration), from which
+  * the next solve has to start whatever has changed, rather than from the
+  * state GUROBI has kept of the last solve [see restore_basis()]. */
+ bool f_basis_given = false;
 
  /// true if the quadratic objective has changed since the last solve
  bool f_q_changed = false;

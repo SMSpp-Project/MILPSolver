@@ -1,0 +1,58 @@
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - -  LPPar-nodual.txt - - - - - - - - - - - - - -
+#
+# A txt description of a BlockSolverConfig of the :MILPSolver that have no
+# dual solution to give after the solve of test_no_duals() in test_dual.cpp:
+# SCIPMILPSolver, which solves the continuous relaxation with the check of
+# the optimality conditions on but is not asked for the duals, and
+# HiGHSMILPSolver, which solves the MIP itself
+#
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# BlockSolverConfig - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+BlockSolverConfig     # exact type of the Configuration object
+
+1  # the BlockSolverConfig is a "differential" one: values are being set
+
+2  # number of (the names of) Solver in this BlockSolverConfig
+# now all the names of the Solver - - - - - - - - - - - - - - - - - - - - - -
+SCIPMILPSolver   # name of Solver, if it is in the build
+HiGHSMILPSolver  # name of Solver, if it is in the build
+
+2  # number of ComputeConfig in this BlockSolverConfig
+
+# now all the ComputeConfig
+# the ComputeConfig of SCIPMILPSolver - - - - - - - - - - - - - - - - - - - -
+
+*LPCfg-all.txt +
+1  # f_diff == 1 ==> only the entries listed below are changed
+
+1  # number of integer parameters
+
+# now all the integer parameters
+intRelaxIntVars  1    # the continuous relaxation, whose duals are checked
+
+1  # number of double parameters
+
+# now all the double parameters
+dblKKTTol        1e-6 # the optimality conditions are checked
+
+0  # number of string parameters
+
+0  # number of vector-of-int parameters
+
+0  # number of vector-of-double parameters
+
+0  # number of vector-of-string parameters
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# the ComputeConfig of HiGHSMILPSolver- - - - - - - - - - - - - - - - - - - -
+
+*LPCfg-all.txt  # the MIP itself
+
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - -  END LPPar-nodual.txt - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
