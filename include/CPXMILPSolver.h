@@ -39,17 +39,27 @@
 /*------------------------------ INCLUDES ----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
-#include <ilcplex/cplex.h>
-
 #include <unordered_set>
 
 #include "MILPRelaxationSolver.h"
 
-// Include the proper CPLEX parameter mapping
+// the parameters of CPLEX, those of the version of its header, or with
+// MILPSolver_CPLEX_RUNTIME, where the library of CPLEX is opened when it is
+// used [see CPXMILPSolverAPI.h], those of the most recent version of
+// CPLEX whose header has been at hand, 22.1.1
 #include <boost/preprocessor/cat.hpp>
 #include <boost/preprocessor/stringize.hpp>
-#include BOOST_PP_STRINGIZE( BOOST_PP_CAT( BOOST_PP_CAT( CPX, CPX_VERSION ), \
-         _defs.h ) )
+#if MILPSolver_CPLEX_RUNTIME
+ typedef struct cpxenv * CPXENVptr;
+ typedef struct cpxlp * CPXLPptr;
+ typedef struct cpxcallbackcontext * CPXCALLBACKCONTEXTptr;
+ typedef long long CPXLONG;
+ #define CPXMILPSolver_PARS CPX22010100
+#else
+ #include <ilcplex/cplex.h>
+ #define CPXMILPSolver_PARS BOOST_PP_CAT( CPX , CPX_VERSION )
+#endif
+#include BOOST_PP_STRINGIZE( BOOST_PP_CAT( CPXMILPSolver_PARS , _defs.h ) )
 
 /*--------------------------------------------------------------------------*/
 /*----------------------------- NAMESPACE ----------------------------------*/
@@ -1156,6 +1166,15 @@ class CPXMILPSolver : public MILPRelaxationSolver {
  double evaluate_dual_qcon( Index row ,
                             const std::vector< double > & x_sol );
 
+
+/*--------------------------------------------------------------------------*/
+ /// tells the factory how to know whether the library of CPLEX is there
+ /** With MILPSolver_CPLEX_RUNTIME the library of CPLEX is opened when the
+  * first CPXMILPSolver is constructed [see CPXMILPSolverAPI.h], and
+  * Solver::has_Solver() says whether it can be [see SMSpp_set_usable()];
+  * otherwise it is linked, and always there. */
+
+ static void static_initialization( void );
 
 /*--------------------------------------------------------------------------*/
 

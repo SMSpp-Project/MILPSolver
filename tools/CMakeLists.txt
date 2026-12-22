@@ -35,7 +35,9 @@ endif ()
 # cores the buffers of those threads do not fit and the generator hangs
 set(_pars_env ${CMAKE_COMMAND} -E env OPENBLAS_NUM_THREADS=1)
 
-if (MILPSolver_USE_CPLEX)
+# with MILPSolver_CPLEX_RUNTIME the parameters are those of the files of
+# include/ for CPLEX 22.1.1 [see CPXMILPSolver.h]
+if (MILPSolver_USE_CPLEX AND NOT MILPSolver_CPLEX_RUNTIME)
     # Remove dots from CPLEX version
     remove_dots(${CPLEX_VERSION} CPLEX_VERSION_NO_DOTS ON)
 
@@ -121,7 +123,9 @@ if (MILPSolver_USE_SCIP)
     add_dependencies(generate_headers generate_scip_headers)
 endif ()
 
-if (MILPSolver_USE_GUROBI)
+# with MILPSolver_GUROBI_RUNTIME the parameters are those of the files of
+# include/ for the most recent version supported [see GRBMILPSolver.h]
+if (MILPSolver_USE_GUROBI AND NOT MILPSolver_GUROBI_RUNTIME)
     # Remove dots from GUROBI version
     remove_dots(${GUROBI_VERSION} GUROBI_VERSION_NO_DOTS OFF)
 

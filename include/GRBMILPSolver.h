@@ -6,7 +6,7 @@
  *
  * GRBMILPSolver implements a general purpose solver that is able to tackle a
  * MI-QCQP problem expressed by a Block using Gurobi Optimizer. Only supports
- * Gurobi versions >= 10.0.0.
+ * Gurobi versions >= 11.0.0.
  *
  * \author Enrico Calandrini \n
  *         Dipartimento di Informatica \n
@@ -38,16 +38,25 @@
 #include <mutex>
 #include <unordered_map>
 
-#include <gurobi_c.h>
-
 #include "MILPRelaxationSolver.h"
 
-// Include the proper Gurobi parameter mapping
+// the parameters of Gurobi, those of the version of its header, or with
+// MILPSolver_GUROBI_RUNTIME, where the library of Gurobi is opened when it
+// is used [see GRBMILPSolverAPI.h], those of the most recent version that
+// GRBMILPSolver supports, which has those of all the others
 #include <boost/preprocessor/cat.hpp>
 #include <boost/preprocessor/stringize.hpp>
-#include BOOST_PP_STRINGIZE( BOOST_PP_CAT( BOOST_PP_CAT( BOOST_PP_CAT( \
-         BOOST_PP_CAT( GRB , GRB_VERSION_MAJOR ) , GRB_VERSION_MINOR ) , \
-         GRB_VERSION_TECHNICAL ) , _defs.h ) )
+#if MILPSolver_GUROBI_RUNTIME
+ typedef struct _GRBenv GRBenv;
+ typedef struct _GRBmodel GRBmodel;
+ #define GRBMILPSolver_PARS GRB1400
+#else
+ #include <gurobi_c.h>
+ #define GRBMILPSolver_PARS BOOST_PP_CAT( BOOST_PP_CAT( BOOST_PP_CAT( \
+         GRB , GRB_VERSION_MAJOR ) , GRB_VERSION_MINOR ) , \
+         GRB_VERSION_TECHNICAL )
+#endif
+#include BOOST_PP_STRINGIZE( BOOST_PP_CAT( GRBMILPSolver_PARS , _defs.h ) )
 
 /*--------------------------------------------------------------------------*/
 /*----------------------------- NAMESPACE ----------------------------------*/
@@ -979,7 +988,7 @@ void add_mip_starts(
   * be started within limit seconds [see start_env()] or the model cannot be
   * copied. */
 
- bool move_to_new_env( double limit = GRB_INFINITY );
+ bool move_to_new_env( double limit = 1e100 );
 
 /*--------------------------------------------------------------------------*/
  /// optimizes a continuous model, with the barrier after intIPMFallback
@@ -1130,7 +1139,7 @@ void add_mip_starts(
  /** The attempts stop when the next wait would end beyond limit seconds
   * from the call. Returns nullptr, with the GUROBI error code in status, if
   * it cannot be created or started. */
- static GRBenv * start_env( int & status , double limit = GRB_INFINITY );
+ static GRBenv * start_env( int & status , double limit = 1e100 );
 
  /// one user less of the given environment, freed if it was the last one
  static void release_env( GRBenv * e );
@@ -1374,6 +1383,15 @@ void add_mip_starts(
 			  std::vector< double > & qcoeff ,
         Index row ,
         bool lin_null );
+
+/*--------------------------------------------------------------------------*/
+ /// tells the factory how to know whether the library of Gurobi is there
+ /** With MILPSolver_GUROBI_RUNTIME the library of Gurobi is opened when
+  * the first GRBMILPSolver is constructed [see GRBMILPSolverAPI.h], and
+  * Solver::has_Solver() says whether it can be [see SMSpp_set_usable()];
+  * otherwise it is linked, and always there. */
+
+ static void static_initialization( void );
 
 /*--------------------------------------------------------------------------*/
 

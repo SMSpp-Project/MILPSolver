@@ -9,6 +9,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `MILPSolver_GUROBI_RUNTIME` (CMake option, `GUROBI_RUNTIME` of the
+  makefiles, default off), with which `GRBMILPSolver` does not link Gurobi
+  but opens its library when the first one is constructed, so that it is
+  built with no Gurobi (e.g., by the packages that cannot depend on it) and
+  runs with Gurobi 11 to 14, whichever is there: the functions and the
+  constants of Gurobi that it uses are declared by
+  `GRBMILPSolverAPI.h`, written from the reference manual and checked
+  against the header of Gurobi by `test_grb_api` where Gurobi is
+  installed, and the library is looked for in `SMSpp_GUROBI_LIBRARY`,
+  `GUROBI_HOME`, `CONDA_PREFIX`, the directories of the installers of
+  Gurobi and those of the system. Where it is not found,
+  `Solver::has_Solver()` answers false for `GRBMILPSolver` (by
+  `SMSpp_set_usable()` of SMS++) and constructing one throws
+  `std::runtime_error` with the files tried, which `test_grb_runtime`
+  checks. The parameters are those of Gurobi 14.0.0, in
+  `GRB1400_defs.h` and `GRB1400_maps.h`, which have those of 11, 12 and
+  13 too; a parameter that the version opened does not have is ignored,
+  with a warning
+- `GRBMILPSolver::set_par()` ignores, with a warning, a parameter that the
+  version of Gurobi does not have
+- `MILPSolver_CPLEX_RUNTIME` (`CPLEX_RUNTIME` of the makefiles, default
+  off), the same for `CPXMILPSolver` and CPLEX 12.10 to 22.2: the
+  functions and the constants of CPLEX are declared by
+  `CPXMILPSolverAPI.h` and checked by `test_cpx_api`, the library is
+  looked for in `SMSpp_CPLEX_LIBRARY`, `CPLEX_STUDIO_DIR<version>`,
+  `CPLEX_ROOT`, `CONDA_PREFIX`, the directories of the installers of CPLEX
+  and those of the system, `test_cpx_runtime` checks the error where it is
+  not found, and the parameters are those of CPLEX 22.1.1, in
+  `CPX22010100_defs.h` and `CPX22010100_maps.h`; `CPXMILPSolver::set_par()`
+  ignores, with a warning, a parameter that the version of CPLEX does not
+  have
+
 - The `ConeConstraint` of SMS++ (the second-order, rotated second-order,
   exponential and power cones) in `MOSEKMILPSolver` and
   `ClarabelMILPSolver`, static or dynamic, with the dual of each cone
@@ -231,6 +263,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `intLogVerb` >= 2 `compute()` writes a line with those of each solve
 
 ### Changed
+
+- The package configuration file asks for Gurobi 11.0.0 or later, as the
+  build does (it asked for 10.0.0), and for no Gurobi with
+  `MILPSolver_GUROBI_RUNTIME`
+- The files of the parameters of Gurobi written by `grb_pars`
+  (`GRB<version>_maps.h`) no longer include the header of Gurobi, which
+  they do not use, and those of CPLEX written by `cpx_pars`
+  (`CPX<version>_maps.h`) give each parameter by its number, with its name
+  in a comment, and no longer include the header of CPLEX
 
 - `tools/install_milp_backends.sh` and `.ps1` take each backend at its latest
   release at run time (SCIP, MOSEK and Gurobi within the major.minor version

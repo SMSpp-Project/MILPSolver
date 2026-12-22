@@ -41,6 +41,8 @@
 
 #include "GRBMILPSolver.h"
 
+#include "GRBMILPSolverAPI.h"
+
 #ifdef MILPSolver_DEBUG
  #define DEBUG_LOG( stuff ) std::cout << "[MILPSolver DEBUG] " << stuff
 #else
@@ -48,17 +50,16 @@
 #endif
 
 // include the proper GUROBI parameter mapping
-#include <boost/preprocessor/cat.hpp>
-#include <boost/preprocessor/stringize.hpp>
-#include BOOST_PP_STRINGIZE( BOOST_PP_CAT( BOOST_PP_CAT( BOOST_PP_CAT( \
-         BOOST_PP_CAT( GRB , GRB_VERSION_MAJOR ) , GRB_VERSION_MINOR ) , \
-         GRB_VERSION_TECHNICAL ) , _maps.h ) )
+#include BOOST_PP_STRINGIZE( BOOST_PP_CAT( GRBMILPSolver_PARS , _maps.h ) )
 
 /*--------------------------------------------------------------------------*/
 /*------------------------- NAMESPACE AND USING ----------------------------*/
 /*--------------------------------------------------------------------------*/
 
 using namespace SMSpp_di_unipi_it;
+
+// the functions and the constants of Gurobi [see GRBMILPSolverAPI.h]
+using namespace SMSpp_di_unipi_it::GRBMILPSolverAPI;
 
 /*--------------------------------------------------------------------------*/
 /*----------------------------- CONSTANTS ----------------------------------*/
@@ -141,6 +142,23 @@ int optimize( GRBmodel * model , long & iter )
   }
  }
 
+/*--------------------------------------------------------------------------*/
+/// true if the version of Gurobi has the parameter, otherwise false with a
+/// warning: the parameters of GRBMILPSolver may be those of a more recent
+/// version than the one of the library [see GRBMILPSolver_PARS]
+
+bool has_par( GRBenv * e , const std::string & name )
+{
+ if( GRBgetparamtype( e , name.c_str() ) >= 0 )
+  return( true );
+
+ std::cerr << "GRBMILPSolver::set_par: warning: this version of Gurobi has "
+              "no parameter " << name << ", which is ignored" << std::endl;
+ return( false );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 }  // end( anonymous namespace )
 
 /*--------------------------------------------------------------------------*/
@@ -148,6 +166,17 @@ int optimize( GRBmodel * model , long & iter )
 /*--------------------------------------------------------------------------*/
 
 SMSpp_insert_in_factory_cpp_0( GRBMILPSolver );
+
+/*--------------------------------------------------------------------------*/
+
+void GRBMILPSolver::static_initialization( void )
+{
+ SMSpp_set_usable( "GRBMILPSolver" , [] {
+   std::lock_guard< std::mutex > lock( f_env_mutex );
+   std::string error;
+   return( GRBMILPSolverAPI::load( error ) );
+   } );
+ }
 
 /*--------------------------------------------------------------------------*/
 /*----------------------------- FUNCTIONS ----------------------------------*/
@@ -368,6 +397,10 @@ GRBMILPSolver::GRBMILPSolver( void ) :
  std::lock_guard< std::mutex > lock( f_env_mutex );
 
  if( ! f_shared_env ) {
+  // the library of Gurobi, where it is opened and not linked
+  if( std::string error ; ! GRBMILPSolverAPI::load( error ) )
+   throw( std::runtime_error( "GRBMILPSolver::GRBMILPSolver: " + error ) );
+
   int status = 0;
   f_shared_env = start_env( status );
   if( ! f_shared_env )
@@ -5860,6 +5893,8 @@ void GRBMILPSolver::set_par( idx_type par , int value )
 
  std::string gp = grb_int_par_map( par );
  if( gp.size() > 0 ) {
+  if( ! has_par( env , gp ) )
+   return;
   // the environment is shared by every GRBMILPSolver, so a parameter cannot
   // be left there waiting for the model: it is remembered here and given to
   // the model when it is created [see apply_env_parameters()], and to the
@@ -5891,6 +5926,8 @@ void GRBMILPSolver::set_par( idx_type par , double value )
  gp = grb_dbl_par_map( par );
 
  if( gp.size() > 0 ) {
+  if( ! has_par( env , gp ) )
+   return;
   // a value out of the range of the parameter (an infinite or a negative
   // time limit, say) is taken as the nearest end of the range: GUROBI would
   // refuse it and keep the previous one
@@ -5924,6 +5961,8 @@ void GRBMILPSolver::set_par( idx_type par , std::string && value )
  // GUROBI parameters
  if( ( par >= strFirstGUROBIPar ) && ( par < strLastAlgParGRBS ) ) {
   std::string gurobi_par = SMSpp_to_GUROBI_str_pars[ par - strFirstGUROBIPar ];
+  if( ! has_par( env , gurobi_par ) )
+   return;
   // see the note in the int overload: it waits here and reaches the model
   f_str_pars[ gurobi_par ] = value;
   if( model )

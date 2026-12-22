@@ -209,7 +209,15 @@ SMS++ lists. What follows is about building it yourself.
 - [SMS++ core library](https://gitlab.com/smspp/smspp)
 
 - for `CPXMILPSolver` you will need
-  [IBM ILOG CPLEX](https://www.ibm.com/products/ilog-cplex-optimization-studio)
+  [IBM ILOG CPLEX](https://www.ibm.com/products/ilog-cplex-optimization-studio);
+  with `MILPSolver_CPLEX_RUNTIME` CPLEX is needed only to run, not to
+  build, as Gurobi with `MILPSolver_GUROBI_RUNTIME` (see below): the
+  library of CPLEX 12.10 to 22.2 is looked for in the file of
+  `SMSpp_CPLEX_LIBRARY`, in `CPLEX_STUDIO_DIR<version>` and `CPLEX_ROOT`,
+  in `bin`, `lib` and `Library/bin` of `CONDA_PREFIX` (e.g., the package
+  `cplex` of the channel of IBM), in those of the installers of CPLEX and
+  where the system looks for libraries; the parameters are those of CPLEX
+  22.1.1
 
 - for `SCIPMILPSolver` you will need
   [SCIP](https://www.scipopt.org)
@@ -220,7 +228,18 @@ SMS++ lists. What follows is about building it yourself.
   the platform, e.g., `/opt/gurobi` with `/opt/gurobi/linux64`), and a
   license of it in `~/gurobi.lic` or wherever `GRB_LICENSE_FILE` says
   (Gurobi gives [free academic
-  licenses](https://www.gurobi.com/academia/academic-program-and-licenses/))
+  licenses](https://www.gurobi.com/academia/academic-program-and-licenses/));
+  with `MILPSolver_GUROBI_RUNTIME` Gurobi is needed only to run, not to
+  build: `GRBMILPSolver` opens the library of Gurobi 11 to 14 when the
+  first one is constructed, and the factory has it even where Gurobi is not
+  there, where `Solver::has_Solver()` answers false for it and
+  constructing it throws `std::runtime_error` saying so. The
+  library is looked for in the file of `SMSpp_GUROBI_LIBRARY`, in `lib`
+  and `bin` of `GUROBI_HOME`, in `lib` and `Library/bin` of `CONDA_PREFIX`
+  (e.g., the package `gurobi` of the channel of Gurobi), in those of the
+  installers of Gurobi, and where the system looks for libraries; the
+  parameters are those of Gurobi 14.0.0, a parameter that the version
+  found does not have being ignored with a warning
 
 - for `HiGHSMILPSolver` you will need [HiGHS](https://highs.dev) 1.8.0 or
   later
@@ -354,8 +373,10 @@ Moreover, you can use the following configuration options:
 | Variable                  | Description    | Default value |
 | ------------------------- | -------------- | ------------- |
 | `MILPSolver_USE_CPLEX`    | Use CPLEX      | ON            |
+| `MILPSolver_CPLEX_RUNTIME` | Open CPLEX at run time, not linking it | OFF |
 | `MILPSolver_USE_SCIP`     | Use SCIP       | ON            |
 | `MILPSolver_USE_GUROBI`   | Use GUROBI     | ON            |
+| `MILPSolver_GUROBI_RUNTIME` | Open GUROBI at run time, not linking it | OFF |
 | `MILPSolver_USE_HiGHS`    | Use HiGHS      | ON            |
 | `MILPSolver_USE_PIPS`     | Use PIPS-IPM++ | ON            |
 | `MILPSolver_USE_DAQP`     | Use DAQP       | ON            |

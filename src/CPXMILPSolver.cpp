@@ -54,6 +54,8 @@
 
 #include <cstring>
 #include <cmath>
+#include <cstdlib>
+#include <iostream>
 #include <map>
 #include <mutex>
 #include <numeric>
@@ -65,6 +67,8 @@
 #include <QuadFunction.h>
 
 #include "CPXMILPSolver.h"
+
+#include "CPXMILPSolverAPI.h"
 
 #if CPXMILPSOLVER_CHECK
  #include "check.c"
@@ -79,8 +83,7 @@
 // include the proper CPLEX parameter mapping
 #include <boost/preprocessor/cat.hpp>
 #include <boost/preprocessor/stringize.hpp>
-#include BOOST_PP_STRINGIZE( BOOST_PP_CAT( BOOST_PP_CAT( CPX , \
-         CPX_VERSION ) , _maps.h ) )
+#include BOOST_PP_STRINGIZE( BOOST_PP_CAT( CPXMILPSolver_PARS , _maps.h ) )
 
 /*--------------------------------------------------------------------------*/
 /*------------------------- NAMESPACE AND USING ----------------------------*/
@@ -88,11 +91,24 @@
 
 using namespace SMSpp_di_unipi_it;
 
+// the functions and the constants of CPLEX [see CPXMILPSolverAPI.h]
+using namespace SMSpp_di_unipi_it::CPXMILPSolverAPI;
+
 /*--------------------------------------------------------------------------*/
 /*-------------------------- FACTORY MANAGEMENT ----------------------------*/
 /*--------------------------------------------------------------------------*/
 
 SMSpp_insert_in_factory_cpp_0( CPXMILPSolver );
+
+/*--------------------------------------------------------------------------*/
+
+void CPXMILPSolver::static_initialization( void )
+{
+ SMSpp_set_usable( "CPXMILPSolver" , [] {
+   std::string error;
+   return( CPXMILPSolverAPI::load( error ) );
+   } );
+ }
 
 /*--------------------------------------------------------------------------*/
 /*----------------------------- FUNCTIONS ----------------------------------*/
@@ -108,6 +124,22 @@ static inline double cpx_bound( double b )
  if( b == -Inf< double >() )
   return( -CPX_INFBOUND );
  return( b );
+ }
+
+/*--------------------------------------------------------------------------*/
+// true if the version of CPLEX has the parameter, otherwise false with a
+// warning: the parameters of CPXMILPSolver may be those of a more recent
+// version than the one of the library [see CPXMILPSolver_PARS]
+
+static bool has_par( CPXCENVptr env , int id )
+{
+ int type;
+ if( ! CPXgetparamtype( env , id , & type ) )
+  return( true );
+
+ std::cerr << "CPXMILPSolver::set_par: warning: this version of CPLEX has "
+              "no parameter " << id << ", which is ignored" << std::endl;
+ return( false );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -129,6 +161,10 @@ CPXMILPSolver::CPXMILPSolver( void ) :
  f_callback_set( false ) ,
  UpCutOff( Inf< double >() ) , LwCutOff( -Inf< double >() )
 {
+ // the library of CPLEX, where it is opened and not linked
+ if( std::string error ; ! CPXMILPSolverAPI::load( error ) )
+  throw( std::runtime_error( "CPXMILPSolver::CPXMILPSolver: " + error ) );
+
  int status = 0;
  env = CPXopenCPLEX( & status );
  if( ! env )
@@ -4774,6 +4810,8 @@ void CPXMILPSolver::set_par( idx_type par , int value )
   log_verbosity = value;
 
  if( int cp = cpx_int_par_map( par ) ) {
+  if( ! has_par( env , std::abs( cp ) ) )
+   return;
   if( cp > 0 )
    CPXsetintparam( env , cp , value );
   else
@@ -4795,6 +4833,8 @@ void CPXMILPSolver::set_par( idx_type par , double value )
   }
 
  if( int cp = cpx_dbl_par_map( par ) ) {
+  if( ! has_par( env , cp ) )
+   return;
   // a value out of the range of the parameter (an infinite or a negative
   // time limit, say) is taken as the nearest end of the range: CPLEX would
   // refuse it and keep the previous one; a parameter without range (the
@@ -4823,6 +4863,8 @@ void CPXMILPSolver::set_par( idx_type par , std::string && value )
  // CPLEX parameters
  if( ( par >= strFirstCPLEXPar ) && ( par < strLastAlgParCPXS ) ) {
   int cplex_par = SMSpp_to_CPLEX_str_pars[ par - strFirstCPLEXPar ];
+  if( ! has_par( env , cplex_par ) )
+   return;
   CPXsetstrparam( env , cplex_par , value.c_str() );
   return;
   }

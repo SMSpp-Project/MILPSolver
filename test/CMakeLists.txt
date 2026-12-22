@@ -206,6 +206,58 @@ add_test(NAME test_lock_params
          COMMAND test_lock_params
          WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
+# ----- test_cpx_api -------------------------------------------------------- #
+
+# The lists of CPXMILPSolverAPI.h against the header of CPLEX, where it is
+# installed: the test is its build [see test_cpx_api.cpp].
+if (MILPSolver_USE_CPLEX AND NOT TARGET CPLEX::Cplex)
+    find_package(CPLEX 12.8.0 QUIET)
+endif ()
+if (TARGET CPLEX::Cplex)
+    add_executable(test_cpx_api test_cpx_api.cpp)
+    target_compile_features(test_cpx_api PRIVATE cxx_std_20)
+    target_include_directories(test_cpx_api PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/../include
+            $<TARGET_PROPERTY:CPLEX::Cplex,INTERFACE_INCLUDE_DIRECTORIES>)
+    target_compile_definitions(test_cpx_api PRIVATE
+            $<TARGET_PROPERTY:CPLEX::Cplex,INTERFACE_COMPILE_DEFINITIONS>)
+    add_test(NAME test_cpx_api COMMAND test_cpx_api)
+endif ()
+
+# ----- test_cpx_runtime ---------------------------------------------------- #
+
+if (MILPSolver_USE_CPLEX AND MILPSolver_CPLEX_RUNTIME)
+    add_milp_test(test_cpx_runtime test_cpx_runtime.cpp)
+    add_test(NAME test_cpx_runtime
+             COMMAND test_cpx_runtime
+             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+endif ()
+
+# ----- test_grb_api -------------------------------------------------------- #
+
+# The lists of GRBMILPSolverAPI.h against the header of Gurobi, where it is
+# installed: the test is its build [see test_grb_api.cpp].
+if (MILPSolver_USE_GUROBI AND NOT TARGET GUROBI::Gurobi)
+    find_package(GUROBI 11.0.0 QUIET)
+endif ()
+if (TARGET GUROBI::Gurobi)
+    add_executable(test_grb_api test_grb_api.cpp)
+    target_compile_features(test_grb_api PRIVATE cxx_std_20)
+    target_include_directories(test_grb_api PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/../include
+            $<TARGET_PROPERTY:GUROBI::Gurobi,INTERFACE_INCLUDE_DIRECTORIES>)
+    add_test(NAME test_grb_api COMMAND test_grb_api)
+endif ()
+
+# ----- test_grb_runtime ---------------------------------------------------- #
+
+if (MILPSolver_USE_GUROBI AND MILPSolver_GUROBI_RUNTIME)
+    add_milp_test(test_grb_runtime test_grb_runtime.cpp)
+    add_test(NAME test_grb_runtime
+             COMMAND test_grb_runtime
+             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+endif ()
+
 # ----- labels and the status of a test that has nothing to do -------------- #
 
 # The label lets the module CI select exactly the tests exercising this module
