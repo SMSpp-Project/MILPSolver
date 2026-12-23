@@ -1730,13 +1730,46 @@ void GRBMILPSolver::keep_basis( int m_status )
      mip || qp || qcp || nsos || ngen || nq )
   return;
 
+ // the columns of GUROBI are those of the Block and the auxiliary ones of
+ // the ranged rows [see map_rng_con_aux_var]: blk[ g ] is the column of the
+ // Block of the GUROBI column g, or - i - 2 if g is the auxiliary column of
+ // the row i
+ const std::size_t naux = map_rng_con_aux_var.size();
+ if( ( ! grb_idx_aux_qvar.empty() ) ||
+     ( std::size_t( n ) != std::size_t( numcols ) + naux ) )
+  return;
+
+ std::vector< int > blk( n , -1 );
+ f_cert_gcol.resize( numcols );
+ for( int j = 0 ; j < numcols ; ++j ) {
+  const int g = grb_index_of_variable( j );
+  if( ( g < 0 ) || ( g >= n ) || ( blk[ g ] != -1 ) )
+   return;
+  f_cert_gcol[ j ] = g;
+  blk[ g ] = j;
+  }
+
+ f_cert_aux.assign( r , -1 );
+ f_cert_alpha.assign( r , 0 );
+ for( const auto & [ i , g ] : map_rng_con_aux_var ) {
+  if( ( i < 0 ) || ( i >= r ) || ( g < 0 ) || ( g >= n ) ||
+      ( blk[ g ] != -1 ) || ( f_cert_aux[ i ] != -1 ) )
+   return;
+  double alpha = 0;
+  if( GRBgetcoeff( m , i , g , & alpha ) || ( alpha == 0 ) )
+   return;
+  f_cert_aux[ i ] = g;
+  f_cert_alpha[ i ] = alpha;
+  blk[ g ] = - i - 2;
+  }
+
  auto & c = f_cert;
- c.col_value.resize( n );
- c.col_dual.resize( n );
- c.col_lower.resize( n );
- c.col_upper.resize( n );
- c.col_cost.resize( n );
- c.col_status.resize( n );
+ c.col_value.resize( numcols );
+ c.col_dual.resize( numcols );
+ c.col_lower.resize( numcols );
+ c.col_upper.resize( numcols );
+ c.col_cost.resize( numcols );
+ c.col_status.resize( numcols );
  c.row_value.resize( r );
  c.row_dual.resize( r );
  c.row_lower.resize( r );
@@ -1746,17 +1779,16 @@ void GRBMILPSolver::keep_basis( int m_status )
 
  std::vector< int > vb( n ) , cb( r ) , head( r );
  std::vector< char > sns( r );
+ std::vector< double > x( n ) , lb( n ) , ub( n ) , obj( n );
  std::vector< double > rhs( r ) , slack( r );
- if( n && ( GRBgetdblattrarray( m , GRB_DBL_ATTR_X , 0 , n ,
-                                c.col_value.data() ) ||
+ f_cert_rc.resize( n );
+ if( n && ( GRBgetdblattrarray( m , GRB_DBL_ATTR_X , 0 , n , x.data() ) ||
             GRBgetdblattrarray( m , GRB_DBL_ATTR_RC , 0 , n ,
-                                c.col_dual.data() ) ||
-            GRBgetdblattrarray( m , GRB_DBL_ATTR_LB , 0 , n ,
-                                c.col_lower.data() ) ||
-            GRBgetdblattrarray( m , GRB_DBL_ATTR_UB , 0 , n ,
-                                c.col_upper.data() ) ||
+                                f_cert_rc.data() ) ||
+            GRBgetdblattrarray( m , GRB_DBL_ATTR_LB , 0 , n , lb.data() ) ||
+            GRBgetdblattrarray( m , GRB_DBL_ATTR_UB , 0 , n , ub.data() ) ||
             GRBgetdblattrarray( m , GRB_DBL_ATTR_OBJ , 0 , n ,
-                                c.col_cost.data() ) ||
+                                obj.data() ) ||
             GRBgetintattrarray( m , GRB_INT_ATTR_VBASIS , 0 , n ,
                                 vb.data() ) ) )
   return;
@@ -1775,56 +1807,98 @@ void GRBMILPSolver::keep_basis( int m_status )
  if( GRBgetdblattr( m , GRB_DBL_ATTR_OBJVAL , & c.obj ) )
   return;
 
- for( int j = 0 ; j < n ; ++j )
-  switch( vb[ j ] ) {
-   case( GRB_BASIC ):            c.col_status[ j ] = BasisCert::kBasic; break;
-   case( GRB_NONBASIC_LOWER ):   c.col_status[ j ] = BasisCert::kAtLower;
-                                 break;
-   case( GRB_NONBASIC_UPPER ):   c.col_status[ j ] = BasisCert::kAtUpper;
-                                 break;
-   case( GRB_SUPERBASIC ):       c.col_status[ j ] = BasisCert::kFree; break;
-   default:                      c.col_status[ j ] = BasisCert::kOther;
+ auto status = []( int vbasis ) {
+  switch( vbasis ) {
+   case( GRB_BASIC ):          return( BasisCert::kBasic );
+   case( GRB_NONBASIC_LOWER ): return( BasisCert::kAtLower );
+   case( GRB_NONBASIC_UPPER ): return( BasisCert::kAtUpper );
+   case( GRB_SUPERBASIC ):     return( BasisCert::kFree );
+   default:                    return( BasisCert::kOther );
    }
+  };
 
- // the rows by their activity, the right-hand side less the slack, within
- // the sides that the sense gives; a nonbasic row is at the side closer to
- // its activity, an equality one at the side that the sign of its dual
- // value gives
+ for( int j = 0 ; j < numcols ; ++j ) {
+  const int g = f_cert_gcol[ j ];
+  c.col_value[ j ] = x[ g ];
+  c.col_dual[ j ] = f_cert_rc[ g ];
+  c.col_lower[ j ] = lb[ g ];
+  c.col_upper[ j ] = ub[ g ];
+  c.col_cost[ j ] = obj[ g ];
+  c.col_status[ j ] = status( vb[ g ] );
+  }
+
+ // the rows by their activity, the right-hand side less the slack (and the
+ // auxiliary column, if any), within the sides that the sense gives; a
+ // nonbasic row is at the side closer to its activity, an equality one at
+ // the side that the sign of its dual value gives. A ranged row is the
+ // equality a x + alpha s = rhs, with the sides and the status that the
+ // auxiliary column s gives to a x [see MILPSolver::slack_row()]; a row no
+ // longer ranged keeps s, fixed [see const_modification()]
  const double sgn = msense;
  for( int i = 0 ; i < r ; ++i ) {
-  c.row_value[ i ] = rhs[ i ] - slack[ i ];
-  c.row_lower[ i ] = ( sns[ i ] == GRB_LESS_EQUAL ) ? - GRB_INFINITY
-                                                    : rhs[ i ];
-  c.row_upper[ i ] = ( sns[ i ] == GRB_GREATER_EQUAL ) ? GRB_INFINITY
-                                                       : rhs[ i ];
-  if( cb[ i ] == GRB_BASIC )
-   c.row_status[ i ] = BasisCert::kBasic;
-  else
-   if( c.row_lower[ i ] == c.row_upper[ i ] )
-    c.row_status[ i ] = ( sgn * c.row_dual[ i ] >= 0 ) ? BasisCert::kAtLower
-                                                        : BasisCert::kAtUpper;
+  const int g = f_cert_aux[ i ];
+  const double alpha = f_cert_alpha[ i ];
+  double rho = rhs[ i ];
+  c.row_value[ i ] = rhs[ i ] - slack[ i ] - ( ( g >= 0 ) ? alpha * x[ g ]
+                                                          : 0 );
+  char st;
+  if( ( g >= 0 ) && ( sns[ i ] == GRB_EQUAL ) ) {
+   if( cb[ i ] == GRB_BASIC )  // a slack fixed at 0, not one of the Block
+    return;
+   st = slack_row( rhs[ i ] , alpha , lb[ g ] , ub[ g ] , GRB_INFINITY ,
+                   status( vb[ g ] ) , c.row_lower[ i ] , c.row_upper[ i ] );
+   }
+  else {
+   if( g >= 0 ) {
+    if( ( lb[ g ] != ub[ g ] ) || ( vb[ g ] == GRB_BASIC ) )
+     return;
+    rho -= alpha * lb[ g ];
+    }
+   c.row_lower[ i ] = ( sns[ i ] == GRB_LESS_EQUAL ) ? - GRB_INFINITY : rho;
+   c.row_upper[ i ] = ( sns[ i ] == GRB_GREATER_EQUAL ) ? GRB_INFINITY
+                                                        : rho;
+   if( cb[ i ] == GRB_BASIC )
+    st = BasisCert::kBasic;
    else
-    c.row_status[ i ] =
-     ( std::abs( c.row_value[ i ] - c.row_lower[ i ] ) <=
-       std::abs( c.row_value[ i ] - c.row_upper[ i ] ) ) ?
-     BasisCert::kAtLower : BasisCert::kAtUpper;
+    st = ( std::abs( c.row_value[ i ] - c.row_lower[ i ] ) <=
+           std::abs( c.row_value[ i ] - c.row_upper[ i ] ) ) ?
+         BasisCert::kAtLower : BasisCert::kAtUpper;
+   }
+  if( ( st != BasisCert::kBasic ) &&
+      ( c.row_lower[ i ] == c.row_upper[ i ] ) )
+   st = ( sgn * c.row_dual[ i ] >= 0 ) ? BasisCert::kAtLower
+                                       : BasisCert::kAtUpper;
+  c.row_status[ i ] = st;
   }
 
  // the basic variables, in the order of the factorization of GUROBI, which
- // is that of this basis
+ // is that of this basis: the auxiliary column of a ranged row stands for
+ // the row, with the sign of its coefficient [see MILPSolver::slack_row()]
  f_cert_tau.assign( r , 1 );
  for( int k = 0 ; k < r ; ++k ) {
   if( ( head[ k ] < 0 ) || ( head[ k ] >= n + r ) )
    return;
   if( head[ k ] < n ) {
-   c.basic[ k ] = head[ k ];
-   if( c.col_status[ head[ k ] ] != BasisCert::kBasic )
+   const int b = blk[ head[ k ] ];
+   if( b >= 0 ) {
+    c.basic[ k ] = b;
+    if( c.col_status[ b ] != BasisCert::kBasic )
+     return;
+    continue;
+    }
+   if( b == -1 )
     return;
+   const int i = - b - 2;
+   c.basic[ k ] = - i - 1;
+   if( c.row_status[ i ] != BasisCert::kBasic )
+    return;
+   f_cert_tau[ k ] = f_cert_alpha[ i ];
    continue;
    }
   const int i = head[ k ] - n;
   c.basic[ k ] = - i - 1;
-  if( c.row_status[ i ] != BasisCert::kBasic )
+  if( ( c.row_status[ i ] != BasisCert::kBasic ) ||
+      ( ( f_cert_aux[ i ] >= 0 ) && ( sns[ i ] == GRB_EQUAL ) ) )
    return;
   f_cert_tau[ k ] = logical_sign( sns[ i ] , i , k );
   if( f_cert_tau[ k ] == 0 )
@@ -1833,14 +1907,31 @@ void GRBMILPSolver::keep_basis( int m_status )
 
  // certify_bounds() takes the new bounds from the Block, since digesting
  // them in the model would lose the factorization: the basis is kept only
- // if those of the model are now these (which, e.g., the auxiliary columns
- // of the ranged rows are not)
+ // if those of the model are now these, the sides of the ranged rows up to
+ // the rounding of their auxiliary columns, and the bounds of the Block
+ // are kept, which certify_bounds() compares with the new ones
  std::vector< double > cl , cu , rl , ru;
- if( ( ! problem_bounds( n , r , GRB_INFINITY , cl , cu , rl , ru ) ) ||
-     ( cl != c.col_lower ) || ( cu != c.col_upper ) ||
-     ( rl != c.row_lower ) || ( ru != c.row_upper ) )
+ if( ! problem_bounds( numcols , r , GRB_INFINITY , cl , cu , rl , ru ) )
   return;
+ auto same = []( double u , double v ) {
+  return( ( u == v ) ||
+          ( std::abs( u - v ) <=
+            1e-9 * std::max( { 1.0 , std::abs( u ) , std::abs( v ) } ) ) );
+  };
+ for( int j = 0 ; j < numcols ; ++j )
+  if( ( ! same( cl[ j ] , c.col_lower[ j ] ) ) ||
+      ( ! same( cu[ j ] , c.col_upper[ j ] ) ) )
+   return;
+ for( int i = 0 ; i < r ; ++i )
+  if( ( ! same( rl[ i ] , c.row_lower[ i ] ) ) ||
+      ( ! same( ru[ i ] , c.row_upper[ i ] ) ) )
+   return;
+ c.col_lower.swap( cl );
+ c.col_upper.swap( cu );
+ c.row_lower.swap( rl );
+ c.row_upper.swap( ru );
 
+ f_cert_naux = naux;
  c.ready = true;
 
  }  // end( GRBMILPSolver::keep_basis )
@@ -1901,15 +1992,17 @@ int GRBMILPSolver::certify_bounds( void )
      GRBgetintattr( m , GRB_INT_ATTR_IS_MIP , & mip ) ||
      GRBgetintattr( m , GRB_INT_ATTR_IS_QP , & qp ) ||
      GRBgetintattr( m , GRB_INT_ATTR_MODELSENSE , & msense ) || mip || qp ||
-     ( std::size_t( n ) != c.col_value.size() ) ||
+     ( map_rng_con_aux_var.size() != f_cert_naux ) ||
+     ( std::size_t( n ) != std::size_t( numcols ) + f_cert_naux ) ||
+     ( std::size_t( numcols ) != c.col_value.size() ) ||
      ( std::size_t( r ) != c.row_value.size() ) ) {
-  c.ready = false;
+  c.ready = false;  // e.g., a row has become ranged, with a new column
   return( kUnEval );
   }
 
- // the bounds now
+ // the bounds now, those of the columns and of the rows of the Block
  std::vector< double > cl , cu , rl , ru;
- if( ! problem_bounds( n , r , GRB_INFINITY , cl , cu , rl , ru ) ) {
+ if( ! problem_bounds( numcols , r , GRB_INFINITY , cl , cu , rl , ru ) ) {
   c.ready = false;
   return( kUnEval );
   }
@@ -1919,7 +2012,7 @@ int GRBMILPSolver::certify_bounds( void )
  GRBgetdblparam( GRBgetenv( m ) , GRB_DBL_PAR_FEASIBILITYTOL , & ptol );
  GRBgetdblparam( GRBgetenv( m ) , GRB_DBL_PAR_OPTIMALITYTOL , & dtol );
 
- // the columns of the nonbasic variables that move
+ // the columns of the nonbasic variables that move, in GUROBI
  auto column = [ & ]( const std::vector< int > & cols ,
                       const std::vector< double > & move ,
                       std::vector< double > & rhs ) {
@@ -1927,8 +2020,8 @@ int GRBMILPSolver::certify_bounds( void )
   std::vector< double > val( r );
   for( std::size_t h = 0 ; h < cols.size() ; ++h ) {
    int nz = 0 , beg = 0;
-   if( GRBgetvars( m , & nz , & beg , ind.data() , val.data() , cols[ h ] ,
-                   1 ) )
+   if( GRBgetvars( m , & nz , & beg , ind.data() , val.data() ,
+                   f_cert_gcol[ cols[ h ] ] , 1 ) )
     return( false );
    for( int e = 0 ; e < nz ; ++e )
     rhs[ ind[ e ] ] -= val[ e ] * move[ h ];
@@ -1972,20 +2065,37 @@ int GRBMILPSolver::certify_bounds( void )
  // the new bounds are digested now, before the solution is kept, which
  // updated_model() would discard; the factorization goes with them, hence
  // the next certify_bounds() needs a new solve
- updated_model();
+ auto um = updated_model();
  c.ready = false;
 
- // the attributes of the solution, as free_workspace() keeps them
+ // the attributes of the solution, as free_workspace() keeps them, on all
+ // the columns of GUROBI: the reduced costs, as the duals, are those of the
+ // solve of the basis
  KeptSolution kept;
  kept.objbound_err = GRB_ERROR_DATA_NOT_AVAILABLE;
- kept.rc = c.col_dual;
+ kept.rc = f_cert_rc;
  kept.pi = c.row_dual;
 
  if( res == 1 ) {  // still optimal: the new solution is the one kept
+  // the auxiliary column of a ranged row at the value that the activity of
+  // the row gives it in the model as it is now [see keep_basis()]
+  kept.x.assign( n , 0 );
+  for( int j = 0 ; j < numcols ; ++j )
+   kept.x[ f_cert_gcol[ j ] ] = c.col_value[ j ];
+  for( int i = 0 ; i < r ; ++i )
+   if( const int g = f_cert_aux[ i ] ; g >= 0 ) {
+    double rho = 0 , lbg = 0;
+    char sn = GRB_EQUAL;
+    if( GRBgetdblattrelement( um , GRB_DBL_ATTR_RHS , i , & rho ) ||
+        GRBgetcharattrelement( um , GRB_CHAR_ATTR_SENSE , i , & sn ) ||
+        GRBgetdblattrelement( um , GRB_DBL_ATTR_LB , g , & lbg ) )
+     return( kUnEval );
+    kept.x[ g ] = ( sn == GRB_EQUAL ) ?
+                  ( rho - c.row_value[ i ] ) / f_cert_alpha[ i ] : lbg;
+    }
   kept.status = GRB_OPTIMAL;
   kept.solcount = 1;
   kept.objval = c.obj;
-  kept.x = c.col_value;
   f_kept = std::move( kept );
   f_kept.valid = true;
   f_cert_answer = 1;

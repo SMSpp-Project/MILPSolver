@@ -262,10 +262,17 @@ int main( void )
    const bool basis = ( name == "HiGHSMILPSolver" ) ||
                       ( name == "GRBMILPSolver" ) ||
                       ( name == "CPXMILPSolver" );
-   if( ( cert + solved != done[ h ] ) || ( basis && ( cert == 0 ) ) ||
-       ( ( ! basis ) && ( cert != 0 ) ) ) {
+   if( cert + solved != done[ h ] ) {
     std::cout << sense << " " << s[ h ]->classname() << " #" << h
-              << ": counters do not add up" << std::endl;
+              << ": counters do not add up to the " << done[ h ]
+              << " compute()" << std::endl;
+    ++failures;
+    }
+   if( basis != ( cert > 0 ) ) {
+    std::cout << sense << " " << s[ h ]->classname() << " #" << h
+              << ( basis ? ": no step answered by the basis"
+                         : ": steps answered by a basis it does not keep" )
+              << std::endl;
     ++failures;
     }
    }

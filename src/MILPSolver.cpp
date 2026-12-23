@@ -3215,6 +3215,29 @@ bool MILPSolver::problem_bounds( std::size_t nc , std::size_t nr ,
 
 /*--------------------------------------------------------------------------*/
 
+char MILPSolver::slack_row( double rho , double alpha , double sl ,
+                            double su , double inf , char st , double & lo ,
+                            double & hi )
+{
+ // r = rho - alpha s is smallest where s is at the bound on the side of
+ // the sign of alpha, and largest at the other
+ const double a = ( alpha > 0 ) ? su : sl;
+ const double b = ( alpha > 0 ) ? sl : su;
+ lo = ( std::abs( a ) >= inf ) ? - inf : rho - alpha * a;
+ hi = ( std::abs( b ) >= inf ) ? inf : rho - alpha * b;
+
+ if( alpha > 0 )
+  switch( st ) {
+   case( BasisCert::kAtLower ): return( BasisCert::kAtUpper );
+   case( BasisCert::kAtUpper ): return( BasisCert::kAtLower );
+   default: break;
+   }
+ return( st );
+
+ }  // end( MILPSolver::slack_row )
+
+/*--------------------------------------------------------------------------*/
+
 bool MILPSolver::modification_in_place( const Modification * mod )
 {
  if( memo_cast< const NBModification * >( mod ) )

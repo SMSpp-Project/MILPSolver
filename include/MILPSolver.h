@@ -1977,6 +1977,24 @@ class MILPSolver : public CDASolver
                       std::vector< double > & ru ) const;
 
 /*--------------------------------------------------------------------------*/
+ /// the sides and the status of a row written with a slack column
+ /** For a back-end that writes the row \f$ r = a x \f$ of the Block as the
+  * equality \f$ a x + \alpha s = \rho \f$, with a column
+  * \f$ s \in [ s^l , s^u ] \f$ of its own (e.g., GUROBI with a ranged
+  * row), writes in \p lo and \p hi the sides of \f$ r = \rho - \alpha s \f$,
+  * a bound of \f$ s \f$ at least \p inf in absolute value being infinite,
+  * and returns the status [see BasisCert] that the row has when
+  * \f$ s \f$ has the status \p st, the two bounds swapping if
+  * \f$ \alpha > 0 \f$. The column of \f$ \alpha s = \rho - r \f$ is
+  * \f$ e_i \f$, as move_basis() wants that of the logical variable of the
+  * row: a solve with a factorization that has the column \f$ \alpha e_i \f$
+  * for \f$ s \f$ gives in its position the move of \f$ s \f$, which times
+  * \f$ \alpha \f$ is the one move_basis() takes. \p alpha must not be 0. */
+
+ static char slack_row( double rho , double alpha , double sl , double su ,
+                        double inf , char st , double & lo , double & hi );
+
+/*--------------------------------------------------------------------------*/
  /// adds the time from its construction to its destruction to a phase
  /** The wall-clock time from the construction of the object to its
   * destruction is added to the phase of the MILPSolver [see
