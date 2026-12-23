@@ -335,7 +335,11 @@ and on Windows
 SCIP, MOSEK, Gurobi and Clarabel, which vcpkg does not give, by
 `tools/install_milp_backends.ps1`; the installation scripts of the umbrella
 call them, and their headers list the back-ends, the arguments and the
-variables they write.
+variables they write. Both take `--toolchain` (`-Toolchain`), a record of
+`toolchains.tsv` of the umbrella (by default the one of the system), whose
+compilers build the back-ends and whose package manager installs what they
+need (e.g., OpenBLAS for HiGHS), as the records of `packages.tsv` of the
+umbrella say.
 
 All actual `:MILPSolver` are optional but you will need at least one of them to
 actually solve MILP/LP problems. Without any of them, you can still build a
