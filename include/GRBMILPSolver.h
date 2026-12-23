@@ -6,7 +6,7 @@
  *
  * GRBMILPSolver implements a general purpose solver that is able to tackle a
  * MI-QCQP problem expressed by a Block using Gurobi Optimizer. Only supports
- * Gurobi versions >= 10.0.0.
+ * Gurobi versions >= 11.0.0.
  *
  * \author Enrico Calandrini \n
  *         Dipartimento di Informatica \n
@@ -38,16 +38,25 @@
 #include <mutex>
 #include <unordered_map>
 
-#include <gurobi_c.h>
+#include "MILPRelaxationSolver.h"
 
-#include "MILPSolver.h"
-
-// Include the proper Gurobi parameter mapping
+// the parameters of Gurobi, those of the version of its header, or with
+// MILPSolver_GUROBI_RUNTIME, where the library of Gurobi is opened when it
+// is used [see GRBMILPSolverAPI.h], those of the most recent version that
+// GRBMILPSolver supports, which has those of all the others
 #include <boost/preprocessor/cat.hpp>
 #include <boost/preprocessor/stringize.hpp>
-#include BOOST_PP_STRINGIZE( BOOST_PP_CAT( BOOST_PP_CAT( BOOST_PP_CAT( \
-         BOOST_PP_CAT( GRB , GRB_VERSION_MAJOR ) , GRB_VERSION_MINOR ) , \
-         GRB_VERSION_TECHNICAL ) , _defs.h ) )
+#if MILPSolver_GUROBI_RUNTIME
+ typedef struct _GRBenv GRBenv;
+ typedef struct _GRBmodel GRBmodel;
+ #define GRBMILPSolver_PARS GRB1400
+#else
+ #include <gurobi_c.h>
+ #define GRBMILPSolver_PARS BOOST_PP_CAT( BOOST_PP_CAT( BOOST_PP_CAT( \
+         GRB , GRB_VERSION_MAJOR ) , GRB_VERSION_MINOR ) , \
+         GRB_VERSION_TECHNICAL )
+#endif
+#include BOOST_PP_STRINGIZE( BOOST_PP_CAT( GRBMILPSolver_PARS , _defs.h ) )
 
 /*--------------------------------------------------------------------------*/
 /*----------------------------- NAMESPACE ----------------------------------*/
@@ -115,7 +124,7 @@ namespace SMSpp_di_unipi_it {
  * defaults of the mapped parameters are those of the back-end, not those
  * of Solver. */
 
-class GRBMILPSolver : public MILPSolver {
+class GRBMILPSolver : public MILPRelaxationSolver {
 
 /*--------------------------------------------------------------------------*/
 /*----------------------- PUBLIC PART OF THE CLASS -------------------------*/
@@ -132,7 +141,7 @@ class GRBMILPSolver : public MILPSolver {
  /// enum for integer parameters
  enum int_par_type_GRBS {
   // note: intCutSepPar has moved to MILPSolver base (enum int_par_type_MILP)
-  intFirstGUROBIPar = intLastAlgParMILP ,  ///< first Gurobi int/long parameter
+  intFirstGUROBIPar = intLastAlgParMRS ,   ///< first Gurobi int/long parameter
   /// first allowed new int parameter for derived classes
   intLastAlgParGRBS = intFirstGUROBIPar + GRB_NUM_INT_PARS
   };
@@ -148,7 +157,7 @@ class GRBMILPSolver : public MILPSolver {
  /// enum for string parameters
  enum str_par_type_GRBS {
   /// first Gurobi string parameter
-  strFirstGUROBIPar = strLastAlgParMILP,
+  strFirstGUROBIPar = strLastAlgParMRS,
   /// first allowed new string parameter for derived classes
   strLastAlgParGRBS = strFirstGUROBIPar + GRB_NUM_STR_PARS
   };
@@ -212,6 +221,30 @@ class GRBMILPSolver : public MILPSolver {
 
  /// writes the current solution in the Block
  void get_var_solution( Configuration * solc = nullptr ) override;
+
+ /// the primal solution of the last compute(), by column [see
+ /// MILPSolver::get_col_solution()]
+ void get_col_solution( std::vector< double > & x ) override;
+
+ /// the basis of the last optimal solve of a continuous model
+ /** A MILPSolverState with the VBasis of the variables and the CBasis of the
+  * linear constraints of the model of GUROBI (auxiliary variables
+  * included), nullptr if the last solve has not ended optimal with a basis
+  * (say, a MIP, or a barrier without crossover). */
+
+ [[nodiscard]] State * get_State( void ) const override;
+
+ /// the basis the next solve of a continuous model starts from
+ /** A MILPSolverState of a GRBMILPSolver, which the next solve gives
+  * GUROBI whatever has changed since the last one [see restore_basis()];
+  * any other State is ignored. A basis is only used by the simplex method:
+  * on a QP, whose default method is the barrier, Method has to be 0 or 1
+  * for it to matter. */
+
+ void put_State( const State & state ) override;
+
+ /// as put_State( const State & ), moving the statuses
+ void put_State( State && state ) override;
 
  /// writes a given solution vector in the Block
  /** Implementation of get_var_solution() taking the values of the solution
@@ -303,6 +336,13 @@ void add_mip_starts(
 /*--------------------------------------------------------------------------*/
 /** @name Methods for handling parameters
  * @{ */
+
+ using MILPRelaxationSolver::set_par;  // restore the hidden overloaded methods
+ using MILPRelaxationSolver::get_int_par;
+ using MILPRelaxationSolver::get_dbl_par;
+ using MILPRelaxationSolver::get_str_par;
+ using MILPRelaxationSolver::get_vint_par;
+ using MILPRelaxationSolver::get_vstr_par;
 
  /// sets an integer parameter with the given value
  /** Set the "int" parameters specific of GRBMILPSolver, together with the
@@ -632,6 +672,11 @@ void add_mip_starts(
  /// handles a bound (OneVarConstraint) Modification
  void bound_modification( const OneVarConstraintMod * mod ) override;
 
+ /// writes the bounds of the column of \p var in the solver only
+ bool write_col_bounds( const ColVariable & var ) override;
+
+ bool can_write_col_bounds( void ) override { return( true ); }
+
  /// handles a Function Modification applied to the Objective
  void objective_function_modification( const FunctionMod * mod ) override;
 
@@ -903,7 +948,8 @@ void add_mip_starts(
   * its lower bound, which is how GUROBI warm starts after the same change
   * to a model it has kept; a deletion of rows or columns drops the basis,
   * and so does a model with fewer rows or columns than it, which starts
-  * cold. */
+  * cold. A basis given by put_State() is given back whatever has changed
+  * [see f_basis_given]. */
 
  void restore_basis( void );
 
@@ -942,7 +988,7 @@ void add_mip_starts(
   * be started within limit seconds [see start_env()] or the model cannot be
   * copied. */
 
- bool move_to_new_env( double limit = GRB_INFINITY );
+ bool move_to_new_env( double limit = 1e100 );
 
 /*--------------------------------------------------------------------------*/
  /// optimizes a continuous model, with the barrier after intIPMFallback
@@ -1063,6 +1109,13 @@ void add_mip_starts(
  /// true if free_workspace() has replaced the model since the last solve
  bool f_basis_lost = false;
 
+ /// true if the basis has been given by put_State() since the last solve
+ /**< Such a basis is that of another node of a search (say, the father of
+  * the node of the next solve, after a jump of the exploration), from which
+  * the next solve has to start whatever has changed, rather than from the
+  * state GUROBI has kept of the last solve [see restore_basis()]. */
+ bool f_basis_given = false;
+
  /// true if the quadratic objective has changed since the last solve
  bool f_q_changed = false;
 
@@ -1086,7 +1139,7 @@ void add_mip_starts(
  /** The attempts stop when the next wait would end beyond limit seconds
   * from the call. Returns nullptr, with the GUROBI error code in status, if
   * it cannot be created or started. */
- static GRBenv * start_env( int & status , double limit = GRB_INFINITY );
+ static GRBenv * start_env( int & status , double limit = 1e100 );
 
  /// one user less of the given environment, freed if it was the last one
  static void release_env( GRBenv * e );
@@ -1330,6 +1383,15 @@ void add_mip_starts(
 			  std::vector< double > & qcoeff ,
         Index row ,
         bool lin_null );
+
+/*--------------------------------------------------------------------------*/
+ /// tells the factory how to know whether the library of Gurobi is there
+ /** With MILPSolver_GUROBI_RUNTIME the library of Gurobi is opened when
+  * the first GRBMILPSolver is constructed [see GRBMILPSolverAPI.h], and
+  * Solver::has_Solver() says whether it can be [see SMSpp_set_usable()];
+  * otherwise it is linked, and always there. */
+
+ static void static_initialization( void );
 
 /*--------------------------------------------------------------------------*/
 

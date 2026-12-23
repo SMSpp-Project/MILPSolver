@@ -33,7 +33,7 @@
 #include <string>
 #include <vector>
 
-#include "MILPSolver.h"
+#include "MILPRelaxationSolver.h"
 
 /*--------------------------------------------------------------------------*/
 /*--------------------------- NAMESPACE ------------------------------------*/
@@ -110,7 +110,7 @@ namespace SMSpp_di_unipi_it
  * objectives", Math. Program. Comput. 18(4), 2026, 1279-1361,
  * doi:10.1007/s12532-026-00320-7. */
 
-class ClarabelMILPSolver : public MILPSolver
+class ClarabelMILPSolver : public MILPRelaxationSolver
 {
 /*--------------------------------------------------------------------------*/
 /*----------------------- PUBLIC PART OF THE CLASS -------------------------*/
@@ -166,8 +166,21 @@ class ClarabelMILPSolver : public MILPSolver
 
 /*--------------------------------------------------------------------------*/
  /// loads the problem from the Block into the sparse data of Clarabel
+ /** A ConeConstraint is a cone of Clarabel whose rows of A are - F and whose
+  * b is g, after the zero and nonnegative ones; a rotated second-order cone
+  * is the second-order one of ( u + v , u - v , sqrt( 2 ) w ), and the rows
+  * of an exponential cone are permuted to the order of Clarabel. */
 
  void load_problem( void ) override;
+
+/*--------------------------------------------------------------------------*/
+ /// Clarabel takes the four cones of ConeConstraint, in any valid dimension
+ /** The power cone of dimension k > 3 is the generalized power cone of
+  * Clarabel with powers ( alpha , 1 - alpha ). */
+
+ [[nodiscard]] bool supports_cone( const ConeConstraint & c ) const override {
+  return( c.get_cone_kind() < ConeConstraint::eConeKindLast );
+  }
 
 /** @} ---------------------------------------------------------------------*/
 /*-------------------- METHODS FOR READING RESULTS -------------------------*/
@@ -226,6 +239,10 @@ class ClarabelMILPSolver : public MILPSolver
 /** @} ---------------------------------------------------------------------*/
 /*------------------ METHODS FOR HANDLING THE PARAMETERS -------------------*/
 /*--------------------------------------------------------------------------*/
+ using MILPRelaxationSolver::set_par;  // restore the hidden overloaded methods
+ using MILPRelaxationSolver::get_int_par;
+ using MILPRelaxationSolver::get_dbl_par;
+
 /** @name Handling the parameters of ClarabelMILPSolver
  *
  * Besides those of MILPSolver and those of Clarabel above, the standard
@@ -317,6 +334,20 @@ class ClarabelMILPSolver : public MILPSolver
 
  void update_data( void );
 
+ /// appends the rows of the enforced ConeConstraint to \p t and #d_cb
+ /** \p t are the triplets ( ( column , row ) , value ) of A, the rows of
+  * the cones starting at \p row0. */
+
+ void make_cones( std::vector< std::pair< std::pair< int , int > ,
+                                          double > > & t , int row0 );
+
+ /// writes the duals of the ConeConstraint out of the multipliers \p z
+ /** Writes - \p s M^T z in each enforced ConeConstraint, M being the
+  * linear map from its rows to those of Clarabel, and zero in a relaxed
+  * one; if \p dj is not nullptr, subtracts F^T M^T z from it. */
+
+ void write_cone_duals( double s , std::vector< double > * dj );
+
  /// releases the solver of Clarabel
 
  void free_solver( void );
@@ -353,6 +384,16 @@ class ClarabelMILPSolver : public MILPSolver
 
  std::vector< int > d_up;        ///< row of the upper side
  std::vector< int > d_lo;        ///< row of the lower side
+
+ // the ConeConstraint, whose rows of A follow those of the nonnegative
+ // orthant
+
+ std::vector< double > d_cb;     ///< b of the rows of the cones
+ std::vector< int > d_cslot;     ///< the slot of each cone given
+ std::vector< int > d_crow;      ///< the first row of each cone given
+ /// the powers of each cone given, which Clarabel points to for a
+ /// generalized power cone, and which must then live as long as its solver
+ std::vector< std::array< double , 2 > > d_alpha;
 
  bool d_loaded = false;          ///< true if d_solver is not up to date
 

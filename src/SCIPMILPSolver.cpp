@@ -144,7 +144,7 @@ class SMSpp_di_unipi_it::SCIPMILPSolver_CutOff : public scip::ObjEventhdlr
 /*--------------------------------------------------------------------------*/
 
 SCIPMILPSolver::SCIPMILPSolver() :
-MILPSolver() , f_callback_set( false ) , ComputeDuals( 0 ) ,
+MILPRelaxationSolver() , f_callback_set( false ) , ComputeDuals( 0 ) ,
 UpCutOff( Inf< double >() ) , LwCutOff( -Inf< double >() ) ,
 f_cutoff_on( false )
 {
@@ -206,6 +206,8 @@ void SCIPMILPSolver::load_problem( void )
  qobj_pos.clear();
 
  obj_aux_con = nullptr;
+ obj_cut_cons.clear();
+ obj_eig_con = nullptr;
 
  // the constraint of the separation goes with the problem
  f_callback_set = false;
@@ -574,7 +576,7 @@ int SCIPMILPSolver::guts_of_compute( void )
  // what free_workspace() kept is the solution of the previous solve
  f_kept.valid = false;
 
- auto st =  SCIPsolve( scip ) ;
+ auto st = timed( ePhaseSolve , [ this ] { return( SCIPsolve( scip ) ); } );
 
  // the LP iterations of the solve, if it got as far as solving LPs
  if( ( SCIPgetStage( scip ) >= SCIP_STAGE_PRESOLVED ) &&
@@ -736,7 +738,7 @@ Solver::OFValue SCIPMILPSolver::get_lb( void )
               "SCIPMILPSolver::get_lb: Objective type not yet defined" ) );
   }
 
- return( lower_bound );
+ return( safe_bound_or( lower_bound , true ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -773,7 +775,7 @@ Solver::OFValue SCIPMILPSolver::get_ub( void )
               "SCIPMILPSolver::get_ub: Objective type not yet defined" ) );
   }
 
- return( upper_bound );
+ return( safe_bound_or( upper_bound , false ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -814,11 +816,13 @@ Solver::OFValue SCIPMILPSolver::get_var_value( void )
 
 /*--------------------------------------------------------------------------*/
 
-void SCIPMILPSolver::get_var_solution( Configuration * solc )
+void SCIPMILPSolver::get_col_solution( std::vector< double > & x )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
+ x.clear();
  if( f_kept.valid ) {
   if( f_kept.has_sol )
-   MILPSolver::write_var_solution( f_kept.x , solc );
+   x = f_kept.x;
   return;
   }
 
@@ -826,16 +830,24 @@ void SCIPMILPSolver::get_var_solution( Configuration * solc )
  if( ! sol )
   return;
 
- std::vector< double > x( numcols );
+ x.resize( numcols );
  SCIP_RETCODE status = SCIPgetSolVals( scip , sol , numcols ,
 				       vars.data() , x.data() );
  if( status != SCIP_OKAY )
   throw( std::runtime_error(
-             "SCIPMILPSolver::get_var_solution: "
+             "SCIPMILPSolver::get_col_solution: "
              "unable to get the SCIP solution values" ) );
+ }
 
+/*--------------------------------------------------------------------------*/
+
+void SCIPMILPSolver::get_var_solution( Configuration * solc )
+{
+ PhaseTimer timer( *this , ePhaseSolution );
+ std::vector< double > x;
+ get_col_solution( x );
  MILPSolver::write_var_solution( x , solc );
- } 
+ }
 
 /*--------------------------------------------------------------------------*/
 
@@ -912,6 +924,7 @@ bool SCIPMILPSolver::is_dual_feasible( void )
 
 void SCIPMILPSolver::get_dual_solution( Configuration * solc )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  if( ComputeDuals == 0 )
   throw( std::runtime_error(
              "SCIPMILPSolver::get_dual_solution: "
@@ -1273,6 +1286,32 @@ void SCIPMILPSolver::bound_modification( const OneVarConstraintMod * mod )
 
 /*--------------------------------------------------------------------------*/
 
+bool SCIPMILPSolver::write_col_bounds( const ColVariable & var )
+{
+ auto idx = index_of_variable( & var );
+ if( idx == Inf< int >() )
+  return( false );
+ if( var.is_fixed() )  // the fixed value wins [see var_modification()]
+  return( true );
+ if( SCIPisTransformed( scip ) )
+  SCIP_CALL_ABORT( SCIPfreeTransform( scip ) );
+ auto scip_var = vars[ idx ];
+ auto bd = SCIPMILPSolver::get_problem_bounds( var );
+ // a column that SCIP has made binary is integer again if the bounds are
+ // not { 0 , 1 } [see bound_modification()]
+ if( ( SCIPvarGetType( scip_var ) == SCIP_VARTYPE_BINARY ) &&
+     ( ( bd[ 0 ] != 0 ) || ( bd[ 1 ] != 1 ) ) ) {
+  SCIP_Bool inf;
+  SCIP_CALL_ABORT( SCIPchgVarType( scip , scip_var , SCIP_VARTYPE_INTEGER ,
+				   & inf ) );
+  }
+ SCIP_CALL_ABORT( SCIPchgVarLb( scip , scip_var , bd[ 0 ] ) );
+ SCIP_CALL_ABORT( SCIPchgVarUb( scip , scip_var , bd[ 1 ] ) );
+ return( true );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 void SCIPMILPSolver::objective_function_modification( const FunctionMod * mod )
 {
  // no point in calling the method of MILPSolver, as it does nothing
@@ -1491,8 +1530,10 @@ void SCIPMILPSolver::set_linear_objective( const std::vector< double > & obj )
   SCIP_CALL_ABORT( SCIPfreeTransform( scip ) );
 
  for( std::size_t j = 0 ; j < obj.size() ; ++j )
-  if( SCIPvarGetObj( vars[ j ] ) != obj[ j ] )
+  if( SCIPvarGetObj( vars[ j ] ) != obj[ j ] ) {
    SCIP_CALL_ABORT( SCIPchgVarObj( scip , vars[ j ] , obj[ j ] ) );
+   f_check_convex = true;  // the cut of the objective changes
+   }
  }
 
 /*--------------------------------------------------------------------------*/
@@ -1593,7 +1634,7 @@ void SCIPMILPSolver::constraint_function_modification(
  for( auto v :  modl->vars() )
   if( auto idx = *(idxit++) ; idx < Inf< Index >() ) {
    SCIP_Real new_coeff = cp[ idx ].second *
-                         variable_weight( cp[ idx ].first , con );
+                         constraints_weight( cp[ idx ].first , con );
    auto var_idx = index_of_variable( static_cast< const ColVariable * >( v ) );
    SCIP_CALL_ABORT( SCIPchgCoefLinear( scip , scip_con , vars[ var_idx ] ,
 				       new_coeff ) );
@@ -1633,6 +1674,10 @@ void SCIPMILPSolver::objective_fvars_modification(
   throw( std::invalid_argument(
              "SCIPMILPSolver::objective_fvars_modification: "
              "this type of FunctionModVars is not handled" ) );
+
+ // the cut of the objective changes [see set_assume_convex()]
+ if( obj_aux_con )
+  f_check_convex = true;
 
  auto f = mod->function();
  const double w = objective_weight( f );
@@ -1843,7 +1888,8 @@ void SCIPMILPSolver::constraint_fvars_modification(
      SCIP_CALL_ABORT( SCIPaddCoefLinear( scip , scip_con , scip_var ,
                                          idx < nav ?
                                          lf->get_coefficient( idx ) *
-                                         variable_weight( var , con ) : 0 ) );
+                                         constraints_weight( var , con ) :
+                                         0 ) );
      }
     else
      SCIP_CALL_ABORT( SCIPdelCoefLinear( scip , scip_con , scip_var ) );
@@ -1902,7 +1948,7 @@ void SCIPMILPSolver::add_dynamic_constraints(
    for( auto & el : lf->get_v_var() )
     if( auto idx = index_of_variable( el.first ) ; idx < Inf< int >() ) {
      rvar.push_back( vars[ idx ] );
-     rval.push_back( el.second * variable_weight( el.first , con ) );
+     rval.push_back( el.second * constraints_weight( el.first , con ) );
      }
 
   const SCIP_Real con_lhs = con->get_lhs() == -Inf< double >() ?
@@ -2078,6 +2124,11 @@ void SCIPMILPSolver::remove_dynamic_variables(
  if( SCIPisTransformed( scip ) )
   SCIP_CALL_ABORT( SCIPfreeTransform( scip ) );
 
+ // the constraints made for the objective may have the variables
+ drop_qobj_cons();
+ if( obj_aux_con )
+  f_check_convex = true;
+
  // SCIP deletes one variable at a time, vars is compacted once
  std::unordered_set< SCIP_VAR * > gone;
  for( auto j : del ) {
@@ -2200,7 +2251,7 @@ void SCIPMILPSolver::perform_separation( Configuration * cfg ,
    auto vit = rmatval.begin() + sz;
    for( auto & el : lf->get_v_var() ) {
     *(iit++) = index_of_variable( el.first );
-    *(vit++) = el.second * variable_weight( el.first , con );
+    *(vit++) = el.second * constraints_weight( el.first , con );
     }
 
    // get the bounds
@@ -2330,7 +2381,7 @@ void SCIPMILPSolver::set_par( idx_type par, int value )
   return;
   }
 
- MILPSolver::set_par( par, value );
+ MILPRelaxationSolver::set_par( par, value );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2377,7 +2428,7 @@ void SCIPMILPSolver::set_par( idx_type par , double value )
   return;
   }
 
- MILPSolver::set_par( par , value );
+ MILPRelaxationSolver::set_par( par , value );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2409,7 +2460,7 @@ void SCIPMILPSolver::set_par( idx_type par , std::string && value )
   return;
   }
 
- MILPSolver::set_par( par , std::move( value ) );
+ MILPRelaxationSolver::set_par( par , std::move( value ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2466,16 +2517,16 @@ void SCIPMILPSolver::set_par( idx_type par ,
 
 ThinComputeInterface::idx_type SCIPMILPSolver::get_num_int_par( void ) const
 {
- return( MILPSolver::get_num_int_par() + intLastAlgParSCPS
-	                               - intLastAlgParMILP );
+ return( MILPRelaxationSolver::get_num_int_par() + intLastAlgParSCPS
+	                               - intLastAlgParMRS );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
 
 ThinComputeInterface::idx_type SCIPMILPSolver::get_num_str_par( void ) const
 {
- return( MILPSolver::get_num_str_par() + strLastAlgParSCPS
-	                               - strLastAlgParMILP );
+ return( MILPRelaxationSolver::get_num_str_par() + strLastAlgParSCPS
+	                               - strLastAlgParMRS );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -2550,7 +2601,7 @@ int SCIPMILPSolver::get_int_par( idx_type par ) const
    }
   }
 
- return( MILPSolver::get_int_par( par ) );
+ return( MILPRelaxationSolver::get_int_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2620,7 +2671,7 @@ const std::string & SCIPMILPSolver::get_str_par( idx_type par ) const
    }
   }
 
- return( MILPSolver::get_str_par( par ) );
+ return( MILPRelaxationSolver::get_str_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2692,7 +2743,7 @@ int SCIPMILPSolver::get_dflt_int_par( idx_type par ) const
    }
   }
 
- return( MILPSolver::get_dflt_int_par( par ) );
+ return( MILPRelaxationSolver::get_dflt_int_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2762,7 +2813,7 @@ const std::string & SCIPMILPSolver::get_dflt_str_par( idx_type par ) const
    }
   }
 
- return( MILPSolver::get_dflt_str_par( par ) );
+ return( MILPRelaxationSolver::get_dflt_str_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2809,7 +2860,7 @@ Solver::idx_type SCIPMILPSolver::int_par_str2idx( const std::string & name )
  if( ( it != SCIP_to_SMSpp_int_pars.end() ) && ( it->first == name ) )
   return( it->second );
 
- return( MILPSolver::int_par_str2idx( name ) );
+ return( MILPRelaxationSolver::int_par_str2idx( name ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2828,7 +2879,7 @@ const std::string & SCIPMILPSolver::int_par_idx2str( idx_type idx ) const
   return( SMSpp_to_SCIP_int_pars[ idx - intFirstSCIPPar ] );
 
 
- return( MILPSolver::int_par_idx2str( idx ) );
+ return( MILPRelaxationSolver::int_par_idx2str( idx ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2875,7 +2926,7 @@ Solver::idx_type SCIPMILPSolver::str_par_str2idx( const std::string & name )
  if( ( it != SCIP_to_SMSpp_str_pars.end() ) && ( it->first == name ) )
   return( it->second );
 
- return( MILPSolver::str_par_str2idx( name ) );
+ return( MILPRelaxationSolver::str_par_str2idx( name ) );
 }
 
 /*--------------------------------------------------------------------------*/
@@ -2886,7 +2937,7 @@ const std::string & SCIPMILPSolver::str_par_idx2str( idx_type idx ) const
  if( ( idx >= strFirstSCIPPar ) && ( idx < strLastAlgParSCPS ) )
   return( SMSpp_to_SCIP_str_pars[ idx - strFirstSCIPPar ] );
 
- return( MILPSolver::str_par_idx2str( idx ) );
+ return( MILPRelaxationSolver::str_par_idx2str( idx ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -3143,13 +3194,24 @@ void SCIPMILPSolver::chg_qobj_coef( SCIP_VAR * v1 , SCIP_VAR * v2 ,
   if( c == 0 )
    return;
 
-  // the new term is appended to the sum
+  // the new term, the product or the square of the variables as the
+  // others are, which SCIP reads as quadratic, is appended to the sum
   const int pos = SCIPexprGetNChildren( qexpr );
   SCIP_EXPR * term;
-  SCIP_Real one = 1;
-  SCIP_CALL_ABORT( SCIPcreateExprQuadratic( scip , & term , 0 , nullptr ,
-                                            nullptr , 1 , & v1 , & v2 ,
-                                            & one , nullptr , nullptr ) );
+  SCIP_EXPR * x[ 2 ];
+  SCIP_CALL_ABORT( SCIPcreateExprVar( scip , & x[ 0 ] , v1 , nullptr ,
+				      nullptr ) );
+  if( v1 == v2 )
+   SCIP_CALL_ABORT( SCIPcreateExprPow( scip , & term , x[ 0 ] , 2 ,
+				       nullptr , nullptr ) );
+  else {
+   SCIP_CALL_ABORT( SCIPcreateExprVar( scip , & x[ 1 ] , v2 , nullptr ,
+				       nullptr ) );
+   SCIP_CALL_ABORT( SCIPcreateExprProduct( scip , & term , 2 , x , 1 ,
+					   nullptr , nullptr ) );
+   SCIP_CALL_ABORT( SCIPreleaseExpr( scip , & x[ 1 ] ) );
+   }
+  SCIP_CALL_ABORT( SCIPreleaseExpr( scip , & x[ 0 ] ) );
   SCIP_CALL_ABORT( SCIPaddExprNonlinear( scip , obj_aux_con , term , c ) );
   SCIP_CALL_ABORT( SCIPreleaseExpr( scip , & term ) );
   qobj_pos.emplace( std::make_pair( v1 , v2 ) , pos );
@@ -3175,6 +3237,10 @@ void SCIPMILPSolver::set_assume_convex( void )
  if( ! SCIPgetParam( scip , "constraints/nonlinear/assumeconvex" ) )
   return;
 
+ // the constraints made for the previous Objective may not be valid for
+ // this one
+ drop_qobj_cons();
+
  bool convex = obj_aux_con && ( numquadrows == 0 );
 
  if( convex ) {
@@ -3185,14 +3251,24 @@ void SCIPMILPSolver::set_assume_convex( void )
   const double sign = SCIPisInfinity( scip ,
 				      - SCIPgetLhsNonlinear( obj_aux_con ) )
                       ? 1 : -1;
+  // the quadratic representation of the expression is made anew, since
+  // the one SCIP keeps may predate the terms added since
+  SCIPfreeExprQuadratic( scip , expr );
   SCIP_Bool isquad = FALSE;
   SCIP_CALL_ABORT( SCIPcheckExprQuadratic( scip , expr , & isquad ) );
   int nlin = 0 , nquad = 0 , nbil = 0;
+  SCIP_EXPR ** linexprs = nullptr;
   if( isquad )
-   SCIPexprGetQuadraticData( expr , nullptr , & nlin , nullptr , nullptr ,
+   SCIPexprGetQuadraticData( expr , nullptr , & nlin , & linexprs , nullptr ,
 			     & nquad , & nbil , nullptr , nullptr );
   else
    convex = false;
+
+  // a linear term that is not a variable is a part of the quadratic that
+  // SCIP has not recognised
+  for( int k = 0 ; k < nlin ; ++k )
+   if( ! SCIPisExprVar( scip , linexprs[ k ] ) )
+    convex = false;
 
   // the same variable may be in more than one expression (one for each
   // term it is in, until SCIP simplifies the expression), hence the map
@@ -3261,11 +3337,208 @@ void SCIPMILPSolver::set_assume_convex( void )
     convex = ( ldlt.info() == Eigen::Success ) &&
              ( ldlt.vectorD().minCoeff() > 0 );
     }
+
+  if( convex )
+   make_qobj_cut( terms , pos , nbil == 0 , tol );
   }
 
  SCIP_CALL_ABORT( SCIPsetBoolParam( scip ,
 				    "constraints/nonlinear/assumeconvex" ,
 				    convex ? TRUE : FALSE ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void SCIPMILPSolver::set_aux_con_active( bool active )
+{
+ const SCIP_Bool a = active ? TRUE : FALSE;
+ SCIP_CALL_ABORT( SCIPsetConsSeparated( scip , obj_aux_con , a ) );
+ SCIP_CALL_ABORT( SCIPsetConsEnforced( scip , obj_aux_con , a ) );
+ SCIP_CALL_ABORT( SCIPsetConsChecked( scip , obj_aux_con , a ) );
+ SCIP_CALL_ABORT( SCIPsetConsPropagated( scip , obj_aux_con , a ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void SCIPMILPSolver::drop_qobj_cons( void )
+{
+ if( obj_cut_cons.empty() && ( ! obj_eig_con ) )
+  return;
+ if( SCIPisTransformed( scip ) )
+  SCIP_CALL_ABORT( SCIPfreeTransform( scip ) );
+ for( auto con : obj_cut_cons )
+  SCIP_CALL_ABORT( SCIPdelCons( scip , con ) );
+ obj_cut_cons.clear();
+ if( obj_eig_con ) {
+  SCIP_CALL_ABORT( SCIPdelCons( scip , obj_eig_con ) );
+  obj_eig_con = nullptr;
+  set_aux_con_active( true );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void SCIPMILPSolver::make_qobj_cut(
+	      const std::vector< std::tuple< int , int , double > > & terms ,
+	      const std::map< SCIP_VAR * , int > & pos , bool separable ,
+	      double tol )
+{
+ // in the variables of the quadratic part, s z >= x' M x with M positive
+ // semidefinite and s = 1 in a minimization, s = -1 in a maximization, and
+ // the objective of the minimization is s z + ( s c )' x; the cuts are the
+ // gradient cuts s z >= 2 p' M x - p' M p at x0 = - M^+ ( s c ) / 2 and at
+ // x0 +- s_k u / sqrt( l ) for each eigenvalue l > 0 of M, eigenvector u
+ // and s_k in QObjCutScales [see the class]
+ const int m = pos.size();
+ if( ( m == 0 ) || ( ( ! separable ) && ( m > QObjCutMaxVars ) ) )
+  return;
+
+ const double s = objsense == -1 ? -1 : 1;
+ Eigen::VectorXd sc( m );
+ std::vector< SCIP_VAR * > var( m );
+ for( const auto & [ v , i ] : pos ) {
+  var[ i ] = v;
+  sc( i ) = s * SCIPvarGetObj( v );
+  }
+
+ // the eigenvalues l > 0 and the eigenvectors of M: of a diagonal one,
+ // those of the variables with an infinite bound only, the others keeping
+ // the solutions of the LP bounded by themselves
+ std::vector< double > ls;
+ std::vector< Eigen::VectorXd > us;
+ Eigen::MatrixXd M;
+ if( separable ) {
+  Eigen::VectorXd d = Eigen::VectorXd::Zero( m );
+  for( const auto & [ i , j , v ] : terms )
+   d( i ) += v;
+  for( int i = 0 ; i < m ; ++i )
+   if( d( i ) > tol ) {
+    ls.push_back( d( i ) );
+    us.push_back( Eigen::VectorXd::Unit( m , i ) );
+    }
+  }
+ else {
+  M = Eigen::MatrixXd::Zero( m , m );
+  for( const auto & [ i , j , v ] : terms )
+   M( i , j ) += v;
+  const Eigen::SelfAdjointEigenSolver< Eigen::MatrixXd > es( M );
+  if( es.info() != Eigen::Success )
+   return;
+  const double etol = std::max( tol , 1e-9 * es.eigenvalues().maxCoeff() );
+  for( int k = 0 ; k < m ; ++k )
+   if( es.eigenvalues()( k ) > etol ) {
+    ls.push_back( es.eigenvalues()( k ) );
+    us.push_back( es.eigenvectors().col( k ) );
+    }
+  make_qobj_eig( es , var , s );
+  }
+
+ // w = M x0 = - P ( s c ) / 2 and x0' M x0, P the projection on the range
+ Eigen::VectorXd w = Eigen::VectorXd::Zero( m );
+ double x0Mx0 = 0;
+ std::vector< double > uw( ls.size() );
+ for( std::size_t k = 0 ; k < ls.size() ; ++k ) {
+  uw[ k ] = - us[ k ].dot( sc ) / 2;
+  w += uw[ k ] * us[ k ];
+  x0Mx0 += uw[ k ] * uw[ k ] / ls[ k ];
+  }
+
+ // at p = x0 + t u, M p = w + t l u and p' M p = x0' M x0 + 2 t u' w +
+ // t^2 l
+ const auto add_cut = [ & ]( const Eigen::VectorXd & g , double pMp ) {
+  std::vector< SCIP_VAR * > cv( 1 , obj_aux_var );
+  std::vector< double > cc( 1 , s );
+  for( int i = 0 ; i < m ; ++i )
+   if( g( i ) != 0 ) {
+    cv.push_back( var[ i ] );
+    cc.push_back( - 2 * g( i ) );
+    }
+  if( cv.size() == 1 )  // s z >= x' M x >= 0 says it already
+   return;
+  SCIP_CONS * con = nullptr;
+  SCIP_CALL_ABORT( SCIPcreateConsBasicLinear( scip , & con , "aux_qobj_cut" ,
+					      cv.size() , cv.data() ,
+					      cc.data() , - pMp ,
+					      SCIPinfinity( scip ) ) );
+  SCIP_CALL_ABORT( SCIPaddCons( scip , con ) );
+  obj_cut_cons.push_back( con );
+  SCIP_CALL_ABORT( SCIPreleaseCons( scip , & con ) );
+  };
+
+ add_cut( w , x0Mx0 );
+ for( std::size_t k = 0 ; k < ls.size() ; ++k ) {
+  if( separable ) {
+   int i = 0;
+   us[ k ].maxCoeff( & i );
+   if( ( SCIPvarGetLbOriginal( var[ i ] ) > - SCIPinfinity( scip ) ) &&
+       ( SCIPvarGetUbOriginal( var[ i ] ) < SCIPinfinity( scip ) ) )
+    continue;
+   }
+  for( double sk : QObjCutScales )
+   for( double tk : { - sk , sk } ) {
+    tk /= std::sqrt( ls[ k ] );
+    add_cut( w + tk * ls[ k ] * us[ k ] ,
+	     x0Mx0 + 2 * tk * uw[ k ] + tk * tk * ls[ k ] );
+    }
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void SCIPMILPSolver::make_qobj_eig(
+	      const Eigen::SelfAdjointEigenSolver< Eigen::MatrixXd > & es ,
+	      const std::vector< SCIP_VAR * > & var , double s )
+{
+ // SCIP proves convex a sum of squares of linear forms, but not a
+ // non-separable quadratic (which takes it LAPACK): this is written as
+ // s z >= sum_k l_k ( u_k' x )^2, l_k > 0 and u_k the eigenvalues and the
+ // eigenvectors of M, with the powers of sums not expanded, in place of
+ // obj_aux_con, which stays out of the problem
+ const int m = var.size();
+ SCIP_CALL_ABORT( SCIPsetIntParam( scip , "expr/pow/expandmaxexponent" ,
+				   1 ) );
+ std::vector< SCIP_EXPR * > vx( m );
+ for( int i = 0 ; i < m ; ++i )
+  SCIP_CALL_ABORT( SCIPcreateExprVar( scip , & vx[ i ] , var[ i ] ,
+				      nullptr , nullptr ) );
+ std::vector< SCIP_EXPR * > terms( 1 );
+ std::vector< double > coef( 1 , s );
+ SCIP_CALL_ABORT( SCIPcreateExprVar( scip , & terms[ 0 ] , obj_aux_var ,
+				     nullptr , nullptr ) );
+ std::vector< double > uk( m );
+ for( int k = 0 ; k < m ; ++k ) {
+  const double l = es.eigenvalues()( k );
+  if( l <= 0 )
+   continue;
+  for( int i = 0 ; i < m ; ++i )
+   uk[ i ] = es.eigenvectors()( i , k );
+  SCIP_EXPR * lin = nullptr;
+  SCIP_EXPR * sq = nullptr;
+  SCIP_CALL_ABORT( SCIPcreateExprSum( scip , & lin , m , vx.data() ,
+				      uk.data() , 0 , nullptr , nullptr ) );
+  SCIP_CALL_ABORT( SCIPcreateExprPow( scip , & sq , lin , 2 , nullptr ,
+				      nullptr ) );
+  SCIP_CALL_ABORT( SCIPreleaseExpr( scip , & lin ) );
+  terms.push_back( sq );
+  coef.push_back( - l );
+  }
+ SCIP_EXPR * root = nullptr;
+ SCIP_CALL_ABORT( SCIPcreateExprSum( scip , & root , terms.size() ,
+				     terms.data() , coef.data() , 0 ,
+				     nullptr , nullptr ) );
+ SCIP_CONS * eig = nullptr;
+ SCIP_CALL_ABORT( SCIPcreateConsBasicNonlinear( scip , & eig ,
+						"aux_qobj_eig" , root , 0 ,
+						SCIPinfinity( scip ) ) );
+ SCIP_CALL_ABORT( SCIPaddCons( scip , eig ) );
+ obj_eig_con = eig;
+ SCIP_CALL_ABORT( SCIPreleaseCons( scip , & eig ) );
+ SCIP_CALL_ABORT( SCIPreleaseExpr( scip , & root ) );
+ for( auto & e : terms )
+  SCIP_CALL_ABORT( SCIPreleaseExpr( scip , & e ) );
+ for( auto & e : vx )
+  SCIP_CALL_ABORT( SCIPreleaseExpr( scip , & e ) );
+ set_aux_con_active( false );
  }
 
 /*--------------------------------------------------------------------------*/

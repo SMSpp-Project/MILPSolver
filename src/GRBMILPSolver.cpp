@@ -41,6 +41,8 @@
 
 #include "GRBMILPSolver.h"
 
+#include "GRBMILPSolverAPI.h"
+
 #ifdef MILPSolver_DEBUG
  #define DEBUG_LOG( stuff ) std::cout << "[MILPSolver DEBUG] " << stuff
 #else
@@ -48,17 +50,16 @@
 #endif
 
 // include the proper GUROBI parameter mapping
-#include <boost/preprocessor/cat.hpp>
-#include <boost/preprocessor/stringize.hpp>
-#include BOOST_PP_STRINGIZE( BOOST_PP_CAT( BOOST_PP_CAT( BOOST_PP_CAT( \
-         BOOST_PP_CAT( GRB , GRB_VERSION_MAJOR ) , GRB_VERSION_MINOR ) , \
-         GRB_VERSION_TECHNICAL ) , _maps.h ) )
+#include BOOST_PP_STRINGIZE( BOOST_PP_CAT( GRBMILPSolver_PARS , _maps.h ) )
 
 /*--------------------------------------------------------------------------*/
 /*------------------------- NAMESPACE AND USING ----------------------------*/
 /*--------------------------------------------------------------------------*/
 
 using namespace SMSpp_di_unipi_it;
+
+// the functions and the constants of Gurobi [see GRBMILPSolverAPI.h]
+using namespace SMSpp_di_unipi_it::GRBMILPSolverAPI;
 
 /*--------------------------------------------------------------------------*/
 /*----------------------------- CONSTANTS ----------------------------------*/
@@ -141,6 +142,23 @@ int optimize( GRBmodel * model , long & iter )
   }
  }
 
+/*--------------------------------------------------------------------------*/
+/// true if the version of Gurobi has the parameter, otherwise false with a
+/// warning: the parameters of GRBMILPSolver may be those of a more recent
+/// version than the one of the library [see GRBMILPSolver_PARS]
+
+bool has_par( GRBenv * e , const std::string & name )
+{
+ if( GRBgetparamtype( e , name.c_str() ) >= 0 )
+  return( true );
+
+ std::cerr << "GRBMILPSolver::set_par: warning: this version of Gurobi has "
+              "no parameter " << name << ", which is ignored" << std::endl;
+ return( false );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 }  // end( anonymous namespace )
 
 /*--------------------------------------------------------------------------*/
@@ -148,6 +166,17 @@ int optimize( GRBmodel * model , long & iter )
 /*--------------------------------------------------------------------------*/
 
 SMSpp_insert_in_factory_cpp_0( GRBMILPSolver );
+
+/*--------------------------------------------------------------------------*/
+
+void GRBMILPSolver::static_initialization( void )
+{
+ SMSpp_set_usable( "GRBMILPSolver" , [] {
+   std::lock_guard< std::mutex > lock( f_env_mutex );
+   std::string error;
+   return( GRBMILPSolverAPI::load( error ) );
+   } );
+ }
 
 /*--------------------------------------------------------------------------*/
 /*----------------------------- FUNCTIONS ----------------------------------*/
@@ -320,7 +349,8 @@ int GRBMILPSolver::optimize_model( long & iter )
  GRBgetdblparam( GRBgetenv( updated_model() ) , GRB_DBL_PAR_TIMELIMIT ,
                  & limit );
  const auto start = std::chrono::steady_clock::now();
- int status = optimize( model , iter );
+ int status = timed( ePhaseSolve , [ & ] {
+  return( optimize( model , iter ) ); } );
  if( ! is_license_refusal( status ) )
   return( status );
 
@@ -344,7 +374,7 @@ int GRBMILPSolver::optimize_model( long & iter )
  const bool lowered = rest < limit;
  if( lowered )
   GRBsetdblparam( GRBgetenv( model ) , GRB_DBL_PAR_TIMELIMIT , rest );
- status = optimize( model , iter );
+ status = timed( ePhaseSolve , [ & ] { return( optimize( model , iter ) ); } );
  if( lowered )
   GRBsetdblparam( GRBgetenv( model ) , GRB_DBL_PAR_TIMELIMIT , limit );
 
@@ -357,7 +387,8 @@ int GRBMILPSolver::optimize_model( long & iter )
 /*--------------------------------------------------------------------------*/
 
 GRBMILPSolver::GRBMILPSolver( void ) :
- MILPSolver() , env( nullptr ) , model( nullptr ) , f_callback_set( false ) ,
+ MILPRelaxationSolver() , env( nullptr ) , model( nullptr ) ,
+ f_callback_set( false ) ,
  last_static_rng_con( -1 ) ,
  UpCutOff( Inf< double >() ) , LwCutOff( - Inf< double >() )
 {
@@ -366,6 +397,10 @@ GRBMILPSolver::GRBMILPSolver( void ) :
  std::lock_guard< std::mutex > lock( f_env_mutex );
 
  if( ! f_shared_env ) {
+  // the library of Gurobi, where it is opened and not linked
+  if( std::string error ; ! GRBMILPSolverAPI::load( error ) )
+   throw( std::runtime_error( "GRBMILPSolver::GRBMILPSolver: " + error ) );
+
   int status = 0;
   f_shared_env = start_env( status );
   if( ! f_shared_env )
@@ -423,7 +458,7 @@ void GRBMILPSolver::clear_problem( unsigned int what )
  f_kept = KeptSolution();
  f_vbasis.clear();
  f_cbasis.clear();
- f_basis_lost = f_q_changed = f_lin_changed = false;
+ f_basis_given = f_basis_lost = f_q_changed = f_lin_changed = false;
  }
 
  /*--------------------------------------------------------------------------*/
@@ -773,10 +808,60 @@ void GRBMILPSolver::free_workspace( void )
 
 /*--------------------------------------------------------------------------*/
 
+State * GRBMILPSolver::get_State( void ) const
+{
+ if( f_vbasis.empty() )
+  return( MILPSolver::get_State() );
+
+ auto st = new MILPSolverState();
+ st->solver = classname();
+ st->col_stat = f_vbasis;
+ st->row_stat = f_cbasis;
+ get_col_bounds( *st );
+ return( st );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void GRBMILPSolver::put_State( const State & state )
+{
+ auto st = dynamic_cast< const MILPSolverState * >( & state );
+ if( ( ! st ) || ( st->solver != classname() ) )
+  return;
+
+ put_col_bounds( *st );
+ if( st->col_stat.empty() )
+  return;
+
+ f_vbasis = st->col_stat;
+ f_cbasis = st->row_stat;
+ f_basis_given = true;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void GRBMILPSolver::put_State( State && state )
+{
+ auto st = dynamic_cast< MILPSolverState * >( & state );
+ if( ( ! st ) || ( st->solver != classname() ) )
+  return;
+
+ put_col_bounds( *st );
+ if( st->col_stat.empty() )
+  return;
+
+ f_vbasis = std::move( st->col_stat );
+ f_cbasis = std::move( st->row_stat );
+ f_basis_given = true;
+ }
+
+/*--------------------------------------------------------------------------*/
+
 void GRBMILPSolver::restore_basis( void )
 {
- const bool give = f_basis_lost || ( f_q_changed && ( ! f_lin_changed ) );
- f_basis_lost = f_q_changed = f_lin_changed = false;
+ const bool give = f_basis_given || f_basis_lost ||
+                   ( f_q_changed && ( ! f_lin_changed ) );
+ f_basis_given = f_basis_lost = f_q_changed = f_lin_changed = false;
 
  if( f_vbasis.empty() )
   return;
@@ -1347,6 +1432,24 @@ int GRBMILPSolver::guts_of_compute( void )
   DEBUG_LOG( "GUROBI problem type: MIP or LP" << std::endl );
  }
 
+ // a model that the presolve of Gurobi finds infeasible or unbounded
+ // (INF_OR_UNBD) is solved again with DualReductions = 0, which tells the
+ // two apart, as the documentation of Gurobi says, a MIP as a continuous
+ // model: kInfeasible or kUnbounded instead of the guess kUnbounded, which
+ // decode_model_status() gives to INF_OR_UNBD; nonzero if that solve fails
+ auto settle_inf_or_unbd = [ & ]( int & m_status ) -> int {
+  if( m_status != GRB_INF_OR_UNBD )
+   return( 0 );
+  int saved;
+  GRBgetintparam( GRBgetenv( model ) , GRB_INT_PAR_DUALREDUCTIONS , & saved );
+  GRBsetintparam( GRBgetenv( model ) , GRB_INT_PAR_DUALREDUCTIONS , 0 );
+  const int status = optimize_model( elapsed_iter );
+  if( ! status )
+   sol_int_attr( GRB_INT_ATTR_STATUS , & m_status );
+  GRBsetintparam( GRBgetenv( model ) , GRB_INT_PAR_DUALREDUCTIONS , saved );
+  return( status );
+  };
+
  // the actual call to GUROBI- - - - - - - - - - - - - - - - - - - - - - - - -
 
  // dispatch LP vs MIP: the MIP path is taken only if the model has integer
@@ -1389,6 +1492,10 @@ int GRBMILPSolver::guts_of_compute( void )
 
   int m_status;
   sol_int_attr( GRB_INT_ATTR_STATUS , &m_status );
+  if( int status = settle_inf_or_unbd( m_status ) ) {
+   sol_status = decode_grb_error( status );
+   return( sol_status );
+   }
 
   // a run that the callback interrupted at a cutoff is no failure, and
   // MILPSolver::compute() gives kCutOff for it
@@ -1463,26 +1570,10 @@ int GRBMILPSolver::guts_of_compute( void )
    }
   }
 
- // If Gurobi's presolve returned INF_OR_UNBD it can't tell whether the
- // model is infeasible or unbounded. Per Gurobi documentation, the way
- // to obtain a definitive answer is to set DualReductions = 0 and
- // re-optimise; we do this here so that GRBMILPSolver returns the
- // correct status (kInfeasible vs kUnbounded) instead of the previous
- // heuristic guess "kUnbounded". This matters in particular for the
- // tester comparison logic, which treats kInfeasible and kUnbounded
- // very differently (e.g., the LP-duality pair detection in dual mode,
- // and the natural-vs-linearised consistency check in primal mode).
- if( m_status == GRB_INF_OR_UNBD ) {
-  int saved;
-  GRBgetintparam( GRBgetenv( model ) , GRB_INT_PAR_DUALREDUCTIONS , & saved );
-  GRBsetintparam( GRBgetenv( model ) , GRB_INT_PAR_DUALREDUCTIONS , 0 );
-  if( int status = optimize_model( elapsed_iter ) ) {
-   GRBsetintparam( GRBgetenv( model ) , GRB_INT_PAR_DUALREDUCTIONS , saved );
-   sol_status = decode_grb_error( status );
-   return( sol_status );
-   }
-  sol_int_attr( GRB_INT_ATTR_STATUS , & m_status );
-  GRBsetintparam( GRBgetenv( model ) , GRB_INT_PAR_DUALREDUCTIONS , saved );
+ // a model that the presolve finds infeasible or unbounded, told apart
+ if( int status = settle_inf_or_unbd( m_status ) ) {
+  sol_status = decode_grb_error( status );
+  return( sol_status );
   }
 
  // a simplex started from the basis of the previous solve may stop on
@@ -2079,7 +2170,7 @@ Solver::OFValue GRBMILPSolver::get_lb( void )
    break;
   }
 
- return( lower_bound );
+ return( safe_bound_or( lower_bound , true ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2217,7 +2308,7 @@ Solver::OFValue GRBMILPSolver::get_ub( void )
              "GRBMILPSolver::get_ub: Objective type not yet defined" ) );
  }
 
- return( upper_bound );
+ return( safe_bound_or( upper_bound , false ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2259,17 +2350,18 @@ Solver::OFValue GRBMILPSolver::get_var_value( void )
 
 /*--------------------------------------------------------------------------*/
 
-void GRBMILPSolver::get_var_solution( Configuration * solc )
+void GRBMILPSolver::get_col_solution( std::vector< double > & x )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  int n_ranged_con = map_rng_con_aux_var.size();
  int n_aux_quad_var = grb_idx_aux_qvar.size();
  int tot_grb_vars = numcols + n_ranged_con + n_aux_quad_var;
- std::vector< double > x( numcols , 0 );
+ x.assign( numcols , 0 );
  std::vector< double > x_grb( tot_grb_vars, 0 );
 
  if( sol_dbl_attrarray( GRB_DBL_ATTR_X , 0 , tot_grb_vars , x_grb.data() ) )
   throw( std::runtime_error(
-             "GRBMILPSolver::get_var_solution: "
+             "GRBMILPSolver::get_col_solution: "
              "unable to get the solution with GRB_DBL_ATTR_X" ) );
 
  if( tot_grb_vars == numcols ) { // there are no auxiliary variables in Gurobi.
@@ -2300,7 +2392,15 @@ void GRBMILPSolver::get_var_solution( Configuration * solc )
     }
    }
   }
+ }
 
+/*--------------------------------------------------------------------------*/
+
+void GRBMILPSolver::get_var_solution( Configuration * solc )
+{
+ PhaseTimer timer( *this , ePhaseSolution );
+ std::vector< double > x;
+ get_col_solution( x );
  MILPSolver::write_var_solution( x , solc );
  }
 
@@ -2516,6 +2616,7 @@ bool GRBMILPSolver::is_dual_feasible( void )
 
 void GRBMILPSolver::get_dual_solution( Configuration * solc )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  // Number of quadratic constraints with linear part null.
  // They have been simply added like x^T Q x <= q_0 and so 
  // there is no dual value available with GRB_DBL_ATTR_PI 
@@ -3255,6 +3356,23 @@ void GRBMILPSolver::bound_modification( const OneVarConstraintMod * mod )
 
 /*--------------------------------------------------------------------------*/
 
+bool GRBMILPSolver::write_col_bounds( const ColVariable & var )
+{
+ auto vi = grb_index_of_variable( & var );
+ if( vi == Inf< int >() )
+  return( false );
+ if( var.is_fixed() )  // the fixed value wins [see var_modification()]
+  return( true );
+ vi = grb_col( vi );
+ auto bd = GRBMILPSolver::get_problem_bounds( var );
+ GRBsetdblattrelement( model , GRB_DBL_ATTR_LB , vi , bd[ 0 ] );
+ GRBsetdblattrelement( model , GRB_DBL_ATTR_UB , vi , bd[ 1 ] );
+ f_model_dirty = f_lin_changed = true;
+ return( true );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 void GRBMILPSolver::objective_function_modification( const FunctionMod * mod )
 {
  // no point in calling the method of MILPSolver, as it does nothing
@@ -3636,7 +3754,7 @@ void GRBMILPSolver::constraint_function_modification( const FunctionMod *mod )
 
  for( auto v :  modl->vars() )
   if( auto idx = *(idxit++) ; idx < Inf< Index >() ) {
-   *(nvit++) = cp[ idx ].second * variable_weight( cp[ idx ].first , con );
+   *(nvit++) = cp[ idx ].second * constraints_weight( cp[ idx ].first , con );
    *(cidxit++) =
     grb_index_of_variable( static_cast< const ColVariable * >( v ) );
    }
@@ -4030,7 +4148,7 @@ void GRBMILPSolver::constraint_fvars_modification(
    if( mod->added() ) {
     auto idx = lf->is_active( var );
     values.push_back( idx < nav ? lf->get_coefficient( idx ) *
-                      variable_weight( var , con ) : 0 );
+                      constraints_weight( var , con ) : 0 );
     }
    else
     values.push_back( 0 );
@@ -4702,7 +4820,7 @@ bool GRBMILPSolver::change_coefficients(
      rows.push_back( row );
      cols.push_back( grb_index_of_variable( var ) );
      vals.push_back( cp[ idx ].second *
-                     variable_weight( cp[ idx ].first , con ) );
+                     constraints_weight( cp[ idx ].first , con ) );
      }
 
    continue;
@@ -5670,7 +5788,7 @@ void GRBMILPSolver::perform_separation( Configuration * cfg ,
   auto vit = rmatval.begin() + sz;
   for( auto & el : lf->get_v_var() ) {
    *(iit++) = grb_index_of_variable( el.first );
-   *(vit++) = el.second * variable_weight( el.first , con );
+   *(vit++) = el.second * constraints_weight( el.first , con );
    }
 
   // get the bounds
@@ -5775,6 +5893,8 @@ void GRBMILPSolver::set_par( idx_type par , int value )
 
  std::string gp = grb_int_par_map( par );
  if( gp.size() > 0 ) {
+  if( ! has_par( env , gp ) )
+   return;
   // the environment is shared by every GRBMILPSolver, so a parameter cannot
   // be left there waiting for the model: it is remembered here and given to
   // the model when it is created [see apply_env_parameters()], and to the
@@ -5789,7 +5909,7 @@ void GRBMILPSolver::set_par( idx_type par , int value )
   //                              " not correctly converted in Gurobi" ) );
   
 
- MILPSolver::set_par( par, value );
+ MILPRelaxationSolver::set_par( par, value );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -5806,6 +5926,8 @@ void GRBMILPSolver::set_par( idx_type par , double value )
  gp = grb_dbl_par_map( par );
 
  if( gp.size() > 0 ) {
+  if( ! has_par( env , gp ) )
+   return;
   // a value out of the range of the parameter (an infinite or a negative
   // time limit, say) is taken as the nearest end of the range: GUROBI would
   // refuse it and keep the previous one
@@ -5819,7 +5941,7 @@ void GRBMILPSolver::set_par( idx_type par , double value )
   return;
   }
 
- MILPSolver::set_par( par , value );
+ MILPRelaxationSolver::set_par( par , value );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -5839,6 +5961,8 @@ void GRBMILPSolver::set_par( idx_type par , std::string && value )
  // GUROBI parameters
  if( ( par >= strFirstGUROBIPar ) && ( par < strLastAlgParGRBS ) ) {
   std::string gurobi_par = SMSpp_to_GUROBI_str_pars[ par - strFirstGUROBIPar ];
+  if( ! has_par( env , gurobi_par ) )
+   return;
   // see the note in the int overload: it waits here and reaches the model
   f_str_pars[ gurobi_par ] = value;
   if( model )
@@ -5846,7 +5970,7 @@ void GRBMILPSolver::set_par( idx_type par , std::string && value )
   return;
   }
 
- MILPSolver::set_par( par, std::move( value ) );
+ MILPRelaxationSolver::set_par( par, std::move( value ) );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -5902,8 +6026,8 @@ void GRBMILPSolver::set_par( idx_type par ,
 /*--------------------------------------------------------------------------*/
 
 Solver::idx_type GRBMILPSolver::get_num_int_par( void ) const {
- return( MILPSolver::get_num_int_par()
-	 + intLastAlgParGRBS - intLastAlgParMILP );
+ return( MILPRelaxationSolver::get_num_int_par()
+	 + intLastAlgParGRBS - intLastAlgParMRS );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -5916,8 +6040,8 @@ Solver::idx_type GRBMILPSolver::get_num_dbl_par( void ) const {
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
 
 Solver::idx_type GRBMILPSolver::get_num_str_par( void ) const {
- return( MILPSolver::get_num_str_par()
-	 + strLastAlgParGRBS - strLastAlgParMILP );
+ return( MILPRelaxationSolver::get_num_str_par()
+	 + strLastAlgParGRBS - strLastAlgParMRS );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -5948,7 +6072,7 @@ int GRBMILPSolver::get_dflt_int_par( idx_type par ) const
    return( value );
   }
 
- return( MILPSolver::get_dflt_int_par( par ) );
+ return( MILPRelaxationSolver::get_dflt_int_par( par ) );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -5995,7 +6119,7 @@ const std::string & GRBMILPSolver::get_dflt_str_par( idx_type par ) const
   return( value[ i ] );
   }
 
- return( MILPSolver::get_dflt_str_par( par ) );
+ return( MILPRelaxationSolver::get_dflt_str_par( par ) );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -6044,7 +6168,7 @@ int GRBMILPSolver::get_int_par( idx_type par ) const
    return( value );
   }
 
- return( MILPSolver::get_int_par( par ) );
+ return( MILPRelaxationSolver::get_int_par( par ) );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -6099,7 +6223,7 @@ const std::string & GRBMILPSolver::get_str_par( idx_type par ) const
   return( value );
   }
 
- return( MILPSolver::get_str_par( par ) );
+ return( MILPRelaxationSolver::get_str_par( par ) );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
@@ -6132,7 +6256,7 @@ Solver::idx_type GRBMILPSolver::int_par_str2idx(
 
  /* In GRBMILPSolver::*_par_str2idx() methods we check with MILPSolver first */
 
- idx_type idx = MILPSolver::int_par_str2idx( name );
+ idx_type idx = MILPRelaxationSolver::int_par_str2idx( name );
  if( idx < Inf< idx_type >() )
   return( idx );
 
@@ -6169,7 +6293,7 @@ const std::string & GRBMILPSolver::int_par_idx2str( idx_type idx ) const
   return( par_name );
   }
 
- return( MILPSolver::int_par_idx2str( idx ) );
+ return( MILPRelaxationSolver::int_par_idx2str( idx ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -6223,7 +6347,7 @@ Solver::idx_type GRBMILPSolver::str_par_str2idx( const std::string & name )
 {
  /* In GRBMILPSolver::*_par_str2idx() methods we check with MILPSolver first */
 
- idx_type idx = MILPSolver::str_par_str2idx( name );
+ idx_type idx = MILPRelaxationSolver::str_par_str2idx( name );
  if( idx < Inf< idx_type >() )
   return( idx );
 
@@ -6257,7 +6381,7 @@ const std::string & GRBMILPSolver::str_par_idx2str( idx_type idx ) const
   return( par_name );
   }
 
- return( MILPSolver::str_par_idx2str( idx ) );
+ return( MILPRelaxationSolver::str_par_idx2str( idx ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -6399,7 +6523,7 @@ void CPXMILPSolver::reload_constraint( const LinearFunction * lf )
  for( auto & var : lf->get_v_var() )
   if( auto idx = grb_index_of_variable( var.first ) ; idx < Inf< int >() ) {
    cols.push_back( idx );
-   vals.push_back( var.second * variable_weight( var.first ,
+   vals.push_back( var.second * constraints_weight( var.first ,
     static_cast< const FRowConstraint * >( lf->get_Observer() ) ) );
    }
 

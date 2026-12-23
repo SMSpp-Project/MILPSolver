@@ -5,21 +5,21 @@
 #    does not give (the others come from the vcpkg.json of the umbrella), one #
 #    per call, chosen by -Backend:                                            #
 #                                                                             #
-#        scip      the installer of the SCIP Optimization Suite 9.2.1         #
-#                  (-Version), run interactively, whose directory is renamed  #
+#        scip      the installer of the latest SCIP Optimization Suite        #
+#                  (-Version), run unattended, whose directory is renamed     #
 #                  to the prefix (C:\Program Files\SCIPOptSuite by default)   #
 #                  and every system variable that named the old one changed   #
-#        mosek     the MSI of MOSEK 12.0.3 (-Version), which installs into    #
-#                  C:\Program Files\Mosek (the prefix), one directory per     #
-#                  major.minor version, and upgrades in place                 #
-#        gurobi    the MSI of Gurobi 13.0.1 (-Version), run interactively,    #
+#        mosek     the MSI of the latest MOSEK (-Version), which installs     #
+#                  into C:\Program Files\Mosek (the prefix), one directory    #
+#                  per major.minor version, and upgrades in place             #
+#        gurobi    the MSI of the latest Gurobi (-Version), run unattended,   #
 #                  whose directory is renamed to the prefix (C:\gurobi by     #
 #                  default) and every system variable that named the old one  #
 #                  changed                                                    #
-#        clarabel  the C interface of Clarabel (Clarabel.cpp) at its release  #
-#                  0.11.1 (-Version), built by cargo (Rust is installed by    #
-#                  Chocolatey if missing), into the prefix (C:\clarabel by    #
-#                  default)                                                   #
+#        clarabel  the C interface of Clarabel (Clarabel.cpp) at its latest   #
+#                  release (-Version), built by cargo (Rust is installed      #
+#                  by Chocolatey if missing), into the prefix (C:\clarabel    #
+#                  by default)                                                #
 #                                                                             #
 #    It is idempotent:                                                        #
 #                                                                             #
@@ -32,7 +32,9 @@
 #    writes the prefix (SCIP_ROOT, MOSEK_ROOT, GUROBI_ROOT, Clarabel_ROOT)    #
 #    and the directory of the DLLs (BINDIR) into the -EnvFile, and adds       #
 #    nothing to the Path, which INSTALL.ps1 does from the -EnvFile; the       #
-#    license of MOSEK and Gurobi is left to the user.                         #
+#    license of MOSEK and Gurobi is left to the user. The versions are the    #
+#    latest (SCIP, MOSEK and Gurobi within their cap) or the fallbacks of the #
+#    records of deps.tsv of the umbrella.                                     #
 #                                                                             #
 #                                Donato Meoli                                 #
 #                         Dipartimento di Informatica                         #
@@ -122,6 +124,202 @@ function Write-Env
 }
 # ----- END smspp installer helpers ----------------------------------------- #
 
+# ----- BEGIN smspp deps helpers -------------------------------------------- #
+# The same in INSTALL.ps1 and in every tools/install_*.ps1 of the modules of  #
+# SMS++, as the CI of the umbrella checks: the version and the file of a      #
+# dependency, read from deps.tsv of the umbrella [see its head].              #
+# --------------------------------------------------------------------------- #
+
+# deps.tsv: $env:SMSPP_DEPS, the one of the checkout that this script is in,
+# or the one of the develop of the umbrella, downloaded
+$script:SmsppDeps = $env:SMSPP_DEPS
+if (-not $script:SmsppDeps -or -not (Test-Path $script:SmsppDeps)) {
+    $script:SmsppDeps = $null
+    if ($PSScriptRoot) {
+        foreach ($f in (Join-Path $PSScriptRoot "deps.tsv"),
+                       (Join-Path $PSScriptRoot "..\..\deps.tsv")) {
+            if (Test-Path $f) {
+                $script:SmsppDeps = (Resolve-Path $f).Path
+                break
+            }
+        }
+    }
+    if (-not $script:SmsppDeps) {
+        $f = Join-Path ([System.IO.Path]::GetTempPath()) "smspp-deps.tsv"
+        try {
+            Invoke-WebRequest -UseBasicParsing -OutFile $f -Uri `
+                "https://gitlab.com/smspp/smspp-project/-/raw/develop/deps.tsv"
+            $script:SmsppDeps = $f
+        } catch {
+        }
+    }
+    if ($script:SmsppDeps) { $env:SMSPP_DEPS = $script:SmsppDeps }
+}
+
+# The field $Field (name, kind, source, tag, cap, fallback, linux, macos or
+# windows) of the record $Name of deps.tsv, "" if it is "-"
+function Get-DepField
+{
+    param([string]$Name, [string]$Field)
+
+    $cols = @{ name = 0; kind = 1; source = 2; tag = 3; cap = 4;
+               fallback = 5; linux = 6; macos = 7; windows = 8 }
+    if (-not $script:SmsppDeps) { return "" }
+    $text = (Get-Content -Raw $script:SmsppDeps) -replace '\\\r?\n\s*', ' '
+    foreach ($line in $text -split '\r?\n') {
+        $f = $line.Trim() -split '\s+'
+        if ($f[0] -eq $Name) {
+            $i = $cols[$Field]
+            if (($i -lt $f.Count) -and ($f[$i] -ne '-')) { return $f[$i] }
+            return ""
+        }
+    }
+    return ""
+}
+
+# The template $Template of the record $Name for the version $Version, with
+# the other {<key>} given by $Extra [see deps.tsv]
+function Expand-DepTemplate
+{
+    param([string]$Name, [string]$Template, [string]$Version = "",
+          [hashtable]$Extra = @{})
+
+    $re = Get-DepField $Name tag
+    $tag = $Version
+    if ($re -and $Version) {
+        $t = $re.TrimStart('^').TrimEnd('$')
+        $tag = $t.Substring(0, $t.IndexOf('(')) + $Version +
+               $t.Substring($t.IndexOf(')') + 1)
+        $tag = $tag.Replace('\', '')
+    }
+    $s = $Template.Replace('{v}', $Version).Replace('{tag}', $tag)
+    $s = $s.Replace('{cap}', (Get-DepField $Name cap))
+    $s = $s.Replace('{vnodot}', $Version.Replace('.', ''))
+    foreach ($k in $Extra.Keys) { $s = $s.Replace("{$k}", "$($Extra[$k])") }
+    while ($s -match '\{([a-z0-9-]+)\}') {
+        $key = $Matches[1]
+        $s = $s.Replace("{$key}", (Get-DepField $key source))
+    }
+    return $s
+}
+
+# The repository or the address of the record $Name
+function Get-DepSource
+{
+    param([string]$Name)
+
+    return (Expand-DepTemplate $Name (Get-DepField $Name source))
+}
+
+# The address of the file of the record $Name at the version $Version for
+# Windows, with the {<key>} given by $Extra
+function Get-DepUrl
+{
+    param([string]$Name, [string]$Version, [hashtable]$Extra = @{})
+
+    $t = Get-DepField $Name windows
+    if (-not $t) { return "" }
+    return (Expand-DepTemplate $Name $t $Version $Extra)
+}
+
+# Whether the address $Url answers
+function Test-DepAnswers
+{
+    param([string]$Url)
+
+    try {
+        Invoke-WebRequest -UseBasicParsing -Method Head -TimeoutSec 60 `
+            -Uri $Url | Out-Null
+        return $true
+    } catch {
+        return $false
+    }
+}
+
+# The version of the record $Name to install: the latest [see deps.tsv], or
+# its fallback if the latest cannot be read or has no file for Windows; $Extra
+# are the {<key>} of its file, and $Cap, if given, the cap in place of that
+# of the record
+function Get-DepVersion
+{
+    param([string]$Name, [hashtable]$Extra = @{}, [string]$Cap = "")
+
+    $kind = Get-DepField $Name kind
+    $src = Get-DepSource $Name
+    $re = Get-DepField $Name tag
+    $cap = if ($Cap) { $Cap } else { Get-DepField $Name cap }
+    $fb = Get-DepField $Name fallback
+    $v = ""
+    $t = ""
+    switch ($kind) {
+        "release" {
+            try {
+                $r = Invoke-WebRequest -UseBasicParsing -Method Head `
+                    -TimeoutSec 60 `
+                    -Uri "https://github.com/$src/releases/latest"
+                $uri = $r.BaseResponse.ResponseUri
+                if (-not $uri) {
+                    $uri = $r.BaseResponse.RequestMessage.RequestUri
+                }
+                $t = ("$uri" -split '/tag/')[-1]
+            } catch {
+            }
+        }
+        "tag" {
+            try {
+                $tags = git ls-remote --tags --refs --sort=-v:refname $src `
+                            2> $null |
+                        ForEach-Object { ($_ -split 'refs/tags/')[-1] }
+            } catch {
+                $tags = @()
+            }
+            foreach ($g in $tags) {
+                if ("$g" -notmatch $re) { continue }
+                $w = if ($Matches[1]) { $Matches[1] } else { "$g" }
+                if ((-not $cap) -or $w.StartsWith("$cap.")) {
+                    $v = $w
+                    break
+                }
+            }
+        }
+        "probe" {
+            $v = $fb
+            $n = 0
+            if ($fb.Substring(0, $fb.LastIndexOf('.')) -eq $cap) {
+                $n = [int]$fb.Substring($fb.LastIndexOf('.') + 1)
+            }
+            while (Test-DepAnswers `
+                       (Get-DepUrl $Name "$cap.$($n + 1)" $Extra)) {
+                $n++
+                $v = "$cap.$n"
+            }
+        }
+        "text" {
+            try {
+                $t = (Invoke-WebRequest -UseBasicParsing -TimeoutSec 60 `
+                          -Uri $src).Content.ToString().Trim()
+                if ($t.Substring(0, $t.LastIndexOf('.')) -eq $cap) {
+                    $v = $t
+                }
+            } catch {
+            }
+            $t = ""
+        }
+        "commit" { $v = $fb }
+    }
+    if ($t -and ("$t" -match $re)) {
+        $v = if ($Matches[1]) { $Matches[1] } else { "$t" }
+    }
+    # a version whose file for Windows is not there is not taken
+    if ($v -and ($v -ne $fb) -and ($kind -ne "probe")) {
+        $u = Get-DepUrl $Name $v $Extra
+        if ($u -and -not (Test-DepAnswers $u)) { $v = "" }
+    }
+    if ($v) { return $v }
+    return $fb
+}
+# ----- END smspp deps helpers ---------------------------------------------- #
+
 # Clone the repository $Url into the directory $Dir, or bring an existing
 # clone to the reference $Ref (a tag or a commit, the pin of the backend,
 # which -Version overrides), and say whether there is something new to build
@@ -177,13 +375,26 @@ function Update-EnvironmentVariables
     }
 }
 
+# Run an installer with no dialog and stop on a failure: an installer that
+# waits for a click never ends where nobody is there to click (3010 is the
+# code of an MSI that asks for a restart)
+function Invoke-Unattended
+{
+    param([string]$FilePath, [string[]]$ArgumentList)
+    $p = Start-Process -FilePath $FilePath -ArgumentList $ArgumentList `
+        -Wait -PassThru
+    if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) {
+        throw "$FilePath $($ArgumentList -join ' ') exited with $($p.ExitCode)"
+    }
+}
+
 # The SCIP Optimization Suite, from its installer, which puts it in
 # C:\Program Files\SCIPOptSuite <version>: the directory is renamed to the
 # prefix, which has no version in it
 function Install-SCIP
 {
     $root = if ($Prefix) { $Prefix } else { "C:\Program Files\SCIPOptSuite" }
-    $ver = if ($Version) { $Version } else { "9.2.1" }
+    $ver = if ($Version) { $Version } else { Get-DepVersion scip }
     Write-Host "Installing or updating SCIP..."
     if (Test-VersionDiffers -Root $root -Version $ver) {
         Set-Aside -Root $root
@@ -192,7 +403,7 @@ function Install-SCIP
             $setup = Join-Path $env:TEMP $exe
             Invoke-WebRequest -UseBasicParsing -OutFile $setup `
                 -Uri "https://www.scipopt.org/download/release/$exe"
-            Start-Process -FilePath $setup -Wait
+            Invoke-Unattended -FilePath $setup -ArgumentList "/S"
             Remove-Item $setup
             $installed = "C:\Program Files\SCIPOptSuite $ver"
             Move-Item -Path $installed -Destination $root -ErrorAction Stop
@@ -218,13 +429,14 @@ function Install-MOSEK
 {
     $root = if ($Prefix) { $Prefix } else { "C:\Program Files\Mosek" }
     $url = "https://download.mosek.com/stable"
-    $ver = if ($Version) { $Version } else { "12.0.3" }
+    $ver = if ($Version) { $Version } else { Get-DepVersion mosek }
     Write-Host "Installing or updating MOSEK..."
     if (Test-VersionDiffers -Root $root -Version $ver) {
         $msi = Join-Path $env:TEMP "moseksetupwin64x86.msi"
         Invoke-WebRequest -UseBasicParsing -OutFile $msi `
             -Uri "$url/$ver/moseksetupwin64x86.msi"
-        Start-Process -FilePath "msiexec.exe" -ArgumentList "/i", $msi -Wait
+        Invoke-Unattended -FilePath "msiexec.exe" `
+            -ArgumentList "/i", $msi, "/qn", "/norestart"
         Remove-Item $msi
         Set-InstalledVersion -Root $root -Version $ver
         Write-Host "... MOSEK installed successfully."
@@ -246,7 +458,7 @@ function Install-MOSEK
 function Install-Gurobi
 {
     $root = if ($Prefix) { $Prefix } else { "C:\gurobi" }
-    $ver = if ($Version) { $Version } else { "13.0.1" }
+    $ver = if ($Version) { $Version } else { Get-DepVersion gurobi }
     Write-Host "Installing or updating Gurobi..."
     if (Test-VersionDiffers -Root $root -Version $ver) {
         Set-Aside -Root $root
@@ -256,8 +468,8 @@ function Install-Gurobi
             $setup = Join-Path $env:TEMP $msi
             Invoke-WebRequest -UseBasicParsing -OutFile $setup `
                 -Uri "https://packages.gurobi.com/$majorMinor/$msi"
-            Start-Process -FilePath "msiexec.exe" -ArgumentList "/i", $setup `
-                -Wait
+            Invoke-Unattended -FilePath "msiexec.exe" `
+                -ArgumentList "/i", $setup, "/qn", "/norestart"
             Remove-Item $setup
             $installed = "C:\gurobi" + $ver.Replace('.', '')
             Move-Item -Path $installed -Destination $root -ErrorAction Stop
@@ -289,7 +501,7 @@ function Install-Gurobi
 function Install-Clarabel
 {
     $root = if ($Prefix) { $Prefix } else { "C:\clarabel" }
-    $ver = if ($Version) { $Version } else { "0.11.1" }
+    $ver = if ($Version) { $Version } else { Get-DepVersion clarabel }
     Write-Host "Installing or updating Clarabel..."
     if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
         choco install rust-ms -y --limit-output

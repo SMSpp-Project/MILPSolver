@@ -11,13 +11,22 @@
 ##############################################################################
 
 # the executables built here
-NAMES = test_batch_fix test_cutoff_status test_cuts test_daqp_reuse \
+NAMES = test_batch_fix test_cone test_cutoff_status test_cuts test_daqp_reuse \
 	test_dual test_dynamic test_fail_feas test_farkas test_free_rows \
 	test_free_workspace test_groups test_infeasible_lp test_ipm_fallback \
 	test_lock_params \
 	test_ipm_free_rows test_optimal_infeasible test_partial_solution \
 	test_qcp_dual test_qp test_quad_modify test_quad_row_modify \
 	test_reduced_costs test_stopped_bounds
+
+# GRBMILPSolver opening Gurobi when it is used [see test_grb_runtime.cpp],
+# and CPXMILPSolver opening CPLEX [see test_cpx_runtime.cpp]
+ifneq ($(GUROBI_RUNTIME),)
+    NAMES += test_grb_runtime
+endif
+ifneq ($(CPLEX_RUNTIME),)
+    NAMES += test_cpx_runtime
+endif
 
 # basic directory
 DIR = .
@@ -59,7 +68,8 @@ release: $(addprefix $(DIR)/,$(NAMES))
 # clean target- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 
 clean::
-	rm -f $(DIR)/*.o $(DIR)/*~ $(addprefix $(DIR)/,$(NAMES))
+	rm -f $(DIR)/*.o $(DIR)/*~ $(addprefix $(DIR)/,$(NAMES)) \
+	$(DIR)/test_grb_api $(DIR)/test_cpx_api
 
 # define & include the necessary modules- - - - - - - - - - - - - - - - - - -
 # each module outputs some macros to be used here:
@@ -94,6 +104,9 @@ $(DIR)/test_cuts: $(MOBJ) $(DIR)/test_cuts.o
 
 $(DIR)/test_daqp_reuse: $(MOBJ) $(DIR)/test_daqp_reuse.o
 	$(CC) -o $@ $(DIR)/test_daqp_reuse.o $(MOBJ) $(MLIB) $(SW)
+
+$(DIR)/test_cone: $(MOBJ) $(DIR)/test_cone.o
+	$(CC) -o $@ $(DIR)/test_cone.o $(MOBJ) $(MLIB) $(SW)
 
 $(DIR)/test_dual: $(MOBJ) $(DIR)/test_dual.o
 	$(CC) -o $@ $(DIR)/test_dual.o $(MOBJ) $(MLIB) $(SW)
@@ -151,6 +164,25 @@ $(DIR)/test_reduced_costs: $(MOBJ) $(DIR)/test_reduced_costs.o
 
 $(DIR)/test_stopped_bounds: $(MOBJ) $(DIR)/test_stopped_bounds.o
 	$(CC) -o $@ $(DIR)/test_stopped_bounds.o $(MOBJ) $(MLIB) $(SW)
+
+$(DIR)/test_grb_runtime: $(MOBJ) $(DIR)/test_grb_runtime.o
+	$(CC) -o $@ $(DIR)/test_grb_runtime.o $(MOBJ) $(MLIB) $(SW)
+
+$(DIR)/test_cpx_runtime: $(MOBJ) $(DIR)/test_cpx_runtime.o
+	$(CC) -o $@ $(DIR)/test_cpx_runtime.o $(MOBJ) $(MLIB) $(SW)
+
+# the lists of GRBMILPSolverAPI.h against the header of Gurobi, which needs
+# Gurobi and is not among $(NAMES): make test_grb_api [see test_grb_api.cpp]
+$(DIR)/test_grb_api: $(DIR)/test_grb_api.cpp \
+	$(MILPSSDR)/include/GRBMILPSolverAPI.h
+	$(CC) -o $@ $(DIR)/test_grb_api.cpp -I$(MILPSSDR)/include \
+	$(libGUROBIINC) $(SW)
+
+# the same for CPLEX: make test_cpx_api [see test_cpx_api.cpp]
+$(DIR)/test_cpx_api: $(DIR)/test_cpx_api.cpp \
+	$(MILPSSDR)/include/CPXMILPSolverAPI.h
+	$(CC) -o $@ $(DIR)/test_cpx_api.cpp -I$(MILPSSDR)/include \
+	$(libCPLEXINC) $(SW)
 
 # dependencies: every .o from its .cpp + every recursively included .h- - - -
 

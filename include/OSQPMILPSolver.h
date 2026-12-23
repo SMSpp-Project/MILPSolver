@@ -33,7 +33,7 @@
 
 #include <osqp.h>
 
-#include "MILPSolver.h"
+#include "MILPRelaxationSolver.h"
 
 /*--------------------------------------------------------------------------*/
 /*--------------------------- NAMESPACE ------------------------------------*/
@@ -126,7 +126,7 @@ namespace SMSpp_di_unipi_it
  * programs", Math. Program. Comput. 12(4), 2020, 637-672,
  * doi:10.1007/s12532-020-00179-2. */
 
-class OSQPMILPSolver : public MILPSolver
+class OSQPMILPSolver : public MILPRelaxationSolver
 {
 /*--------------------------------------------------------------------------*/
 /*----------------------- PUBLIC PART OF THE CLASS -------------------------*/
@@ -151,7 +151,7 @@ class OSQPMILPSolver : public MILPSolver
    * and dual solution of the previous one, on the variables and rows that
    * are still there [see MILPSolver::previous_column_index()], the new ones
    * at 0; if 0, each solve starts from zero. */
-  intOSQPWarmStart = intLastAlgParMILP ,
+  intOSQPWarmStart = intLastAlgParMRS ,
   /// whether the solution of the ADMM is polished (default 1)
   intOSQPPolishing ,
   /// number of iterative refinement steps of the polishing (default 3)
@@ -289,6 +289,10 @@ class OSQPMILPSolver : public MILPSolver
 /** @} ---------------------------------------------------------------------*/
 /*------------------ METHODS FOR HANDLING THE PARAMETERS -------------------*/
 /*--------------------------------------------------------------------------*/
+ using MILPRelaxationSolver::set_par;  // restore the hidden overloaded methods
+ using MILPRelaxationSolver::get_int_par;
+ using MILPRelaxationSolver::get_dbl_par;
+
 /** @name Handling the parameters of OSQPMILPSolver
  *
  * Besides those of MILPSolver and those of OSQP above, the standard
@@ -304,8 +308,8 @@ class OSQPMILPSolver : public MILPSolver
  void set_par( idx_type par , double value ) override;
 
  [[nodiscard]] idx_type get_num_int_par( void ) const override {
-  return( MILPSolver::get_num_int_par()
-	  + intLastAlgParOSQP - intLastAlgParMILP );
+  return( MILPRelaxationSolver::get_num_int_par()
+	  + intLastAlgParOSQP - intLastAlgParMRS );
   }
 
  [[nodiscard]] idx_type get_num_dbl_par( void ) const override {

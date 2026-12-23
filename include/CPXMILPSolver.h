@@ -39,17 +39,27 @@
 /*------------------------------ INCLUDES ----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
-#include <ilcplex/cplex.h>
-
 #include <unordered_set>
 
-#include "MILPSolver.h"
+#include "MILPRelaxationSolver.h"
 
-// Include the proper CPLEX parameter mapping
+// the parameters of CPLEX, those of the version of its header, or with
+// MILPSolver_CPLEX_RUNTIME, where the library of CPLEX is opened when it is
+// used [see CPXMILPSolverAPI.h], those of the most recent version of
+// CPLEX whose header has been at hand, 22.1.1
 #include <boost/preprocessor/cat.hpp>
 #include <boost/preprocessor/stringize.hpp>
-#include BOOST_PP_STRINGIZE( BOOST_PP_CAT( BOOST_PP_CAT( CPX, CPX_VERSION ), \
-         _defs.h ) )
+#if MILPSolver_CPLEX_RUNTIME
+ typedef struct cpxenv * CPXENVptr;
+ typedef struct cpxlp * CPXLPptr;
+ typedef struct cpxcallbackcontext * CPXCALLBACKCONTEXTptr;
+ typedef long long CPXLONG;
+ #define CPXMILPSolver_PARS CPX22010100
+#else
+ #include <ilcplex/cplex.h>
+ #define CPXMILPSolver_PARS BOOST_PP_CAT( CPX , CPX_VERSION )
+#endif
+#include BOOST_PP_STRINGIZE( BOOST_PP_CAT( CPXMILPSolver_PARS , _defs.h ) )
 
 /*--------------------------------------------------------------------------*/
 /*----------------------------- NAMESPACE ----------------------------------*/
@@ -117,7 +127,7 @@ namespace SMSpp_di_unipi_it {
  * defaults of the mapped parameters are those of the back-end, not those
  * of Solver. */
 
-class CPXMILPSolver : public MILPSolver {
+class CPXMILPSolver : public MILPRelaxationSolver {
 
 /*--------------------------------------------------------------------------*/
 /*----------------------- PUBLIC PART OF THE CLASS -------------------------*/
@@ -134,7 +144,7 @@ class CPXMILPSolver : public MILPSolver {
  /// enum for integer parameters
  enum int_par_type_CPXS {
   // note: intCutSepPar has moved to MILPSolver base (enum int_par_type_MILP)
-  intFirstCPLEXPar = intLastAlgParMILP ,  ///< first CPLEX int/long parameter
+  intFirstCPLEXPar = intLastAlgParMRS ,   ///< first CPLEX int/long parameter
   /// first allowed new int parameter for derived classes
   intLastAlgParCPXS = intFirstCPLEXPar + CPX_NUM_INT_PARS
   };
@@ -150,7 +160,7 @@ class CPXMILPSolver : public MILPSolver {
  /// enum for string parameters
  enum str_par_type_CPXS {
   /// first CPLEX string parameter
-  strFirstCPLEXPar = strLastAlgParMILP,
+  strFirstCPLEXPar = strLastAlgParMRS,
   /// first allowed new string parameter for derived classes
   strLastAlgParCPXS = strFirstCPLEXPar + CPX_NUM_STR_PARS
   };
@@ -229,6 +239,31 @@ class CPXMILPSolver : public MILPSolver {
 
  /// writes the current solution in the Block
  void get_var_solution( Configuration * solc = nullptr ) override;
+
+ /// the primal solution of the last compute(), by column [see
+ /// MILPSolver::get_col_solution()]
+ void get_col_solution( std::vector< double > & x ) override;
+
+ /// the basis of the last solve
+ /** A MILPSolverState with the statuses of the columns and of the rows of
+  * the problem of CPLEX, those kept by free_workspace() or given by
+  * put_State() if the next solve has not been done yet; nullptr if there
+  * is none, i.e., the last solve has not left a basic solution (say, a
+  * MIP, or a barrier without crossover). */
+
+ [[nodiscard]] State * get_State( void ) const override;
+
+ /// the basis the next solve of a continuous problem starts from
+ /** A MILPSolverState of a CPXMILPSolver, which the next solve gives CPLEX
+  * [see restore_basis()], and which is dropped if the problem has another
+  * number of columns or rows by then; any other State is ignored. A basis
+  * is only used by the simplex method: on a QP, the method of qpmethod has
+  * to be a simplex one for it to matter. */
+
+ void put_State( const State & state ) override;
+
+ /// as put_State( const State & ), moving the statuses
+ void put_State( State && state ) override;
 
  /// writes a given solution vector in the Block
  /** Implementation of get_var_solution(9 taking the values of the solution
@@ -312,6 +347,13 @@ class CPXMILPSolver : public MILPSolver {
 /*--------------------------------------------------------------------------*/
 /** @name Methods for handling parameters
  * @{ */
+
+ using MILPRelaxationSolver::set_par;  // restore the hidden overloaded methods
+ using MILPRelaxationSolver::get_int_par;
+ using MILPRelaxationSolver::get_dbl_par;
+ using MILPRelaxationSolver::get_str_par;
+ using MILPRelaxationSolver::get_vint_par;
+ using MILPRelaxationSolver::get_vstr_par;
 
  /// sets an integer parameter with the given value
  /** Set the "int" parameters specific of CPXMILPSolver, together with the
@@ -627,6 +669,11 @@ class CPXMILPSolver : public MILPSolver {
  /// handles a bound (OneVarConstraint) Modification
  void bound_modification( const OneVarConstraintMod * mod ) override;
 
+ /// writes the bounds of the column of \p var in the solver only
+ bool write_col_bounds( const ColVariable & var ) override;
+
+ bool can_write_col_bounds( void ) override { return( true ); }
+
  /// adds the whole column of each of the given Variable in one operation
  /** The columns are added by one CPXnewcols() with their costs [see
    * add_dynamic_variables()], and get their entries in one
@@ -828,7 +875,8 @@ class CPXMILPSolver : public MILPSolver {
  std::vector< int > f_pool_order;
  int f_pool_next = -1;
 
- /// the basis kept by free_workspace(), until the next solve
+ /// the basis kept by free_workspace() or given by put_State(), until the
+ /// next solve
  /**< The rows and the columns added or deleted in between are added to or
   * deleted from it too [see basis_add() and basis_del()]. */
  std::vector< int > f_cstat;
@@ -997,7 +1045,8 @@ class CPXMILPSolver : public MILPSolver {
 
  void free_workspace( void );
 
- /// gives the problem the basis kept by free_workspace(), if any
+ /// gives the problem the basis kept by free_workspace() or given by
+ /// put_State(), if any
  /** The basis has followed the rows and the columns added and deleted
   * since [see basis_add() and basis_del()]; one whose size is not that of
   * the problem is dropped, and the solve starts cold, and a number of basic
@@ -1005,6 +1054,14 @@ class CPXMILPSolver : public MILPSolver {
   * last rows. */
 
  void restore_basis( void );
+
+ /// the largest violation of a linear row by the solution, relative to
+ /// the largest of 1 and the absolute right-hand side of the row
+ /** Checks a QP that the simplex has solved from a basis: with ranged
+  * rows, CPLEX may call optimal a point that violates one of them by its
+  * range, and guts_of_compute() then solves the QP again from no basis. */
+
+ [[nodiscard]] double max_row_violation( void ) const;
 
 /*--------------------------------------------------------------------------*/
  /// optimizes a continuous problem, with the barrier after intIPMFallback
@@ -1109,6 +1166,15 @@ class CPXMILPSolver : public MILPSolver {
  double evaluate_dual_qcon( Index row ,
                             const std::vector< double > & x_sol );
 
+
+/*--------------------------------------------------------------------------*/
+ /// tells the factory how to know whether the library of CPLEX is there
+ /** With MILPSolver_CPLEX_RUNTIME the library of CPLEX is opened when the
+  * first CPXMILPSolver is constructed [see CPXMILPSolverAPI.h], and
+  * Solver::has_Solver() says whether it can be [see SMSpp_set_usable()];
+  * otherwise it is linked, and always there. */
+
+ static void static_initialization( void );
 
 /*--------------------------------------------------------------------------*/
 

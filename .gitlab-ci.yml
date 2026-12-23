@@ -42,6 +42,7 @@ build:
     # for, which CMake initializes again, the objects being kept all the same
     - git -C smspp-project submodule foreach --quiet 'echo $sm_path' | xargs -r git -C smspp-project submodule deinit --quiet --force --
     - rm -f smspp-project/build/CMakeCache.txt
+           smspp-project/build-runtime/CMakeCache.txt
     # the module is built at the commit of this pipeline, not at the one the
     # umbrella pins, which lags behind until the pin is moved: its submodule is
     # initialized and moved to that commit before CMake, which then leaves it
@@ -58,9 +59,17 @@ build:
     # ci/makefile of the umbrella]
     - make -C smspp-project -f ci/makefile -j$(nproc)
            MODULE="$CI_PROJECT_TITLE"
+    # GRBMILPSolver and CPXMILPSolver opening Gurobi and CPLEX when they are
+    # used instead of linking them [MILPSolver_GUROBI_RUNTIME and
+    # MILPSolver_CPLEX_RUNTIME], in a build of its own whose tests run with
+    # Gurobi and with no Gurobi [see test-runtime and test-no-gurobi], and
+    # always with no CPLEX, which the image has not
+    - cmake -S smspp-project -B smspp-project/build-runtime -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DBUILD_MILPSolver=ON -DBUILD_tests=ON -DMILPSolver_GUROBI_RUNTIME=ON -DMILPSolver_CPLEX_RUNTIME=ON
+    - cmake --build smspp-project/build-runtime -j$(nproc)
   artifacts:
     paths:
       - smspp-project/build
+      - smspp-project/build-runtime
   only:
     refs:
       - develop
@@ -141,6 +150,30 @@ test-miqp:
   stage: test-miqp
   script:
     - ctest -V -C Release -L "$CI_PROJECT_TITLE" -R "QuadFunction_test/batches/batch(CL|LC|QL)_I" --test-dir smspp-project/build --no-tests=error
+
+# the tests of the module with GRBMILPSolver and CPXMILPSolver opening
+# Gurobi and CPLEX when they are used: with Gurobi they solve as with the
+# linked one, test_grb_api checks the declarations of Gurobi of the module
+# against its header and test_grb_runtime has nothing to do, while
+# test_cpx_runtime checks the error of the constructor of CPXMILPSolver
+test-runtime:
+  extends: .test_template
+  stage: test
+  script:
+    - ctest -V -C Release -L "$CI_PROJECT_TITLE" -R "^test_" --test-dir smspp-project/build-runtime --no-tests=error
+
+# the same tests where Gurobi is not there, as in a package that cannot
+# depend on it: the plugin of GRBMILPSolver loads all the same, the tests
+# pass over it [see Solver::has_Solver()] and solve with the other
+# back-ends, and test_grb_runtime checks the error of its constructor, as
+# test_cpx_runtime does for CPXMILPSolver
+test-no-gurobi:
+  extends: .test_template
+  stage: test
+  script:
+    - rm -rf /opt/gurobi*
+    - unset GRB_LICENSE_FILE GUROBI_HOME
+    - ctest -V -C Release -L "$CI_PROJECT_TITLE" -R "^test_" -E "^test_grb_api$" --test-dir smspp-project/build-runtime --no-tests=error
 
 deploy:
   stage: deploy

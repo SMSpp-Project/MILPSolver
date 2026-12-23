@@ -52,8 +52,17 @@ include(BuildType)
 
 # An option is an ON/OFF user-settable cache variable
 option(MILPSolver_USE_CPLEX "Whether MILPSolver will use CPLEX or not." ON)
+# CPXMILPSolver opens the library of CPLEX when it is used instead of
+# linking it, and is built with no CPLEX [see CPXMILPSolverAPI.h]
+option(MILPSolver_CPLEX_RUNTIME
+        "Whether CPXMILPSolver opens CPLEX at run time, not linking it." OFF)
 option(MILPSolver_USE_SCIP "Whether MILPSolver will use SCIP or not." ON)
 option(MILPSolver_USE_GUROBI "Whether MILPSolver will use GUROBI or not." ON)
+# GRBMILPSolver opens the library of Gurobi when it is used instead of
+# linking it, and is built with no Gurobi [see GRBMILPSolverAPI.h]
+option(MILPSolver_GUROBI_RUNTIME
+        "Whether GRBMILPSolver opens Gurobi at run time, not linking it."
+        OFF)
 option(MILPSolver_USE_HiGHS "Whether MILPSolver will use HiGHS or not." ON)
 option(MILPSolver_USE_PIPS "Whether MILPSolver will use PIPS-IPM++ or not." ON)
 option(MILPSolver_USE_DAQP "Whether MILPSolver will use DAQP or not." ON)
@@ -86,7 +95,7 @@ endif ()
 # SMSppModule.cmake of SMS++].
 list(APPEND CMAKE_MODULE_PATH ${SMSpp_CMAKE_DIR})
 
-if (MILPSolver_USE_CPLEX)
+if (MILPSolver_USE_CPLEX AND NOT MILPSolver_CPLEX_RUNTIME)
     # Needed for CPXMILPSolver
     find_package(CPLEX 12.8.0)
     if (NOT CPLEX_FOUND)
@@ -102,9 +111,9 @@ if (MILPSolver_USE_SCIP)
     endif ()
 endif ()
 
-if (MILPSolver_USE_GUROBI)
+if (MILPSolver_USE_GUROBI AND NOT MILPSolver_GUROBI_RUNTIME)
     # Needed for GUROBIMILPSolver
-    find_package(GUROBI 10.0.0)
+    find_package(GUROBI 11.0.0)
     if (NOT GUROBI_FOUND)
         set(MILPSolver_USE_GUROBI OFF)
     endif ()
@@ -308,10 +317,11 @@ add_dependencies(${modName} generate_headers)
 # Note: do not GLOB files here.
 target_sources(${modName} PRIVATE src/MILPSolver.cpp)
 
-# FASTQPAMILPSolver and FASTQPARelaxationSolver need no external solver,
-# hence they are always built
+# FASTQPAMILPSolver, FASTQPARelaxationSolver and MILPRelaxationSolver need
+# no external solver, hence they are always built
 target_sources(${modName} PRIVATE src/FASTQPAMILPSolver.cpp
-                                  src/FASTQPARelaxationSolver.cpp)
+                                  src/FASTQPARelaxationSolver.cpp
+                                  src/MILPRelaxationSolver.cpp)
 
 # When using target_include_directories(), PUBLIC means that any targets
 # that link to this target also need that include directory.
@@ -347,7 +357,14 @@ macro(milpsolver_backend name)
     smspp_backend(${modName} ${name} _bk)
 endmacro()
 
-if (MILPSolver_USE_CPLEX)
+if (MILPSolver_USE_CPLEX AND MILPSolver_CPLEX_RUNTIME)
+    message(STATUS "MILPSolver: configuring CPXMILPSolver, which opens "
+            "CPLEX at run time")
+    milpsolver_backend(CPXMILPSolver)
+    target_sources(${_bk} PRIVATE src/CPXMILPSolver.cpp
+                                  src/CPXMILPSolverAPI.cpp)
+    target_compile_definitions(${_bk} PUBLIC MILPSolver_CPLEX_RUNTIME=1)
+elseif (MILPSolver_USE_CPLEX)
     message(STATUS "MILPSolver: CPLEX found, configuring CPXMILPSolver")
     milpsolver_backend(CPXMILPSolver)
     target_sources(${_bk} PRIVATE src/CPXMILPSolver.cpp)
@@ -361,7 +378,14 @@ if (MILPSolver_USE_SCIP)
     target_link_libraries(${_bk} PUBLIC SCIP::SCIP)
 endif ()
 
-if (MILPSolver_USE_GUROBI)
+if (MILPSolver_USE_GUROBI AND MILPSolver_GUROBI_RUNTIME)
+    message(STATUS "MILPSolver: configuring GRBMILPSolver, which opens "
+            "Gurobi at run time")
+    milpsolver_backend(GRBMILPSolver)
+    target_sources(${_bk} PRIVATE src/GRBMILPSolver.cpp
+                                  src/GRBMILPSolverAPI.cpp)
+    target_compile_definitions(${_bk} PUBLIC MILPSolver_GUROBI_RUNTIME=1)
+elseif (MILPSolver_USE_GUROBI)
     message(STATUS "MILPSolver: GUROBI found, configuring GRBMILPSolver")
     milpsolver_backend(GRBMILPSolver)
     target_sources(${_bk} PRIVATE src/GRBMILPSolver.cpp)
@@ -594,6 +618,7 @@ install(FILES
         ${CMAKE_CURRENT_SOURCE_DIR}/include/MILPSolver.h
         ${CMAKE_CURRENT_SOURCE_DIR}/include/FASTQPAMILPSolver.h
         ${CMAKE_CURRENT_SOURCE_DIR}/include/FASTQPARelaxationSolver.h
+        ${CMAKE_CURRENT_SOURCE_DIR}/include/MILPRelaxationSolver.h
         DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/${modNamespace})
 
 if (MILPSolver_USE_CPLEX)

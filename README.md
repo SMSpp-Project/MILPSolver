@@ -64,7 +64,10 @@ Currently available derived classes are:
 - `MOSEKMILPSolver`, providing the interface with the commercial
   [MOSEK](https://www.mosek.com) (LP, convex QP and convex QCQP problems,
   i.e., with linear or convex quadratic constraints, and their
-  mixed-integer versions, no semi-continuous variables)
+  mixed-integer versions, no semi-continuous variables; the
+  `ConeConstraint` of the four cones of SMS++, with no quadratic row and
+  with a separable quadratic objective, which is given to MOSEK as one more
+  rotated cone)
 
 - `PIPSMILPSolver`, providing the interface with the open-source parallel
   interior-point solver
@@ -112,8 +115,9 @@ Currently available derived classes are:
 
 - `ClarabelMILPSolver`, providing the interface with the open-source
   interior-point solver [Clarabel](https://clarabel.org) (convex QP and LP
-  problems with linear constraints, sparse, no integer variables, with the
-  unbounded rays and the Farkas certificates of infeasible problems)
+  problems with linear constraints and the `ConeConstraint` of the four
+  cones of SMS++, sparse, no integer variables, with the unbounded rays and
+  the Farkas certificates of infeasible problems)
 
 - `ProxQPMILPSolver`, providing the interface with the open-source proximal
   augmented Lagrangian solver ProxQP of
@@ -171,6 +175,19 @@ back-end has, and if it is still primal feasible `compute()` returns its
 solution and value at once (`HiGHSMILPSolver` only, the others solve as
 usual).
 
+Every back-end derives from `MILPRelaxationSolver`, which makes it a
+`RelaxationSolver` of a branch-and-bound driver such as `BranchAndXSolver`:
+named in the `BlockSolverConfig` of the driver with `intRelaxIntVars` 1 in
+its `ComputeConfig`, the back-end solves the continuous relaxation of each
+node, the branchings change the bounds of the integer variables in the
+solver only, with no `Modification` (in the `Block` for a back-end that
+cannot write them there), the variable is chosen by the `BranchingRule` of
+SMS++ (the most fractional one, strong branching, a learned rule, with the
+estimates of the pseudocosts), and each node starts from the basis of its
+father [see `MILPSolverState`] with `GRBMILPSolver`, `CPXMILPSolver`,
+`DAQPMILPSolver` and, for an LP, `HiGHSMILPSolver`. A back-end that is not
+driven as a `RelaxationSolver` solves as a plain `:MILPSolver`.
+
 Recent versions of every underlying solver are supported via a mechanism
 that auto-generates the `*_defs.h` and `*_maps.h` files for the version
 found on the system, both with CMake and with the makefiles (see below
@@ -192,18 +209,37 @@ SMS++ lists. What follows is about building it yourself.
 - [SMS++ core library](https://gitlab.com/smspp/smspp)
 
 - for `CPXMILPSolver` you will need
-  [IBM ILOG CPLEX](https://www.ibm.com/products/ilog-cplex-optimization-studio)
+  [IBM ILOG CPLEX](https://www.ibm.com/products/ilog-cplex-optimization-studio);
+  with `MILPSolver_CPLEX_RUNTIME` CPLEX is needed only to run, not to
+  build, as Gurobi with `MILPSolver_GUROBI_RUNTIME` (see below): the
+  library of CPLEX 12.10 to 22.2 is looked for in the file of
+  `SMSpp_CPLEX_LIBRARY`, in `CPLEX_STUDIO_DIR<version>` and `CPLEX_ROOT`,
+  in `bin`, `lib` and `Library/bin` of `CONDA_PREFIX` (e.g., the package
+  `cplex` of the channel of IBM), in those of the installers of CPLEX and
+  where the system looks for libraries; the parameters are those of CPLEX
+  22.1.1
 
 - for `SCIPMILPSolver` you will need
   [SCIP](https://www.scipopt.org)
 
 - for `GRBMILPSolver` you will need
   [GUROBI Optimizer](https://www.gurobi.com/solutions/gurobi-optimizer)
-  10.0.0 or later, in `GUROBI_ROOT` (the directory that holds the one of
+  11.0.0 or later, in `GUROBI_ROOT` (the directory that holds the one of
   the platform, e.g., `/opt/gurobi` with `/opt/gurobi/linux64`), and a
   license of it in `~/gurobi.lic` or wherever `GRB_LICENSE_FILE` says
   (Gurobi gives [free academic
-  licenses](https://www.gurobi.com/academia/academic-program-and-licenses/))
+  licenses](https://www.gurobi.com/academia/academic-program-and-licenses/));
+  with `MILPSolver_GUROBI_RUNTIME` Gurobi is needed only to run, not to
+  build: `GRBMILPSolver` opens the library of Gurobi 11 to 14 when the
+  first one is constructed, and the factory has it even where Gurobi is not
+  there, where `Solver::has_Solver()` answers false for it and
+  constructing it throws `std::runtime_error` saying so. The
+  library is looked for in the file of `SMSpp_GUROBI_LIBRARY`, in `lib`
+  and `bin` of `GUROBI_HOME`, in `lib` and `Library/bin` of `CONDA_PREFIX`
+  (e.g., the package `gurobi` of the channel of Gurobi), in those of the
+  installers of Gurobi, and where the system looks for libraries; the
+  parameters are those of Gurobi 14.0.0, a parameter that the version
+  found does not have being ignored with a warning
 
 - for `HiGHSMILPSolver` you will need [HiGHS](https://highs.dev) 1.8.0 or
   later
@@ -292,8 +328,10 @@ structures for representing quadratic `Objective` / `Constraint`.
 
 The open-source back-ends, MOSEK and Gurobi are installed, one per call,
 by `tools/install_milp_backends.sh --backend=<name>` (e.g., `highs`,
-`scip`, `gurobi`), each at the release that the script pins (or the one of
-`--version`), under `$HOME/<dir>` or the `--prefix` given, and on Windows
+`scip`, `gurobi`), each at its latest release, or at the fallback of its
+record in `deps.tsv` of the umbrella when the latest cannot be read (or
+at the one of `--version`), under `$HOME/<dir>` or the `--prefix` given,
+and on Windows
 SCIP, MOSEK, Gurobi and Clarabel, which vcpkg does not give, by
 `tools/install_milp_backends.ps1`; the installation scripts of the umbrella
 call them, and their headers list the back-ends, the arguments and the
@@ -335,8 +373,10 @@ Moreover, you can use the following configuration options:
 | Variable                  | Description    | Default value |
 | ------------------------- | -------------- | ------------- |
 | `MILPSolver_USE_CPLEX`    | Use CPLEX      | ON            |
+| `MILPSolver_CPLEX_RUNTIME` | Open CPLEX at run time, not linking it | OFF |
 | `MILPSolver_USE_SCIP`     | Use SCIP       | ON            |
 | `MILPSolver_USE_GUROBI`   | Use GUROBI     | ON            |
+| `MILPSolver_GUROBI_RUNTIME` | Open GUROBI at run time, not linking it | OFF |
 | `MILPSolver_USE_HiGHS`    | Use HiGHS      | ON            |
 | `MILPSolver_USE_PIPS`     | Use PIPS-IPM++ | ON            |
 | `MILPSolver_USE_DAQP`     | Use DAQP       | ON            |
@@ -445,12 +485,31 @@ it ([ERGO-Code/HiGHS#3322](https://github.com/ERGO-Code/HiGHS/issues/3322),
 fixed by [#3325](https://github.com/ERGO-Code/HiGHS/pull/3325), which no
 release of HiGHS contains yet). `HiGHSMILPSolver` works around it for
 continuous QPs: the active set is stopped after an iteration limit, and a
-QP that it has not solved, or that it calls unbounded while all its columns
-are bounded, is solved again from scratch and, if needed, with the Hessian
-regularized by 1e-5 and then by 1e-4 instead of the 1e-7 of HiGHS. The QPs
+QP that it has not solved, or that it calls unbounded and is not checked
+to be, is solved again from scratch and, if needed, with the interior
+point that HiGHS has for QPs from 1.16 on, then with the
+Hessian regularized by 1e-5 and then by 1e-4 instead of the 1e-7 of HiGHS,
+and last with the primal feasibility tolerance 1e-5, since the active set
+ends some QPs at a point violating a row (1.15.1) or with a dual solution
+that is not feasible (1.16.1) and then reports a solve error. The
+continuous relaxations of the nodes of a convex MIQP need HiGHS 1.16.1:
+the active set of 1.15.1 fails on some of them with no workaround. The QPs
 that HiGHS solves at the first attempt are not affected; all the details
 are in the documentation of `HiGHSMILPSolver`, and the workaround will be
-removed once a release of HiGHS with the fix has been checked.
+removed once a release of HiGHS with the fixes has been checked.
+
+Neither HiGHS nor DAQP recognises an unbounded convex QP whose Hessian is
+singular (HiGHS ends it at a finite point, DAQP at its iteration limit):
+`HiGHSMILPSolver` and `DAQPMILPSolver` return `kUnbounded` when they find a
+feasible point and a direction of recession along which the objective
+decreases and the Hessian vanishes, checked on the problem.
+
+SCIP built without LAPACK proves convex a separable quadratic objective
+only: `SCIPMILPSolver` gives it a non-separable convex one on at most 1000
+variables as a sum of squares, with gradient cuts that bound its LP
+relaxation [see the documentation of `SCIPMILPSolver`]. SCIP (9.2.1)
+does not find an unbounded convex QP unbounded: it stops at the time
+limit with the lower bound -inf.
 
 
 ## Getting help

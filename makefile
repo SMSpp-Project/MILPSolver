@@ -32,6 +32,14 @@
 #           $(HiGHS_PRESENT) = non-empty if the solver is installed, each    #
 #                              *MILPSolver being built only in that case     #
 #                              [see extlib/makefile-lib*]                    #
+#           $(CPLEX_RUNTIME) = non-empty if CPXMILPSolver opens CPLEX when   #
+#                              it is used instead of linking it, hence it is #
+#                              built also with no CPLEX [see                 #
+#                              CPXMILPSolverAPI.h]                           #
+#           $(GUROBI_RUNTIME) = non-empty if GRBMILPSolver opens Gurobi when #
+#                              it is used instead of linking it, hence it is #
+#                              built also with no Gurobi [see                #
+#                              GRBMILPSolverAPI.h]                           #
 #           $(libPIPSINC)   = the -I$( PIPS-IPM++ library ), Linux only      #
 #           $(libDAQPINC)   = the -I$( DAQP library )                        #
 #           $(libqpOASESINC) = the -I$( qpOASES library )                    #
@@ -140,8 +148,10 @@ PARSNAMES := $(shell $(CC) -E -P -x c++ $(libCPLEXINC) $(libGUROBIINC) \
 # rather than generating a bogusly named pair
 PARSNAMES := $(foreach n,$(PARSNAMES),$(if $(findstring VERSION,$(n)),,$(n)))
 
-CPXPARSD   := $(addprefix $(MILPSIDR)/,$(filter CPX%,$(PARSNAMES)))
-GRBPARSD   := $(addprefix $(MILPSIDR)/,$(filter GRB%,$(PARSNAMES)))
+CPXPARSD   := $(if $(CPLEX_RUNTIME),,\
+	$(addprefix $(MILPSIDR)/,$(filter CPX%,$(PARSNAMES))))
+GRBPARSD   := $(if $(GUROBI_RUNTIME),,\
+	$(addprefix $(MILPSIDR)/,$(filter GRB%,$(PARSNAMES))))
 SCIPPARSD  := $(addprefix $(MILPSIDR)/,$(filter SCIP%,$(PARSNAMES)))
 HiGHSPARSD := $(addprefix $(MILPSIDR)/,$(filter HiGHS%,$(PARSNAMES)))
 MOSEKPARSD := $(addprefix $(MILPSIDR)/,$(filter MOSEK%,$(PARSNAMES)))
@@ -245,30 +255,50 @@ endif
 
 # macros to be exported - - - - - - - - - - - - - - - - - - - - - - - - - - -
 
-# FASTQPAMILPSolver and FASTQPARelaxationSolver need no external solver,
-# hence they are always built
+# FASTQPAMILPSolver, FASTQPARelaxationSolver and MILPRelaxationSolver need
+# no external solver, hence they are always built
 MILPSOBJ = $(MILPSSDR)/obj/MILPSolver.o \
 	$(MILPSSDR)/obj/FASTQPAMILPSolver.o \
-	$(MILPSSDR)/obj/FASTQPARelaxationSolver.o
+	$(MILPSSDR)/obj/FASTQPARelaxationSolver.o \
+	$(MILPSSDR)/obj/MILPRelaxationSolver.o
 
 MILPSINC = -I$(MILPSSDR)/include
 
+# with $(GUROBI_RUNTIME) the parameters of GRBMILPSolver are those of
+# GRB1400_*.h [see GRBMILPSolver.h], and whoever includes it is told so
+ifneq ($(GUROBI_RUNTIME),)
+    MILPSINC += -DMILPSolver_GUROBI_RUNTIME=1
+endif
+# and the same for CPLEX, whose parameters are those of CPX22010100_*.h
+ifneq ($(CPLEX_RUNTIME),)
+    MILPSINC += -DMILPSolver_CPLEX_RUNTIME=1
+endif
+
 MILPSH = $(MILPSSDR)/include/MILPSolver.h \
 	$(MILPSSDR)/include/FASTQPAMILPSolver.h \
-	$(MILPSSDR)/include/FASTQPARelaxationSolver.h
+	$(MILPSSDR)/include/FASTQPARelaxationSolver.h \
+	$(MILPSSDR)/include/MILPRelaxationSolver.h
 
 # each back-end whose solver is there is in $(MILPSOBJ), with its solver in
 # $(MILPSPLGLIB), and where the library of the module is made it goes in a
 # plugin of its own instead [see SMSppSOplugin in makefile-shared of SMS++]
 MILPSPLGLIB =
 
-ifneq ($(CPLEX_PRESENT),)
+ifneq ($(CPLEX_RUNTIME),)
+    $(eval $(call SMSppSOplugin,MILPS,$(MILPSSDR),CPXMILPSolver, \
+	$(MILPSSDR)/obj/CPXMILPSolver.o $(MILPSSDR)/obj/CPXMILPSolverAPI.o,))
+    MILPSH += $(MILPSSDR)/include/CPXMILPSolver.h
+else ifneq ($(CPLEX_PRESENT),)
     $(eval $(call SMSppSOplugin,MILPS,$(MILPSSDR),CPXMILPSolver, \
 	$(MILPSSDR)/obj/CPXMILPSolver.o,$(libCPLEXLIB)))
     MILPSH += $(MILPSSDR)/include/CPXMILPSolver.h
 endif
 
-ifneq ($(GUROBI_PRESENT),)
+ifneq ($(GUROBI_RUNTIME),)
+    $(eval $(call SMSppSOplugin,MILPS,$(MILPSSDR),GRBMILPSolver, \
+	$(MILPSSDR)/obj/GRBMILPSolver.o $(MILPSSDR)/obj/GRBMILPSolverAPI.o,))
+    MILPSH += $(MILPSSDR)/include/GRBMILPSolver.h
+else ifneq ($(GUROBI_PRESENT),)
     $(eval $(call SMSppSOplugin,MILPS,$(MILPSSDR),GRBMILPSolver, \
 	$(MILPSSDR)/obj/GRBMILPSolver.o,$(libGUROBILIB)))
     MILPSH += $(MILPSSDR)/include/GRBMILPSolver.h
@@ -362,8 +392,10 @@ endif
 # [see makefile-mod of SMS++]
 
 # the -D that select the headers of the back-ends in the module
-MILPSMODD = $(addprefix -DMILPSolver_MODULE_,$(if $(CPLEX_PRESENT),CPLEX) \
-	$(if $(GUROBI_PRESENT),GUROBI) $(if $(SCIP_PRESENT),SCIP) \
+MILPSMODD = $(addprefix -DMILPSolver_MODULE_, \
+	$(if $(CPLEX_PRESENT)$(CPLEX_RUNTIME),CPLEX) \
+	$(if $(GUROBI_PRESENT)$(GUROBI_RUNTIME),GUROBI) \
+	$(if $(SCIP_PRESENT),SCIP) \
 	$(if $(HiGHS_PRESENT),HiGHS) \
 	$(if $(PIPS_PRESENT),PIPS) $(if $(DAQP_PRESENT),DAQP) \
 	$(if $(QPOASES_PRESENT),qpOASES) $(if $(CLARABEL_PRESENT),Clarabel) \
@@ -387,8 +419,12 @@ clean::
 # distclean target- - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 
 distclean: clean
-	rm -f $(MILPSSDR)/include/CPX*_defs.h $(MILPSSDR)/include/CPX*_maps.h
-	rm -f $(MILPSSDR)/include/GRB*_defs.h $(MILPSSDR)/include/GRB*_maps.h
+	rm -f $(filter-out %/CPX22010100_defs.h %/CPX22010100_maps.h, \
+	$(wildcard $(MILPSSDR)/include/CPX*_defs.h \
+	$(MILPSSDR)/include/CPX*_maps.h))
+	rm -f $(filter-out %/GRB1400_defs.h %/GRB1400_maps.h, \
+	$(wildcard $(MILPSSDR)/include/GRB*_defs.h \
+	$(MILPSSDR)/include/GRB*_maps.h))
 	rm -f $(MILPSSDR)/include/SCIP*_defs.h $(MILPSSDR)/include/SCIP*_maps.h
 	rm -f $(MILPSSDR)/include/HiGHS*_defs.h \
 	$(MILPSSDR)/include/HiGHS*_maps.h
@@ -426,6 +462,7 @@ $(MILPSSDR)/obj/MILPSolver.o: $(MILPSSDR)/src/MILPSolver.cpp \
 
 $(MILPSSDR)/obj/FASTQPAMILPSolver.o: $(MILPSSDR)/src/FASTQPAMILPSolver.cpp \
 	$(MILPSSDR)/include/FASTQPAMILPSolver.h \
+	$(MILPSSDR)/include/MILPRelaxationSolver.h \
 	$(MILPSSDR)/include/MILPSolver.h $(SMS++OBJ)
 	$(CC) -c $(MILPSSDR)/src/FASTQPAMILPSolver.cpp -o $@ \
 	-I$(MILPSSDR)/include $(SMS++INC) $(SW)
@@ -434,30 +471,54 @@ $(MILPSSDR)/obj/FASTQPARelaxationSolver.o: \
 	$(MILPSSDR)/src/FASTQPARelaxationSolver.cpp \
 	$(MILPSSDR)/include/FASTQPARelaxationSolver.h \
 	$(MILPSSDR)/include/FASTQPAMILPSolver.h \
+	$(MILPSSDR)/include/MILPRelaxationSolver.h \
 	$(MILPSSDR)/include/MILPSolver.h $(SMS++OBJ)
 	$(CC) -c $(MILPSSDR)/src/FASTQPARelaxationSolver.cpp -o $@ \
 	-I$(MILPSSDR)/include $(SMS++INC) $(SW)
 
+$(MILPSSDR)/obj/MILPRelaxationSolver.o: \
+	$(MILPSSDR)/src/MILPRelaxationSolver.cpp \
+	$(MILPSSDR)/include/MILPRelaxationSolver.h \
+	$(MILPSSDR)/include/MILPSolver.h $(SMS++OBJ)
+	$(CC) -c $(MILPSSDR)/src/MILPRelaxationSolver.cpp -o $@ \
+	-I$(MILPSSDR)/include $(SMS++INC) $(SW)
+
 $(MILPSSDR)/obj/CPXMILPSolver.o: $(MILPSSDR)/src/CPXMILPSolver.cpp \
 	$(MILPSSDR)/include/CPXMILPSolver.h \
+	$(MILPSSDR)/include/CPXMILPSolverAPI.h \
+	$(MILPSSDR)/include/MILPRelaxationSolver.h \
 	$(MILPSSDR)/include/MILPSolver.h $(SMS++OBJ)
-	$(CC) -c $(MILPSSDR)/src/CPXMILPSolver.cpp -o $@ \
-	-I$(MILPSSDR)/include $(SMS++INC) $(libCPLEXINC) $(SW)
+	$(CC) -c $(MILPSSDR)/src/CPXMILPSolver.cpp -o $@ $(MILPSINC) \
+	$(SMS++INC) $(if $(CPLEX_RUNTIME),,$(libCPLEXINC)) $(SW)
+
+$(MILPSSDR)/obj/CPXMILPSolverAPI.o: $(MILPSSDR)/src/CPXMILPSolverAPI.cpp \
+	$(MILPSSDR)/include/CPXMILPSolverAPI.h $(SMS++OBJ)
+	$(CC) -c $(MILPSSDR)/src/CPXMILPSolverAPI.cpp -o $@ $(MILPSINC) \
+	$(SMS++INC) $(SW)
 
 $(MILPSSDR)/obj/SCIPMILPSolver.o: $(MILPSSDR)/src/SCIPMILPSolver.cpp \
 	$(MILPSSDR)/include/SCIPMILPSolver.h \
+	$(MILPSSDR)/include/MILPRelaxationSolver.h \
 	$(MILPSSDR)/include/MILPSolver.h $(SMS++OBJ)
 	$(CC) -c $(MILPSSDR)/src/SCIPMILPSolver.cpp -o $@ \
 	-I$(MILPSSDR)/include $(SMS++INC) $(libSCIPINC) $(SW)
 
 $(MILPSSDR)/obj/GRBMILPSolver.o: $(MILPSSDR)/src/GRBMILPSolver.cpp \
 	$(MILPSSDR)/include/GRBMILPSolver.h \
+	$(MILPSSDR)/include/GRBMILPSolverAPI.h \
+	$(MILPSSDR)/include/MILPRelaxationSolver.h \
 	$(MILPSSDR)/include/MILPSolver.h $(SMS++OBJ)
-	$(CC) -c $(MILPSSDR)/src/GRBMILPSolver.cpp -o $@ \
-	-I$(MILPSSDR)/include $(SMS++INC) $(libGUROBIINC) $(SW)
+	$(CC) -c $(MILPSSDR)/src/GRBMILPSolver.cpp -o $@ $(MILPSINC) \
+	$(SMS++INC) $(if $(GUROBI_RUNTIME),,$(libGUROBIINC)) $(SW)
+
+$(MILPSSDR)/obj/GRBMILPSolverAPI.o: $(MILPSSDR)/src/GRBMILPSolverAPI.cpp \
+	$(MILPSSDR)/include/GRBMILPSolverAPI.h $(SMS++OBJ)
+	$(CC) -c $(MILPSSDR)/src/GRBMILPSolverAPI.cpp -o $@ $(MILPSINC) \
+	$(SMS++INC) $(SW)
 
 $(MILPSSDR)/obj/HiGHSMILPSolver.o: $(MILPSSDR)/src/HiGHSMILPSolver.cpp \
 	$(MILPSSDR)/include/HiGHSMILPSolver.h \
+	$(MILPSSDR)/include/MILPRelaxationSolver.h \
 	$(MILPSSDR)/include/MILPSolver.h $(SMS++OBJ)
 	$(CC) -c $(MILPSSDR)/src/HiGHSMILPSolver.cpp -o $@ \
 	-I$(MILPSSDR)/include $(SMS++INC) $(libHiGHSINC) $(SW)
@@ -465,6 +526,7 @@ $(MILPSSDR)/obj/HiGHSMILPSolver.o: $(MILPSSDR)/src/HiGHSMILPSolver.cpp \
 ifneq ($(PIPS_PRESENT),)
 $(MILPSSDR)/obj/PIPSMILPSolver.o: $(MILPSSDR)/src/PIPSMILPSolver.cpp \
 	$(MILPSSDR)/include/PIPSMILPSolver.h \
+	$(MILPSSDR)/include/MILPRelaxationSolver.h \
 	$(MILPSSDR)/include/MILPSolver.h $(SMS++OBJ)
 	$(CC) -c $(MILPSSDR)/src/PIPSMILPSolver.cpp -o $@ \
 	-I$(MILPSSDR)/include $(SMS++INC) $(libPIPSINC) $(SW)
@@ -473,6 +535,7 @@ endif
 ifneq ($(DAQP_PRESENT),)
 $(MILPSSDR)/obj/DAQPMILPSolver.o: $(MILPSSDR)/src/DAQPMILPSolver.cpp \
 	$(MILPSSDR)/include/DAQPMILPSolver.h \
+	$(MILPSSDR)/include/MILPRelaxationSolver.h \
 	$(MILPSSDR)/include/MILPSolver.h $(SMS++OBJ)
 	$(CC) -c $(MILPSSDR)/src/DAQPMILPSolver.cpp -o $@ \
 	-I$(MILPSSDR)/include $(SMS++INC) $(libDAQPINC) $(SW)
@@ -481,6 +544,7 @@ endif
 ifneq ($(QPOASES_PRESENT),)
 $(MILPSSDR)/obj/QPOASESMILPSolver.o: $(MILPSSDR)/src/QPOASESMILPSolver.cpp \
 	$(MILPSSDR)/include/QPOASESMILPSolver.h \
+	$(MILPSSDR)/include/MILPRelaxationSolver.h \
 	$(MILPSSDR)/include/MILPSolver.h $(SMS++OBJ)
 	$(CC) -c $(MILPSSDR)/src/QPOASESMILPSolver.cpp -o $@ \
 	-I$(MILPSSDR)/include $(SMS++INC) $(libqpOASESINC) $(SW)
@@ -489,6 +553,7 @@ endif
 ifneq ($(CLARABEL_PRESENT),)
 $(MILPSSDR)/obj/ClarabelMILPSolver.o: $(MILPSSDR)/src/ClarabelMILPSolver.cpp \
 	$(MILPSSDR)/include/ClarabelMILPSolver.h \
+	$(MILPSSDR)/include/MILPRelaxationSolver.h \
 	$(MILPSSDR)/include/MILPSolver.h $(SMS++OBJ)
 	$(CC) -c $(MILPSSDR)/src/ClarabelMILPSolver.cpp -o $@ \
 	-I$(MILPSSDR)/include $(SMS++INC) $(libClarabelINC) $(SW)
@@ -497,6 +562,7 @@ endif
 ifneq ($(MOSEK_PRESENT),)
 $(MILPSSDR)/obj/MOSEKMILPSolver.o: $(MILPSSDR)/src/MOSEKMILPSolver.cpp \
 	$(MILPSSDR)/include/MOSEKMILPSolver.h \
+	$(MILPSSDR)/include/MILPRelaxationSolver.h \
 	$(MILPSSDR)/include/MILPSolver.h $(SMS++OBJ)
 	$(CC) -c $(MILPSSDR)/src/MOSEKMILPSolver.cpp -o $@ \
 	-I$(MILPSSDR)/include $(SMS++INC) $(libMOSEKINC) $(SW)
@@ -505,6 +571,7 @@ endif
 ifneq ($(ProxSuite_PRESENT),)
 $(MILPSSDR)/obj/ProxQPMILPSolver.o: $(MILPSSDR)/src/ProxQPMILPSolver.cpp \
 	$(MILPSSDR)/include/ProxQPMILPSolver.h \
+	$(MILPSSDR)/include/MILPRelaxationSolver.h \
 	$(MILPSSDR)/include/MILPSolver.h $(SMS++OBJ)
 	$(CC) -c $(MILPSSDR)/src/ProxQPMILPSolver.cpp -o $@ \
 	-I$(MILPSSDR)/include $(SMS++INC) $(libProxSuiteINC) $(SW)
@@ -513,6 +580,7 @@ endif
 ifneq ($(PIQP_PRESENT),)
 $(MILPSSDR)/obj/PIQPMILPSolver.o: $(MILPSSDR)/src/PIQPMILPSolver.cpp \
 	$(MILPSSDR)/include/PIQPMILPSolver.h \
+	$(MILPSSDR)/include/MILPRelaxationSolver.h \
 	$(MILPSSDR)/include/MILPSolver.h $(SMS++OBJ)
 	$(CC) -c $(MILPSSDR)/src/PIQPMILPSolver.cpp -o $@ \
 	-I$(MILPSSDR)/include $(SMS++INC) $(libPIQPINC) $(SW)
@@ -521,6 +589,7 @@ endif
 ifneq ($(OSQP_PRESENT),)
 $(MILPSSDR)/obj/OSQPMILPSolver.o: $(MILPSSDR)/src/OSQPMILPSolver.cpp \
 	$(MILPSSDR)/include/OSQPMILPSolver.h \
+	$(MILPSSDR)/include/MILPRelaxationSolver.h \
 	$(MILPSSDR)/include/MILPSolver.h $(SMS++OBJ)
 	$(CC) -c $(MILPSSDR)/src/OSQPMILPSolver.cpp -o $@ \
 	-I$(MILPSSDR)/include $(SMS++INC) $(libOSQPINC) $(SW)
@@ -529,6 +598,7 @@ endif
 ifneq ($(QPMAD_PRESENT),)
 $(MILPSSDR)/obj/QPMADMILPSolver.o: $(MILPSSDR)/src/QPMADMILPSolver.cpp \
 	$(MILPSSDR)/include/QPMADMILPSolver.h \
+	$(MILPSSDR)/include/MILPRelaxationSolver.h \
 	$(MILPSSDR)/include/MILPSolver.h $(SMS++OBJ)
 	$(CC) -c $(MILPSSDR)/src/QPMADMILPSolver.cpp -o $@ \
 	-I$(MILPSSDR)/include $(SMS++INC) $(libqpmadINC) $(SW)
@@ -537,6 +607,7 @@ endif
 ifneq ($(QUADPROG_PRESENT),)
 $(MILPSSDR)/obj/QuadProgMILPSolver.o: $(MILPSSDR)/src/QuadProgMILPSolver.cpp \
 	$(MILPSSDR)/include/QuadProgMILPSolver.h \
+	$(MILPSSDR)/include/MILPRelaxationSolver.h \
 	$(MILPSSDR)/include/MILPSolver.h $(SMS++OBJ)
 	$(CC) -c $(MILPSSDR)/src/QuadProgMILPSolver.cpp -o $@ \
 	-I$(MILPSSDR)/include $(SMS++INC) $(SW)
@@ -545,6 +616,7 @@ endif
 ifneq ($(HPIPM_PRESENT),)
 $(MILPSSDR)/obj/HPIPMMILPSolver.o: $(MILPSSDR)/src/HPIPMMILPSolver.cpp \
 	$(MILPSSDR)/include/HPIPMMILPSolver.h \
+	$(MILPSSDR)/include/MILPRelaxationSolver.h \
 	$(MILPSSDR)/include/MILPSolver.h $(SMS++OBJ)
 	$(CC) -c $(MILPSSDR)/src/HPIPMMILPSolver.cpp -o $@ \
 	-I$(MILPSSDR)/include $(SMS++INC) $(libHPIPMINC) $(SW)
@@ -553,6 +625,7 @@ endif
 ifneq ($(PERMON_PRESENT),)
 $(MILPSSDR)/obj/PERMONMILPSolver.o: $(MILPSSDR)/src/PERMONMILPSolver.cpp \
 	$(MILPSSDR)/include/PERMONMILPSolver.h \
+	$(MILPSSDR)/include/MILPRelaxationSolver.h \
 	$(MILPSSDR)/include/MILPSolver.h $(SMS++OBJ)
 	$(CC) -c $(MILPSSDR)/src/PERMONMILPSolver.cpp -o $@ \
 	-I$(MILPSSDR)/include $(SMS++INC) $(libPERMONINC) $(SW)

@@ -167,7 +167,7 @@ SMSpp_insert_in_factory_cpp_0( HPIPMMILPSolver );
 /*--------------------- CONSTRUCTOR AND DESTRUCTOR -------------------------*/
 /*--------------------------------------------------------------------------*/
 
-HPIPMMILPSolver::HPIPMMILPSolver( void ) : MILPSolver() ,
+HPIPMMILPSolver::HPIPMMILPSolver( void ) : MILPRelaxationSolver() ,
  d_hp( std::make_unique< HPIPMData >() ) , d_tol( HPIPM_dflt_tol ) {}
 
 /*--------------------------------------------------------------------------*/
@@ -446,7 +446,11 @@ int HPIPMMILPSolver::guts_of_compute( void )
  int ws = warm ? 1 : 0;
  d_dense_qp_ipm_arg_set_warm_start( &ws , &hp.arg );
 
- d_dense_qp_ipm_solve( &hp.qp , &hp.sol , &hp.arg , &hp.ws );
+ const auto solve = [ & ] {
+  PhaseTimer timer( *this , ePhaseSolve );
+  d_dense_qp_ipm_solve( &hp.qp , &hp.sol , &hp.arg , &hp.ws );
+  };
+ solve();
 
  int st , iter;
  d_dense_qp_ipm_get_status( &hp.ws , &st );
@@ -459,7 +463,7 @@ int HPIPMMILPSolver::guts_of_compute( void )
  if( warm && ( st != SUCCESS ) ) {
   ws = 0;
   d_dense_qp_ipm_arg_set_warm_start( &ws , &hp.arg );
-  d_dense_qp_ipm_solve( &hp.qp , &hp.sol , &hp.arg , &hp.ws );
+  solve();
   d_dense_qp_ipm_get_status( &hp.ws , &st );
   d_dense_qp_ipm_get_iter( &hp.ws , &iter );
   elapsed_iter += iter;
@@ -559,6 +563,7 @@ Solver::OFValue HPIPMMILPSolver::get_var_value( void )
 
 void HPIPMMILPSolver::get_var_solution( Configuration * solc )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  if( ! solved() )
   throw( std::logic_error( "HPIPMMILPSolver::get_var_solution: "
 			   "no solution available" ) );
@@ -586,6 +591,7 @@ bool HPIPMMILPSolver::is_dual_feasible( void )
 
 void HPIPMMILPSolver::get_dual_solution( Configuration * solc )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  if( ! solved() )
   throw( std::logic_error( "HPIPMMILPSolver::get_dual_solution: "
 			   "no solution available" ) );
@@ -615,7 +621,7 @@ void HPIPMMILPSolver::set_par( idx_type par , int value )
   case( intHPIPMWarmStart ): d_warm = bool( value );                  return;
   }
 
- MILPSolver::set_par( par , value );
+ MILPRelaxationSolver::set_par( par , value );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -627,7 +633,7 @@ void HPIPMMILPSolver::set_par( idx_type par , double value )
   case( dblFAccSol ): d_tol = value;                        return;
   }
 
- MILPSolver::set_par( par , value );
+ MILPRelaxationSolver::set_par( par , value );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -639,7 +645,7 @@ int HPIPMMILPSolver::get_dflt_int_par( idx_type par ) const
   case( intHPIPMWarmStart ): return( 0 );
   }
 
- return( MILPSolver::get_dflt_int_par( par ) );
+ return( MILPRelaxationSolver::get_dflt_int_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -662,7 +668,7 @@ int HPIPMMILPSolver::get_int_par( idx_type par ) const
   case( intHPIPMWarmStart ): return( d_warm );
   }
 
- return( MILPSolver::get_int_par( par ) );
+ return( MILPRelaxationSolver::get_int_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -685,19 +691,19 @@ Solver::idx_type HPIPMMILPSolver::int_par_str2idx(
  auto it = std::find( HPIPM_int_pars_str.begin() ,
 		      HPIPM_int_pars_str.end() , name );
  if( it != HPIPM_int_pars_str.end() )
-  return( intLastAlgParMILP + ( it - HPIPM_int_pars_str.begin() ) );
+  return( intLastAlgParMRS + ( it - HPIPM_int_pars_str.begin() ) );
 
- return( MILPSolver::int_par_str2idx( name ) );
+ return( MILPRelaxationSolver::int_par_str2idx( name ) );
  }
 
 /*--------------------------------------------------------------------------*/
 
 const std::string & HPIPMMILPSolver::int_par_idx2str( idx_type idx ) const
 {
- if( ( idx >= intLastAlgParMILP ) && ( idx < intLastAlgParHPIPM ) )
-  return( HPIPM_int_pars_str[ idx - intLastAlgParMILP ] );
+ if( ( idx >= intLastAlgParMRS ) && ( idx < intLastAlgParHPIPM ) )
+  return( HPIPM_int_pars_str[ idx - intLastAlgParMRS ] );
 
- return( MILPSolver::int_par_idx2str( idx ) );
+ return( MILPRelaxationSolver::int_par_idx2str( idx ) );
  }
 
 /*--------------------------------------------------------------------------*/

@@ -109,7 +109,7 @@ SMSpp_insert_in_factory_cpp_0( PIQPMILPSolver );
 /*--------------------- CONSTRUCTOR AND DESTRUCTOR -------------------------*/
 /*--------------------------------------------------------------------------*/
 
-PIQPMILPSolver::PIQPMILPSolver( void ) : MILPSolver()
+PIQPMILPSolver::PIQPMILPSolver( void ) : MILPRelaxationSolver()
 {
  d_check_gap = PIQP_dflt.check_duality_gap;
  d_precond_iter = int( PIQP_dflt.preconditioner_iter );
@@ -397,14 +397,17 @@ int PIQPMILPSolver::guts_of_compute( void )
    set_setup( s->settings() );
    set_solve( s->settings() );
    const Eigen::MatrixXd P( d_P ) , A( d_A ) , G( d_G );
-   s->setup( P , d_c , A , d_b , G , d_hl , d_hu , d_xl , d_xu );
+   timed( ePhaseSetup , [ & ] {
+	   s->setup( P , d_c , A , d_b , G , d_hl , d_hu , d_xl , d_xu ); } );
    }
   else {
    auto & s = d_slv->sparse;
    s = std::make_unique< piqp::SparseSolver< double , int > >();
    set_setup( s->settings() );
    set_solve( s->settings() );
-   s->setup( d_P , d_c , d_A , d_b , d_G , d_hl , d_hu , d_xl , d_xu );
+   timed( ePhaseSetup , [ & ] {
+	   s->setup( d_P , d_c , d_A , d_b , d_G , d_hl , d_hu , d_xl ,
+		     d_xu ); } );
    }
   d_loaded = false;
   }
@@ -413,12 +416,12 @@ int PIQPMILPSolver::guts_of_compute( void )
  const piqp::Result< double > * res;
  if( d_slv->dense ) {
   set_solve( d_slv->dense->settings() );
-  st = d_slv->dense->solve();
+  st = timed( ePhaseSolve , [ this ] { return( d_slv->dense->solve() ); } );
   res = & d_slv->dense->result();
   }
  else {
   set_solve( d_slv->sparse->settings() );
-  st = d_slv->sparse->solve();
+  st = timed( ePhaseSolve , [ this ] { return( d_slv->sparse->solve() ); } );
   res = & d_slv->sparse->result();
   }
 
@@ -529,6 +532,7 @@ Solver::OFValue PIQPMILPSolver::get_var_value( void )
 
 void PIQPMILPSolver::get_var_solution( Configuration * solc )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  if( ! solved() )
   throw( std::logic_error( "PIQPMILPSolver::get_var_solution: "
 			   "no solution available" ) );
@@ -557,6 +561,7 @@ bool PIQPMILPSolver::is_dual_feasible( void )
 
 void PIQPMILPSolver::get_dual_solution( Configuration * solc )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  if( ! solved() )
   throw( std::logic_error( "PIQPMILPSolver::get_dual_solution: "
 			   "no solution available" ) );
@@ -680,7 +685,7 @@ void PIQPMILPSolver::set_par( idx_type par , int value )
    return;
   }
 
- MILPSolver::set_par( par , value );
+ MILPRelaxationSolver::set_par( par , value );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -699,7 +704,7 @@ void PIQPMILPSolver::set_par( idx_type par , double value )
   case( dblPIQPEpsDualInf ):      d_eps_dinf = value;    return;
   }
 
- MILPSolver::set_par( par , value );
+ MILPRelaxationSolver::set_par( par , value );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -717,7 +722,7 @@ int PIQPMILPSolver::get_dflt_int_par( idx_type par ) const
    return( PIQP_dflt.iterative_refinement_always_enabled );
   }
 
- return( MILPSolver::get_dflt_int_par( par ) );
+ return( MILPRelaxationSolver::get_dflt_int_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -756,7 +761,7 @@ int PIQPMILPSolver::get_int_par( idx_type par ) const
   case( intPIQPIterRefinement ):   return( d_iter_ref );
   }
 
- return( MILPSolver::get_int_par( par ) );
+ return( MILPRelaxationSolver::get_int_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -786,19 +791,19 @@ Solver::idx_type PIQPMILPSolver::int_par_str2idx( const std::string & name )
  auto it = std::find( PIQP_int_pars_str.begin() ,
 		      PIQP_int_pars_str.end() , name );
  if( it != PIQP_int_pars_str.end() )
-  return( intLastAlgParMILP + ( it - PIQP_int_pars_str.begin() ) );
+  return( intLastAlgParMRS + ( it - PIQP_int_pars_str.begin() ) );
 
- return( MILPSolver::int_par_str2idx( name ) );
+ return( MILPRelaxationSolver::int_par_str2idx( name ) );
  }
 
 /*--------------------------------------------------------------------------*/
 
 const std::string & PIQPMILPSolver::int_par_idx2str( idx_type idx ) const
 {
- if( ( idx >= intLastAlgParMILP ) && ( idx < intLastAlgParPIQP ) )
-  return( PIQP_int_pars_str[ idx - intLastAlgParMILP ] );
+ if( ( idx >= intLastAlgParMRS ) && ( idx < intLastAlgParPIQP ) )
+  return( PIQP_int_pars_str[ idx - intLastAlgParMRS ] );
 
- return( MILPSolver::int_par_idx2str( idx ) );
+ return( MILPRelaxationSolver::int_par_idx2str( idx ) );
  }
 
 /*--------------------------------------------------------------------------*/

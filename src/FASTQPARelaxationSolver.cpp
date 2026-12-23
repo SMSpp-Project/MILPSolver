@@ -119,7 +119,7 @@ void FASTQPARelaxationSolverState::serialize( netCDF::NcGroup & group ) const
 /*--------------------------------------------------------------------------*/
 
 FASTQPARelaxationSolver::FASTQPARelaxationSolver( void )
- : FASTQPAMILPSolver() , RelaxationSolver()
+ : FASTQPAMILPSolver()
 { }
 
 /*--------------------------------------------------------------------------*/
@@ -406,6 +406,9 @@ Solution * FASTQPARelaxationSolver::get_true_solution( Configuration * solc )
 
 int FASTQPARelaxationSolver::guts_of_compute( void )
 {
+ // the algorithm is all here, not in a library
+ PhaseTimer timer( *this , ePhaseSolve );
+
  const auto t0 = std::chrono::steady_clock::now();
  f_kind = 0;
  f_empty = f_pt_pruned = f_pt_unsolved = f_tail_cut = false;

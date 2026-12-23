@@ -277,7 +277,7 @@ int QuadProgMILPSolver::guts_of_compute( void )
  // the factor of the previous solve is given if H has not changed since
  if( ! ( d_reuse && d_factored && ( d_factReg == d_reg ) &&
 	 ( d_factH == d_H ) ) )
-  if( ! factorize() )
+  if( ! timed( ePhaseSetup , [ this ] { return( factorize() ); } ) )
    return( sol_status = d_status = kError );
 
  // quadprog overwrites the factor and the linear term, and wants at least
@@ -305,10 +305,11 @@ int QuadProgMILPSolver::guts_of_compute( void )
  std::array< int , 2 > iter{};
  double obj = 0;
 
- const int ret = qpgen2_( G.data() , a.data() , d_n , d_x.data() ,
-			  lagr.data() , &obj , C.data() , b.data() , q ,
-			  d_meq , iact.data() , &nact , iter.data() ,
-			  work.data() , 1 );
+ const int ret = timed( ePhaseSolve , [ & ] {
+  return( qpgen2_( G.data() , a.data() , d_n , d_x.data() ,
+		   lagr.data() , &obj , C.data() , b.data() , q ,
+		   d_meq , iact.data() , &nact , iter.data() ,
+		   work.data() , 1 ) ); } );
 
  if( ret == 1 )
   return( sol_status = d_status = kInfeasible );
@@ -391,6 +392,7 @@ Solver::OFValue QuadProgMILPSolver::get_var_value( void )
 
 void QuadProgMILPSolver::get_var_solution( Configuration * solc )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  if( ! solved() )
   throw( std::logic_error( "QuadProgMILPSolver::get_var_solution: "
 			   "no solution available" ) );
@@ -418,6 +420,7 @@ bool QuadProgMILPSolver::is_dual_feasible( void )
 
 void QuadProgMILPSolver::get_dual_solution( Configuration * solc )
 {
+ PhaseTimer timer( *this , ePhaseSolution );
  if( ! solved() )
   throw( std::logic_error( "QuadProgMILPSolver::get_dual_solution: "
 			   "no solution available" ) );
@@ -446,7 +449,7 @@ void QuadProgMILPSolver::set_par( idx_type par , int value )
   return;
   }
 
- MILPSolver::set_par( par , value );
+ MILPRelaxationSolver::set_par( par , value );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -458,7 +461,7 @@ void QuadProgMILPSolver::set_par( idx_type par , double value )
   return;
   }
 
- MILPSolver::set_par( par , value );
+ MILPRelaxationSolver::set_par( par , value );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -468,7 +471,7 @@ int QuadProgMILPSolver::get_dflt_int_par( idx_type par ) const
  if( par == intQuadProgReuseFactor )
   return( 1 );
 
- return( MILPSolver::get_dflt_int_par( par ) );
+ return( MILPRelaxationSolver::get_dflt_int_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -488,7 +491,7 @@ int QuadProgMILPSolver::get_int_par( idx_type par ) const
  if( par == intQuadProgReuseFactor )
   return( d_reuse );
 
- return( MILPSolver::get_int_par( par ) );
+ return( MILPRelaxationSolver::get_int_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -509,19 +512,19 @@ Solver::idx_type QuadProgMILPSolver::int_par_str2idx(
  auto it = std::find( QuadProg_int_pars_str.begin() ,
 		      QuadProg_int_pars_str.end() , name );
  if( it != QuadProg_int_pars_str.end() )
-  return( intLastAlgParMILP + ( it - QuadProg_int_pars_str.begin() ) );
+  return( intLastAlgParMRS + ( it - QuadProg_int_pars_str.begin() ) );
 
- return( MILPSolver::int_par_str2idx( name ) );
+ return( MILPRelaxationSolver::int_par_str2idx( name ) );
  }
 
 /*--------------------------------------------------------------------------*/
 
 const std::string & QuadProgMILPSolver::int_par_idx2str( idx_type idx ) const
 {
- if( ( idx >= intLastAlgParMILP ) && ( idx < intLastAlgParQuadProg ) )
-  return( QuadProg_int_pars_str[ idx - intLastAlgParMILP ] );
+ if( ( idx >= intLastAlgParMRS ) && ( idx < intLastAlgParQuadProg ) )
+  return( QuadProg_int_pars_str[ idx - intLastAlgParMRS ] );
 
- return( MILPSolver::int_par_idx2str( idx ) );
+ return( MILPRelaxationSolver::int_par_idx2str( idx ) );
  }
 
 /*--------------------------------------------------------------------------*/
