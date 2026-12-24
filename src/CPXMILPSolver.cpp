@@ -2971,6 +2971,11 @@ bool CPXMILPSolver::change_sides(
  std::vector< char > senses;
  std::vector< double > rhss , rngvals;
 
+ // a row named twice gets one entry, which the sides it has now give:
+ // CPLEX rejects a list with two entries of the same index when it checks
+ // the data, and then nothing at all is changed
+ std::unordered_set< int > seen;
+
  for( auto mod : mods ) {
   switch( mod->type() ) {
    case( RowConstraintMod::eChgLHS ):
@@ -2988,6 +2993,9 @@ bool CPXMILPSolver::change_sides(
   auto index = cpx_index_of_linear_constraint( con );
   if( index == Inf< int >() )  // the FRowConstraint is not (yet?) there,
    continue;                   // which is what the handler does one by one
+
+  if( ! seen.insert( index ).second )  // already written
+   continue;
 
   auto con_lhs = con->get_lhs();
   auto con_rhs = con->get_rhs();

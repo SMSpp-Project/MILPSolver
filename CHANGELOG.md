@@ -614,6 +614,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   index skipped them; the ranged row was left an equality at its left-hand
   side. `test_qcp_dual` checks it with its last row ranged
 
+- `CPXMILPSolver` changed the sides of a row named by two Modification of
+  the same batch twice in the same list, which CPLEX rejects whole when it
+  checks the data, as it does with `MILPSolver_DEBUG`: none of the sides
+  of the batch were changed and the model solved was wrong
+  (`test_dynamic`, `batch-dynamic` and `batch-dynamic-L`); each row now
+  has one entry
+
 - `CPXMILPSolver` and `GRBMILPSolver` kept the off-diagonal terms of a
   Variable removed from a `QuadFunction` in the Objective: they are taken
   away by the `QuadFunctionModSbst` that `QuadFunction` now issues for each
