@@ -69,7 +69,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cutoff of `CPXMILPSolver` (UpperCutoff / LowerCutoff), the Cutoff of
   `GRBMILPSolver`, the objective limit of `SCIPMILPSolver` and the
   objective_bound of `HiGHSMILPSolver` (when minimizing); a solve that then
-  finds no solution is done again without it.
+  finds no solution, or whose presolve says "infeasible or unbounded"
+  (`kUnbounded`, which the limit may cause while it cuts no ray), is done
+  again without it.
   `get_num_estimate_limits()` and `get_num_estimate_retries()` count them,
   and `test_value_estimate` (CMake and makefile, `MILPPar-estimate.txt`)
   checks on the knapsack, in both senses, that a valid estimate gives the

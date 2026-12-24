@@ -1212,10 +1212,12 @@ class MILPSolver : public CDASolver
   * (the largest of 1e-6, dblRelAcc, both relative to max{ 1 , |v| }, and
   * dblAbsAcc, if finite), is given to the back-end as a limit on the value
   * of the solutions it looks for [see set_objective_limit()]. If the solve
-  * then ends kInfeasible, kCutOff or kOK with no solution or with one worse
-  * than the limit, and not because of dblUpCutOff or dblLwCutOff, the
-  * estimate was wrong and the problem is solved again without the limit,
-  * so that the answer is that of a solve without the estimate [see
+  * then ends kInfeasible, kCutOff, kUnbounded (an "infeasible or unbounded"
+  * of the presolve, which the limit may cause, while it cuts no ray) or kOK
+  * with no solution or with one worse than the limit, and not because of
+  * dblUpCutOff or dblLwCutOff, the estimate was wrong (or right but for
+  * the accuracy) and the problem is solved again without the limit, so
+  * that the answer is that of a solve without the estimate [see
   * get_num_estimate_limits() and get_num_estimate_retries()]. The other
   * end is neither read nor kept [see set_value_estimate()].
   *

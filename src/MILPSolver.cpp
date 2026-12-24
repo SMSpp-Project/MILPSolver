@@ -2811,7 +2811,10 @@ int MILPSolver::compute( bool changedvars )
    // within it, the estimate was wrong, and the problem is solved again
    // without it [see compute() in MILPSolver.h]
    // (a back-end may also end kOK with a solution worse than the limit,
-   // which is then no answer either)
+   // which is then no answer either, and the presolve of a back-end may
+   // find that the limit leaves no solution and say "infeasible or
+   // unbounded", which is kUnbounded: the limit cuts no ray, hence a
+   // problem that is unbounded is so also without it)
    const double limit = ( ( int_vars > 0 ) && ( relax_int_vars != 2 ) ) ?
     set_objective_limit_of( est_end ) :
     std::numeric_limits< double >::quiet_NaN();
@@ -2824,6 +2827,7 @@ int MILPSolver::compute( bool changedvars )
      };
     if( ( ! f_cutoff_stop ) &&
         ( ( sts == kInfeasible ) || ( sts == kCutOff ) ||
+          ( sts == kUnbounded ) ||
           ( ( sts == kOK ) && ( ( ! has_var_solution() ) ||
                                 worse( get_var_value() ) ) ) ) ) {
      ++f_num_est_retries;
