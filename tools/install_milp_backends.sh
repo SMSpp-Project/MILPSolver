@@ -937,18 +937,20 @@ install_daqp() {
   env_out LIBDIR "${prefix}/lib"
 }
 
-# qpOASES from its release, as a shared library whose replacements
+# qpOASES from its release, as a shared library (a static one in MSYS2,
+# where its CMakeLists.txt refuses the shared one) whose replacements
 # of the BLAS and LAPACK routines it uses are renamed
 # (QPOASES_AVOID_LA_NAMING_CONFLICTS), so that they do not take the place
 # of the BLAS and LAPACK of the other libraries; its CMakeLists.txt asks
 # for a CMake older than 3.5, which CMake 4 refuses unless told otherwise
 install_qpoases() {
-  local ver=${version:-$(dep_version qpoases)}
+  local ver=${version:-$(dep_version qpoases)} shared=ON
+  [ "$os" = "MSYS2" ] && shared=OFF
   echo "Installing or updating qpOASES..."
   if follow https://github.com/coin-or/qpOASES.git "$prefix" \
             "releases/${ver}"; then
     cd "$prefix"
-    cmake_install -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON \
+    cmake_install -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS="$shared" \
                   -DQPOASES_BUILD_EXAMPLES=OFF \
                   -DQPOASES_AVOID_LA_NAMING_CONFLICTS=ON \
                   -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \

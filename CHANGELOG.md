@@ -506,10 +506,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   toolchains `ucrt64` and `clang64` of the umbrella): it builds the
   open-source back-ends with the compilers of the environment as on Linux
   (quadprog and Clarabel as DLLs with their import libraries, Clarabel by
-  the cargo of MSYS2), takes the packages it needs from the pacman of MSYS2,
-  runs `tools/install_milp_backends.ps1` in its place for SCIP, MOSEK and
-  Gurobi, whose builds of Windows that one installs, and exits with 3 for
-  PIPS-IPM++, HPIPM and PERMON
+  the cargo of MSYS2, qpOASES as a static library, the only one its
+  `CMakeLists.txt` builds on Windows), takes the packages it needs from the
+  pacman of MSYS2, runs `tools/install_milp_backends.ps1` in its place for
+  SCIP, MOSEK and Gurobi, whose builds of Windows that one installs, and
+  exits with 3 for PIPS-IPM++, HPIPM and PERMON
 
 - `tools/install_milp_backends.sh` and `.ps1` take `--toolchain`
   (`-Toolchain`), the toolchain of `toolchains.tsv` of the umbrella that

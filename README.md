@@ -348,11 +348,11 @@ SCIP, MOSEK, Gurobi and Clarabel, which vcpkg does not give, by
 call them, and their headers list the back-ends, the arguments and the
 variables they write. In a shell of MSYS2 (since SMS++ 0.9.0) the first
 builds the open-source back-ends as on Linux, and runs the second for SCIP,
-MOSEK and Gurobi, whose builds of Windows the second installs. Both take `--toolchain` (`-Toolchain`), a record of
-`toolchains.tsv` of the umbrella (by default the one of the system), whose
-compilers build the back-ends and whose package manager installs what they
-need (e.g., OpenBLAS for HiGHS), as the records of `packages.tsv` of the
-umbrella say.
+MOSEK and Gurobi, whose builds of Windows the second installs. Both take
+`--toolchain` (`-Toolchain`), a record of `toolchains.tsv` of the umbrella
+(by default the one of the system), whose compilers build the back-ends
+and whose package manager installs what they need (e.g., OpenBLAS for
+HiGHS), as the records of `packages.tsv` of the umbrella say.
 
 All actual `:MILPSolver` are optional but you will need at least one of them to
 actually solve MILP/LP problems. Without any of them, you can still build a
