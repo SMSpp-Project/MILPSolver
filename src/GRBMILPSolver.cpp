@@ -192,6 +192,8 @@ int GRBMILPSolver_callback( GRBmodel * model , void * cbdata , int where ,
 	 );
  }
 
+thread_local GRBMILPSolver::CallbackFrame GRBMILPSolver::f_cb_frame;
+
 /*--------------------------------------------------------------------------*/
 /*------------------------- THE SHARED ENVIRONMENT -------------------------*/
 /*--------------------------------------------------------------------------*/
@@ -4991,6 +4993,16 @@ void GRBMILPSolver::remove_dynamic_bound( const OneVarConstraint * con )
 int GRBMILPSolver::callback( GRBmodel * model , void * cbdata ,
 			     int where ) noexcept
 {
+ // the data of this call are the ones of this thread, until the call
+ // ends, also by an exception, when those of an enclosing call are back
+ struct Frame {
+  CallbackFrame old;
+  explicit Frame( const CallbackFrame & now ) : old( f_cb_frame ) {
+   f_cb_frame = now;
+   }
+  ~Frame() { f_cb_frame = old; }
+  } frame( CallbackFrame{ this , cbdata , where } );
+
  // an exception must not cross Gurobi: the first one is kept, and Gurobi
  // is told to stop by the nonzero return value
  try {
@@ -5011,10 +5023,6 @@ int GRBMILPSolver::guts_of_callback( GRBmodel * model , void * cbdata ,
  // main switch: depending on where - - - - - - - - - - - - - - - - - - -
  // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
  
- // Update the current pointer
- current_cbdata = cbdata;
- current_cbwhere = where;
-
  // whether the incumbent solv and the bound bndv of Gurobi have reached a
  // cutoff; the values of Gurobi lack the constant of the objective, which
  // the cutoffs have
@@ -5237,23 +5245,23 @@ Solver::OFValue GRBMILPSolver::get_bestsol_callback( void ) {
 
   if( f_callback_set ) {
     // The callback is set
-    if( current_cbdata != nullptr ) {
-      switch( current_cbwhere ) {
+    if( cb_data() != nullptr ) {
+      switch( cb_where() ) {
         // Call the right function based on the current status of callback
         case( GRB_CB_SIMPLEX ): 
-          GRBcbget( current_cbdata , current_cbwhere , GRB_CB_SPX_OBJVAL ,
+          GRBcbget( cb_data() , cb_where() , GRB_CB_SPX_OBJVAL ,
                     & best_sol );
           break; 
         case( GRB_CB_MIP ): 
-          GRBcbget( current_cbdata , current_cbwhere , GRB_CB_MIP_OBJBST ,
+          GRBcbget( cb_data() , cb_where() , GRB_CB_MIP_OBJBST ,
                     & best_sol );
           break;
         case( GRB_CB_MIPSOL ):
-          GRBcbget( current_cbdata , current_cbwhere , GRB_CB_MIPSOL_OBJBST ,
+          GRBcbget( cb_data() , cb_where() , GRB_CB_MIPSOL_OBJBST ,
                     & best_sol );
           break;
         case( GRB_CB_MIPNODE ):
-          GRBcbget( current_cbdata , current_cbwhere , GRB_CB_MIPNODE_OBJBST ,
+          GRBcbget( cb_data() , cb_where() , GRB_CB_MIPNODE_OBJBST ,
                     & best_sol );
           break;
 
@@ -5261,7 +5269,7 @@ Solver::OFValue GRBMILPSolver::get_bestsol_callback( void ) {
           throw( std::runtime_error(
                      "GRBMILPSolver: could not access current best "
                      "objective "
-          "from callback status " + std::to_string(current_cbwhere) ) );
+          "from callback status " + std::to_string(cb_where()) ) );
       }
     }
     else
@@ -5285,19 +5293,19 @@ Solver::OFValue GRBMILPSolver::get_bestbound_callback( void ) {
 
   if( f_callback_set ) {
     // The callback is set
-    if( current_cbdata != nullptr ) {
-      switch( current_cbwhere ) {
+    if( cb_data() != nullptr ) {
+      switch( cb_where() ) {
         // Call the right function based on the current status of callback
         case( GRB_CB_MIP ): 
-          GRBcbget( current_cbdata , current_cbwhere , GRB_CB_MIP_OBJBND ,
+          GRBcbget( cb_data() , cb_where() , GRB_CB_MIP_OBJBND ,
                     & best_bnd );
           break;
         case( GRB_CB_MIPSOL ):
-          GRBcbget( current_cbdata , current_cbwhere , GRB_CB_MIPSOL_OBJBND ,
+          GRBcbget( cb_data() , cb_where() , GRB_CB_MIPSOL_OBJBND ,
                     & best_bnd );
           break;
         case( GRB_CB_MIPNODE ):
-          GRBcbget( current_cbdata , current_cbwhere , GRB_CB_MIPNODE_OBJBND ,
+          GRBcbget( cb_data() , cb_where() , GRB_CB_MIPNODE_OBJBND ,
                     & best_bnd );
           break;
 
@@ -5305,7 +5313,7 @@ Solver::OFValue GRBMILPSolver::get_bestbound_callback( void ) {
           throw( std::runtime_error(
                      "GRBMILPSolver: could not access current best "
                      "objective "
-          "bound from callback status " + std::to_string(current_cbwhere) ) );
+          "bound from callback status " + std::to_string(cb_where()) ) );
       }
     }
     else
@@ -5351,19 +5359,19 @@ int GRBMILPSolver::get_explored_nodes( void ) const
    * to retrieve the number of nodes explored so far. */
     if( f_callback_set ) {
     // The callback is set
-      if( current_cbdata != nullptr ) {
-        switch( current_cbwhere ) {
+      if( cb_data() != nullptr ) {
+        switch( cb_where() ) {
           // Call the right function based on the current status of callback
           case( GRB_CB_MIP ): 
-            GRBcbget( current_cbdata , current_cbwhere , GRB_CB_MIP_NODCNT ,
+            GRBcbget( cb_data() , cb_where() , GRB_CB_MIP_NODCNT ,
                       & n_nodes );
             break;
           case( GRB_CB_MIPSOL ):
-            GRBcbget( current_cbdata , current_cbwhere , GRB_CB_MIPSOL_NODCNT ,
+            GRBcbget( cb_data() , cb_where() , GRB_CB_MIPSOL_NODCNT ,
                       & n_nodes );
             break;
           case( GRB_CB_MIPNODE ):
-            GRBcbget( current_cbdata , current_cbwhere ,
+            GRBcbget( cb_data() , cb_where() ,
                       GRB_CB_MIPNODE_NODCNT , & n_nodes );
             break;
 
@@ -5371,7 +5379,7 @@ int GRBMILPSolver::get_explored_nodes( void ) const
             n_nodes = get_nodes();
             //throw( std::runtime_error(
             //"Could not access current best objective "
-            //"from callback status " + std::to_string(current_cbwhere) ) );
+            //"from callback status " + std::to_string(cb_where()) ) );
         }
       }
       else
@@ -5417,11 +5425,11 @@ long GRBMILPSolver::get_left_nodes( void ) const
    * to retrieve the number of nodes explored so far. */
     if( f_callback_set ) {
     // The callback is set
-      if( current_cbdata != nullptr ) {
-        switch( current_cbwhere ) {
+      if( cb_data() != nullptr ) {
+        switch( cb_where() ) {
           // Call the right function based on the current status of callback
           case( GRB_CB_MIP ): 
-            GRBcbget( current_cbdata , current_cbwhere , GRB_CB_MIP_NODLFT ,
+            GRBcbget( cb_data() , cb_where() , GRB_CB_MIP_NODLFT ,
                       & n_nodes );
             break;
 
@@ -5430,7 +5438,7 @@ long GRBMILPSolver::get_left_nodes( void ) const
                            GRB_DBL_ATTR_OPENNODECOUNT , & n_nodes );
             //throw( std::runtime_error(
             //"Could not access current best objective "
-            //"from callback status " + std::to_string(current_cbwhere) ) );
+            //"from callback status " + std::to_string(cb_where()) ) );
         }
     }
     else
@@ -5475,19 +5483,19 @@ bool GRBMILPSolver::has_feasible_sol( void )
    * to retrieve the number of nodes explored so far. */
     if( f_callback_set ) {
     // The callback is set
-      if( current_cbdata != nullptr ) {
-        switch( current_cbwhere ) {
+      if( cb_data() != nullptr ) {
+        switch( cb_where() ) {
           // Call the right function based on the current status of callback
           case( GRB_CB_SIMPLEX ):
             double priminf; // Retrieve primal infeasibility
-            GRBcbget( current_cbdata , current_cbwhere , GRB_CB_SPX_PRIMINF ,
+            GRBcbget( cb_data() , cb_where() , GRB_CB_SPX_PRIMINF ,
                       & priminf );
             if( priminf > 0 )
               feasible_sol = 0;
             else
               feasible_sol = 1;
           case( GRB_CB_MIP ):
-            GRBcbget( current_cbdata , current_cbwhere , GRB_CB_MIP_SOLCNT ,
+            GRBcbget( cb_data() , cb_where() , GRB_CB_MIP_SOLCNT ,
                       & solcnt );
             feasible_sol = bool( solcnt );
             break;
@@ -5495,7 +5503,7 @@ bool GRBMILPSolver::has_feasible_sol( void )
             feasible_sol = 1; // We are currently exploring a feasible solution
             break;
           case( GRB_CB_MIPNODE ):
-            GRBcbget( current_cbdata , current_cbwhere ,
+            GRBcbget( cb_data() , cb_where() ,
                       GRB_CB_MIPNODE_SOLCNT , & solcnt );
             feasible_sol = bool( solcnt );
             break;
@@ -5504,7 +5512,7 @@ bool GRBMILPSolver::has_feasible_sol( void )
             feasible_sol = is_var_feasible();
             //throw( std::runtime_error(
             //"Could not access current feasibility "
-            //"from callback status " + std::to_string(current_cbwhere) ) );
+            //"from callback status " + std::to_string(cb_where()) ) );
         }
     }
     else

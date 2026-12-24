@@ -648,6 +648,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `CPXMILPSolver` and `GRBMILPSolver` keep the context of the callback per
+  thread, with the `:MILPSolver` whose callback it is, instead of in a member
+  that the callbacks running at once in several threads of the back-end
+  wrote over each other; `get_lb()`, `get_ub()` and the other methods that
+  ask about the current node use it only if the callback is theirs, and the
+  one of an enclosing callback (of another `:MILPSolver`, solving inside a
+  separation) comes back when the call ends
+
 - `HiGHSMILPSolver::callback()` throws nothing: an exception of the
   separation (or of HiGHS), which crossed HiGHS, is kept, HiGHS is asked to
   stop, and `compute()` throws it again once `Highs_run()` has returned

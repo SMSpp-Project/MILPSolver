@@ -153,6 +153,8 @@ int CPXMILPSolver_callback( CPXCALLBACKCONTEXTptr context ,
 					 )->callback( context , contextid ) );
  }
 
+thread_local CPXMILPSolver::CallbackFrame CPXMILPSolver::f_cb_frame;
+
 /*--------------------------------------------------------------------------*/
 /*--------------------- CONSTRUCTOR AND DESTRUCTOR -------------------------*/
 /*--------------------------------------------------------------------------*/
@@ -650,8 +652,6 @@ int CPXMILPSolver::guts_of_compute( void )
    if( f_callback_set ) {    // the callback was set
     CPXcallbacksetfunc( env , lp , 0 , nullptr , nullptr );  // un-set it
     f_callback_set = false;
-    current_Cntx = nullptr;
-    current_Cntx_id = 0;
     }
 
   int status = timed( ePhaseSolve , [ this ] {
@@ -684,8 +684,6 @@ int CPXMILPSolver::guts_of_compute( void )
  if( f_callback_set ) {    // a callback was set in a previous solve
   CPXcallbacksetfunc( env , lp , 0 , nullptr , nullptr );  // un-set it
   f_callback_set = false;
-  current_Cntx = nullptr;
-  current_Cntx_id = 0;
   }
 
  restore_basis();
@@ -1762,8 +1760,8 @@ Solver::OFValue CPXMILPSolver::get_lb( void )
      * to retrieve the bounds of the solution. */
      if( f_callback_set ) {
       // The callback is set
-      if( current_Cntx != nullptr ) {
-        CPXcallbackgetinfodbl( current_Cntx , CPXCALLBACKINFO_BEST_BND ,
+      if( current_context() != nullptr ) {
+        CPXcallbackgetinfodbl( current_context() , CPXCALLBACKINFO_BEST_BND ,
                                & lower_bound );
 
         lower_bound += constant_value;
@@ -1823,8 +1821,8 @@ Solver::OFValue CPXMILPSolver::get_lb( void )
      * to retrieve the bounds of the solution. */
      if( f_callback_set ) {
       // The callback is set
-      if( current_Cntx != nullptr ) {
-        CPXcallbackgetinfodbl( current_Cntx , CPXCALLBACKINFO_BEST_SOL ,
+      if( current_context() != nullptr ) {
+        CPXcallbackgetinfodbl( current_context() , CPXCALLBACKINFO_BEST_SOL ,
                                & lower_bound );
 
         lower_bound += constant_value;
@@ -1898,8 +1896,8 @@ Solver::OFValue CPXMILPSolver::get_ub( void )
      * to retrieve the bounds of the solution. */
      if( f_callback_set ) {
       // The callback is set
-      if( current_Cntx != nullptr ) {
-        CPXcallbackgetinfodbl( current_Cntx , CPXCALLBACKINFO_BEST_SOL ,
+      if( current_context() != nullptr ) {
+        CPXcallbackgetinfodbl( current_context() , CPXCALLBACKINFO_BEST_SOL ,
                                & upper_bound );
 
         upper_bound += constant_value;
@@ -1989,8 +1987,8 @@ Solver::OFValue CPXMILPSolver::get_ub( void )
      * to retrieve the bounds of the solution. */
      if( f_callback_set ) {
       // The callback is set
-      if( current_Cntx != nullptr ) {
-        CPXcallbackgetinfodbl( current_Cntx , CPXCALLBACKINFO_BEST_BND ,
+      if( current_context() != nullptr ) {
+        CPXcallbackgetinfodbl( current_context() , CPXCALLBACKINFO_BEST_BND ,
                                & upper_bound );
 
         upper_bound += constant_value;
@@ -4427,6 +4425,16 @@ void CPXMILPSolver::remove_dynamic_bound( const OneVarConstraint * con )
 int CPXMILPSolver::callback( CPXCALLBACKCONTEXTptr context ,
 			     CPXLONG contextid ) noexcept
 {
+ // the context of this call is the one of this thread, until the call
+ // ends, also by an exception, when that of an enclosing call is back
+ struct Frame {
+  CallbackFrame old;
+  explicit Frame( const CallbackFrame & now ) : old( f_cb_frame ) {
+   f_cb_frame = now;
+   }
+  ~Frame() { f_cb_frame = old; }
+  } frame( CallbackFrame{ this , context , contextid } );
+
  // an exception must not cross CPLEX: the first one is kept, and CPLEX is
  // told to stop by the nonzero return value
  try {
@@ -4446,10 +4454,6 @@ int CPXMILPSolver::guts_of_callback( CPXCALLBACKCONTEXTptr context ,
 {
  // main switch: depending on contextid - - - - - - - - - - - - - - - - - - -
  // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
- // save current context and id in CPXMILPSolver
- current_Cntx = context; // save current context in CPXMILPSolver
- current_Cntx_id = contextid;
- 
  switch( contextid ) {
   case( CPX_CALLBACKCONTEXT_LOCAL_PROGRESS ):
   case( CPX_CALLBACKCONTEXT_GLOBAL_PROGRESS ): {
@@ -4654,8 +4658,8 @@ int CPXMILPSolver::get_explored_nodes( void ) const
    * to retrieve the number of nodes explored so far. */
     if( f_callback_set ) {
     // The callback is set
-      if( current_Cntx != nullptr ) {
-        CPXcallbackgetinfoint( current_Cntx , CPXCALLBACKINFO_NODECOUNT ,
+      if( current_context() != nullptr ) {
+        CPXcallbackgetinfoint( current_context() , CPXCALLBACKINFO_NODECOUNT ,
                                & n_nodes );
         break;
       }
@@ -4699,8 +4703,8 @@ long CPXMILPSolver::get_left_nodes( void ) const
    * to retrieve the number of nodes explored so far. */
     if( f_callback_set ) {
     // The callback is set
-      if( current_Cntx != nullptr ) {
-        CPXcallbackgetinfolong( current_Cntx , CPXCALLBACKINFO_NODESLEFT ,
+      if( current_context() != nullptr ) {
+        CPXcallbackgetinfolong( current_context() , CPXCALLBACKINFO_NODESLEFT ,
                                 & n_nodes );
         break;
       }
@@ -4743,9 +4747,9 @@ bool CPXMILPSolver::has_feasible_sol( void )
    * to retrieve the number of nodes explored so far. */
     if( f_callback_set ) {
     // The callback is set
-      if( current_Cntx != nullptr ) {
+      if( current_context() != nullptr ) {
         int feasible;
-        CPXcallbackgetinfoint( current_Cntx , CPXCALLBACKINFO_FEASIBLE ,
+        CPXcallbackgetinfoint( current_context() , CPXCALLBACKINFO_FEASIBLE ,
                                & feasible );
         feasible_sol = bool( feasible );
         break;
@@ -4794,12 +4798,12 @@ long CPXMILPSolver::get_id_node( void ) const
    /* This method can be called only during the execution of the callback. */
      if( f_callback_set ) {
      // The callback is set
-      switch( current_Cntx_id ) {
+      switch( current_context_id() ) {
        case( CPX_CALLBACKCONTEXT_RELAXATION ) :
        case( CPX_CALLBACKCONTEXT_BRANCHING ) :
        case( CPX_CALLBACKCONTEXT_CANDIDATE ) :
-        if( current_Cntx != nullptr ) {
-         CPXcallbackgetinfolong( current_Cntx , CPXCALLBACKINFO_NODEUID ,
+        if( current_context() != nullptr ) {
+         CPXcallbackgetinfolong( current_context() , CPXCALLBACKINFO_NODEUID ,
                                  & id_node );
          break;
          }
@@ -4814,7 +4818,7 @@ long CPXMILPSolver::get_id_node( void ) const
         throw( std::runtime_error(
                    "CPXMILPSolver: could not query current node from "
                    "CPX_CONTEXT "
-         + std::to_string( current_Cntx_id ) ) );
+         + std::to_string( current_context_id() ) ) );
       }
      }
      else

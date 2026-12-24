@@ -1229,10 +1229,31 @@ void add_mip_starts(
  /// the "Configuration DB" istself
  std::vector< Configuration * > v_ConfigDB;
 
-  /** pointer used to keep track of the current data and status of the
-   * callback */
- void * current_cbdata;
- int current_cbwhere;
+ /// the callback that runs in this thread
+ /** The data and the status of the call are kept per thread, together with
+  * the GRBMILPSolver whose callback it is: the methods that ask Gurobi
+  * about the current node (say, get_lb() from a separation) use them only
+  * if they are theirs. The record of an enclosing call (the callback of
+  * another GRBMILPSolver, solving inside a separation) is restored when the
+  * call ends [see callback()]. */
+ struct CallbackFrame {
+  const GRBMILPSolver * who = nullptr;  ///< whose callback it is
+  void * cbdata = nullptr;              ///< its data
+  int where = 0;                        ///< its status
+  };
+
+ static thread_local CallbackFrame f_cb_frame;
+ ///< the callback that runs in this thread, if any
+
+ /// the data of the callback of this GRBMILPSolver in this thread
+ void * cb_data( void ) const {
+  return( f_cb_frame.who == this ? f_cb_frame.cbdata : nullptr );
+  }
+
+ /// the status of the callback of this GRBMILPSolver in this thread
+ int cb_where( void ) const {
+  return( f_cb_frame.who == this ? f_cb_frame.where : 0 );
+  }
 
  /// the mutex to ensure that Gurobi threads do not overstep in the callback
  /** Since Gurobi is multi-threaded, lock()-ing the Block with the f_id of

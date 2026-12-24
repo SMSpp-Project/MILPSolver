@@ -950,12 +950,31 @@ class CPXMILPSolver : public MILPRelaxationSolver {
  /// the "Configuration DB" istself
  std::vector< Configuration * > v_ConfigDB;
 
- /** pointer used to keep track of the current context of the callback */
- CPXCALLBACKCONTEXTptr current_Cntx;
+ /// the callback that runs in this thread
+ /** CPLEX may run the callback in several threads at once, so the context
+  * of the call is kept per thread, together with the CPXMILPSolver whose
+  * callback it is: the methods that ask CPLEX about the current node (say,
+  * get_lb() from a separation) use it only if it is theirs. The record of
+  * an enclosing call (the callback of another CPXMILPSolver, solving inside
+  * a separation) is restored when the call ends [see callback()]. */
+ struct CallbackFrame {
+  const CPXMILPSolver * who = nullptr;   ///< whose callback it is
+  CPXCALLBACKCONTEXTptr context = nullptr;  ///< its context
+  CPXLONG id = 0;                        ///< its context id
+  };
 
- /** an integer value specifying the context in which the callback is
-  * invoked. */
- CPXLONG current_Cntx_id;
+ static thread_local CallbackFrame f_cb_frame;
+ ///< the callback that runs in this thread, if any
+
+ /// the context of the callback of this CPXMILPSolver in this thread
+ CPXCALLBACKCONTEXTptr current_context( void ) const {
+  return( f_cb_frame.who == this ? f_cb_frame.context : nullptr );
+  }
+
+ /// the context id of the callback of this CPXMILPSolver in this thread
+ CPXLONG current_context_id( void ) const {
+  return( f_cb_frame.who == this ? f_cb_frame.id : 0 );
+  }
 
  /** double storing the timestamp when optimization begins. */
  double starting_time;
