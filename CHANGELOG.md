@@ -687,6 +687,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `write_dual_solution()` gives it a zero dual. The back-ends solved the
   problem with the relaxed bounds still there (`test_free_rows`)
 
+- `CPXMILPSolver` gave CPLEX a ranged quadratic row with no linear part as
+  a quadratic constraint of sense 'R', which CPLEX takes as one of sense
+  'L', losing the left-hand side: it now throws `std::invalid_argument`, as
+  for a row CPLEX refuses. `test_quad_row_modify` checks it on a problem
+  whose left-hand side binds
+
 - `GRBMILPSolver` did not find the slack of a ranged row that comes after
   a quadratic row with no linear part, when its sides changed: the slacks
   were recorded with the index of the row in `MILPSolver` and looked for

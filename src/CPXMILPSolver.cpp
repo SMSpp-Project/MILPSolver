@@ -4021,6 +4021,14 @@ void CPXMILPSolver::cpx_add_qconstr( int row , int aux , char sense ,
                                      const std::vector< double > & qcoeff ,
                                      const char * name )
 {
+ // CPLEX has no ranged quadratic constraint, and takes the sense 'R' of
+ // one with no linear part as 'L', losing its left-hand side
+ if( sense == 'R' )
+  throw( std::invalid_argument( "CPXMILPSolver::cpx_add_qconstr: row " +
+                                std::to_string( row ) + " is a ranged "
+                                "quadratic row with no linear part, which "
+                                "CPLEX does not take" ) );
+
  const int lnz = ( aux == -1 ) ? 0 : 1;
  const double one = 1;
  const int rc = CPXaddqconstr( env , lp , lnz , int( qidx1.size() ) , rhs ,

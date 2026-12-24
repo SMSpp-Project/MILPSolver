@@ -1013,8 +1013,9 @@ class CPXMILPSolver : public MILPRelaxationSolver {
  int cpx_take_aux( void );
 
  /// CPXaddqconstr() for row \p row, with the linear part v if \p aux >= 0
- /** Throws std::invalid_argument if CPLEX refuses it, e.g., for a row with
-  * no linear part and two finite sides. */
+ /** Throws std::invalid_argument if CPLEX refuses it, and for a row with
+  * no linear part and two finite sides (\p sense 'R'), which CPLEX would
+  * take as one of sense 'L'. */
  void cpx_add_qconstr( int row , int aux , char sense , double rhs ,
                        const std::vector< int > & qidx1 ,
                        const std::vector< int > & qidx2 ,

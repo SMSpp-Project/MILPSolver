@@ -26,6 +26,16 @@
  * when the problem is an LP, at the load and once the row is removed, i.e.,
  * must have given CPLEX back an LP.
  *
+ * Last, the problem
+ *
+ *     min  x_2
+ *     s.t. 1 <= x_1^2 + x_2^2 <= 4 ,  0 <= x_1 <= 1 / 2 ,  0 <= x_2 <= 10
+ *
+ * whose left-hand side binds, at x_2 = sqrt( 3 ) / 2, is solved, and then
+ * the one with 1 <= x_1^2 + x_2^2 + x_2 <= 6, at x_2 = 1 / 2: the ranged
+ * row is nonconvex, so a back-end may refuse it, throwing or failing, but
+ * it must not solve another problem, and SCIPMILPSolver must solve both.
+ *
  * Each :MILPSolver among CPXMILPSolver, GRBMILPSolver, MOSEKMILPSolver and
  * SCIPMILPSolver, the ones that take quadratic rows, that is not in the
  * factory is skipped.
@@ -261,6 +271,67 @@ static int dynamic_row( const std::string & name )
  }
 
 /*--------------------------------------------------------------------------*/
+/// the ranged rows of the file comment, with ( \p lin ) or without a linear
+/// part, at the load
+
+static int ranged_row( const std::string & name , bool lin )
+{
+ auto block = new AbstractBlock;
+ auto x = new std::vector< ColVariable >( 2 );
+ block->add_static_variable( * x , "x" );
+ auto & box = * new std::vector< BoxConstraint >( 2 );
+ const double ub[ 2 ] = { 0.5 , 10 };
+ for( int i = 0 ; i < 2 ; ++i ) {
+  box[ i ].set_variable( & ( * x )[ i ] );
+  box[ i ].set_lhs( 0 );
+  box[ i ].set_rhs( ub[ i ] );
+  }
+ block->add_static_constraint( box , "box" );
+ auto row = new FRowConstraint;
+ row->set_function( new DQuadFunction( DQuadFunction::v_coeff_triple{
+	     { & ( * x )[ 0 ] , 0.0 , 1.0 } ,
+	     { & ( * x )[ 1 ] , lin ? 1.0 : 0.0 , 1.0 } } ) );
+ row->set_lhs( 1 );
+ row->set_rhs( lin ? 6 : 4 );
+ block->add_static_constraint( * row , "row" );
+ auto obj = new FRealObjective( block , new LinearFunction(
+			     { { & ( * x )[ 1 ] , 1.0 } } ) );
+ obj->set_sense( Objective::eMin , eNoMod );
+ block->set_objective( obj , eNoMod );
+
+ // a back-end that loads the problem when attached may refuse it there
+ auto s = Solver::new_Solver( name );
+ s->set_par( Solver::intLogVerb , 0 );
+ double value;
+ const double star = lin ? 0.5 : std::sqrt( 0.75 );
+ bool solved = false;
+ try {
+  block->register_Solver( s );
+  solved = solve( s , value );
+  }
+ catch( std::exception & e ) {
+  std::cout << "  " << e.what() << std::endl;
+  }
+ const bool must = ( name == "SCIPMILPSolver" );
+ const bool ok = solved ? ( std::abs( value - star ) <= 1e-5 ) : ( ! must );
+ std::cout << name << ", ranged row " << ( lin ? "with" : "without" )
+	   << " a linear part: ";
+ if( solved )
+  std::cout << value << " against " << star;
+ else
+  std::cout << "refused";
+ std::cout << ( ok ? " -> OK" : " -> KO" ) << std::endl;
+
+ try {
+  block->unregister_Solver( s );
+  }
+ catch( std::exception & ) {}
+ delete s;
+ delete block;
+ return( ok ? 0 : 1 );
+ }
+
+/*--------------------------------------------------------------------------*/
 
 int main( void )
 {
@@ -319,6 +390,8 @@ int main( void )
   delete s;
 
   failures += dynamic_row( name );
+  failures += ranged_row( name , false );
+  failures += ranged_row( name , true );
   }
 
  return( failures ? 1 : 0 );
