@@ -2283,15 +2283,34 @@ void SCIPMILPSolver::add_mip_starts(
   std::vector< std::vector<int> > varidxs, 
   std::vector< std::vector<double> > varvalues )
 {
+ // SCIP stores no solution with intComputeDuals [see set_par()]
+ int maxorigsol = 0;
+ SCIP_CALL_ABORT( SCIPgetIntParam( scip , "limits/maxorigsol" ,
+                                   & maxorigsol ) );
+ if( ( maxorigsol == 0 ) && ( ! varidxs.empty() ) )
+  throw( std::runtime_error( "SCIPMILPSolver::add_mip_starts: SCIP stores "
+                             "no MIP start with intComputeDuals" ) );
+
+ // SCIP takes a solution of the original problem only before it is
+ // transformed, e.g., not after a solve
+ if( SCIPisTransformed( scip ) )
+  SCIP_CALL_ABORT( SCIPfreeTransform( scip ) );
+
  // Get number of starts
  int nstarts = varidxs.size();
 
  // Loop over each MIP start
  for( int i = 0; i < nstarts; ++i ) {
-  // Initialize an empty solution
+  // a start that gives every column is a solution, which SCIP checks
+  // before the search; a partial one is completed by a heuristic of SCIP
+  std::vector< int > given( varidxs[ i ] );
+  std::sort( given.begin() , given.end() );
+  given.erase( std::unique( given.begin() , given.end() ) , given.end() );
   SCIP_SOL* newsol;
-
-  SCIP_CALL_ABORT( SCIPcreatePartialSol( scip , &newsol , nullptr ) );
+  if( int( given.size() ) == numcols )
+   SCIP_CALL_ABORT( SCIPcreateOrigSol( scip , &newsol , nullptr ) );
+  else
+   SCIP_CALL_ABORT( SCIPcreatePartialSol( scip , &newsol , nullptr ) );
 
   // Loop over each provided value
   for( int j = 0; j < varidxs[ i ].size(); ++j ) {

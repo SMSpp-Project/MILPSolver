@@ -702,6 +702,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `write_dual_solution()` gives it a zero dual. The back-ends solved the
   problem with the relaxed bounds still there (`test_free_rows`)
 
+- `SCIPMILPSolver` lost a MIP start given after a solve, which SCIP does
+  not take once the problem is transformed, with an error in the output:
+  `add_mip_starts()` frees the transformed problem first, gives SCIP a
+  start of every column as a solution, which it checks before the search,
+  and throws `std::runtime_error` with `intComputeDuals`, whose settings
+  keep SCIP from storing solutions. `test_reserved` checks it
+
 - `GRBMILPSolver` gave Gurobi a ranged quadratic row with the sense 'R',
   which Gurobi refuses, ignoring the error: the row was missing from the
   model. It is now two quadratic constraints, one for each side, and its

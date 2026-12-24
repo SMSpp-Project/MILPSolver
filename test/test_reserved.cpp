@@ -699,6 +699,11 @@ static int qcp_program( void )
 	   ( ( ms->classname() != "CPXMILPSolver" ) ||
 	     check_reserved( ms , 7 , 3 ) ) ); } ) && ok;
 
+ // the optimum without y_2, whose x is feasible with y_2 = 0
+ std::vector< double > x0;
+ for( auto & xi : x )
+  x0.push_back( xi.get_value() );
+
  add( 2 , -4 , true );
  ok = step( ab , fn , names , cols() , false , duals , "y_2 added" ,
 	    true ) && ok;
@@ -723,6 +728,49 @@ static int qcp_program( void )
  // x^2 + y^2 <= 2 and w + v^2 <= 100, after the 7 static ones
  ok = cpx( "reserved columns" , [ & ]( MILPSolver * ms ) {
    return( check_reserved( ms , 7 , 3 ) ); } ) && ok;
+
+ // a MIP start after a solve, worse than the optimum: the x of the optimum
+ // without y_2, with x_3 lowered by 1, and y_2 = 0, which is then fixed,
+ // so that the solution of the previous solve, which SCIP keeps as a
+ // candidate, is infeasible. With MILPCfg-start-SCIP.txt, i.e., intMaxSol
+ // 1 and no duals, which keep SCIP from storing solutions, the MIP start is
+ // the solution of SCIPMILPSolver
+ auto start = dynamic_cast< ComputeConfig * >(
+		     Configuration::deserialize( "MILPCfg-start-SCIP.txt" ) );
+ x0[ 3 ] -= 1;
+ x0.push_back( 0 );
+ y->back().set_value( 0 );
+ y->back().is_fixed( true );
+ i = 0;
+ for( auto s : ab->get_registered_solvers() ) {
+  if( ( names[ i++ ] != "SCIPMILPSolver" ) || ( ! start ) )
+   continue;
+  auto ms = static_cast< MILPSolver * >( s );
+  ms->set_ComputeConfig( start );
+  std::vector< int > idx;
+  for( auto c : cols() )
+   idx.push_back( ms->index_of_variable( c ) );
+  ms->add_mip_starts( { idx } , { x0 } );
+  ms->compute( false );
+  ms->get_var_solution( nullptr );
+  std::cout << "SCIPMILPSolver, MIP start after a solve:";
+  bool sok = true;
+  const auto c = cols();
+  for( std::size_t j = 0 ; j < c.size() ; ++j )
+   if( ! close( c[ j ]->get_value() , x0[ j ] , EpsSol ) ) {
+    std::cout << " x[" << j << "] " << c[ j ]->get_value() << " != "
+	      << x0[ j ];
+    sok = false;
+    }
+  std::cout << ( sok ? " -> OK" : " -> KO" ) << std::endl;
+  ok = sok && ok;
+  }
+ if( ! start ) {
+  std::cout << "MILPCfg-start-SCIP.txt is not a ComputeConfig -> KO"
+	    << std::endl;
+  ok = false;
+  }
+ delete start;
 
  bsc->apply( ab );
  delete bsc;

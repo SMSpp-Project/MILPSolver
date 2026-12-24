@@ -383,6 +383,10 @@ class SCIPMILPSolver : public MILPRelaxationSolver
  * 
  * NOTE: Partial solutions are allowed. In such cases, the solver will attempt 
  * to infer values for the unspecified variables.
+ *
+ * A start given after a solve is for the next one, the transformed problem
+ * being freed. Throws std::runtime_error with intComputeDuals, whose
+ * settings keep SCIP from storing solutions [see set_par()].
  */
  void add_mip_starts( 
    std::vector< std::vector<int> > varidxs, 

@@ -54,7 +54,8 @@ Three testers for the `MILPSolver` module, each registered as a separate
   `CPXMILPSolver`, `GRBMILPSolver` and `SCIPMILPSolver` have to change in
   place, the
   auxiliary columns of `CPXMILPSolver` being reserved ones left free or
-  fake dynamic ones, and with a MIP start once a binary column is there;
+  fake dynamic ones, and with a MIP start once a binary column is there,
+  which `SCIPMILPSolver` has to take after a solve (`MILPCfg-start-SCIP.txt`);
   the values, the
   solutions and the duals are compared with those of a Solver attached
   afresh (`LPPar-rsv-cone.txt`, `LPPar-rsv-qcp.txt`). The certificate of
