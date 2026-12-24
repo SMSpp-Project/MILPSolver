@@ -578,6 +578,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that of `MILPSolver` does, and `MILPSolver` checks the indices of the
   dynamic entries to remove before it changes its dictionaries
 
+- a MIP start of `MOSEKMILPSolver` gives tau the value of the quadratic
+  part of now, and not of the last solve
+
 - `HiGHSMILPSolver` gives the free rows with no entries that it hands to
   IPX (up to HiGHS 1.15.1) the sides -1 and 1 instead of a slack column
 
