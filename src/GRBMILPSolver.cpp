@@ -2421,6 +2421,8 @@ void GRBMILPSolver::get_col_solution( std::vector< double > & x )
     }
    }
   }
+
+ zero_reserved_cols( x );  // the columns reserved by the back-end
  }
 
 /*--------------------------------------------------------------------------*/

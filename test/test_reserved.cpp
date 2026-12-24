@@ -11,12 +11,15 @@
  *     min  t + x0^2 + x1^2 + sum_k ( c_k y_k + q_k y_k^2 )
  *     s.t. x0 + x1 + sum_k y_k >= 2 ,  || ( x0 , x1 ) ||_2 <= t ,  y >= 0
  *
- * with the cone in a static group and the y_k dynamic, which MOSEK solves
- * with the epigraph tau of the quadratic part in the column it reserves
- * [see MOSEKMILPSolver::f_tau]. The y_k are added with q_k = 0 (out of the
+ * with the cone and the y_k dynamic, which MOSEK solves with the epigraph
+ * tau of the quadratic part in the column it reserves [see
+ * MOSEKMILPSolver::f_tau]. The y_k are added with q_k = 0 (out of the
  * support of tau) and q_k > 0 (in it, the cone growing), removed out of the
- * support and in it (its position becoming free), added again (taking the
- * free position), and a q_k is changed. The :MILPSolver of LPPar-rsv-cone.txt
+ * support and in it (its position becoming free, its row of F empty, which
+ * the following y_k would otherwise inherit), added again (taking the free
+ * position), and a q_k is changed; then the cone is removed and one more
+ * y_k with q_k > 0 is added, which goes in tau still. The :MILPSolver of
+ * LPPar-rsv-cone.txt
  * of the build solve it after each step, and a fresh copy of them, attached
  * to the Block then and detached after, solves it from scratch: the value,
  * the primal solution and the duals of the row and of the cone must be the
@@ -26,6 +29,8 @@
  *
  * The second one is that of test_qcp_dual, with the quadratic rows
  * x^2 + y^2 <= 2 (no linear part) and z + w^2 <= 1 (with one), to which a
+ * bound, a cost, a coefficient and a side are changed in place (CPLEX not
+ * loading it again, the problem having no column added or removed yet), a
  * continuous dynamic column y_1 is added in the first linear row, then a
  * binary y_2 in the last one, whose optimum then is -27, and then y_1 is
  * removed. The :MILPSolver of LPPar-rsv-qcp.txt of the build are checked
@@ -34,7 +39,9 @@
  * fresh copy is given as a MIP start [see MILPSolver::add_mip_starts()]
  * before the solve. CPXMILPSolver, which reserves the auxiliary column of
  * each quadratic row [see CPXMILPSolver::cpx_quad_var_aux], must have one
- * per quadratic row, with no ColVariable, and 0 on them.
+ * per quadratic row, with no ColVariable, and 0 on them; the columns added
+ * and removed have the problem loaded again [see
+ * MILPSolver::dynamic_modification()].
  *
  * With none of the :MILPSolver of the two files in the build the test exits
  * with 77, which ctest reads as "skipped".
@@ -307,12 +314,11 @@ static int cone_program( void )
  ( *r )[ 0 ].set_rhs( Inf< double >() , eNoMod );
  ab->add_static_constraint( *r , "r" );
 
- auto sv = new std::vector< SOConeConstraint >( 1 );
- SOConeConstraint * cone = & sv->front();
- cone->set_affine_map( { & t , & x[ 0 ] , & x[ 1 ] } ,
+ auto sv = new std::list< SOConeConstraint >( 1 );
+ sv->front().set_affine_map( { & t , & x[ 0 ] , & x[ 1 ] } ,
 		       { { 0 , 0 , 1 } , { 1 , 1 , 1 } , { 2 , 2 , 1 } } , 3 ,
 		       {} , eNoMod );
- ab->add_static_constraint( *sv , "cone" );
+ ab->add_dynamic_constraint( *sv , "cone" );
 
  auto f = new DQuadFunction( { { & x[ 0 ] , 0.0 , 1.0 } ,
 			       { & x[ 1 ] , 0.0 , 1.0 } , { & t , 1.0 , 0.0 } } );
@@ -332,8 +338,9 @@ static int cone_program( void )
   };
  auto duals = [ & ]( std::vector< double > & d ) {
   d.push_back( ( *r )[ 0 ].get_dual() );
-  for( auto di : cone->get_dual() )
-   d.push_back( di );
+  for( auto & c : *sv )
+   for( auto di : c.get_dual() )
+    d.push_back( di );
   };
 
  // a y_k with cost c y_k + q y_k^2 , in the row with coefficient 1
@@ -375,6 +382,12 @@ static int cone_program( void )
  // the q of the first y, at position 3 in f
  f->modify_term( 3 , 0.5 , 4 );
  ok = step( ab , fn , names , cols() , true , duals , "q changed" ) && ok;
+
+ // with no cone, the quadratic part stays in tau
+ ab->remove_dynamic_constraint( *sv , sv->begin() );
+ add( 0.3 , 2 );
+ ok = step( ab , fn , names , cols() , true , duals ,
+	    "cone removed, y in tau" ) && ok;
 
  // MOSEKMILPSolver has loaded the problem once, with tau reserved
  std::size_t i = 0;
@@ -482,6 +495,34 @@ static int qcp_program( void )
 
  bool ok = step( ab , fn , names , cols() , true , duals , "loaded" );
 
+ // changes made in place: a bound, a cost, a coefficient, a side
+ ( *bounds )[ 3 ].set_rhs( 4 );
+ of->modify_coefficient( 0 , -1.5 );
+ lin[ 2 ]->modify_coefficient( 0 , 2.0 );
+ r[ 2 ].set_rhs( 6 );
+ ok = step( ab , fn , names , cols() , true , duals , "in place" ) && ok;
+
+ // CPXMILPSolver has not loaded the problem again
+ std::size_t i = 0;
+ for( auto s : ab->get_registered_solvers() ) {
+  if( names[ i++ ] != "CPXMILPSolver" )
+   continue;
+  std::cout << "CPXMILPSolver, in place:";
+  bool cok = check_reserved( s , 7 , 2 );
+  if( static_cast< MILPSolver * >( s )->previous_column_index( 0 ) != -1 ) {
+   std::cout << " the problem was loaded again";
+   cok = false;
+   }
+  std::cout << ( cok ? " -> OK" : " -> KO" ) << std::endl;
+  ok = cok && ok;
+  }
+
+ // back to the problem of the file comment
+ ( *bounds )[ 3 ].set_rhs( 10 );
+ of->modify_coefficient( 0 , -1.0 );
+ lin[ 2 ]->modify_coefficient( 0 , 1.0 );
+ r[ 2 ].set_rhs( 5 );
+
  add( 0 , -0.5 , false );
  ok = step( ab , fn , names , cols() , true , duals , "y_1 added" ) && ok;
 
@@ -490,7 +531,7 @@ static int qcp_program( void )
 	    true ) && ok;
 
  // the value with y_2 = 1
- std::size_t i = 0;
+ i = 0;
  for( auto s : ab->get_registered_solvers() ) {
   auto solver = static_cast< CDASolver * >( s );
   std::cout << names[ i++ ] << ", optimum with y_2:";

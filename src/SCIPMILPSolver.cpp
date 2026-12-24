@@ -867,6 +867,7 @@ void SCIPMILPSolver::get_col_solution( std::vector< double > & x )
  if( f_kept.valid ) {
   if( f_kept.has_sol )
    x = f_kept.x;
+  zero_reserved_cols( x );  // the columns reserved by the back-end
   return;
   }
 
@@ -881,6 +882,8 @@ void SCIPMILPSolver::get_col_solution( std::vector< double > & x )
   throw( std::runtime_error(
              "SCIPMILPSolver::get_col_solution: "
              "unable to get the SCIP solution values" ) );
+
+ zero_reserved_cols( x );  // the columns reserved by the back-end
  }
 
 /*--------------------------------------------------------------------------*/

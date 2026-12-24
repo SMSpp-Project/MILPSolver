@@ -989,6 +989,7 @@ void DAQPMILPSolver::get_col_solution( std::vector< double > & x )
 			   "no solution available" ) );
 
  x = dense_qp_x( d_dq , d_x.data() );
+ zero_reserved_cols( x );  // the columns reserved by the back-end
  }
 
 /*--------------------------------------------------------------------------*/

@@ -4932,6 +4932,14 @@ void MILPSolver::erase_rows( const std::vector< int > & del )
              "MILPSolver::erase_rows: removing rows with the matrix kept "
              "is not implemented" ) );
 
+ // the indices, sorted and distinct, are checked before anything changes
+ for( std::size_t k = 0 ; k < del.size() ; ++k )
+  if( ( del[ k ] < static_cons ) ||
+      ( del[ k ] >= static_cons + int( idx_to_dcon.size() ) ) ||
+      ( k && ( del[ k ] <= del[ k - 1 ] ) ) )
+   throw( std::logic_error( "MILPSolver::erase_rows: a row that is not "
+                            "after the static ones, or not sorted" ) );
+
  // the dictionaries: the removed go, the others move down by as many
  // removed rows as come before them
  std::erase_if( dcon_to_idx , [ & del ]( const con_int & p ) {
@@ -4939,11 +4947,7 @@ void MILPSolver::erase_rows( const std::vector< int > & del )
   } );
  for( auto & p : dcon_to_idx )
   p.second -= below( del , p.second );
- const auto old = idx_to_dcon.size();
  erase_sorted( idx_to_dcon , del , static_cons );
- if( idx_to_dcon.size() + del.size() != old )
-  throw( std::logic_error( "MILPSolver::erase_rows: a row that is not "
-                           "after the static ones" ) );
 
  // update the counter
  numrows -= int( del.size() );
@@ -5011,17 +5015,21 @@ void MILPSolver::erase_cols( const std::vector< int > & del )
              "MILPSolver::erase_cols: removing columns with the matrix kept "
              "is not implemented" ) );
 
+ // the indices, sorted and distinct, are checked before anything changes
+ for( std::size_t k = 0 ; k < del.size() ; ++k )
+  if( ( del[ k ] < static_vars ) ||
+      ( del[ k ] >= static_vars + int( idx_to_dvar.size() ) ) ||
+      ( k && ( del[ k ] <= del[ k - 1 ] ) ) )
+   throw( std::logic_error( "MILPSolver::erase_cols: a column that is not "
+                            "after the static ones, or not sorted" ) );
+
  // the dictionaries [see erase_rows()]
  std::erase_if( dvar_to_idx , [ & del ]( const var_int & p ) {
   return( std::binary_search( del.begin() , del.end() , p.second ) );
   } );
  for( auto & p : dvar_to_idx )
   p.second -= below( del , p.second );
- const auto old = idx_to_dvar.size();
  erase_sorted( idx_to_dvar , del , static_vars );
- if( idx_to_dvar.size() + del.size() != old )
-  throw( std::logic_error( "MILPSolver::erase_cols: a column that is not "
-                           "after the static ones" ) );
  erase_sorted( dvar_to_bound , del , static_vars );
 
  // update the counter

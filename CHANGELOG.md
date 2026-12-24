@@ -25,16 +25,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `get_num_reserved_cols()` / `get_num_reserved_rows()` say how many there
   are
 
+- `HiGHSMILPSolver` has the protected `take_reserved_cols()`,
+  `take_reserved_rows()`, `give_back_cols()` and `give_back_rows()`, the
+  reserved columns and rows of `MILPSolver` in HiGHS too
+
 - `test_reserved` (CMake and makefile, `LPPar-rsv-cone.txt`,
   `LPPar-rsv-qcp.txt`, `LPCfg-rsv-CPX.txt`) adds and removes dynamic
   columns in a program with a cone and a quadratic Objective, which
-  `MOSEKMILPSolver` must solve without loading it again, and in one with
-  quadratic rows, which `CPXMILPSolver` and `GRBMILPSolver` solve with a
-  MIP start, comparing the values, the solutions and the duals with those
-  of a Solver attached afresh; `test_dynamic_rsv` (CMake and makefile,
+  `MOSEKMILPSolver` must solve without loading it again, also once the
+  cone is removed, and in one with quadratic rows, which `CPXMILPSolver`
+  and `GRBMILPSolver` solve with a MIP start, after changes in place that
+  `CPXMILPSolver` must make without loading it again, comparing the
+  values, the solutions and the duals with those of a Solver attached
+  afresh; `test_dynamic_rsv` (CMake and makefile,
   `LPPar-dynamic-rsv.txt`) is `test_dynamic` with a `HiGHSMILPSolver`
   that reserves columns and rows at the load and takes and gives back more
-  of them among the dynamic ones, against `HiGHSMILPSolver` and
+  of them among the dynamic ones, also when they come in a
+  `VariableGroupMod`, with the simplex and with the interior point
+  (`LPCfg-dynamic-ipm.txt`), against `HiGHSMILPSolver` and
   `MOSEKMILPSolver`, and `LPPar-dynamic.txt` names `MOSEKMILPSolver` too,
   its ComputeConfig being `LPCfg-dynamic.txt`
 
@@ -556,6 +564,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instead of being taken for one whose duals do not fit the Block.
   `test_safe_bound_rc` (CMake and makefile, `LPPar-safe-bound.txt`) checks
   it
+
+- `MOSEKMILPSolver` keeps a quadratic term in the cone of tau also once
+  the last ConeConstraint is gone, where a column entering the quadratic
+  Objective did not reach MOSEK; the certificate of `get_dual_direction()`
+  has the dual of the cone of tau, which its value and the multipliers of
+  the columns left out; a MIP start gives tau the value of the quadratic
+  part of now, and not of the last solve; the rows of F of the free
+  positions of tau are emptied explicitly
+
+- the `get_col_solution()` of `HiGHSMILPSolver`, `GRBMILPSolver`,
+  `SCIPMILPSolver` and `DAQPMILPSolver` give 0 on the reserved columns, as
+  that of `MILPSolver` does, and `MILPSolver` checks the indices of the
+  dynamic entries to remove before it changes its dictionaries
+
+- `HiGHSMILPSolver` gives the free rows with no entries that it hands to
+  IPX (up to HiGHS 1.15.1) the sides -1 and 1 instead of a slack column
 
 - `MILPSolver::static_variable_with_index()` and
   `static_constraint_with_index()` give nullptr for an index past the static

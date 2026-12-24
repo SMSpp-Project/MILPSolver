@@ -1142,6 +1142,33 @@ void MOSEKMILPSolver::get_dual_direction( Configuration * dirc )
  // - g' doty in the value
  value -= get_cone_duals( & dj );
 
+ // and the same for the cone of tau [see f_tau], whose F and g are read
+ // back from MOSEK
+ if( ( f_tau >= 0 ) && ( f_tau_acc >= 0 ) ) {
+  std::vector< double > doty( f_tau_afe.size() );
+  check( MSK_getaccdoty( task , f_soltype , f_tau_acc , doty.data() ) ,
+	 "get_dual_direction" );
+  std::vector< MSKint32t > sub;
+  std::vector< double > val;
+  for( std::size_t i = 0 ; i < f_tau_afe.size() ; ++i ) {
+   double g = 0;
+   check( MSK_getafeg( task , f_tau_afe[ i ] , & g ) ,
+	  "get_dual_direction" );
+   value -= g * doty[ i ];
+   MSKint32t nz = 0;
+   check( MSK_getafefrownumnz( task , f_tau_afe[ i ] , & nz ) ,
+	  "get_dual_direction" );
+   sub.resize( nz );
+   val.resize( nz );
+   if( nz > 0 )
+    check( MSK_getafefrow( task , f_tau_afe[ i ] , & nz , sub.data() ,
+			   val.data() ) , "get_dual_direction" );
+   for( MSKint32t p = 0 ; p < nz ; ++p )
+    if( sub[ p ] < numcols )
+     dj[ sub[ p ] ] -= val[ p ] * doty[ i ];
+   }
+  }
+
  f_dual_direction_value = value;
 
  MILPSolver::write_dual_solution( y , dj , dirc );
@@ -1290,13 +1317,16 @@ void MOSEKMILPSolver::add_mip_starts(
       ( idx[ k ] != f_tau ) )
    x[ idx[ k ] ] = val[ k ];
 
- // tau at the least value its cone allows at the start [see f_tau]
+ // tau at the least value its cone allows at the start [see f_tau], with
+ // the q_j of now, which pass_tau() gives MOSEK only at the solve
  if( f_tau >= 0 ) {
+  const double s = ( objsense == -1 ) ? -1 : 1;
   double t = 0;
-  for( std::size_t i = 0 ; i < f_tau_supp.size() ; ++i )
-   if( ( f_tau_supp[ i ] >= 0 ) && ( i < f_tau_q.size() ) )
-    t += std::max( 0.0 , f_tau_q[ i ] ) * x[ f_tau_supp[ i ] ] *
-         x[ f_tau_supp[ i ] ];
+  for( const int j : f_tau_supp )
+   if( ( j >= 0 ) && ( j < int( q_hessian.size() ) ) )
+    for( const auto & e : q_hessian[ j ] )
+     if( e.first == j )
+      t += std::max( 0.0 , s * e.second / 2 ) * x[ j ] * x[ j ];
   x[ f_tau ] = t;
   }
 
@@ -2864,6 +2894,15 @@ void MOSEKMILPSolver::remove_tau_columns( const std::vector< int > & del )
    }
   }
 
+ // the rows of the free positions are emptied, also if MOSEK has done it
+ std::vector< MSKint64t > rows;
+ for( std::size_t i = 0 ; i < f_tau_supp.size() ; ++i )
+  if( f_tau_supp[ i ] < 0 )
+   rows.push_back( f_tau_afe[ i + 2 ] );
+ if( ! rows.empty() )
+  check( MSK_emptyafefrowlist( task , rows.size() , rows.data() ) ,
+	 "remove_tau_columns" );
+
  f_tau_pos.assign( numcols - del.size() , -1 );
  for( std::size_t i = 0 ; i < f_tau_supp.size() ; ++i )
   if( f_tau_supp[ i ] >= 0 )
@@ -3407,6 +3446,16 @@ void MOSEKMILPSolver::check_status( void )
   DEBUG_LOG( "numrows is " << numrows << " but MSK_getnumcon returns "
 	     << n << std::endl );
 
+ // a free position of the cone of tau has an empty row of F
+ for( std::size_t i = 0 ; i < f_tau_supp.size() ; ++i )
+  if( ( f_tau_supp[ i ] < 0 ) && ( i + 2 < f_tau_afe.size() ) ) {
+   MSKint32t nz = 0;
+   MSK_getafefrownumnz( task , f_tau_afe[ i + 2 ] , & nz );
+   if( nz )
+    DEBUG_LOG( "the free position " << i << " of tau has " << nz
+	       << " entries in F" << std::endl );
+   }
+
  MILPSolver::check_status();
  }
 
@@ -3629,22 +3678,32 @@ void MOSEKMILPSolver::set_hessian( int i , int j , double value )
 
 void MOSEKMILPSolver::mark_hessian( int i , int j )
 {
- // with ConeConstraint the quadratic part is the cone of tau [see f_tau]:
- // only a diagonal term is changed in place, a column out of the support
- // entering it [see add_to_tau()], while with no tau the problem is loaded
- // again, an off-diagonal term being refused there
- if( has_cones() ) {
-  if( ( f_tau >= 0 ) && ( i != j ) )
-   throw( std::invalid_argument( "MOSEKMILPSolver::mark_hessian: a "
-    "non-diagonal quadratic Objective together with ConeConstraint is not "
-    "supported by MOSEK" ) );
-  if( ( f_tau >= 0 ) && ( j >= 0 ) && ( j < int( f_tau_pos.size() ) ) &&
-      ( f_tau_pos[ j ] < 0 ) )
-   add_to_tau( j );
-  if( ( f_tau < 0 ) || ( j >= int( f_tau_pos.size() ) ) ||
-      ( f_tau_pos[ j ] < 0 ) )
+ // with tau the quadratic part is its cone [see f_tau], also once the
+ // ConeConstraint are gone: a diagonal term is changed in place, a column
+ // out of the support entering it [see add_to_tau()], and an off-diagonal
+ // one is refused with ConeConstraint and has the problem loaded again,
+ // with no tau, without them; with ConeConstraint and no tau the problem
+ // is loaded again, an off-diagonal term being refused there
+ if( f_tau >= 0 ) {
+  if( i != j ) {
+   if( has_cones() )
+    throw( std::invalid_argument( "MOSEKMILPSolver::mark_hessian: a "
+     "non-diagonal quadratic Objective together with ConeConstraint is not "
+     "supported by MOSEK" ) );
    f_reset = true;
+   }
+  else {
+   if( ( j >= 0 ) && ( j < int( f_tau_pos.size() ) ) &&
+       ( f_tau_pos[ j ] < 0 ) )
+    add_to_tau( j );
+   if( ( j < 0 ) || ( j >= int( f_tau_pos.size() ) ) ||
+       ( f_tau_pos[ j ] < 0 ) )
+    f_reset = true;
+   }
   }
+ else
+  if( has_cones() )
+   f_reset = true;
 
  f_hessian_changed = true;
  if( f_hessian_full )

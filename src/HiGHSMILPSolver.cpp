@@ -348,6 +348,7 @@ void HiGHSMILPSolver::clear_problem( unsigned int what )
 
  Highs_clearModel(highs);
  n_free_slacks = 0;
+ f_free_ranged.clear();
  col_cost.clear();
  q_hessian.clear();
  q_hessian_nnz = 0;
@@ -373,6 +374,7 @@ void HiGHSMILPSolver::load_problem( void )
 
  // the model passed below replaces the one with the slacks, if any
  n_free_slacks = 0;
+ f_free_ranged.clear();
 
  std::vector< double > highs_lb = lb;
  std::vector< double > highs_ub = ub;
@@ -635,7 +637,7 @@ bool HiGHSMILPSolver::reload_on_modification( void )
 {
  std::array< char , kHighsMaximumStringLength > solver = {};
  Highs_getStringOptionValue( highs , "solver" , solver.data() );
- return( ( std::string( solver.data() ) == "ipm" ) || ( n_free_slacks > 0 ) );
+ return( ( std::string( solver.data() ) == "ipm" ) || free_rows_bound() );
 
  }  // end( HiGHSMILPSolver::reload_on_modification )
 
@@ -736,11 +738,36 @@ void HiGHSMILPSolver::bind_free_rows( void )
   throw( std::runtime_error( "HiGHSMILPSolver::bind_free_rows: "
                              "Highs_getRowsByRange() failed" ) );
 
- // the test of HiGHS for a row that IPX drops
- std::vector< HighsInt > rows;
+ // the number of entries of each row
+ std::vector< HighsInt > start( nrow + 1 , 0 );
+ if( got_nz > 0 ) {
+  std::vector< HighsInt > index( got_nz );
+  std::vector< double > value( got_nz );
+  if( Highs_getRowsByRange( highs , 0 , nrow - 1 , & got_row ,
+                            lower.data() , upper.data() , & got_nz ,
+                            start.data() , index.data() , value.data() ) ==
+      kHighsStatusError )
+   throw( std::runtime_error( "HiGHSMILPSolver::bind_free_rows: "
+                              "Highs_getRowsByRange() failed" ) );
+  }
+ start[ nrow ] = got_nz;
+
+ // the test of HiGHS for a row that IPX drops; one with no entries gets the
+ // sides -1 and 1, the others a slack
+ std::vector< HighsInt > rows , empty;
  for( HighsInt i = 0 ; i < nrow ; ++i )
   if( ( lower[ i ] <= -kHighsInf ) && ( upper[ i ] >= kHighsInf ) )
-   rows.push_back( i );
+   ( start[ i + 1 ] > start[ i ] ? rows : empty ).push_back( i );
+
+ if( ! empty.empty() ) {
+  const std::vector< double > lo( empty.size() , -1 ) , up( empty.size() , 1 );
+  if( Highs_changeRowsBoundsBySet( highs , HighsInt( empty.size() ) ,
+                                   empty.data() , lo.data() , up.data() ) ==
+      kHighsStatusError )
+   throw( std::runtime_error( "HiGHSMILPSolver::bind_free_rows: "
+                              "unable to bound the empty free rows" ) );
+  f_free_ranged.insert( f_free_ranged.end() , empty.begin() , empty.end() );
+  }
 
  if( rows.empty() )
   return;
@@ -748,11 +775,11 @@ void HiGHSMILPSolver::bind_free_rows( void )
  const HighsInt n = rows.size();
  std::vector< double > cost( n , 0 ) , zero( n , 0 ) , one( n , 1 );
  std::vector< double > lb( n , -kHighsInf ) , ub( n , kHighsInf );
- std::vector< HighsInt > start( n );
- std::iota( start.begin() , start.end() , 0 );
+ std::vector< HighsInt > cstart( n );
+ std::iota( cstart.begin() , cstart.end() , 0 );
 
  if( ( Highs_addCols( highs , n , cost.data() , lb.data() , ub.data() , n ,
-                      start.data() , rows.data() , one.data() ) ==
+                      cstart.data() , rows.data() , one.data() ) ==
        kHighsStatusError ) ||
      ( Highs_changeRowsBoundsBySet( highs , n , rows.data() , zero.data() ,
                                     zero.data() ) == kHighsStatusError ) )
@@ -768,7 +795,7 @@ void HiGHSMILPSolver::bind_free_rows( void )
 
 void HiGHSMILPSolver::write_model( const std::string & name )
 {
- if( n_free_slacks == 0 ) {
+ if( ! free_rows_bound() ) {
   Highs_writeModel( highs , name.c_str() );
   return;
   }
@@ -804,6 +831,13 @@ void HiGHSMILPSolver::write_model( const std::string & name )
   row_lower[ index[ start[ j ] ] ] = -kHighsInf;
   row_upper[ index[ start[ j ] ] ] = kHighsInf;
   }
+
+ // and the empty ones are free again
+ for( const auto i : f_free_ranged )
+  if( i < nrow ) {
+   row_lower[ i ] = -kHighsInf;
+   row_upper[ i ] = kHighsInf;
+   }
 
  const HighsInt nnz_block = start[ nblock ];
  const HighsInt qnnz_block = qnnz ? q_start[ nblock ] : 0;
@@ -1447,7 +1481,7 @@ void HiGHSMILPSolver::keep_basis( int m_status )
  f_cert.ready = false;
  if( ( sol_status != kOK ) || ( m_status != kHighsModelStatusOptimal ) ||
      f_roundoff_optimum || ( ( int_vars > 0 ) && ( relax_int_vars == 0 ) ) ||
-     ( q_hessian_nnz > 0 ) || ( numquadrows > 0 ) || ( n_free_slacks > 0 ) ||
+     ( q_hessian_nnz > 0 ) || ( numquadrows > 0 ) || free_rows_bound() ||
      ipm_on_lp() )
   return;
 
@@ -1522,7 +1556,7 @@ int HiGHSMILPSolver::certify_bounds( void )
  const HighsInt nc = Highs_getNumCol( highs );
  const HighsInt nr = Highs_getNumRow( highs );
  if( ( HighsInt( c.col_value.size() ) != nc ) ||
-     ( HighsInt( c.row_value.size() ) != nr ) || ( n_free_slacks > 0 ) ||
+     ( HighsInt( c.row_value.size() ) != nr ) || free_rows_bound() ||
      ( q_hessian_nnz > 0 ) || ( numquadrows > 0 ) ||
      ( ( int_vars > 0 ) && ( relax_int_vars == 0 ) ) || ipm_on_lp() ) {
   c.ready = false;  // not the problem whose basis is kept
@@ -2011,6 +2045,7 @@ void HiGHSMILPSolver::get_col_solution( std::vector< double > & x )
  if( f_cert_answer ) {  // the kept solution [see certify_bounds()]
   x.assign( f_cert.col_value.begin() ,
             f_cert.col_value.begin() + numcols );
+  zero_reserved_cols( x );  // the columns reserved by the back-end
   return;
   }
 
@@ -2038,6 +2073,7 @@ void HiGHSMILPSolver::get_col_solution( std::vector< double > & x )
              "an error occurred in Highs_getSolution()" ) );
 
  x.resize( numcols );
+ zero_reserved_cols( x );  // the columns reserved by the back-end
  }
 
 /*--------------------------------------------------------------------------*/
@@ -3739,17 +3775,110 @@ void HiGHSMILPSolver::remove_dynamic_variables(
  std::sort( cols.begin() , cols.end() );
  cols.erase( std::unique( cols.begin() , cols.end() ) , cols.end() );
 
- Highs_deleteColsBySet( highs , HighsInt( cols.size() ) , cols.data() );
-
- // HiGHS takes the columns away from its costs and its Hessian, the copies
- // follow
- erase_sorted( col_cost , cols );
- remove_hessian_columns( cols );
+ delete_columns( cols );
 
  // call the method of MILPSolver to update the dictionaries (only)
  forget_dynamic_variables( vars );
 
  }  // end( HiGHSMILPSolver::remove_dynamic_variables )
+
+/*--------------------------------------------------------------------------*/
+
+void HiGHSMILPSolver::delete_columns( const std::vector< HighsInt > & cols )
+{
+ if( cols.empty() )
+  return;
+
+ if( Highs_deleteColsBySet( highs , HighsInt( cols.size() ) , cols.data() )
+     == kHighsStatusError )
+  throw( std::runtime_error( "HiGHSMILPSolver::delete_columns: "
+                             "unable to delete the columns" ) );
+
+ // HiGHS takes the columns away from its costs and its Hessian, the copies
+ // follow
+ erase_sorted( col_cost , cols );
+ remove_hessian_columns( cols );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+int HiGHSMILPSolver::take_reserved_cols( int n )
+{
+ // the slacks of the free rows are the last columns of HiGHS until the
+ // problem is loaded again [see bind_free_rows()]
+ if( n_free_slacks > 0 )
+  throw( std::logic_error( "HiGHSMILPSolver::take_reserved_cols: "
+                           "the free rows have their slacks" ) );
+
+ const int first = reserve_cols( n );
+ if( n <= 0 )
+  return( first );
+
+ const std::vector< double > zero( n , 0 );
+ if( Highs_addVars( highs , n , zero.data() , zero.data() ) ==
+     kHighsStatusError )
+  throw( std::runtime_error( "HiGHSMILPSolver::take_reserved_cols: "
+                             "unable to add the columns" ) );
+ col_cost.resize( col_cost.size() + n , 0 );
+ q_hessian.resize( numcols );
+ return( first );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+int HiGHSMILPSolver::take_reserved_rows( int n )
+{
+ const int first = reserve_rows( n );
+ if( n <= 0 )
+  return( first );
+
+ const std::vector< double > lo( n , -kHighsInf ) , up( n , kHighsInf );
+ const std::vector< HighsInt > start( n , 0 );
+ const HighsInt none = 0;
+ const double nil = 0;
+ if( Highs_addRows( highs , n , lo.data() , up.data() , 0 , start.data() ,
+                    & none , & nil ) == kHighsStatusError )
+  throw( std::runtime_error( "HiGHSMILPSolver::take_reserved_rows: "
+                             "unable to add the rows" ) );
+ return( first );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void HiGHSMILPSolver::give_back_cols( std::vector< int > & idx )
+{
+ std::sort( idx.begin() , idx.end() );
+ idx.erase( std::unique( idx.begin() , idx.end() ) , idx.end() );
+ for( auto j : idx )
+  if( ! is_reserved_col( j ) )
+   throw( std::invalid_argument( "HiGHSMILPSolver::give_back_cols: column "
+                                 + std::to_string( j ) +
+                                 " is not reserved" ) );
+
+ delete_columns( std::vector< HighsInt >( idx.begin() , idx.end() ) );
+ release_cols( idx );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void HiGHSMILPSolver::give_back_rows( std::vector< int > & idx )
+{
+ std::sort( idx.begin() , idx.end() );
+ idx.erase( std::unique( idx.begin() , idx.end() ) , idx.end() );
+ for( auto i : idx )
+  if( ! is_reserved_row( i ) )
+   throw( std::invalid_argument( "HiGHSMILPSolver::give_back_rows: row "
+                                 + std::to_string( i ) +
+                                 " is not reserved" ) );
+
+ const std::vector< HighsInt > rows( idx.begin() , idx.end() );
+ if( ( ! rows.empty() ) &&
+     ( Highs_deleteRowsBySet( highs , HighsInt( rows.size() ) ,
+                              rows.data() ) == kHighsStatusError ) )
+  throw( std::runtime_error( "HiGHSMILPSolver::give_back_rows: "
+                             "unable to delete the rows" ) );
+ release_rows( idx );
+ }
 
 /*--------------------------------------------------------------------------*/
 

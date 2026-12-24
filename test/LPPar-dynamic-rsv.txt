@@ -4,7 +4,8 @@
 # A txt description of a BlockSolverConfig attaching to the LPBlock of
 # test_dynamic_rsv those of these :MILPSolver that the build has, i.e.,
 # HiGHSMILPSolver and RsvHiGHSMILPSolver of test_dynamic.cpp, which keeps
-# columns and rows of its own, and MOSEKMILPSolver
+# columns and rows of its own, with the simplex and with the interior
+# point, and MOSEKMILPSolver
 #
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # BlockSolverConfig - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -14,18 +15,20 @@ BlockSolverConfig     # exact type of the Configuration object
 
 1  # the BlockSolverConfig is a "differential" one: values are being set
 
-3  # number of (the names of) Solver in this BlockSolverConfig
+4  # number of (the names of) Solver in this BlockSolverConfig
 # now all the names of the Solver - - - - - - - - - - - - - - - - - - - - - -
-HiGHSMILPSolver      # name of Solver, if it is in the build
-RsvHiGHSMILPSolver   # name of Solver, the test one
-MOSEKMILPSolver      # name of Solver, if it is in the build
+HiGHSMILPSolver         # name of Solver, if it is in the build
+RsvHiGHSMILPSolver      # name of Solver, the test one
+RsvHiGHSMILPSolver      # name of Solver, the test one
+MOSEKMILPSolver         # name of Solver, if it is in the build
 
-3  # number of ComputeConfig in this BlockSolverConfig
+4  # number of ComputeConfig in this BlockSolverConfig
 
 # now all the ComputeConfig, one per Solver in the same order
-*LPCfg-dynamic.txt   # HiGHSMILPSolver
-*LPCfg-dynamic.txt   # RsvHiGHSMILPSolver
-*LPCfg-dynamic.txt   # MOSEKMILPSolver
+*LPCfg-dynamic.txt      # HiGHSMILPSolver
+*LPCfg-dynamic.txt      # RsvHiGHSMILPSolver
+*LPCfg-dynamic-ipm.txt  # RsvHiGHSMILPSolver, with the interior point
+*LPCfg-dynamic.txt      # MOSEKMILPSolver
 
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # - - - - - - - - - - - - - END LPPar-dynamic-rsv.txt - - - - - - - - - - - -

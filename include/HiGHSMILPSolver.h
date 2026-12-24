@@ -1129,6 +1129,10 @@ void add_mip_starts(
 
  int n_free_slacks;  ///< slack columns of the free rows in HiGHS
 
+ /// the free rows with no entries given the sides -1 and 1 in HiGHS
+ /** [see bind_free_rows()] */
+ std::vector< HighsInt > f_free_ranged;
+
  /// what the last optimal solve of an LP has left [see certify_bounds()]
  struct BasisCert {
   bool ready = false;            ///< the fields below are valid
@@ -1149,7 +1153,26 @@ void add_mip_starts(
  int f_cert_answer = 0;
 
  double f_cert_bound = 0;  ///< the bound of f_cert_answer == 2
- 
+
+/*--------------------------------------------------------------------------*/
+ /// appends n columns reserved by the back-end, fixed to 0 with no cost
+ /** The columns of MILPSolver::reserve_cols() in HiGHS too; returns the
+  * index of the first one. */
+ int take_reserved_cols( int n );
+
+ /// appends n rows reserved by the back-end, empty and free
+ /** The rows of MILPSolver::reserve_rows() in HiGHS too; returns the index
+  * of the first one. */
+ int take_reserved_rows( int n );
+
+ /// gives back the reserved columns idx, in MILPSolver and in HiGHS
+ /** [see MILPSolver::release_cols()] */
+ void give_back_cols( std::vector< int > & idx );
+
+ /// gives back the reserved rows idx, in MILPSolver and in HiGHS
+ /** [see MILPSolver::release_rows()] */
+ void give_back_rows( std::vector< int > & idx );
+
 /*--------------------------------------------------------------------------*/
 /*---------------------- PRIVATE PART OF THE CLASS -------------------------*/
 /*--------------------------------------------------------------------------*/
@@ -1190,6 +1213,11 @@ void add_mip_starts(
   * Hessian when it deletes the columns, so it is passed again only if it
   * is left with no nonzero, which HiGHS would still take for a QP. */
  void remove_hessian_columns( const std::vector< HighsInt > & del );
+
+ /// deletes the columns cols, strictly increasing, from HiGHS and its copies
+ /** The costs and the Hessian follow [see col_cost and q_hessian]; the
+  * dictionaries of MILPSolver are left to the caller. */
+ void delete_columns( const std::vector< HighsInt > & cols );
 
  /// appends the columns of vars to the model, with one Highs_addCols()
  /** Records vars in the dictionaries [see
@@ -1243,12 +1271,21 @@ void add_mip_starts(
   * not, or fails. Each such row becomes the equality a'x + s = 0 with a
   * free slack s appended as the last column, which IPX keeps as it is: the
   * rows keep their index, the slack has cost 0, and the dual value of the
-  * row is 0, as that of a free row. The columns of HiGHS are then more
-  * than those of the Block, and are cut to numcols wherever a solution is
-  * read; the slacks go when the problem is loaded again, which any
-  * Modification does as long as they are there [see
-  * reload_on_modification()]. */
+  * row is 0, as that of a free row. A free row with no entries, e.g., one
+  * reserved by the back-end [see MILPSolver::reserved_slots()], needs no
+  * slack: its sides become -1 and 1, which its activity 0 never reaches,
+  * so that its dual value is 0 too [see f_free_ranged]. The columns of
+  * HiGHS are then more than those of the Block, and are cut to numcols
+  * wherever a solution is read; the slacks and the sides go when the
+  * problem is loaded again, which any Modification does as long as they
+  * are there [see reload_on_modification()], so that a column added after
+  * them is never put after a slack. */
  void bind_free_rows( void );
+
+ /// whether bind_free_rows() has changed the model of HiGHS
+ [[nodiscard]] bool free_rows_bound( void ) const {
+  return( ( n_free_slacks > 0 ) || ( ! f_free_ranged.empty() ) );
+  }
 
  /// writes the model of the Block to the file name
  /** Writes the model of HiGHS, in the format of the extension of name;
