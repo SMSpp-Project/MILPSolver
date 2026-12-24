@@ -956,7 +956,8 @@ double MILPSolver::get_problem_lb( const ColVariable & var ) const
  double b = var.get_lb();
 
  for( auto * i : var.active_stuff() )
-  if( auto box = cast_active< OneVarConstraint >( i ) )
+  if( auto box = cast_active< OneVarConstraint >( i ) ;
+      box && ( ! box->is_relaxed() ) )
    b = std::max( b , box->get_lhs() );
 
  if( ! f_col_bounds.empty() ) {
@@ -975,7 +976,8 @@ double MILPSolver::get_problem_ub( const ColVariable & var ) const
  double b = var.get_ub();
 
  for( auto * i : var.active_stuff() )
-  if( auto box = cast_active< OneVarConstraint >( i ) )
+  if( auto box = cast_active< OneVarConstraint >( i ) ;
+      box && ( ! box->is_relaxed() ) )
    b = std::min( b , box->get_rhs() );
 
  if( ! f_col_bounds.empty() ) {
@@ -1248,7 +1250,8 @@ std::array< double , 2 > MILPSolver::block_bounds( const ColVariable & var )
  ret[ 1 ] = var.get_ub();
 
  for( auto * i : var.active_stuff() )
-  if( auto box = cast_active< OneVarConstraint >( i ) ) {
+  if( auto box = cast_active< OneVarConstraint >( i ) ;
+      box && ( ! box->is_relaxed() ) ) {
    ret[ 0 ] = std::max( ret[ 0 ] , box->get_lhs() );
    ret[ 1 ] = std::min( ret[ 1 ] , box->get_rhs() );
    }
@@ -3121,7 +3124,11 @@ bool MILPSolver::modification_in_place( const Modification * mod )
  auto bm = memo_cast< const OneVarConstraintMod * >( mod );
  auto row = cm ? memo_cast< const FRowConstraint * >( cm->constraint() )
                : nullptr;
- if( cm && ( ! bm ) && ( ! row ) &&
+ // a OneVarConstraint relaxed or enforced, which changes the bounds of its
+ // column [see relaxed_bound_modification()]
+ auto box = ( cm && ( ! bm ) ) ?
+  memo_cast< const OneVarConstraint * >( cm->constraint() ) : nullptr;
+ if( cm && ( ! bm ) && ( ! row ) && ( ! box ) &&
      ( ! memo_cast< const ConeConstraint * >( cm->constraint() ) ) )
   return( true );
 
@@ -3187,6 +3194,9 @@ bool MILPSolver::modification_in_place( const Modification * mod )
  if( bm )
   return( bounds( static_cast< const OneVarConstraint * >(
 				   bm->constraint() )->get_active_var( 0 ) ) );
+
+ if( box )
+  return( bounds( box->get_active_var( 0 ) ) );
 
  // the sides of a linear row
  if( row ) {
@@ -3318,6 +3328,12 @@ void MILPSolver::guts_of_process_modifications( const p_Mod mod )
   bound_modification( bm );
   return;
   }
+
+ if( auto cm = memo_cast< const ConstraintMod * >( mod ) )
+  if( auto box = memo_cast< OneVarConstraint * >( cm->constraint() ) ) {
+   relaxed_bound_modification( box );
+   return;
+   }
 
  // whether the row has its lhs above its rhs is followed here, for the
  // back-ends that read the change on their own as well
@@ -4003,6 +4019,17 @@ void MILPSolver::const_modification( const ConstraintMod * mod )
               "invalid type of ConstraintMod" ) );
   }
  }  // end( MILPSolver::const_modification )
+
+/*--------------------------------------------------------------------------*/
+
+void MILPSolver::relaxed_bound_modification( OneVarConstraint * con )
+{
+ // both bounds of the column are read again, the relaxed OneVarConstraint
+ // being out of them [see block_bounds()]: the change of both sides of
+ // the OneVarConstraint, which every back-end makes in its own way
+ const OneVarConstraintMod mod( con , RowConstraintMod::eChgBTS , false );
+ bound_modification( & mod );
+ }
 
 /*--------------------------------------------------------------------------*/
 
@@ -6220,7 +6247,8 @@ void MILPSolver::write_dual_solution( const std::vector< double > & pi ,
 
    for( auto b : active_bounds ) {
     b->set_dual( 0 );
-    if( ( b->get_lhs() == var_lb ) && ( b->get_rhs() == var_lb ) ) {
+    if( ( ! b->is_relaxed() ) &&
+	( b->get_lhs() == var_lb ) && ( b->get_rhs() == var_lb ) ) {
      lhs_con = b;
      rhs_con = b;
      }
@@ -6231,6 +6259,8 @@ void MILPSolver::write_dual_solution( const std::vector< double > & pi ,
   else {  // a non-fixed Variable
    for( auto b: active_bounds ) {
     b->set_dual( 0 );
+    if( b->is_relaxed() )  // not a bound of the problem
+     continue;
 
     if( b->get_lhs() >= var_lb ) {
      var_lb = b->get_lhs();

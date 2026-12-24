@@ -608,6 +608,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A relaxed `OneVarConstraint` is no longer a bound of the problem in any
+  `:MILPSolver`: the bounds of its column are those of the `ColVariable`
+  intersected with the ones of the other `OneVarConstraint` on it that are
+  not relaxed, at the load (`block_bounds()`, `get_problem_lb()`,
+  `get_problem_ub()`) and when the `ConstraintMod` that relaxes or
+  enforces it comes, which went unread and now reaches
+  `bound_modification()` of the back-end as a change of both sides
+  (the new protected `relaxed_bound_modification()`), also in place;
+  `write_dual_solution()` gives it a zero dual. The back-ends solved the
+  problem with the relaxed bounds still there (`test_free_rows`)
+
 - `MOSEKMILPSolver` returns `kLowPrecision`, with the primal solution and
   no dual one, when the interior point of a continuous problem stops on
   `MSK_RES_TRM_STALL`, `MSK_RES_TRM_NUMERICAL_PROBLEM` or

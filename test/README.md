@@ -82,8 +82,10 @@ Three testers for the `MILPSolver` module, each registered as a separate
 - `test_free_rows` verifies that each `:MILPSolver` of the build solves
   again, warm and right, a small LP with rows free on both sides after a
   change of the coefficients of other rows, after rows are relaxed and
-  enforced again, and after the free rows get a finite side and lose it,
-  each value being also that of a Solver loaded from scratch.
+  enforced again, after the free rows get a finite side and lose it, and
+  after two bounds on the same variables (one relaxed at the load) are
+  relaxed and enforced again, each value being also that of a Solver
+  loaded from scratch.
 
 - `test_ipm_free_rows` verifies that the interior point of each
   `:MILPSolver` of the build that has one, without presolve, solves right

@@ -2594,7 +2594,8 @@ class MILPSolver : public CDASolver
   *
   * The following two methods retrieve the upper and lower bound for the
   * given variable considering both the Variable bounds and all the active
-  * OneVarConstraints active for that Variable, intersected with the bounds
+  * OneVarConstraints active for that Variable that are not relaxed (a
+  * relaxed one counts as - Inf and + Inf), intersected with the bounds
   * that the solver has and the Block has not [see write_col_bounds()].
   * @{ */
 
@@ -2630,7 +2631,7 @@ class MILPSolver : public CDASolver
 					     const ColVariable & var ) const;
 
  /// the bounds of \p var in the Block: those of its type and of all its
- /// OneVarConstraint, without those in the solver only
+ /// OneVarConstraint that are not relaxed, without those in the solver only
  static std::array< double , 2 > block_bounds( const ColVariable & var );
 
  /// writes in \p st the bounds in the solver only [see write_col_bounds()]
@@ -3068,6 +3069,16 @@ class MILPSolver : public CDASolver
 
  /// handles a bound modification
  virtual void bound_modification( const OneVarConstraintMod * mod );
+
+ /// handles the relaxation or the enforcement of the OneVarConstraint con
+ /** A relaxed OneVarConstraint is not a bound of the problem: its column
+  * has the bounds of its ColVariable intersected with those of the other
+  * OneVarConstraint on it that are not relaxed [see block_bounds()], and
+  * enforcing it again brings its sides back in. The ConstraintMod that
+  * relaxes or enforces \p con is given to bound_modification() as the
+  * change of both its sides, so that every back-end follows it. */
+
+ void relaxed_bound_modification( OneVarConstraint * con );
 
  /// handles a function modification applied to the objective
  virtual void objective_function_modification( const FunctionMod * mod );
