@@ -648,6 +648,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `MILPSolver::compute()` gives back the mutex of the `Solver` (after the
+  lock of the `Block`) also when the back-end throws in
+  `guts_of_compute()`, which left both taken
+
 - The lock of the `Block` is given back on every way out (by the
   `BlockLock` of SMS++): by `MILPSolver::compute()` also when the back-end
   throws, by `check_status()` also when it refuses a `Constraint` or a

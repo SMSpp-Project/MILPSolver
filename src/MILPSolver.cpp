@@ -2778,7 +2778,9 @@ double MILPSolver::set_objective_limit_of( OFValue v )
 
 int MILPSolver::compute( bool changedvars )
 {
- lock();  // lock the Solver mutex
+ // lock the Solver mutex, which is given back however this method is left,
+ // also by an exception of the back-end, after the lock of the Block
+ std::unique_lock< Solver > self( *this );
 
  // the estimate of the optimal value serves this call only, whatever way
  // out it takes [see set_value_estimate()]
@@ -2810,7 +2812,6 @@ int MILPSolver::compute( bool changedvars )
  BlockLock lck( f_Block , f_id , ! may_separate );
  if( ! lck ) {
   sol_status = kBlockLocked;
-  unlock();
   return( kBlockLocked );
   }
 
@@ -2837,7 +2838,6 @@ int MILPSolver::compute( bool changedvars )
   }
  catch( ... ) {
   lck.unlock();
-  unlock();
   throw;
   }
 
@@ -3029,8 +3029,7 @@ int MILPSolver::compute( bool changedvars )
 
  lck.unlock();  // release the write lock at the end
 
- unlock();  // unlock the Solver mutex
- return( sts );
+ return( sts );  // and the Solver mutex goes with self
  }
 
 /*--------------------------------------------------------------------------*/
