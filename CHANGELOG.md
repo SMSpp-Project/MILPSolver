@@ -648,6 +648,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `HiGHSMILPSolver::callback()` throws nothing: an exception of the
+  separation (or of HiGHS), which crossed HiGHS, is kept, HiGHS is asked to
+  stop, and `compute()` throws it again once `Highs_run()` has returned
+
 - `GRBMILPSolver::callback()` throws nothing: an exception of the
   separation (or of Gurobi), which crossed Gurobi, is kept, Gurobi is
   stopped, and `compute()` throws it again once `GRBoptimize()` has returned

@@ -640,6 +640,10 @@ int HiGHSMILPSolver::run_highs( void )
  if( one )
   Highs_setIntOptionValue( highs , "threads" , threads );
 
+ // an exception of the callback, kept there, is thrown again here
+ if( f_cb_failed.exchange( false ) )
+  std::rethrow_exception( std::exchange( f_cb_exception , nullptr ) );
+
  // the iterations of the run, of every algorithm it has used
  for( const char * info : { "simplex_iteration_count" ,
 			    "ipm_iteration_count" ,
@@ -3957,9 +3961,29 @@ void HiGHSMILPSolver::remove_dynamic_bound( const OneVarConstraint * con )
 
 /*--------------------------------------------------------------------------*/
 
-int HiGHSMILPSolver::callback( const int callback_type,
-  const HighsCallbackDataOut* data_out,
-  HighsCallbackDataIn* data_in )
+int HiGHSMILPSolver::callback( const int callback_type ,
+			       const HighsCallbackDataOut * data_out ,
+			       HighsCallbackDataIn * data_in ) noexcept
+{
+ // an exception must not cross HiGHS: the first one is kept, and HiGHS is
+ // asked to stop
+ try {
+  return( guts_of_callback( callback_type , data_out , data_in ) );
+  }
+ catch( ... ) {
+  if( ! f_cb_failed.exchange( true ) )
+   f_cb_exception = std::current_exception();
+  if( data_in )
+   data_in->user_interrupt = 1;
+  return( 1 );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+
+int HiGHSMILPSolver::guts_of_callback( const int callback_type ,
+				       const HighsCallbackDataOut * data_out ,
+				       HighsCallbackDataIn * data_in )
 {
  // main switch: depending on callback_type - - - - - - - - - - - - - - - - -
  // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

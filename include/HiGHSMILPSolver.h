@@ -36,6 +36,9 @@
 /*--------------------------------------------------------------------------*/
 
 #include <array>
+#include <atomic>
+#include <exception>
+#include <mutex>
 
 #include <Highs.h>
 
@@ -719,11 +722,15 @@ void add_mip_starts(
   * IMPORTANT NOTE: At the moment (HiGHS version 1.10) HiGHS developers are
   * still working on enabling user cuts and/or lazy constraints. Thus,
   * this version of the callback simply supports basic checks as upper/lower 
-  * bounds. */
+  * bounds.
+  *
+  * The method throws nothing, since it is called by HiGHS: an exception of
+  * the separation (or of HiGHS) is kept, HiGHS is asked to stop, and the
+  * exception is thrown again by compute() once Highs_run() has returned. */
 
  int callback( const int callback_type,
     const HighsCallbackDataOut* data_out,
-    HighsCallbackDataIn* data_in );
+    HighsCallbackDataIn* data_in ) noexcept;
  
 /** @} ---------------------------------------------------------------------*/
 /*--------------------- PROTECTED PART OF THE CLASS ------------------------*/
@@ -1071,6 +1078,17 @@ void add_mip_starts(
   * Block. Thus, HighsMILPSolver will use this mutex to ensure mutual exclusion
   * of the Highs threads for the critical sections of the callback(). */
  std::mutex f_callback_mutex;
+
+ std::atomic< bool > f_cb_failed{ false };
+ ///< true if callback() has caught an exception, kept in f_cb_exception
+
+ std::exception_ptr f_cb_exception;
+ ///< the first exception caught by callback(), thrown again by compute()
+
+ int guts_of_callback( const int callback_type ,
+		       const HighsCallbackDataOut * data_out ,
+		       HighsCallbackDataIn * data_in );
+ ///< the body of callback(), which may throw
 
  /// the Hessian of the objective, one element per column of the model
  /** HiGHS only takes the Hessian as a whole, so this is the copy that every
