@@ -497,7 +497,8 @@ function Get-PkgName
 # The packages that the manager $Manager installs for the dependencies
 # $Names: those that an installer installs, and those that the manager does
 # not have, are left out, and on msys2 each has the prefix of the
-# environment
+# environment, but a package msys:<name> of the environment MSYS (e.g.,
+# make), which is <name>
 function Get-PkgList
 {
     param([string]$Manager, [string[]]$Names)
@@ -507,7 +508,13 @@ function Get-PkgList
         $p = Get-PkgName $d $Manager
         if ((-not $p) -or ($p -eq '+') -or $p.StartsWith('@')) { continue }
         foreach ($q in $p -split ',') {
-            if ($Manager -eq 'msys2') { $q = "$env:MINGW_PACKAGE_PREFIX-$q" }
+            if ($Manager -eq 'msys2') {
+                if ($q.StartsWith('msys:')) {
+                    $q = $q.Substring(5)
+                } else {
+                    $q = "$env:MINGW_PACKAGE_PREFIX-$q"
+                }
+            }
             $list += $q
         }
     }
