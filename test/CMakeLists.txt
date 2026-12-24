@@ -158,6 +158,13 @@ add_test(NAME test_value_estimate
          COMMAND test_value_estimate
          WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
+# ----- test_rounding ------------------------------------------------------- #
+
+add_milp_test(test_rounding test_rounding.cpp)
+add_test(NAME test_rounding
+         COMMAND test_rounding
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
 # ----- test_free_workspace ------------------------------------------------- #
 
 add_milp_test(test_free_workspace test_free_workspace.cpp)

@@ -25,10 +25,21 @@
 #include <functional>
 #include <limits>
 #include <stdexcept>
+#include <unordered_set>
+
+#include "ConeConstraint.h"
+
+#include "DQuadFunction.h"
+
+#include "FRealObjective.h"
+
+#include "LinearFunction.h"
 
 #include "MILPRelaxationSolver.h"
 
 #include "OneVarConstraint.h"
+
+#include "QuadFunction.h"
 
 /*--------------------------------------------------------------------------*/
 /*------------------------- NAMESPACE AND USING ----------------------------*/
@@ -84,6 +95,8 @@ void MILPRelaxationSolver::set_Block( Block * block )
   f_read = true;
   f_x.clear();
   f_integral = false;
+  f_rounded = false;
+  f_round_x.clear();
   f_pending.reset();
   f_estimates.clear();
   f_unfix.clear();
@@ -136,6 +149,7 @@ void MILPRelaxationSolver::set_par( idx_type par , int value )
    break;
   case( intStrongCands ):    f_rule.set_strong_cands( value ); break;
   case( intBranchEstimate ): f_rule.set_estimate( value ); break;
+  case( intRoundRelaxation ): f_round = ( value != 0 ); break;
   default:                   MILPSolver::set_par( par , value );
   }
  }
@@ -162,6 +176,7 @@ int MILPRelaxationSolver::get_dflt_int_par( idx_type par ) const
   case( intBranchStrategy ): return( eMostFractional );
   case( intStrongCands ):    return( 10 );
   case( intBranchEstimate ): return( 0 );
+  case( intRoundRelaxation ): return( 1 );
   default:                   return( MILPSolver::get_dflt_int_par( par ) );
   }
  }
@@ -174,6 +189,7 @@ int MILPRelaxationSolver::get_int_par( idx_type par ) const
   case( intBranchStrategy ): return( f_rule.get_strategy() );
   case( intStrongCands ):    return( f_rule.get_strong_cands() );
   case( intBranchEstimate ): return( f_rule.get_estimate() );
+  case( intRoundRelaxation ): return( f_round );
   default:                   return( MILPSolver::get_int_par( par ) );
   }
  }
@@ -209,6 +225,7 @@ Solver::idx_type MILPRelaxationSolver::int_par_str2idx(
  if( name == "intBranchStrategy" ) return( intBranchStrategy );
  if( name == "intStrongCands" )    return( intStrongCands );
  if( name == "intBranchEstimate" ) return( intBranchEstimate );
+ if( name == "intRoundRelaxation" ) return( intRoundRelaxation );
  return( MILPSolver::int_par_str2idx( name ) );
  }
 
@@ -217,8 +234,9 @@ Solver::idx_type MILPRelaxationSolver::int_par_str2idx(
 const std::string & MILPRelaxationSolver::int_par_idx2str( idx_type par )
  const
 {
- static const std::array< std::string , 3 > names = {
-  "intBranchStrategy" , "intStrongCands" , "intBranchEstimate" };
+ static const std::array< std::string , 4 > names = {
+  "intBranchStrategy" , "intStrongCands" , "intBranchEstimate" ,
+  "intRoundRelaxation" };
  if( ( par >= intBranchStrategy ) && ( par < intLastAlgParMRS ) )
   return( names[ par - intBranchStrategy ] );
  return( MILPSolver::int_par_idx2str( par ) );
@@ -438,6 +456,10 @@ std::vector< Change * > MILPRelaxationSolver::branch( void )
 void MILPRelaxationSolver::get_true_var_solution( Configuration * solc )
 {
  read_solution();
+ if( ( ! f_integral ) && f_rounded ) {
+  write_var_solution( f_round_x , solc );
+  return;
+  }
  if( ! f_integral )
   return;
  auto x = f_x;
@@ -451,7 +473,7 @@ void MILPRelaxationSolver::get_true_var_solution( Configuration * solc )
 Solution * MILPRelaxationSolver::get_true_solution( Configuration * solc )
 {
  read_solution();
- if( ! f_integral )
+ if( ! ( f_integral || f_rounded ) )
   return( nullptr );
 
  f_Block->lock( this );
@@ -472,6 +494,8 @@ void MILPRelaxationSolver::read_solution( void )
  f_read = true;
  f_x.clear();
  f_integral = false;
+ f_rounded = false;
+ f_round_x.clear();
  f_value = 0;
  if( ! solved( f_status ) )
   return;
@@ -499,12 +523,129 @@ void MILPRelaxationSolver::read_solution( void )
 
  const double tol = get_dbl_par( dblIntFeasTol );
  f_integral = ( f_status == kOK );
+ bool fractional = false;
  for( auto col : v_int_col )
   if( std::abs( f_x[ col ] - std::round( f_x[ col ] ) ) > tol ) {
    f_integral = false;
+   fractional = true;
    break;
    }
+
+ if( fractional && f_round )
+  round_solution();
  }
+
+/*--------------------------------------------------------------------------*/
+
+void MILPRelaxationSolver::round_solution( void )
+{
+ // the rows that the Block separates are not all in the problem
+ if( ( relax_int_vars == 2 ) || CutSepPar )
+  return;
+
+ // each integer variable at the integer nearest to it within its bounds
+ auto x = f_x;
+ std::vector< const ColVariable * > moved;
+ std::array< bool , 2 > con;
+ for( std::size_t k = 0 ; k < v_int_col.size() ; ++k ) {
+  const auto bd = node_bounds( *v_int_var[ k ] , con );
+  const double lo = std::ceil( bd[ 0 ] );
+  const double up = std::floor( bd[ 1 ] );
+  double & xj = x[ v_int_col[ k ] ];
+  const double r = std::round( xj );
+  if( ( lo > up ) || ( ! std::isfinite( r ) ) )
+   return;
+  if( const double c = std::clamp( r , lo , up ) ; c != xj ) {
+   xj = c;
+   moved.push_back( v_int_var[ k ] );
+   }
+  }
+
+ // the value at the point of a LinearFunction or a DQuadFunction (a
+ // QuadFunction included), with the constraints weights of the row c if
+ // any, NaN for another Function or for a Variable that is not a column
+ const double NaN = std::numeric_limits< double >::quiet_NaN();
+ auto at = [ & ]( const Variable * v ) {
+  const int j = index_of_variable( static_cast< const ColVariable * >( v ) );
+  return( ( j >= 0 ) && ( j < int( x.size() ) ) ? x[ j ] : NaN );
+  };
+ auto value = [ & ]( const Function * f , const Constraint * c ) {
+  if( auto lf = memo_cast< const LinearFunction * >( f ) ) {
+   double a = lf->get_constant_term();
+   for( const auto & [ var , coeff ] : lf->get_v_var() )
+    a += ( c && f_cons_weighted ? coeff * constraints_weight( var , c )
+                                : coeff ) * at( var );
+   return( a );
+   }
+  auto df = memo_cast< const DQuadFunction * >( f );
+  if( ! df )
+   return( NaN );
+  double a = df->get_constant_term();
+  for( const auto & el : df->get_v_var() ) {
+   const double xj = at( std::get< 0 >( el ) );
+   a += ( std::get< 1 >( el ) + std::get< 2 >( el ) * xj ) * xj;
+   }
+  if( auto qf = memo_cast< const QuadFunction * >( f ) ) {
+   QuadFunction::v_off_diag_term nd;
+   qf->get_v_nd_var( nd );
+   for( const auto & [ r , s , q ] : nd )
+    a += q * at( qf->get_active_var( r ) ) * at( qf->get_active_var( s ) );
+   }
+  return( a );
+  };
+
+ // the value, first, since one not better than the cutoff is of no use
+ double fv = 0;
+ for( auto qb : v_BFS ) {
+  if( is_objective_excluded( qb ) )
+   continue;
+  auto obj = memo_cast< const FRealObjective * >( qb->get_objective() );
+  if( ( ! obj ) || ( ! obj->get_function() ) )
+   continue;
+  const auto it = f_obj_weight.find( qb );
+  fv += ( it == f_obj_weight.end() ? 1 : it->second ) *
+        value( obj->get_function() , nullptr );
+  }
+ if( ! std::isfinite( fv ) )
+  return;
+ if( f_max ? fv <= get_dbl_par( dblLwCutOff )
+           : fv >= get_dbl_par( dblUpCutOff ) )
+  return;
+
+ // the rows of the problem with a variable that has moved
+ const double eps = get_dbl_par( dblFAccSol );
+ auto scale = []( double v ) {
+  return( std::isfinite( v ) ? std::max( 1.0 , std::abs( v ) ) : 1.0 );
+  };
+ std::unordered_set< const FRowConstraint * > seen;
+ for( auto var : moved )
+  for( Block::Index i = 0 ; i < var->get_num_active() ; ++i ) {
+   auto dep = var->get_active( i );
+   if( auto row = memo_cast< const FRowConstraint * >( dep ) ) {
+    if( row->is_relaxed() || ( index_of_constraint( row ) >= Inf< int >() )
+	|| ( ! seen.insert( row ).second ) )
+     continue;
+    const double a = value( row->get_function() , row );
+    if( std::isnan( a ) )
+     return;
+    const double l = row->get_lhs();
+    const double u = row->get_rhs();
+    if( ( a < l ) && ( l - a > eps * scale( l ) ) )
+     return;
+    if( ( a > u ) && ( a - u > eps * scale( u ) ) )
+     return;
+    }
+   else
+    if( auto cone = memo_cast< const ConeConstraint * >( dep ) )
+     if( ( ! cone->is_relaxed() ) && is_mine( cone->get_Block() ) )
+      return;
+   }
+
+ f_round_x = std::move( x );
+ f_round_value = fv;
+ f_rounded = true;
+
+ }  // end( MILPRelaxationSolver::round_solution )
 
 /*--------------------------------------------------------------------------*/
 

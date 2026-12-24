@@ -157,7 +157,10 @@ class MILPRelaxationChange : public AbstractChange
  * MILPSolver::dblIntFeasTol of an integer in the solution of a kOK solve,
  * the node has a true solution [see has_true_var_solution()], the solution
  * itself with its integer variables rounded, whose value is that of the
- * relaxation, and branch() returns no Change; otherwise branch() returns the
+ * relaxation, and branch() returns no Change. Otherwise, with
+ * intRoundRelaxation, the solution with its integer variables rounded is
+ * a true solution of the node if it is feasible [see round_solution()],
+ * which does not solve the node; and branch() returns the
  * two children of the candidate that intBranchStrategy chooses among the
  * fractional integer variables, the most fractional first [see
  * BranchingRule], the one whose side is nearer to the value of the variable
@@ -222,12 +225,18 @@ class MILPRelaxationSolver : public MILPSolver , public RelaxationSolver ,
   * - intBranchEstimate [0]: whether branch_estimates() gives the estimates
   *   of the children of each branch() [see PseudoCosts]: 0 gives none, and
   *   1 gives those of the pseudocosts, which are learned out of the bounds
-  *   of the children. */
+  *   of the children;
+  *
+  * - intRoundRelaxation [1]: whether a solution of the relaxation with a
+  *   fractional integer variable is rounded into a true solution [see
+  *   round_solution()]: 0 does not, and 1 does. FASTQPARelaxationSolver,
+  *   whose nodes have true solutions of their own, ignores it. */
 
  enum int_par_type_MRS {
   intBranchStrategy = intLastAlgParMILP ,  ///< how the variable is chosen
   intStrongCands ,                         ///< candidates of strong branching
   intBranchEstimate ,                      ///< the estimates of the children
+  intRoundRelaxation ,                     ///< whether the solution is rounded
   intLastAlgParMRS  ///< first allowed new int parameter for derived classes
   };
 
@@ -353,22 +362,27 @@ class MILPRelaxationSolver : public MILPSolver , public RelaxationSolver ,
   return( f_estimates );
   }
 
- /// true if every integer variable is integer in the solution
+ /// true if every integer variable is integer in the solution, or if its
+ /// rounding is feasible [see round_solution()]
  [[nodiscard]] bool has_true_var_solution( void ) override {
   read_solution();
-  return( f_integral );
+  return( f_integral || f_rounded );
   }
 
  /// the value of the true solution for a maximization, - infinity if none
  [[nodiscard]] OFValue get_true_lb( void ) override {
   read_solution();
-  return( f_integral ? f_value : - Inf< OFValue >() );
+  if( f_integral )
+   return( f_value );
+  return( f_rounded ? f_round_value : - Inf< OFValue >() );
   }
 
  /// the value of the true solution for a minimization, + infinity if none
  [[nodiscard]] OFValue get_true_ub( void ) override {
   read_solution();
-  return( f_integral ? f_value : Inf< OFValue >() );
+  if( f_integral )
+   return( f_value );
+  return( f_rounded ? f_round_value : Inf< OFValue >() );
   }
 
  /// writes the true solution, its integer variables rounded, in the Block
@@ -388,8 +402,37 @@ class MILPRelaxationSolver : public MILPSolver , public RelaxationSolver ,
 /*--------------------------------------------------------------------------*/
 
  /// reads the solution of the last compute(), if not read yet: f_x,
- /// f_value, v_int_col, v_int_var and f_integral
+ /// f_value, v_int_col, v_int_var and f_integral, and with
+ /// intRoundRelaxation its rounding [see round_solution()]
  void read_solution( void );
+
+ /// rounds the solution f_x of the relaxation into a true one, if it can
+ /** Each integer variable takes the integer nearest to its value within
+  * its bounds in the node [see node_bounds()], the others keep theirs. The
+  * point is a true solution, in f_round_x with its value in f_round_value
+  * and f_rounded true, if each integer variable has an integer within its
+  * bounds, the value of the point is better than the cutoff (dblUpCutOff
+  * for a minimization, dblLwCutOff for a maximization), and each row of
+  * the problem with a variable whose value changes, which has to be one of
+  * a LinearFunction or of a DQuadFunction (a QuadFunction included), has
+  * its activity \f$ a \f$ within its sides \f$ [ l , u ] \f$ up to
+  * \f[
+  *  \max \{ l - a , a - u , 0 \} \leq \varepsilon \max \{ 1 , | s | \}
+  * \f]
+  * with \f$ \varepsilon \f$ the dblFAccSol of the back-end (its primal
+  * feasibility tolerance) and \f$ s \f$ the side that \f$ a \f$ violates;
+  * the other rows, and the bounds of the continuous variables, are as in
+  * the relaxation. The value is that of the Objective at the point, the
+  * Objective of each sub-Block with its weight [see
+  * MILPSolver::objective_weight()]. There is no true solution if the
+  * Objective has a Function of another type, if an enforced ConeConstraint
+  * has a variable whose value changes (a cone is not checked), or if the
+  * Block separates rows of the problem (intRelaxIntVars == 2 or
+  * intCutSepPar != 0), which the point may violate. The cost is one pass
+  * over the nonzeros of the rows of the variables whose value changes and
+  * over those of the Objective, with no call to the back-end. */
+
+ void round_solution( void );
 
  /// the bound of the node: get_lb() for a minimization, get_ub() for a
  /// maximization
@@ -458,6 +501,13 @@ class MILPRelaxationSolver : public MILPSolver , public RelaxationSolver ,
  OFValue f_value = 0;        ///< the value of the solution
  std::vector< double > f_x;  ///< the solution, by column, if any
  bool f_integral = false;    ///< whether it is a true one
+
+ // its rounding [see round_solution()]
+
+ bool f_round = true;               ///< the value of intRoundRelaxation
+ bool f_rounded = false;            ///< whether it is a true solution
+ OFValue f_round_value = 0;         ///< its value
+ std::vector< double > f_round_x;   ///< the point, by column
 
  /// the branching of the Change applied last, whose child the next
  /// compute() solves [see MILPRelaxationChange]

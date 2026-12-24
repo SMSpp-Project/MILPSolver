@@ -115,6 +115,14 @@ Three testers for the `MILPSolver` module, each registered as a separate
   after the wrong one only; a wrong end on the side of the bound, with the
   other infinite, is not used.
 
+- `test_rounding` verifies the rounding of the solution of the relaxation
+  (`intRoundRelaxation` of `MILPRelaxationSolver`) on two small MIQPs whose
+  relaxation has a fractional integer variable, with each `:MILPSolver` of
+  `MILPPar-round.txt`: the rounding is a true solution, of the exact value,
+  when it is feasible, there is none when it violates a row, with the
+  rounding off or with a cutoff that it does not beat, and the node is
+  branched upon in all cases.
+
 - `test_daqp_reuse` verifies that a `DAQPMILPSolver` that gives each new
   problem to its workspace already set up solves it as one that sets DAQP
   up again (`QPPar-reuse.txt`), after rows added, a row outside the working

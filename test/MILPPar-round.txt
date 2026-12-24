@@ -1,0 +1,51 @@
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - MILPPar-round.txt - - - - - - - - - - - - - - -
+#
+# A txt description of a BlockSolverConfig for the MIPs of test_rounding,
+# attaching each :MILPSolver three times: rounding the solution of the
+# relaxation [see LPCfg-round.txt], not rounding it [see
+# LPCfg-round-off.txt], and with a cutoff that the rounding does not beat
+# [see LPCfg-round-cutoff.txt]
+#
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+BlockSolverConfig     # exact type of the Configuration object
+
+1  # the BlockSolverConfig is a "differential" one: values are being set
+
+12  # number of (the names of) Solver in this BlockSolverConfig
+
+# now all the names of the Solver - - - - - - - - - - - - - - - - - - - - - -
+CPXMILPSolver    # name of Solver, if it is in the build
+GRBMILPSolver    # name of Solver, if it is in the build
+HiGHSMILPSolver  # name of Solver, if it is in the build
+SCIPMILPSolver   # name of Solver, if it is in the build
+CPXMILPSolver    # name of Solver, if it is in the build
+GRBMILPSolver    # name of Solver, if it is in the build
+HiGHSMILPSolver  # name of Solver, if it is in the build
+SCIPMILPSolver   # name of Solver, if it is in the build
+CPXMILPSolver    # name of Solver, if it is in the build
+GRBMILPSolver    # name of Solver, if it is in the build
+HiGHSMILPSolver  # name of Solver, if it is in the build
+SCIPMILPSolver   # name of Solver, if it is in the build
+
+12  # number of ComputeConfig in this BlockSolverConfig
+
+# now all the ComputeConfig - - - - - - - - - - - - - - - - - - - - - - - - -
+*LPCfg-round.txt
+*LPCfg-round.txt
+*LPCfg-round.txt
+*LPCfg-round.txt
+*LPCfg-round-off.txt
+*LPCfg-round-off.txt
+*LPCfg-round-off.txt
+*LPCfg-round-off.txt
+*LPCfg-round-cutoff.txt
+*LPCfg-round-cutoff.txt
+*LPCfg-round-cutoff.txt
+*LPCfg-round-cutoff.txt
+
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - END MILPPar-round.txt - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
