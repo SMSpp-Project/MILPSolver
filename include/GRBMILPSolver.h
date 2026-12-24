@@ -1089,15 +1089,10 @@ void add_mip_starts(
  /// update, numbered as before it [see grb_col()]
  mutable std::vector< int > f_del_shift;
 
- /// a_i - i for the GUROBI columns a_0 < a_1 < ... of the auxiliary
- /// variables, ranged and quadratic, valid if f_aux_valid
+ /// a_i - i for the GUROBI columns a_0 < a_1 < ... of the slacks of the
+ /// ranged rows, valid if f_aux_valid
  mutable std::vector< int > f_aux_shift;
  mutable bool f_aux_valid = false;
-
- /// for each static row, the number of quadratic rows with no linear part
- /// before it, valid if f_qskip_valid
- mutable std::vector< int > f_qskip;
- mutable bool f_qskip_valid = false;
 
  bool f_callback_set;  // true if the callback has been set
 
@@ -1272,36 +1267,47 @@ void add_mip_starts(
  // the vector of pair ( ranged constraint - axiliary variable )
  std::vector<std::pair < int , int >> map_rng_con_aux_var;
 
- /* In GRBMILPSolver we handle quadratic constraints like 
-  * q x + x^T Q x <= q_0 by considering different scenarios:
-  *
-  *  - if q is null, then we simply add the constraint x^T Q x <= q_0
-  *
-  *  - otherwise, we build two separate constraint: q x + v <= q_0 
-  *    and v >= x^T Q x, with v being an auxiliary variable. This is 
-  *    because GUROBI does not allow to directly modify quadratic 
-  *    constraints. Thus, we will need to store for each quadratic constraint 
-  *    the GUROBI index of relative auxiliary variable and constraint being 
-  *    built. To achieve this goal we will use two auxiliary vectors 
-  *    grb_quad_var_aux and grb_quad_con_aux, with length equal to the 
-  *    number of rows and value -1 for linear constraint. In the vector
-  *    grb_idx_aux_qvar we will simply keep track of the indices of 
-  *    auxiliary variables built for this pourpose.
-  *
-  * NOTE: The set of indices of quadratic and linear rows are disjoint. 
-  * For this reason, if the n-th constraint is quadratic, we will store 
-  * in grb_quad_con_aux[n] the index of the quadratic constraint in the
-  * relative set. */
-  std::vector< int > grb_quad_var_aux;
-  std::vector< int > grb_quad_con_aux;
-  std::vector< int > grb_idx_aux_qvar; // Need to be sorted
+ /// the quadratic constraint of GUROBI of each row, -1 if linear
+ /** A row \f$ q x + x^\top Q x \f$ with \f$ Q \neq 0 \f$ is one quadratic
+  * constraint of GUROBI, with its linear part, and no linear row [see
+  * grb_add_qrow()]; a row of a (D)QuadFunction with \f$ Q = 0 \f$ is a
+  * linear row. The vector is as long as the rows, or empty if no row has
+  * been quadratic. */
+ std::vector< int > grb_qcon;
+
+ /// the rows that are quadratic constraints of GUROBI, in increasing order
+ std::vector< int > grb_qrows;
+
+ /// the number of quadratic constraints of GUROBI
+ int grb_nqcon = 0;
 
  /// true if row i is a quadratic constraint
  /** After load_problem() the base representation, q_part included, is gone
   * [see MILPSolver::clear_problem()], and what is left is this. */
  bool is_quad_row( int i ) const {
-  return( ( i < int( grb_quad_con_aux.size() ) ) &&
-          ( grb_quad_con_aux[ i ] != -1 ) );
+  return( ( i < int( grb_qcon.size() ) ) && ( grb_qcon[ i ] != -1 ) );
+  }
+
+ /// the quadratic row \p row, of sides \p sense and \p rhs, given to GUROBI
+ /** Its linear part \p lind , \p lval and its \f$ Q \f$ \p q are in the
+  * columns of MILPSolver [see MILPSolver::read_quad_row()]; it becomes the
+  * last quadratic constraint of GUROBI. Throws std::invalid_argument if
+  * GUROBI refuses it. */
+ void grb_add_qrow( int row , const std::vector< int > & lind ,
+                    const std::vector< double > & lval ,
+                    const std::map< mat_indices , double > & q , char sense ,
+                    double rhs , const char * name = nullptr );
+
+ /// \p x, of the columns of MILPSolver, out of \p xg, of those of GUROBI
+ /** These are the columns of MILPSolver with the slacks of the ranged rows
+  * among them [see map_rng_con_aux_var]. */
+ void grb_to_cols( const std::vector< double > & xg ,
+                   std::vector< double > & x ) const;
+
+ /// the sense of GUROBI of the sense \p s of MILPSolver
+ static char grb_sense( char s ) {
+  return( ( s == 'L' ) ? GRB_LESS_EQUAL : ( s == 'G' ) ? GRB_GREATER_EQUAL :
+          ( s == 'E' ) ? GRB_EQUAL : s );
   }
 
  // last static ranged constraint added
@@ -1400,13 +1406,6 @@ void add_mip_starts(
  // get the right Configuration for ci = 0, 1, 2
  Configuration * get_cfg( Index ci ) const;
 
- /** Create the structures used to provide the quadratic matrix for the
- * constraint of index row to Gurobi. */
- void generate_qcon_matrix( std::vector< int > & qidx1 ,
-			  std::vector< int > & qidx2 ,
-			  std::vector< double > & qcoeff ,
-        Index row ,
-        bool lin_null );
 
 /*--------------------------------------------------------------------------*/
  /// tells the factory how to know whether the library of Gurobi is there

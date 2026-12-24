@@ -366,6 +366,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `GRBMILPSolver` gives Gurobi each quadratic row q x + x^T Q x as one
+  quadratic constraint with its linear part, rather than as the linear row
+  q x + v with the quadratic constraint v >= x^T Q x on an auxiliary
+  column v: the columns of Gurobi are those of `MILPSolver` with the slacks
+  of the ranged rows only, a quadratic row has no linear row, and its dual
+  is the one of its quadratic constraint (`GRB_DBL_ATTR_QCPI`), equal to
+  that of the linear row it had; a change of a quadratic row loads the
+  problem again as before
+
 - `CPXMILPSolver` keeps the auxiliary column v of each quadratic row
   (q x + v <= q_0 with v >= x^T Q x) among the columns it reserves at the
   load, one per quadratic row, after the static ones: the indices of the
