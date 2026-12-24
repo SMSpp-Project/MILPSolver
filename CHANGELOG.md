@@ -36,8 +36,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `GRBMILPSolverAPI.h`, written from the reference manual and checked
   against the header of Gurobi by `test_grb_api` where Gurobi is
   installed, and the library is looked for in `SMSpp_GUROBI_LIBRARY`,
-  `GUROBI_HOME`, `CONDA_PREFIX`, the directories of the installers of
-  Gurobi and those of the system. Where it is not found,
+  `GUROBI_HOME` (the directory of the platform), `GUROBI_ROOT` (the one
+  that holds it, which `tools/install_milp_backends.sh` writes),
+  `CONDA_PREFIX`, the directories of the installers of Gurobi, the
+  `gurobi*` of the home directory and those of the system. Where it is not
+  found,
   `Solver::has_Solver()` answers false for `GRBMILPSolver` (by
   `SMSpp_set_usable()` of SMS++) and constructing one throws
   `std::runtime_error` with the files tried, which `test_grb_runtime`

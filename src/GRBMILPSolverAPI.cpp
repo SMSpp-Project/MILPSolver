@@ -72,12 +72,29 @@ void add_env_dirs( std::vector< std::string > & dirs , const char * var ,
  }
 
 /*--------------------------------------------------------------------------*/
-/// the directories in which the installers of Gurobi put the library:
-/// <root>/gurobi<version>/<platform>/{lib,bin}, the most recent first
+/// the directories of the library in a directory of Gurobi, the one that
+/// holds that of the platform: <dir>/<platform>/{lib,bin}
+
+void add_platform_dirs( std::vector< std::string > & dirs ,
+			const fs::path & dir ) {
+ for( const char * p : { "linux64" , "armlinux64" , "macos_universal2" ,
+			 "win64" } )
+  for( const char * s : { "lib" , "bin" } )
+   dirs.push_back( ( dir / p / s ).string() );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the directories in which the installers of Gurobi, and that of
+/// MILPSolver where it cannot write in the system, put the library:
+/// <root>/gurobi*/<platform>/{lib,bin}, the most recent first
 
 void add_install_dirs( std::vector< std::string > & dirs ) {
- for( const char * root : { "/opt" , "/Library" , "C:/" ,
-			    "C:/Program Files" } ) {
+ std::vector< std::string > roots = { "/opt" , "/Library" , "C:/" ,
+				      "C:/Program Files" };
+ for( const char * var : { "HOME" , "USERPROFILE" } )
+  if( const char * v = std::getenv( var ) ; v && *v )
+   roots.emplace_back( v );
+ for( const auto & root : roots ) {
   std::error_code ec;
   std::vector< fs::path > found;
   for( fs::directory_iterator it( root , ec ) , end ;
@@ -86,10 +103,7 @@ void add_install_dirs( std::vector< std::string > & dirs ) {
     found.push_back( it->path() );
   std::sort( found.rbegin() , found.rend() );
   for( const auto & g : found )
-   for( const char * p : { "linux64" , "armlinux64" , "macos_universal2" ,
-			   "win64" } )
-    for( const char * s : { "lib" , "bin" } )
-     dirs.push_back( ( g / p / s ).string() );
+   add_platform_dirs( dirs , g );
   }
  }
 
@@ -118,6 +132,8 @@ bool load( std::string & error )
 
  std::vector< std::string > dirs;
  add_env_dirs( dirs , "GUROBI_HOME" , { "lib" , "bin" } );
+ if( const char * d = std::getenv( "GUROBI_ROOT" ) ; d && *d )
+  add_platform_dirs( dirs , d );
  add_env_dirs( dirs , "CONDA_PREFIX" , { "lib" , "Library/bin" } );
  add_install_dirs( dirs );
 
@@ -126,7 +142,8 @@ bool load( std::string & error )
  if( ! lib ) {
   why = "no library of Gurobi " + std::to_string( GRBFirstMajor ) + " to "
    + std::to_string( GRBLastMajor ) + " found (tried " + tried +
-   "): install Gurobi and set GUROBI_HOME, or set SMSpp_GUROBI_LIBRARY to "
+   "): install Gurobi and set GUROBI_HOME (its directory of the platform) "
+   "or GUROBI_ROOT (the one that holds it), or set SMSpp_GUROBI_LIBRARY to "
    "the file of its library";
   error = why;
   return( false );

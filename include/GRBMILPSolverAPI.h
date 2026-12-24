@@ -334,14 +334,21 @@ namespace SMSpp_di_unipi_it::GRBMILPSolverAPI {
  *
  * - the file in the environment variable SMSpp_GUROBI_LIBRARY, if any;
  *
- * - the directories lib and bin of GUROBI_HOME;
+ * - the directories lib and bin of GUROBI_HOME, the directory of the
+ *   platform, e.g., /opt/gurobi1300/linux64, as Gurobi says;
+ *
+ * - those of the platform in GUROBI_ROOT, the directory that holds it,
+ *   e.g., /opt/gurobi, as the find module of Gurobi and the installer of
+ *   MILPSolver say;
  *
  * - the directories lib and Library/bin of CONDA_PREFIX, where the
  *   package gurobi of conda puts it;
  *
  * - those in which the system looks for the libraries of a program;
  *
- * - those in which the installers of Gurobi put it.
+ * - those in which the installers of Gurobi put it, and the gurobi* of
+ *   HOME (or USERPROFILE), where the installer of MILPSolver puts it when
+ *   it cannot write in the system.
  *
  * Returns true if all the functions are there and the version is one that
  * GRBMILPSolver supports, otherwise false with what went wrong in error.

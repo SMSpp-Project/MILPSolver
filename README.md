@@ -235,9 +235,13 @@ SMS++ lists. What follows is about building it yourself.
   there, where `Solver::has_Solver()` answers false for it and
   constructing it throws `std::runtime_error` saying so. The
   library is looked for in the file of `SMSpp_GUROBI_LIBRARY`, in `lib`
-  and `bin` of `GUROBI_HOME`, in `lib` and `Library/bin` of `CONDA_PREFIX`
-  (e.g., the package `gurobi` of the channel of Gurobi), in those of the
-  installers of Gurobi, and where the system looks for libraries; the
+  and `bin` of `GUROBI_HOME` (the directory of the platform, as Gurobi
+  says), in those of the platform in `GUROBI_ROOT`, in `lib` and
+  `Library/bin` of `CONDA_PREFIX` (e.g., the package `gurobi` of the
+  channel of Gurobi), in those of the installers of Gurobi and in the
+  `gurobi*` of the home directory (where `tools/install_milp_backends.sh`
+  puts it when it cannot write in the system), and where the system looks
+  for libraries; the
   parameters are those of Gurobi 14.0.0, a parameter that the version
   found does not have being ignored with a warning
 
