@@ -2957,10 +2957,18 @@ int MILPSolver::compute( bool changedvars )
    get_var_solution( nullptr );
 
    // call the Block's separator; new dynamic Constraint reach this Solver
-   // as BlockModAdd< FRowConstraint > queued in v_mod
-   auto nM = v_mod.size();
+   // as BlockModAdd< FRowConstraint > queued in v_mod, whose length is read
+   // under its active lock, since add_Modification() may come from any
+   // thread; a queue shorter than before has been cleared by an
+   // NBModification, and all it holds is new
+   auto queued = [ this ]() {
+    FlagLock mod_lck( f_mod_lock );
+    return( v_mod.size() );
+    };
+   const auto nM = queued();
    f_Block->generate_dynamic_constraints();
-   auto new_mods = v_mod.size() - nM;
+   const auto nN = queued();
+   const auto new_mods = ( nN >= nM ) ? nN - nM : nN;
 
    if( log_verb >= 2 ) {
     f_log->precision( 10 );

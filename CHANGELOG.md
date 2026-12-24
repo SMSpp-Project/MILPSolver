@@ -648,6 +648,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `MILPSolver::compute()` with `intRelaxIntVars` = 2 reads the length
+  of the queue of the `Modification` under its active lock in the loop of
+  the separation, as `separate_in_callback()` does, and a queue that an
+  `NBModification` has cleared counts as all new
+
 - `MILPSolver::separate_in_callback()` reads the queue of the `Modification`
   under its active lock (a `FlagLock`), and counts it rather than keeping an
   iterator: `add_Modification()` may come from any thread, also one that
