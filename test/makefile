@@ -21,7 +21,7 @@ NAMES = test_batch_fix test_certificate test_cone test_cutoff_status \
 	test_objective_sum test_outside_vars test_qcp_dual test_qp \
 	test_quad_modify test_quad_row_modify \
 	test_pump_time test_reduced_costs test_reserved test_rounding \
-	test_safe_bound_rc test_stopped_bounds \
+	test_safe_bound_rc test_shared_objective test_stopped_bounds \
 	test_value_estimate test_variable_op
 
 # GRBMILPSolver opening Gurobi when it is used [see test_grb_runtime.cpp],
@@ -228,6 +228,9 @@ $(DIR)/test_foreign_branching: $(MOBJ) $(DIR)/test_foreign_branching.o
 
 $(DIR)/test_safe_bound_rc: $(MOBJ) $(DIR)/test_safe_bound_rc.o
 	$(CC) -o $@ $(DIR)/test_safe_bound_rc.o $(MOBJ) $(MLIB) $(SW)
+
+$(DIR)/test_shared_objective: $(MOBJ) $(DIR)/test_shared_objective.o
+	$(CC) -o $@ $(DIR)/test_shared_objective.o $(MOBJ) $(MLIB) $(SW)
 
 $(DIR)/test_stopped_bounds: $(MOBJ) $(DIR)/test_stopped_bounds.o
 	$(CC) -o $@ $(DIR)/test_stopped_bounds.o $(MOBJ) $(MLIB) $(SW)

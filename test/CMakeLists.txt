@@ -151,6 +151,13 @@ add_test(NAME test_foreign_branching
          COMMAND test_foreign_branching
          WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
+# ----- test_shared_objective ----------------------------------------------- #
+
+add_milp_test(test_shared_objective test_shared_objective.cpp)
+add_test(NAME test_shared_objective
+         COMMAND test_shared_objective
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
 # ----- test_free_rows ------------------------------------------------------ #
 
 add_milp_test(test_free_rows test_free_rows.cpp)

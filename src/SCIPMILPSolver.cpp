@@ -1460,40 +1460,31 @@ void SCIPMILPSolver::objective_function_modification( const FunctionMod * mod )
    
   }
 
-  if( auto qf = memo_cast< const DQuadFunction * >( f ) ) {
+  if( memo_cast< const DQuadFunction * >( f ) ) {
    // quadratic objective function
 
-   Subset idxs;
-   if( auto modlr = memo_cast< const C05FunctionModLinRngd * >( modl ) )
-    idxs = qf->map_index( modl->vars() , modlr->range() );
-   else
-    if( auto modls = memo_cast< const C05FunctionModLinSbst * >( modl ) )
-     idxs = qf->map_index( modl->vars() , modls->subset() );
-    else
-     throw( std::logic_error(
+   if( ( ! memo_cast< const C05FunctionModLinRngd * >( modl ) ) &&
+       ( ! memo_cast< const C05FunctionModLinSbst * >( modl ) ) )
+    throw( std::logic_error(
                 "SCIPMILPSolver: unknown type of C05FunctionModLinRngd" ) );
 
-   auto idxit = idxs.begin();
-   
    // we exploit the delta() vector of C05FunctionModLin, giving the difference
    // between the new and the old value of the linear coefficient, to update
    // the objective values without having to recompute them: since they are
    // (potentially) a sum of terms, recomputing them would require fetching
-   // back all the terms, while the delta() can just be applied to the sum.
+   // back all the terms, while the delta() can just be applied to the sum,
+   // every one in queue order, also that of a Variable that a later
+   // Modification has removed from the Function.
    // NOTE: in SCIPMILPSolver, we can use the SCIP function SCIPaddVarObj()
    // to simply add the delta() coefficient to the previous objective value of
-   // a variable (i.e. no need of retrieveing the old one). 
+   // a variable (i.e. no need of retrieveing the old one).
    for( Block::Index i = 0 ; i < modl->vars().size() ; ++i ) {
     auto var = static_cast< const ColVariable * >( modl->vars()[ i ] );
 
-    if( auto idx = *(idxit++) ; idx < Inf< Index >() ) {
-     int vidx = index_of_variable( var );
-     
-     // Update new coefficient
+    if( int vidx = index_of_variable( var ) ; vidx < Inf< int >() )
      SCIP_CALL_ABORT( SCIPaddVarObj( scip , vars[ vidx ] ,
                                      w * modl->delta()[ i ] ) );
-     }
-   }
+    }
    return;
    
   }
@@ -1557,35 +1548,33 @@ void SCIPMILPSolver::objective_function_modification( const FunctionMod * mod )
   // old value of both linear and quadratic coefficient, to update the
   // objective values without having to recompute them: since they are
   // (potentially) a sum of terms, recomputing them would require fetching
-  // back all the terms, while the delta() can just be applied to the sum
-  const auto apply = [ & ]( const Subset & idxs , const auto & mod_vars ,
+  // back all the terms, while the delta() can just be applied to the sum;
+  // every delta is applied in queue order, also that of a Variable that a
+  // later Modification still in the queue has removed from the Function,
+  // whose removal takes away the coefficients it has then
+  const auto apply = [ & ]( const auto & mod_vars ,
                             const auto & delta_coeff ) {
-   auto idxit = idxs.begin();
    auto dcoeffit = delta_coeff.begin();
    for( auto v : mod_vars ) {
-    if( auto idx = *(idxit++) ; idx < Inf< Index >() ) {
-     auto vidx = index_of_variable( static_cast< const ColVariable * >( v ) );
-     if( vidx < Inf< int >() ) {
-      SCIP_CALL_ABORT( SCIPaddVarObj( scip , vars[ vidx ] ,
-                                      w * std::get< 0 >( *dcoeffit ) ) );
-      diagonal( vars[ vidx ] , w * std::get< 1 >( *dcoeffit ) );
-      }
+    auto vidx = index_of_variable( static_cast< const ColVariable * >( v ) );
+    if( vidx < Inf< int >() ) {
+     SCIP_CALL_ABORT( SCIPaddVarObj( scip , vars[ vidx ] ,
+                                     w * std::get< 0 >( *dcoeffit ) ) );
+     diagonal( vars[ vidx ] , w * std::get< 1 >( *dcoeffit ) );
      }
-    ++dcoeffit;  // whether or not the Variable is still there
+    ++dcoeffit;
     }
    if( ! qvar1.empty() )
     create_new_qobj( qvar1 , qvar2 , qcoeffs );
    };
 
   if( auto modlr = memo_cast< const DQuadFunctionModRngd * >( modl ) ) {
-   apply( fqf->map_index( modlr->vars() , modlr->range() ) ,
-          modlr->vars() , modlr->delta() );
+   apply( modlr->vars() , modlr->delta() );
    return;
    }
 
   if( auto modls = memo_cast< const DQuadFunctionModSbst * >( modl ) ) {
-   apply( fqf->map_index( modls->vars() , modls->subset() ) ,
-          modls->vars() , modls->delta() );
+   apply( modls->vars() , modls->delta() );
    return;
    }
 
@@ -1845,16 +1834,33 @@ void SCIPMILPSolver::objective_fvars_modification(
   return;
   }
 
- // a Variable leaving a quadratic Objective has its coefficients set to 0,
- // the term v*v staying in the sum of obj_aux_con with coefficient 0, where
- // it is found if v comes back; the terms x_i x_j with i != j are left as
- // they are, the Modification only reaching the diagonal
+ // a Variable leaving a quadratic Objective loses the coefficients that
+ // the Function of mod gives it [see removal_deltas()], keeping those of
+ // the other Objective, or, when mod does not carry them, takes those of
+ // the objective as it is [see objective_coefficients()]; the term v*v
+ // stays in the sum of obj_aux_con, where it is found if v comes back, and
+ // the terms x_i x_j with i != j are left as they are, the Modification
+ // only reaching the diagonal
  const auto remove_vars = [ & ]( void ) {
-  for( auto v : mod->vars() ) {
-   auto var = static_cast< const ColVariable * >( v );
+  for( Block::Index i = 0 ; i < mod->vars().size() ; ++i ) {
+   auto var = static_cast< const ColVariable * >( mod->vars()[ i ] );
    if( auto idx = index_of_variable( var ) ; idx < Inf< int >() ) {
-    SCIP_CALL_ABORT( SCIPchgVarObj( scip , vars[ idx ] , 0 ) );
-    chg_qobj_coef( vars[ idx ] , vars[ idx ] , 0 , false );
+    const auto d = removal_deltas( mod , i );
+    if( std::isnan( d[ 0 ] ) || std::isnan( d[ 1 ] ) ) {
+     const auto c = objective_coefficients( * var );
+     SCIP_CALL_ABORT( SCIPchgVarObj( scip , vars[ idx ] , c[ 0 ] ) );
+     chg_qobj_coef( vars[ idx ] , vars[ idx ] , - c[ 1 ] , false );
+     continue;
+     }
+    const double oldval = SCIPvarGetObj( vars[ idx ] );
+    double newval = oldval + d[ 0 ];
+    if( std::abs( newval ) <= obj_removal_tol *
+                              std::max( { 1.0 , std::abs( oldval ) ,
+                                          std::abs( d[ 0 ] ) } ) )
+     newval = 0;
+    SCIP_CALL_ABORT( SCIPchgVarObj( scip , vars[ idx ] , newval ) );
+    if( d[ 1 ] != 0 )
+     chg_qobj_coef( vars[ idx ] , vars[ idx ] , - d[ 1 ] , true );
     }
    }
   };
@@ -1924,8 +1930,11 @@ void SCIPMILPSolver::objective_fvars_modification(
   for( Block::Index i = 0 ; i < mod->vars().size() ; ++i ) {
    auto var = static_cast< const ColVariable * >( mod->vars()[ i ] );
    if( auto idx = index_of_variable( var ) ; idx < Inf< int >() ) {
+    // added to the coefficient of the other Objective that have the
+    // Variable [see objective_coefficients()]
     SCIP_CALL_ABORT( SCIPchgVarObj( scip , vars[ idx ] ,
-                                    w * modq->coeff()[ i ].first ) );
+				    SCIPvarGetObj( vars[ idx ] ) +
+				    w * modq->coeff()[ i ].first ) );
     chg_qobj_coef( vars[ idx ] , vars[ idx ] ,
                    - w * modq->coeff()[ i ].second , true );
     }
@@ -3359,7 +3368,13 @@ void SCIPMILPSolver::chg_qobj_coef( SCIP_VAR * v1 , SCIP_VAR * v2 ,
      it != qobj_pos.end() ) {
   // the coefficient is written in the sum, where a 0 stays
   auto & coef = SCIPgetCoefsExprSum( qexpr )[ it->second ];
-  const double nc = delta ? coef + c : c;
+  double nc = delta ? coef + c : c;
+  // a sum that brings the coefficient back to 0 up to the rounding is 0: a
+  // residue is enough to make a convex objective look not convex
+  const double eps = 64 * std::numeric_limits< double >::epsilon();
+  if( delta && ( std::abs( nc ) <=
+                 eps * std::max( std::abs( coef ) , std::abs( c ) ) ) )
+   nc = 0;
   if( nc == coef )
    return;
   coef = nc;

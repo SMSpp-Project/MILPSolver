@@ -2163,6 +2163,64 @@ double MILPSolver::objective_weight( const Function * f ) const
 
 /*--------------------------------------------------------------------------*/
 
+std::array< double , 2 > MILPSolver::objective_coefficients(
+					      const ColVariable & var ) const
+{
+ std::array< double , 2 > c = { 0 , 0 };
+ for( auto * i : var.active_stuff() ) {
+  auto obj = memo_cast< const FRealObjective * >( i );
+  if( ( ! obj ) ||
+      ( ! BFS_set.count( const_cast< Block * >( obj->get_Block() ) ) ) ||
+      is_objective_excluded( obj->get_Block() ) )
+   continue;
+  auto f = obj->get_function();
+  const double w = objective_weight( f );
+  if( auto lf = memo_cast< const LinearFunction * >( f ) ) {
+   const auto k = lf->is_active( & var );
+   if( k < lf->get_num_active_var() )
+    c[ 0 ] += w * lf->get_coefficient( k );
+   }
+  else
+   if( auto qf = memo_cast< const DQuadFunction * >( f ) ) {
+    const auto k = qf->is_active( & var );
+    if( k < qf->get_num_active_var() ) {
+     c[ 0 ] += w * qf->get_linear_coefficient( k );
+     c[ 1 ] += w * qf->get_quadratic_coefficient( k );
+     }
+    }
+  }
+ return( c );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+std::array< double , 2 > MILPSolver::removal_deltas(
+			      const FunctionModVars * mod , Block::Index k ) const
+{
+ constexpr double NaN = std::numeric_limits< double >::quiet_NaN();
+ std::array< double , 2 > d = { NaN , NaN };
+ const double w = objective_weight( mod->function() );
+ const bool quad = memo_cast< const DQuadFunction * >( mod->function() );
+ if( auto r = memo_cast< const C05FunctionModVarsRngd * >( mod ) ) {
+  if( r->has_linear_delta() )
+   d[ 0 ] = w * r->linear_delta()[ k ];
+  if( auto qr = memo_cast< const DQuadFunctionModVarsRngd * >( mod ) )
+   d[ 1 ] = w * qr->quadratic_delta()[ k ];
+  }
+ else
+  if( auto b = memo_cast< const C05FunctionModVarsSbst * >( mod ) ) {
+   if( b->has_linear_delta() )
+    d[ 0 ] = w * b->linear_delta()[ k ];
+   if( auto qb = memo_cast< const DQuadFunctionModVarsSbst * >( mod ) )
+    d[ 1 ] = w * qb->quadratic_delta()[ k ];
+   }
+ if( ! quad )
+  d[ 1 ] = 0;  // a linear Function has no quadratic coefficient
+ return( d );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 void MILPSolver::refresh_weights( void )
 {
  // the weight of the Objective of each Block of v_BFS, the product along

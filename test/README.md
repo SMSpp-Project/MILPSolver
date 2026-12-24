@@ -275,6 +275,13 @@ Three testers for the `MILPSolver` module, each registered as a separate
   the load or added, or in a cone added, must make the problem refused at
   each `compute()` until the row or the cone is removed.
 
+- `test_shared_objective` verifies that each `:MILPSolver` of the build
+  that solves a convex QP (`QPPar-shared.txt`) sums the coefficients of a
+  `ColVariable` that is in the `DQuadFunction` of the `Objective` of two
+  `Block`, when those of one of them change and when it leaves that
+  `Objective` and comes back, also right after a change of them, with no
+  solve in between.
+
 - `test_fail_feas` verifies that a `:MILPSolver` whose solver ends a MIP
   with a solution and no accuracy promise answers `kLowPrecision` with that
   solution: `CPXMILPSolver` when CPLEX stops the search for an error

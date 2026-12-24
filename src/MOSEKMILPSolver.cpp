@@ -1949,29 +1949,26 @@ void MOSEKMILPSolver::objective_function_modification(
    return;
    }
 
-  if( auto qf = memo_cast< const DQuadFunction * >( f ) ) {
-   Subset idxs;
-   if( auto modlr = memo_cast< const C05FunctionModLinRngd * >( modl ) )
-    idxs = qf->map_index( modl->vars() , modlr->range() );
-   else
-    if( auto modls = memo_cast< const C05FunctionModLinSbst * >( modl ) )
-     idxs = qf->map_index( modl->vars() , modls->subset() );
-    else
-     throw( std::logic_error(
-                "MOSEKMILPSolver: unknown type of C05FunctionModLin" ) );
+  if( memo_cast< const DQuadFunction * >( f ) ) {
+   if( ( ! memo_cast< const C05FunctionModLinRngd * >( modl ) ) &&
+       ( ! memo_cast< const C05FunctionModLinSbst * >( modl ) ) )
+    throw( std::logic_error(
+               "MOSEKMILPSolver: unknown type of C05FunctionModLin" ) );
 
+   // as for a LinearFunction, queued deltas are applied even if a later
+   // Modification has removed the Variable from the live Function, whose
+   // removal then takes away its coefficient as it was [see
+   // removal_deltas()]; a Variable that is not a column has nothing to
+   // change
    std::vector< int > cidx;
    std::vector< double > delta;
-   auto idxit = idxs.begin();
    for( Block::Index i = 0 ; i < modl->vars().size() ; ++i )
-    if( *( idxit++ ) < Inf< Index >() )
-     // a Variable no longer in the model has no column to change
-     if( auto c = index_of_variable(
-                   static_cast< const ColVariable * >( modl->vars()[ i ] ) ) ;
-         c < Inf< int >() ) {
-      cidx.push_back( c );
-      delta.push_back( w * modl->delta()[ i ] );
-      }
+    if( auto c = index_of_variable(
+                  static_cast< const ColVariable * >( modl->vars()[ i ] ) ) ;
+        c < Inf< int >() ) {
+     cidx.push_back( c );
+     delta.push_back( w * modl->delta()[ i ] );
+     }
 
    change_obj_costs( cidx , delta , true );
    return;
@@ -2004,45 +2001,33 @@ void MOSEKMILPSolver::objective_function_modification(
               "MOSEKMILPSolver::objective_function_modification: "
               "unexpected *C05FunctionMod* from Linear Objective" ) );
 
-  auto fqf = qf ? qf : dqf;
-
   if( auto modld = memo_cast< const DQuadFunctionModRngd * >( modl ) ;
       modld || memo_cast< const DQuadFunctionModSbst * >( modl ) ) {
    // the delta() gives the difference between the new and the old value of
    // both the linear and the quadratic coefficient
-   Subset idxs;
    c_Vec_p_Var * vars;
    c_v_coeff_pair * delta_coeff;
    if( modld ) {
-    idxs = fqf->map_index( modld->vars() , modld->range() );
     vars = & modld->vars();
     delta_coeff = & modld->delta();
     }
    else {
     auto modls = static_cast< const DQuadFunctionModSbst * >( modl );
-    idxs = fqf->map_index( modls->vars() , modls->subset() );
     vars = & modls->vars();
     delta_coeff = & modls->delta();
     }
 
    std::vector< int > cidx;
    std::vector< double > delta;
-   auto idxit = idxs.begin();
    auto dcoeffit = delta_coeff->begin();
 
    for( auto v : *vars ) {
-    const auto i = *( idxit++ );
-    auto c = i < Inf< Index >() ?
-     index_of_variable( static_cast< const ColVariable * >( v ) ) :
-     Inf< int >();
+    const auto c = index_of_variable(
+                             static_cast< const ColVariable * >( v ) );
     if( c < Inf< int >() ) {  // [see the linear case above]
      cidx.push_back( c );
      delta.push_back( w * std::get< 0 >( *dcoeffit ) );
-     // the diagonal takes the value that the Function has, not the delta:
-     // a sequence of changes that brings a coefficient back would otherwise
-     // leave a rounding error on it, which on a singular Hessian is enough
-     // for MOSEK to refuse the objective as not convex
-     set_hessian( c , c , 2 * w * fqf->get_quadratic_coefficient( i ) );
+     add_to_diagonal( c , 2 * w * std::get< 1 >( *dcoeffit ) );
      }
     ++dcoeffit;
     }
@@ -2257,16 +2242,15 @@ void MOSEKMILPSolver::objective_fvars_modification(
 
  if( auto qf = memo_cast< const QuadFunction * >( f ) ) {
   if( ! mod->added() ) {  // the Variable leave the Objective, and so does
-   // every term they appear in
+   // every term they appear in, but for the coefficients that the other
+   // Objective give them
    for( auto v : mod->vars() )
     if( auto idx = index_of_variable( static_cast< const ColVariable * >( v ) )
-        ; idx < Inf< int >() ) {
+        ; idx < Inf< int >() )
      indices.push_back( idx );
-     values.push_back( 0 );
-     }
 
    zero_hessian_vars( indices );
-   change_obj_costs( indices , values , false );
+   remove_from_objective( mod );
    return;
    }
 
@@ -2289,16 +2273,8 @@ void MOSEKMILPSolver::objective_fvars_modification(
   }
 
  if( memo_cast< const DQuadFunction * >( f ) ) {
-  if( ! mod->added() ) {  // the Variable leave the Objective
-   for( auto v : mod->vars() )
-    if( auto idx = index_of_variable( static_cast< const ColVariable * >( v ) )
-        ; idx < Inf< int >() ) {
-     set_hessian( idx , idx , 0 );
-     indices.push_back( idx );
-     values.push_back( 0 );
-     }
-
-   change_obj_costs( indices , values , false );
+  if( ! mod->added() ) {  // the Variable leave the Objective of f
+   remove_from_objective( mod );
    return;
    }
 
@@ -2313,7 +2289,7 @@ void MOSEKMILPSolver::objective_fvars_modification(
    if( auto idx = index_of_variable( var ) ; idx < Inf< int >() ) {
     indices.push_back( idx );
     values.push_back( w * modq->coeff()[ i ].first );
-    add_to_hessian( idx , idx , 2 * w * modq->coeff()[ i ].second );
+    add_to_diagonal( idx , 2 * w * modq->coeff()[ i ].second );
     }
    }
 
@@ -2326,6 +2302,38 @@ void MOSEKMILPSolver::objective_fvars_modification(
             "unknown type of Objective Function" ) );
 
  }  // end( MOSEKMILPSolver::objective_fvars_modification )
+
+/*--------------------------------------------------------------------------*/
+
+void MOSEKMILPSolver::remove_from_objective( const FunctionModVars * mod )
+{
+ // the coefficients that the other Objective give the Variable stay: those
+ // of the Function of mod are taken away [see removal_deltas()], or, when
+ // mod does not carry them, the coefficients are set to those of the
+ // objective as it is [see objective_coefficients()]
+ std::vector< int > didx , aidx;
+ std::vector< double > dval , aval;
+ for( Block::Index i = 0 ; i < mod->vars().size() ; ++i ) {
+  auto var = static_cast< const ColVariable * >( mod->vars()[ i ] );
+  const auto idx = index_of_variable( var );
+  if( idx >= Inf< int >() )
+   continue;
+  const auto d = removal_deltas( mod , i );
+  if( std::isnan( d[ 0 ] ) || std::isnan( d[ 1 ] ) ) {
+   const auto c = objective_coefficients( * var );
+   set_hessian( idx , idx , 2 * c[ 1 ] );
+   aidx.push_back( idx );
+   aval.push_back( c[ 0 ] );
+   }
+  else {
+   add_to_diagonal( idx , 2 * d[ 1 ] );
+   didx.push_back( idx );
+   dval.push_back( d[ 0 ] );
+   }
+  }
+ change_obj_costs( didx , dval , true , true );
+ change_obj_costs( aidx , aval , false );
+ }
 
 /*--------------------------------------------------------------------------*/
 
@@ -3833,6 +3841,30 @@ void MOSEKMILPSolver::add_to_hessian( int i , int j , double delta )
 
 /*--------------------------------------------------------------------------*/
 
+void MOSEKMILPSolver::add_to_diagonal( int j , double delta )
+{
+ if( delta == 0 )
+  return;
+ double old = 0;
+ const auto & col = q_hessian[ j ];
+ auto it = std::lower_bound( col.begin() , col.end() , j ,
+                             []( const auto & e , int r ) {
+                              return( e.first < r ); } );
+ if( ( it != col.end() ) && ( it->first == j ) )
+  old = it->second;
+ // a sum that brings the entry back to 0 up to the rounding is 0: a residue
+ // on a singular Hessian is enough for MOSEK to refuse the objective as not
+ // convex
+ double value = old + delta;
+ if( std::abs( value ) <= 64 * std::numeric_limits< double >::epsilon() *
+                          std::max( std::abs( old ) , std::abs( delta ) ) )
+  value = 0;
+ set_hessian( j , j , value );
+
+ }  // end( MOSEKMILPSolver::add_to_diagonal )
+
+/*--------------------------------------------------------------------------*/
+
 void MOSEKMILPSolver::set_hessian( int i , int j , double value )
 {
  if( i < j )
@@ -3921,8 +3953,8 @@ void MOSEKMILPSolver::zero_hessian_vars( std::vector< int > idx )
  std::sort( idx.begin() , idx.end() );
  idx.erase( std::unique( idx.begin() , idx.end() ) , idx.end() );
 
- // the column of each index goes whole, its row is found in the columns
- // before it
+ // the column of each index goes whole but for its diagonal entry, its
+ // row is found in the columns before it
  for( int j = 0 ; j < int( q_hessian.size() ) ; ++j ) {
   auto & col = q_hessian[ j ];
   if( col.empty() )
@@ -3932,8 +3964,9 @@ void MOSEKMILPSolver::zero_hessian_vars( std::vector< int > idx )
    continue;
   std::size_t w = 0;
   for( std::size_t r = 0 ; r < col.size() ; ++r )
-   if( all ||
-       std::binary_search( idx.begin() , idx.end() , col[ r ].first ) ) {
+   if( ( col[ r ].first != j ) &&
+       ( all ||
+         std::binary_search( idx.begin() , idx.end() , col[ r ].first ) ) ) {
     mark_hessian( col[ r ].first , j );
     --q_hessian_nnz;
     }

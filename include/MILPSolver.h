@@ -1827,6 +1827,37 @@ class MILPSolver : public CDASolver
  double objective_weight( const Function * f ) const;
 
 /*--------------------------------------------------------------------------*/
+ /// the linear and the quadratic coefficient of \p var in the objective
+ /** Returns the linear coefficient and the diagonal quadratic one of \p var
+  * in the objective of the problem, i.e., the sums, over the FRealObjective
+  * of the Block of #v_BFS whose Objective is not excluded [see
+  * Solver::set_excluded_objectives()] and whose LinearFunction or
+  * DQuadFunction (a QuadFunction included) has \p var, of its coefficients
+  * there times the weight of the Objective [see objective_weight()]: a
+  * ColVariable may be in the Objective of many Block. The sums are those of
+  * the Functions as they are, whatever Modification is still to be
+  * processed. */
+
+ std::array< double , 2 > objective_coefficients( const ColVariable & var )
+  const;
+
+ /// the changes of the coefficients of the k-th Variable that \p mod removes
+ /** Returns the change of the linear and of the diagonal quadratic
+  * coefficient that the removal of the k-th Variable of \p mod (a
+  * FunctionModVars that is not added()) makes in the objective of the
+  * problem, i.e., those of the Function of \p mod times the weight of its
+  * Objective [see objective_weight()]: the opposite of the coefficients
+  * that the Variable had in that Function alone, the other Objective that
+  * have it keeping theirs. A back-end adds them to the coefficients it
+  * has, which keeps right a removal that comes in the queue after other
+  * changes of the same Variable. Returns NaN for a coefficient that \p mod
+  * does not carry, in which case the back-end has to fall back on
+  * objective_coefficients(). */
+
+ std::array< double , 2 > removal_deltas( const FunctionModVars * mod ,
+					  Block::Index k ) const;
+
+/*--------------------------------------------------------------------------*/
  /// the weight of the coefficient of \p var in \p con
  /** Returns the factor by which the coefficient of the Variable \p var in
   * the Constraint \p con, both in the tree of the Block of this Solver,

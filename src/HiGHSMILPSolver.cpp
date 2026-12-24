@@ -3033,39 +3033,34 @@ void HiGHSMILPSolver::objective_function_modification(
    return;
   }
 
-  if( auto qf = memo_cast< const DQuadFunction * >( f ) ) {
+  if( memo_cast< const DQuadFunction * >( f ) ) {
    // quadratic objective function
 
-   Subset idxs;
-   if( auto modlr = memo_cast< const C05FunctionModLinRngd * >( modl ) )
-    idxs = qf->map_index( modl->vars() , modlr->range() );
-   else
-    if( auto modls = memo_cast< const C05FunctionModLinSbst * >( modl ) )
-     idxs = qf->map_index( modl->vars() , modls->subset() );
-    else
-     throw( std::logic_error(
+   if( ( ! memo_cast< const C05FunctionModLinRngd * >( modl ) ) &&
+       ( ! memo_cast< const C05FunctionModLinSbst * >( modl ) ) )
+    throw( std::logic_error(
                 "HiGHSMILPSolver: unknown type of C05FunctionModLinRngd" ) );
 
    std::vector< int > cidx;
    std::vector< double > delta;
-   cidx.reserve( idxs.size() );
-   delta.reserve( idxs.size() );
-   auto idxit = idxs.begin();
+   cidx.reserve( modl->vars().size() );
+   delta.reserve( modl->vars().size() );
 
    // we exploit the delta() vector of C05FunctionModLin, giving the difference
    // between the new and the old value of the linear coefficient, to update
    // the objective values without having to recompute them: since they are
    // (potentially) a sum of terms, recomputing them would require fetching
-   // back all the terms, while the delta() can just be applied to the sum
+   // back all the terms, while the delta() can just be applied to the sum;
+   // every delta is applied in queue order, also that of a Variable that a
+   // later Modification has removed from the Function, and only a Variable
+   // no longer in the model has no column to change
    for( Block::Index i = 0 ; i < modl->vars().size() ; ++i )
-    if( *( idxit++ ) < Inf< Index >() )
-     // a Variable no longer in the model has no column to change
-     if( auto c = index_of_variable(
-                   static_cast< const ColVariable * >( modl->vars()[ i ] ) ) ;
-         c < Inf< int >() ) {
-      cidx.push_back( c );
-      delta.push_back( w * modl->delta()[ i ] );
-      }
+    if( auto c = index_of_variable(
+                  static_cast< const ColVariable * >( modl->vars()[ i ] ) ) ;
+        c < Inf< int >() ) {
+     cidx.push_back( c );
+     delta.push_back( w * modl->delta()[ i ] );
+     }
 
    change_obj_costs( cidx , delta , true );
    return;
@@ -3095,15 +3090,10 @@ void HiGHSMILPSolver::objective_function_modification(
    return;
    }
 
-  auto qf = memo_cast< const QuadFunction * >( f );
-  auto dqf = memo_cast< const DQuadFunction * >( f );
-  if( ( ! qf ) && ( ! dqf ) )
+  if( ! memo_cast< const DQuadFunction * >( f ) )  // a QuadFunction too
     throw( std::logic_error(
                "HiGHSMILPSolver::objective_function_modification: "
                "unexpected *C05FunctionMod* from Linear Objective" ) );
-
-  // Select correct quadratic function
-  auto fqf = ( qf ) ? qf : dqf;
 
   if( auto modld = memo_cast< const DQuadFunctionModRngd * >( modl ) ;
       modld || memo_cast< const DQuadFunctionModSbst * >( modl ) ) {
@@ -3113,32 +3103,26 @@ void HiGHSMILPSolver::objective_function_modification(
    // to recompute them: since they are (potentially) a sum of terms,
    // recomputing them would require fetching back all the terms, while the
    // delta() can just be applied to the sum
-   Subset idxs;
    c_Vec_p_Var * vars;
    c_v_coeff_pair * delta_coeff;
    if( modld ) {
-    idxs = fqf->map_index( modld->vars() , modld->range() );
     vars = & modld->vars();
     delta_coeff = & modld->delta();
     }
    else {
     auto modls = static_cast< const DQuadFunctionModSbst * >( modl );
-    idxs = fqf->map_index( modls->vars() , modls->subset() );
     vars = & modls->vars();
     delta_coeff = & modls->delta();
     }
 
    std::vector< int > cidx;
    std::vector< double > delta;
-   cidx.reserve( idxs.size() );
-   delta.reserve( idxs.size() );
-   auto idxit = idxs.begin();
+   cidx.reserve( vars->size() );
+   delta.reserve( vars->size() );
    auto dcoeffit = delta_coeff->begin();
 
    for( auto v : *vars ) {
-    auto c = *( idxit++ ) < Inf< Index >() ?
-     index_of_variable( static_cast< const ColVariable * >( v ) ) :
-     Inf< int >();
+    auto c = index_of_variable( static_cast< const ColVariable * >( v ) );
     if( c < Inf< int >() ) {  // [see the linear case above]
      cidx.push_back( c );
      delta.push_back( w * std::get< 0 >( *dcoeffit ) );
@@ -3384,19 +3368,18 @@ void HiGHSMILPSolver::objective_fvars_modification(
   // Quadratic objective function modification
 
   if( ! mod->added() ) {  // the Variable leave the Objective, and so does
-   // every term they appear in
+   // every term they appear in, but for the coefficients that the other
+   // Objective give them
    for( auto v : mod->vars() )
     if( auto idx = index_of_variable( static_cast< const ColVariable * >( v ) )
         ; idx < Inf< int >() ) {
-     for( int j = 0 ; j <= idx ; ++j )
+     for( int j = 0 ; j < idx ; ++j )  // the diagonal goes below
       set_hessian( idx , j , 0 );
      for( int i = idx + 1 ; i < int( q_hessian.size() ) ; ++i )
       set_hessian( i , idx , 0 );
-     indices.push_back( idx );
-     values.push_back( 0 );
      }
 
-   change_obj_costs( indices , values , false );
+   remove_from_objective( mod );
    return;
    }
 
@@ -3425,16 +3408,8 @@ void HiGHSMILPSolver::objective_fvars_modification(
  if( memo_cast< const DQuadFunction * >( f ) ) {
   // Separable quadratic objective function modification
 
-  if( ! mod->added() ) {  // the Variable leave the Objective
-   for( auto v : mod->vars() )
-    if( auto idx = index_of_variable( static_cast< const ColVariable * >( v ) )
-        ; idx < Inf< int >() ) {
-     set_hessian( idx , idx , 0 );
-     indices.push_back( idx );
-     values.push_back( 0 );
-     }
-
-   change_obj_costs( indices , values , false );
+  if( ! mod->added() ) {  // the Variable leave the Objective of f
+   remove_from_objective( mod );
    return;
    }
 
@@ -3470,6 +3445,39 @@ void HiGHSMILPSolver::objective_fvars_modification(
             "unknown type of Objective Function" ) );
 
  }  // end( HiGHSMILPSolver::objective_fvars_modification )
+
+/*--------------------------------------------------------------------------*/
+
+void HiGHSMILPSolver::remove_from_objective( const FunctionModVars * mod )
+{
+ // the coefficients that the other Objective give the Variable stay: those
+ // of the Function of mod are taken away [see removal_deltas()], or, when
+ // mod does not carry them, the coefficients are set to those of the
+ // objective as it is [see objective_coefficients()]
+ std::vector< int > didx , aidx;
+ std::vector< double > dval , aval;
+ for( Block::Index i = 0 ; i < mod->vars().size() ; ++i ) {
+  auto var = static_cast< const ColVariable * >( mod->vars()[ i ] );
+  const auto idx = index_of_variable( var );
+  if( idx >= Inf< int >() )
+   continue;
+  const auto d = removal_deltas( mod , i );
+  if( std::isnan( d[ 0 ] ) || std::isnan( d[ 1 ] ) ) {
+   const auto c = objective_coefficients( * var );
+   set_hessian( idx , idx , 2 * c[ 1 ] );
+   aidx.push_back( idx );
+   aval.push_back( c[ 0 ] );
+   }
+  else {
+   if( d[ 1 ] != 0 )
+    add_to_hessian( idx , idx , 2 * d[ 1 ] );
+   didx.push_back( idx );
+   dval.push_back( d[ 0 ] );
+   }
+  }
+ change_obj_costs( didx , dval , true , true );
+ change_obj_costs( aidx , aval , false );
+ }
 
 /*--------------------------------------------------------------------------*/
 
@@ -5083,7 +5091,14 @@ void HiGHSMILPSolver::add_to_hessian( int i , int j , double delta )
                               } );
 
  if( ( it != col.end() ) && ( it->first == i ) ) {
+  // a sum that brings the entry back to 0 up to the rounding is 0: a
+  // residue on a singular Hessian is enough to make it not convex
+  const double old = it->second;
   it->second += delta;
+  const double eps = 64 * std::numeric_limits< double >::epsilon();
+  if( std::abs( it->second ) <=
+      eps * std::max( std::abs( old ) , std::abs( delta ) ) )
+   it->second = 0;
   if( it->second == 0 ) {  // the term is gone
    col.erase( it );
    --q_hessian_nnz;

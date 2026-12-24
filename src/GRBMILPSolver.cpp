@@ -3288,32 +3288,27 @@ void GRBMILPSolver::objective_function_modification( const FunctionMod * mod )
    return;
   }
 
-  if( auto qf = memo_cast< const DQuadFunction * >( f ) ) {
+  if( memo_cast< const DQuadFunction * >( f ) ) {
    // quadratic objective function
 
-   Subset idxs;
-   if( auto modlr = memo_cast< const C05FunctionModLinRngd * >( modl ) )
-    idxs = qf->map_index( modl->vars() , modlr->range() );
-   else
-    if( auto modls = memo_cast< const C05FunctionModLinSbst * >( modl ) )
-     idxs = qf->map_index( modl->vars() , modls->subset() );
-    else
-     throw( std::logic_error(
+   if( ( ! memo_cast< const C05FunctionModLinRngd * >( modl ) ) &&
+       ( ! memo_cast< const C05FunctionModLinSbst * >( modl ) ) )
+    throw( std::logic_error(
                 "GRBMILPSolver: unknown type of C05FunctionModLinRngd" ) );
 
    std::vector< int > cidx;
    std::vector< double > delta;
-   cidx.reserve( idxs.size() );
-   delta.reserve( idxs.size() );
-   auto idxit = idxs.begin();
+   cidx.reserve( modl->vars().size() );
+   delta.reserve( modl->vars().size() );
 
-   // see the linear case above for why the delta() vector is used, and
-   // get_obj_coefficients() for why the old values are read in one call
+   // see the linear case above for why the delta() vector is used, applied
+   // in queue order, and get_obj_coefficients() for why the old values are
+   // read in one call
    for( Block::Index i = 0 ; i < modl->vars().size() ; ++i ) {
     auto var = static_cast< const ColVariable * >( modl->vars()[ i ] );
 
-    if( auto idx = *(idxit++) ; idx < Inf< Index >() ) {
-     cidx.push_back( grb_index_of_variable( var ) );
+    if( auto col = grb_index_of_variable( var ) ; col < Inf< int >() ) {
+     cidx.push_back( col );
      delta.push_back( w * modl->delta()[ i ] );
      }
    }
@@ -3372,23 +3367,25 @@ void GRBMILPSolver::objective_function_modification( const FunctionMod * mod )
    // to recompute them: since they are (potentially) a sum of terms,
    // recomputing them would require fetching back all the terms, while the
    // delta() can just be applied to the sum
-   Subset idxs = fqf->map_index( modlr->vars() , modlr->range() );
    c_Vec_p_Var * vars = & modlr->vars();
    c_v_coeff_pair * delta_coeff = & modlr->delta();
 
    std::vector< int > cidxs;
    std::vector< double > ldelta;
    std::vector< double > qdelta;
-   cidxs.reserve( idxs.size() );
-   ldelta.reserve( idxs.size() );
-   qdelta.reserve( idxs.size() );
-   auto idxit = idxs.begin();
+   cidxs.reserve( vars->size() );
+   ldelta.reserve( vars->size() );
+   qdelta.reserve( vars->size() );
    auto dcoeffit = delta_coeff->begin();
 
+   // every delta is applied in queue order, also that of a Variable that a
+   // later Modification still in the queue has removed from the Function:
+   // its removal takes away the coefficients it has then
    for( auto v : *vars ) {
-    if( auto idx = *(idxit++) ; idx < Inf< Index >() ) {
-     cidxs.push_back( grb_index_of_variable(
-                                 static_cast< const ColVariable * >( v ) ) );
+    if( auto col = grb_index_of_variable(
+                               static_cast< const ColVariable * >( v ) ) ;
+        col < Inf< int >() ) {
+     cidxs.push_back( col );
      ldelta.push_back( w * std::get< 0 >( *dcoeffit ) );
      qdelta.push_back( w * std::get< 1 >( *dcoeffit ) );
      }
@@ -3419,23 +3416,23 @@ void GRBMILPSolver::objective_function_modification( const FunctionMod * mod )
    // to recompute them: since they are (potentially) a sum of terms,
    // recomputing them would require fetching back all the terms, while the
    // delta() can just be applied to the sum
-   Subset idxs = fqf->map_index( modls->vars() , modls->subset() );
    c_Vec_p_Var * vars = & modls->vars();
    c_v_coeff_pair * delta_coeff = & modls->delta();
 
    std::vector< int > cidx;
    std::vector< double > ldelta;
    std::vector< double > qdelta;
-   cidx.reserve( idxs.size() );
-   ldelta.reserve( idxs.size() );
-   qdelta.reserve( idxs.size() );
-   auto idxit = idxs.begin();
+   cidx.reserve( vars->size() );
+   ldelta.reserve( vars->size() );
+   qdelta.reserve( vars->size() );
    auto dcoeffit = delta_coeff->begin();
 
+   // as in the case above, every delta is applied in queue order
    for( auto v : *vars ) {
-    if( auto idx = *(idxit++) ; idx < Inf< Index >() ) {
-     cidx.push_back( grb_index_of_variable(
-                                     memo_cast< ColVariable * >( v ) ) );
+    if( auto col = grb_index_of_variable(
+                               static_cast< const ColVariable * >( v ) ) ;
+        col < Inf< int >() ) {
+     cidx.push_back( col );
      ldelta.push_back( w * std::get< 0 >( *dcoeffit ) );
      qdelta.push_back( w * std::get< 1 >( *dcoeffit ) );
      }
@@ -3747,58 +3744,9 @@ void GRBMILPSolver::objective_fvars_modification( const FunctionModVars *mod )
  if( auto qf = memo_cast< const QuadFunction * >( f ) ) {
   // Quadratic objective function modification
 
-  // In Gurobi to change quadratic coefficients we need to retrieve all the
-  // old coeff., and then add the difference between the new and the old
-  // ones. In this case if we want to delete a quadratic coefficient, we can
-  // just subtract its old value
-  int nqz;
-  GRBgetintattr( updated_model() , GRB_INT_ATTR_NUMQNZS , & nqz );
-
-  std::vector< int > oldind_row ( nqz );
-  std::vector< int > oldind_col ( nqz );
-  std::vector< double > oldval ( nqz );
-
-  int status = GRBgetq( updated_model() , & nqz , oldind_row.data() ,
-                       oldind_col.data() , oldval.data() );
-  if( status != 0 )
-    throw( std::runtime_error(
-               "GRBMILPSolver: error while querying quadratic "
-               "coefficients with GRBgetq" ) );
-  
   // Firstly check if we are simply removing variables
   if( ! mod->added() ) {
-    for( Block::Index i = 0 ; i < mod->vars().size() ; ++i ) {
-      auto var = static_cast< const ColVariable * >( mod->vars()[ i ] );
-
-      if( auto idx = grb_index_of_variable( var ) ; idx < Inf< int >() ) {
-        // Retrieve old quadratic coefficient
-        double oldqval = 0;
-
-        // Find old quadratic coefficient
-        auto idxit_row = std::find( oldind_row.begin() , oldind_row.end() ,
-                                    idx);
-        while( idxit_row != oldind_row.end() ) {
-          // Evaluate if we actually found the coefficient of (idx,idx) term
-          int pos = std::distance( oldind_row.begin() , idxit_row );
-          int idxcol = oldind_col[ pos ];
-          if( idxcol == idx ) {
-            // Found it
-            oldqval = -oldval[ pos ];
-            idxit_row = oldind_row.end();
-          }
-          else
-            idxit_row = std::find( idxit_row + 1 , oldind_row.end() , idx );
-        }
-        add_qp_term( grb_col( idx ) , grb_col( idx ) , oldqval );
-
-        indices.push_back( idx );
-        values.push_back( 0 );
-      }
-    // the non-diagonal terms of the removed Variable have already been
-    // taken away by the QuadFunctionModSbst issued before this one
-    }
-    set_obj_coefficients( int( indices.size() ) , indices.data() ,
-                          values.data() );
+    remove_from_objective( mod );
     return;
   }
 
@@ -3842,56 +3790,9 @@ void GRBMILPSolver::objective_fvars_modification( const FunctionModVars *mod )
  if( auto dqf = memo_cast< const DQuadFunction * >( f ) ) {
   // Separable quadratic objective function modification
 
-  // In Gurobi to change quadratic coefficients we need to retrieve all the
-  // old coeff., and then add the difference between the new and the old
-  // ones. In this case if we want to delete a quadratic coefficient, we can
-  // just subtract its old value
-  int nqz;
-  GRBgetintattr( updated_model() , GRB_INT_ATTR_NUMQNZS , & nqz );
-
-  std::vector< int > oldind_row ( nqz );
-  std::vector< int > oldind_col ( nqz );
-  std::vector< double > oldval ( nqz );
-
-  int status = GRBgetq( updated_model() , & nqz , oldind_row.data() ,
-                       oldind_col.data() , oldval.data() );
-  if( status != 0 )
-    throw( std::runtime_error(
-               "GRBMILPSolver: error while querying quadratic "
-               "coefficients with GRBgetq" ) );
-
   // Firstly check if we are simply removing variables
   if( ! mod->added() ) {
-    for( Block::Index i = 0 ; i < mod->vars().size() ; ++i ) {
-      auto var = static_cast< const ColVariable * >( mod->vars()[ i ] );
-
-      if( auto idx = grb_index_of_variable( var ) ; idx < Inf< int >() ) {
-        // Retrieve old quadratic coefficient
-        double oldqval = 0;
-
-        // Find old quadratic coefficient
-        auto idxit_row = std::find( oldind_row.begin() , oldind_row.end() ,
-                                    idx);
-        while( idxit_row != oldind_row.end() ) {
-          // Evaluate if we actually found the coefficient of (idx,idx) term
-          int pos = std::distance( oldind_row.begin() , idxit_row );
-          int idxcol = oldind_col[ pos ];
-          if( idxcol == idx ) {
-            // Found it
-            oldqval = -oldval[ pos ];
-            idxit_row = oldind_row.end();
-          }
-          else
-            idxit_row = std::find( idxit_row + 1 , oldind_row.end() , idx );
-        }
-        add_qp_term( grb_col( idx ) , grb_col( idx ) , oldqval );
-
-        indices.push_back( idx );
-        values.push_back( 0 );
-      }
-    }
-    set_obj_coefficients( int( indices.size() ) , indices.data() ,
-                          values.data() );
+    remove_from_objective( mod );
     return;
   }
 
@@ -3950,6 +3851,69 @@ void GRBMILPSolver::objective_fvars_modification( const FunctionModVars *mod )
             "unknown type of Objective Function" ) );
 
  }  // end( GRBMILPSolver::objective_fvars_modification )
+
+/*--------------------------------------------------------------------------*/
+
+void GRBMILPSolver::remove_from_objective( const FunctionModVars * mod )
+{
+ // the coefficients that the other Objective give the Variable stay: those
+ // of the Function of mod are taken away [see removal_deltas()], or, when
+ // mod does not carry them, the coefficients are set to those of the
+ // objective as it is [see objective_coefficients()], the old diagonal
+ // coefficient being read from the model
+ std::vector< int > indices;
+ std::vector< std::array< double , 2 > > d;
+ std::vector< const ColVariable * > vars;
+ for( Block::Index i = 0 ; i < mod->vars().size() ; ++i ) {
+  auto var = static_cast< const ColVariable * >( mod->vars()[ i ] );
+  if( auto idx = grb_index_of_variable( var ) ; idx < Inf< int >() ) {
+   indices.push_back( idx );
+   d.push_back( removal_deltas( mod , i ) );
+   vars.push_back( var );
+   }
+  }
+ if( indices.empty() )
+  return;
+
+ std::vector< double > values;
+ get_obj_coefficients( indices , values );
+ std::vector< int > qrow , qcol;
+ std::vector< double > qval;
+ bool qread = false;
+ for( std::size_t j = 0 ; j < indices.size() ; ++j ) {
+  const int col = grb_col( indices[ j ] );
+  if( ! ( std::isnan( d[ j ][ 0 ] ) || std::isnan( d[ j ][ 1 ] ) ) ) {
+   values[ j ] += d[ j ][ 0 ];
+   if( d[ j ][ 1 ] != 0 )
+    add_qp_term( col , col , d[ j ][ 1 ] );
+   continue;
+   }
+  const auto c = objective_coefficients( * vars[ j ] );
+  values[ j ] = c[ 0 ];
+  if( ! qread ) {  // the quadratic part, read once
+   qread = true;
+   int nqz = 0;
+   GRBgetintattr( updated_model() , GRB_INT_ATTR_NUMQNZS , & nqz );
+   qrow.resize( nqz );
+   qcol.resize( nqz );
+   qval.resize( nqz );
+   if( nqz && ( GRBgetq( updated_model() , & nqz , qrow.data() ,
+			 qcol.data() , qval.data() ) != 0 ) )
+    throw( std::runtime_error( "GRBMILPSolver::remove_from_objective: "
+			       "error while querying quadratic "
+			       "coefficients with GRBgetq" ) );
+   }
+  double oldq = 0;
+  for( std::size_t k = 0 ; k < qrow.size() ; ++k )
+   if( ( qrow[ k ] == col ) && ( qcol[ k ] == col ) ) {
+    oldq = qval[ k ];
+    break;
+    }
+  add_qp_term( col , col , c[ 1 ] - oldq );
+  }
+ set_obj_coefficients( int( indices.size() ) , indices.data() ,
+		       values.data() );
+ }
 
 /*--------------------------------------------------------------------------*/
 
@@ -4663,21 +4627,21 @@ bool GRBMILPSolver::change_coefficients(
 
  // a change of the terms of a diagonal quadratic Function carries the two
  // deltas together, and only the Objective can hold one here; both are
- // scaled by the weight of the Objective, as one by one
- auto quadratic = [ & ]( c_Vec_p_Var & vars , const Subset & idxs ,
-                         c_v_coeff_pair & delta , double w ) {
+ // scaled by the weight of the Objective, as one by one, and all applied in
+ // queue order, also that of a Variable that a later Modification has
+ // removed from the Function
+ auto quadratic = [ & ]( c_Vec_p_Var & vars , c_v_coeff_pair & delta ,
+                         double w ) {
   auto dit = delta.begin();
-  for( Block::Index i = 0 ; i < vars.size() ; ++i )
-   if( idxs[ i ] < Inf< Index >() ) {
-    auto var = static_cast< const ColVariable * >( vars[ i ] );
-    if( auto col = grb_index_of_variable( var ) ; col < Inf< int >() ) {
-     ocols.push_back( col );
-     odeltas.push_back( w * std::get< 0 >( *dit ) );
-     qcols.push_back( col );
-     qdeltas.push_back( w * std::get< 1 >( *dit ) );
-     }
-    ++dit;
+  for( Block::Index i = 0 ; i < vars.size() ; ++i , ++dit ) {
+   auto var = static_cast< const ColVariable * >( vars[ i ] );
+   if( auto col = grb_index_of_variable( var ) ; col < Inf< int >() ) {
+    ocols.push_back( col );
+    odeltas.push_back( w * std::get< 0 >( *dit ) );
+    qcols.push_back( col );
+    qdeltas.push_back( w * std::get< 1 >( *dit ) );
     }
+   }
   };
 
  for( auto mod : mods ) {
@@ -4687,9 +4651,7 @@ bool GRBMILPSolver::change_coefficients(
        ( ! memo_cast< const Objective * >( qf->get_Observer() ) ) )
     return( false );
 
-   quadratic( modq->vars() ,
-              qf->map_index( modq->vars() , modq->range() ) ,
-              modq->delta() , objective_weight( qf ) );
+   quadratic( modq->vars() , modq->delta() , objective_weight( qf ) );
    continue;
    }
 
@@ -4699,9 +4661,7 @@ bool GRBMILPSolver::change_coefficients(
        ( ! memo_cast< const Objective * >( qf->get_Observer() ) ) )
     return( false );
 
-   quadratic( modq->vars() ,
-              qf->map_index( modq->vars() , modq->subset() ) ,
-              modq->delta() , objective_weight( qf ) );
+   quadratic( modq->vars() , modq->delta() , objective_weight( qf ) );
    continue;
    }
 

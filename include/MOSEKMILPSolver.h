@@ -549,6 +549,13 @@ class MOSEKMILPSolver : public MILPRelaxationSolver {
  void objective_fvars_modification( const FunctionModVars * mod )
   override;
 
+ /// takes the Variable that \p mod removes out of the Function of an
+ /// Objective, leaving the coefficients of the other ones, by the changes
+ /// that \p mod carries [see MILPSolver::removal_deltas()] or, if it has
+ /// none, by setting the coefficients to those of the objective as it is
+ /// [see MILPSolver::objective_coefficients()]
+ void remove_from_objective( const FunctionModVars * mod );
+
  /// handles a Function Variable Modification applied to a Constraint
  void constraint_fvars_modification( const FunctionModVars * mod )
   override;
@@ -930,10 +937,14 @@ class MOSEKMILPSolver : public MILPRelaxationSolver {
  /// sets the entry ( i , j ) of the Hessian to value, zero meaning removed
  void set_hessian( int i , int j , double value );
 
+ /// adds delta to the diagonal entry ( j , j ), a rounding residue being 0
+ void add_to_diagonal( int j , double delta );
+
  /// records that the entry ( i , j ), i >= j, of the Hessian has changed
  void mark_hessian( int i , int j );
 
- /// removes every entry of the Hessian in the rows and columns idx
+ /// removes every entry of the Hessian in the rows and columns idx but for
+ /// the diagonal ones
  void zero_hessian_vars( std::vector< int > idx );
 
  /// the columns del (sorted) of the model are gone: so are they in Q

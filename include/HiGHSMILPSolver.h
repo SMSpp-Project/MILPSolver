@@ -957,6 +957,13 @@ void add_mip_starts(
  void objective_fvars_modification( const FunctionModVars * mod )
   override;
 
+ /// takes the Variable that \p mod removes out of the Function of an
+ /// Objective, leaving the coefficients of the other ones, by the changes
+ /// that \p mod carries [see MILPSolver::removal_deltas()] or, if it has
+ /// none, by setting the coefficients to those of the objective as it is
+ /// [see MILPSolver::objective_coefficients()]
+ void remove_from_objective( const FunctionModVars * mod );
+
  /// handles a Function Variable Modification applied to a Constraint
  void constraint_fvars_modification( const FunctionModVars * mod )
   override;

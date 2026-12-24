@@ -706,6 +706,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- a `ColVariable` in the `DQuadFunction` of the `Objective` of two `Block`
+  lost the coefficients of the other `Objective` when it left one of them:
+  `CPXMILPSolver`, `GRBMILPSolver`, `HiGHSMILPSolver`, `MOSEKMILPSolver`
+  and `SCIPMILPSolver` set both its coefficients to 0, and
+  `SCIPMILPSolver` overwrote its linear one with that of the `Function` it
+  entered; besides, `MOSEKMILPSolver` wrote in the Hessian the quadratic
+  coefficient of a changed `Function` alone: it now adds the differences,
+  as the other back-ends do, a sum that brings a diagonal entry back to 0
+  up to the rounding being 0 (`add_to_diagonal()`). The change of the
+  coefficients of a `DQuadFunction` is now applied also to a `Variable`
+  that a later `Modification` in the same queue removes from it, which
+  all of them dropped (and the group of `Modification` of
+  `GRBMILPSolver` then gave the next `Variable` the delta of the dropped
+  one), as the removal takes away the coefficients that the `Variable` has
+  then
+  (`MILPSolver_ObjectiveWeight_test/batch-weight` of tests, whose
+  solvers disagreed and whose SCIP did not end). A removal now takes away the
+  coefficients that the `Modification` carries (the new protected
+  `removal_deltas()`), and otherwise the back-end sets them to the sums
+  over all the `Objective` (the new protected `objective_coefficients()`);
+  `HiGHSMILPSolver` and `MOSEKMILPSolver` take away the differences also
+  from a `QuadFunction`, whose off-diagonal terms alone they drop, as
+  writing the sums would count twice a term that a later `Modification`
+  in the same queue adds back (`test_quad_modify`), and
+  `HiGHSMILPSolver` and `SCIPMILPSolver` take as 0 a coefficient that a
+  difference brings back to 0 up to the rounding, a residue being enough
+  for a convex objective to look not convex;
+  `test_shared_objective` checks it on every back-end, also with the
+  changes processed in a row
+
 - The feasibility pump of `MILPRelaxationSolver` is within `dblMaxTime`:
   each of its solves called `MILPSolver::compute()`, which started the
   time again, so that the pump could last `intPumpIter` times the limit.

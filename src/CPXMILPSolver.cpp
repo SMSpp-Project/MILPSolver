@@ -3158,40 +3158,35 @@ void CPXMILPSolver::objective_function_modification( const FunctionMod * mod )
    return;
    }
 
-  if( auto qf = memo_cast< const DQuadFunction * >( f ) ) {
+  if( memo_cast< const DQuadFunction * >( f ) ) {
    // quadratic objective function
 
-   Subset idxs;
-   if( auto modlr = memo_cast< const C05FunctionModLinRngd * >( modl ) )
-    idxs = qf->map_index( modl->vars() , modlr->range() );
-   else
-    if( auto modls = memo_cast< const C05FunctionModLinSbst * >( modl ) )
-     idxs = qf->map_index( modl->vars() , modls->subset() );
-    else
-     throw( std::logic_error(
+   if( ( ! memo_cast< const C05FunctionModLinRngd * >( modl ) ) &&
+       ( ! memo_cast< const C05FunctionModLinSbst * >( modl ) ) )
+    throw( std::logic_error(
                 "CPXMILPSolver: unknown type of C05FunctionModLinRngd" ) );
 
-   std::vector< double > nval( idxs.size() );
-   std::vector< int > cidx( idxs.size() );
+   std::vector< double > nval( modl->vars().size() );
+   std::vector< int > cidx( modl->vars().size() );
    auto nvit = nval.begin();
-   auto idxit = idxs.begin();
    auto cidxit = cidx.begin();
 
    // we exploit the delta() vector of C05FunctionModLin, giving the difference
    // between the new and the old value of the linear coefficient, to update
    // the objective values without having to recompute them: since they are
    // (potentially) a sum of terms, recomputing them would require fetching
-   // back all the terms, while the delta() can just be applied to the sum
+   // back all the terms, while the delta() can just be applied to the sum;
+   // as in the linear case, every delta is applied in queue order
    for( Block::Index i = 0 ; i < modl->vars().size() ; ++i ) {
     auto var = static_cast< const ColVariable * >( modl->vars()[ i ] );
 
-    if( auto idx = *(idxit++) ; idx < Inf< Index >() ) {
-     *(cidxit++) = index_of_variable( var );
+    if( auto vidx = index_of_variable( var ) ; vidx < Inf< int >() ) {
+     *(cidxit++) = vidx;
      *(nvit++) = w * modl->delta()[ i ];
      }
    }
 
-   // a Variable no longer in the Function has no entry
+   // a Variable that is not a column has no entry
    cidx.resize( std::distance( cidx.begin() , cidxit ) );
    nval.resize( cidx.size() );
 
@@ -3246,24 +3241,22 @@ void CPXMILPSolver::objective_function_modification( const FunctionMod * mod )
    // to recompute them: since they are (potentially) a sum of terms,
    // recomputing them would require fetching back all the terms, while the
    // delta() can just be applied to the sum
-   Subset idxs = fqf->map_index( modlr->vars() , modlr->range() );
    c_Vec_p_Var * vars = & modlr->vars();
    c_v_coeff_pair * delta_coeff = & modlr->delta();
 
-   std::vector< double > nval( idxs.size() );
-   std::vector< int > cidx( idxs.size() );
+   std::vector< double > nval( vars->size() );
+   std::vector< int > cidx( vars->size() );
    auto nvit = nval.begin();
-   auto idxit = idxs.begin();
    auto cidxit = cidx.begin();
    auto dcoeffit = delta_coeff->begin();
 
-   // the delta of a Variable that is no longer in the Function (removed
-   // after the change, by a Modification still in the queue) is skipped
-   // along with it, so that the next Variable gets its own
+   // every delta is applied in queue order, also that of a Variable that a
+   // later Modification still in the queue has removed from the Function:
+   // its removal takes away the coefficients it has then
    for( auto v : *vars ) {
     const auto & dc = *(dcoeffit++);
-    if( auto idx = *(idxit++) ; idx < Inf< Index >() ) {
-     int cidx = index_of_variable( memo_cast< ColVariable * >( v ) );
+    if( int cidx = index_of_variable( memo_cast< ColVariable * >( v ) ) ;
+        cidx < Inf< int >() ) {
      *(cidxit++) = cidx;
       
      // the delta of the linear coefficient, the old one being read later
@@ -3308,24 +3301,22 @@ void CPXMILPSolver::objective_function_modification( const FunctionMod * mod )
    // to recompute them: since they are (potentially) a sum of terms,
    // recomputing them would require fetching back all the terms, while the
    // delta() can just be applied to the sum
-   Subset idxs = fqf->map_index( modls->vars() , modls->subset() );
    c_Vec_p_Var * vars = & modls->vars();
    c_v_coeff_pair * delta_coeff = & modls->delta();
 
-   std::vector< double > nval( idxs.size() );
-   std::vector< int > cidx( idxs.size() );
+   std::vector< double > nval( vars->size() );
+   std::vector< int > cidx( vars->size() );
    auto nvit = nval.begin();
-   auto idxit = idxs.begin();
    auto cidxit = cidx.begin();
    auto dcoeffit = delta_coeff->begin();
 
-   // the delta of a Variable that is no longer in the Function (removed
-   // after the change, by a Modification still in the queue) is skipped
-   // along with it, so that the next Variable gets its own
+   // every delta is applied in queue order, also that of a Variable that a
+   // later Modification still in the queue has removed from the Function:
+   // its removal takes away the coefficients it has then
    for( auto v : *vars ) {
     const auto & dc = *(dcoeffit++);
-    if( auto idx = *(idxit++) ; idx < Inf< Index >() ) {
-     int cidx = index_of_variable( memo_cast< ColVariable * >( v ) );
+    if( int cidx = index_of_variable( memo_cast< ColVariable * >( v ) ) ;
+        cidx < Inf< int >() ) {
      *(cidxit++) = cidx;
       
      // the delta of the linear coefficient, the old one being read later
@@ -3659,23 +3650,12 @@ void CPXMILPSolver::objective_fvars_modification( const FunctionModVars *mod )
   // Quadratic objective function modification
   
   // Firstly check if we are simply removing variables
+  // the non-diagonal terms of the removed Variable have already been taken
+  // away by the QuadFunctionModSbst issued before this one
   if( ! mod->added() ) {
-    for( Block::Index i = 0 ; i < mod->vars().size() ; ++i ) {
-      auto var = memo_cast< const ColVariable * >( mod->vars()[ i ] );
-
-      if( auto idx = index_of_variable( var ) ; idx < Inf< int >() ) {
-        // Set diagonal coefficient to 0
-        CPXchgqpcoef( env , lp , idx , idx , 0 );
-
-        indices.push_back( idx );
-        values.push_back( 0 );
-      }
-    // the non-diagonal terms of the removed Variable have already been
-    // taken away by the QuadFunctionModSbst issued before this one
-    }
-    CPXchgobj( env , lp , indices.size() , indices.data() , values.data() );
-    return;
-  }
+   remove_from_objective( mod );
+   return;
+   }
 
   auto modq =
    memo_cast< const SMSpp_di_unipi_it::QuadFunctionModVarsAddd * >( mod );
@@ -3721,20 +3701,9 @@ void CPXMILPSolver::objective_fvars_modification( const FunctionModVars *mod )
 
   // Firstly check if we are simply removing variables
   if( ! mod->added() ) {
-    for( Block::Index i = 0 ; i < mod->vars().size() ; ++i ) {
-      auto var = static_cast< const ColVariable * >( mod->vars()[ i ] );
-
-      if( auto idx = index_of_variable( var ) ; idx < Inf< int >() ) {
-        // Set diagonal coefficient to 0
-        CPXchgqpcoef( env , lp , idx , idx , 0 );
-
-        indices.push_back( idx );
-        values.push_back( 0 );
-      }
-    }
-    CPXchgobj( env , lp , indices.size() , indices.data() , values.data() );
-    return;
-  }
+   remove_from_objective( mod );
+   return;
+   }
 
   auto modq =
    memo_cast< const SMSpp_di_unipi_it::DQuadFunctionModVarsAddd * >( mod );
@@ -3785,6 +3754,48 @@ void CPXMILPSolver::objective_fvars_modification( const FunctionModVars *mod )
             "unknown type of Objective Function Modification" ) );
 
  }  // end( CPXMILPSolver::objective_fvars_modification )
+
+/*--------------------------------------------------------------------------*/
+
+void CPXMILPSolver::remove_from_objective( const FunctionModVars * mod )
+{
+ // the coefficients that the other Objective give the Variable stay: those
+ // of the Function of mod are taken away [see removal_deltas()], or, when
+ // mod does not carry them, the coefficients are set to those of the
+ // objective as it is [see objective_coefficients()]
+ std::vector< int > indices;
+ std::vector< std::array< double , 2 > > d;
+ std::vector< const ColVariable * > vars;
+ for( Block::Index i = 0 ; i < mod->vars().size() ; ++i ) {
+  auto var = static_cast< const ColVariable * >( mod->vars()[ i ] );
+  if( auto idx = index_of_variable( var ) ; idx < Inf< int >() ) {
+   indices.push_back( idx );
+   d.push_back( removal_deltas( mod , i ) );
+   vars.push_back( var );
+   }
+  }
+ if( indices.empty() )
+  return;
+
+ // the old linear coefficients, all read before any is written
+ auto values = get_obj_coefficients( indices );
+ for( std::size_t j = 0 ; j < indices.size() ; ++j ) {
+  if( std::isnan( d[ j ][ 0 ] ) || std::isnan( d[ j ][ 1 ] ) ) {
+   const auto c = objective_coefficients( * vars[ j ] );
+   values[ j ] = c[ 0 ];
+   CPXchgqpcoef( env , lp , indices[ j ] , indices[ j ] , 2 * c[ 1 ] );
+   continue;
+   }
+  values[ j ] += d[ j ][ 0 ];
+  if( d[ j ][ 1 ] != 0 ) {
+   double oldq;
+   CPXgetqpcoef( env , lp , indices[ j ] , indices[ j ] , & oldq );
+   CPXchgqpcoef( env , lp , indices[ j ] , indices[ j ] ,
+		 oldq + 2 * d[ j ][ 1 ] );
+   }
+  }
+ CPXchgobj( env , lp , indices.size() , indices.data() , values.data() );
+ }
 
 /*--------------------------------------------------------------------------*/
 

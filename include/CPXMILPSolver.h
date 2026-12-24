@@ -798,6 +798,11 @@ class CPXMILPSolver : public MILPRelaxationSolver {
  void objective_fvars_modification( const FunctionModVars * mod )
   override;
 
+ /// takes the Variable that \p mod removes out of the Function of an
+ /// Objective, leaving the coefficients of the other ones [see
+ /// MILPSolver::removal_deltas()]
+ void remove_from_objective( const FunctionModVars * mod );
+
  /// handles a Function Variable Modification applied to a Constraint
  void constraint_fvars_modification( const FunctionModVars * mod )
   override;
