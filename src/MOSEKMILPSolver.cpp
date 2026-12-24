@@ -485,6 +485,8 @@ int MOSEKMILPSolver::guts_of_compute( void )
  // (when intRelaxIntVars == 2) are all handled by MILPSolver::compute().
  // This method is only responsible for the actual MOSEK call.
 
+ f_near_primal = false;
+
  // the changes to the quadratic objective go to MOSEK in one go
  pass_hessian();
  scale_tau();
@@ -722,12 +724,15 @@ int MOSEKMILPSolver::decode_status( MSKrescodee r , MSKrescodee trm )
    // already an answer, typically the certificate of an infeasible or of
    // an unbounded problem, which MOSEK then gives with its status: that is
    // used as it is, while a solution with no accuracy promise attached is
-   // what kLowPrecision says
+   // what kLowPrecision says, as is an interior point solution of unknown
+   // status that is nearly primal feasible, the dual being what has not
+   // converged
    switch( solsta ) {
     case( MSK_SOL_STA_OPTIMAL ):
     case( MSK_SOL_STA_INTEGER_OPTIMAL ): return( kOK );
     case( MSK_SOL_STA_PRIM_INFEAS_CER ): return( kInfeasible );
     case( MSK_SOL_STA_DUAL_INFEAS_CER ): return( kUnbounded );
+    case( MSK_SOL_STA_UNKNOWN ): f_near_primal = near_primal(); break;
     default: break;
     }
    if( has_primal() )
@@ -839,8 +844,103 @@ bool MOSEKMILPSolver::has_primal( void ) const
   case( MSK_SOL_STA_INTEGER_OPTIMAL ):
   case( MSK_SOL_STA_PRIM_FEAS ):
   case( MSK_SOL_STA_PRIM_AND_DUAL_FEAS ): return( true );
+  case( MSK_SOL_STA_UNKNOWN ): return( f_near_primal );
   default: return( false );
   }
+ }
+
+/*--------------------------------------------------------------------------*/
+
+bool MOSEKMILPSolver::near_primal( void ) const
+{
+ if( ( int_vars > 0 ) || ( f_soltype != MSK_SOL_ITR ) )
+  return( false );
+
+ MSKbooleant def = 0;
+ if( ( MSK_solutiondef( task , MSK_SOL_ITR , & def ) != MSK_RES_OK ) ||
+     ( ! def ) )
+  return( false );
+
+ double pobj , pcon , pvar , pbar , pcone , pacc , pdjc , pitg;
+ double dobj , dcon , dvar , dbar , dcone , dacc;
+ if( MSK_getsolutioninfonew( task , MSK_SOL_ITR , & pobj , & pcon , & pvar ,
+			     & pbar , & pcone , & pacc , & pdjc , & pitg ,
+			     & dobj , & dcon , & dvar , & dbar , & dcone ,
+			     & dacc ) != MSK_RES_OK )
+  return( false );
+ const double viol = std::max( { pcon , pvar , pbar , pcone , pacc } );
+ if( ! std::isfinite( viol ) )
+  return( false );
+
+ // the tolerances of the class of the problem MOSEK solves
+ MSKint64t nacc = 0;
+ MSKint32t nq = 0;
+ MSK_getnumacc( task , & nacc );
+ MSK_getnumqobjnz( task , & nq );
+ MSKdparame tol = MSK_DPAR_INTPNT_TOL_PFEAS;
+ MSKdparame rel = MSK_DPAR_INTPNT_TOL_NEAR_REL;
+ if( ( nacc > 0 ) || ( numquadrows > 0 ) ) {
+  tol = MSK_DPAR_INTPNT_CO_TOL_PFEAS;
+  rel = MSK_DPAR_INTPNT_CO_TOL_NEAR_REL;
+  }
+ else
+  if( nq > 0 ) {
+   tol = MSK_DPAR_INTPNT_QO_TOL_PFEAS;
+   rel = MSK_DPAR_INTPNT_QO_TOL_NEAR_REL;
+   }
+ double eps = 0 , rho = 0;
+ if( ( MSK_getdouparam( task , tol , & eps ) != MSK_RES_OK ) ||
+     ( MSK_getdouparam( task , rel , & rho ) != MSK_RES_OK ) )
+  return( false );
+
+ // the largest finite bound of the rows and of the columns, and the constants
+ // of the affine expressions of the cones
+ double norm = 0;
+ const auto bounds = [ & norm ]( const std::vector< MSKboundkeye > & bk ,
+				 const std::vector< double > & bl ,
+				 const std::vector< double > & bu ) {
+  for( std::size_t i = 0 ; i < bk.size() ; ++i ) {
+   if( ( bk[ i ] == MSK_BK_LO ) || ( bk[ i ] == MSK_BK_RA ) ||
+       ( bk[ i ] == MSK_BK_FX ) )
+    norm = std::max( norm , std::abs( bl[ i ] ) );
+   if( ( bk[ i ] == MSK_BK_UP ) || ( bk[ i ] == MSK_BK_RA ) ||
+       ( bk[ i ] == MSK_BK_FX ) )
+    norm = std::max( norm , std::abs( bu[ i ] ) );
+   }
+  };
+
+ MSKint32t m = 0 , n = 0;
+ MSKint64t nafe = 0;
+ MSK_getnumcon( task , & m );
+ MSK_getnumvar( task , & n );
+ MSK_getnumafe( task , & nafe );
+ std::vector< MSKboundkeye > bk( std::max( m , n ) );
+ std::vector< double > bl( bk.size() ) , bu( bk.size() );
+ bk.resize( m );
+ bl.resize( m );
+ bu.resize( m );
+ if( ( m > 0 ) && ( MSK_getconboundslice( task , 0 , m , bk.data() ,
+					   bl.data() , bu.data() ) !=
+		    MSK_RES_OK ) )
+  return( false );
+ bounds( bk , bl , bu );
+ bk.resize( n );
+ bl.resize( n );
+ bu.resize( n );
+ if( ( n > 0 ) && ( MSK_getvarboundslice( task , 0 , n , bk.data() ,
+					   bl.data() , bu.data() ) !=
+		    MSK_RES_OK ) )
+  return( false );
+ bounds( bk , bl , bu );
+ if( nafe > 0 ) {
+  std::vector< double > g( nafe );
+  if( MSK_getafegslice( task , 0 , nafe , g.data() ) != MSK_RES_OK )
+   return( false );
+  for( const double v : g )
+   norm = std::max( norm , std::abs( v ) );
+  }
+
+ return( viol <= eps * std::max( rho , 1.0 ) * ( 1 + norm ) );
  }
 
 /*--------------------------------------------------------------------------*/

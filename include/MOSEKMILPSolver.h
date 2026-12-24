@@ -111,8 +111,13 @@ namespace SMSpp_di_unipi_it {
  *
  * The interior point of MOSEK may stop on slow progress (MSK_RES_TRM_STALL)
  * when what it has is already an answer, typically the certificate of an
- * infeasible or an unbounded problem, which is then taken as such; a stall
- * with no certificate and no solution is kError. On the master problems of
+ * infeasible or an unbounded problem, which is then taken as such. A
+ * continuous problem whose interior point solution has an unknown status
+ * after a stall, a numerical problem or too many setbacks is kLowPrecision
+ * if that solution is nearly primal feasible [see near_primal()]: its
+ * primal part is offered, and its dual part is not, the dual being what
+ * fails to converge in such a stall. Any other stall with no certificate
+ * and no solution is kError. On the master problems of
  * a bundle that are unbounded, a stall of the second kind is avoided by
  * relaxing the tolerance of the certificates of a QP
  * (MSK_DPAR_INTPNT_QO_TOL_INFEAS, e.g., 1e-8). A problem with a
@@ -663,6 +668,9 @@ class MOSEKMILPSolver : public MILPRelaxationSolver {
   * guts_of_compute()]. */
  MSKsoltypee f_soltype = MSK_SOL_ITR;
 
+ /// true if the last solve left a nearly feasible primal [see has_primal()]
+ bool f_near_primal = false;
+
  bool f_callback_set = false;  ///< true if the callback has been set
 
  /// the bound and the incumbent of the search, as seen by the callback
@@ -791,6 +799,14 @@ class MOSEKMILPSolver : public MILPRelaxationSolver {
  void check( MSKrescodee r , const char * where ) const;
 
  /// the SMS++ status of the last solve, out of what MOSEK has returned
+ /** kOK for an optimal solution, kInfeasible and kUnbounded for the
+  * certificates, kStopTime and kStopIter for the limits. A solve stopped
+  * on MSK_RES_TRM_STALL, MSK_RES_TRM_NUMERICAL_PROBLEM or
+  * MSK_RES_TRM_MAX_NUM_SETBACKS with no certificate is kLowPrecision if
+  * the solution has a usable primal part [see has_primal()], with an
+  * unknown status too if it is the interior point solution of a
+  * continuous problem that is nearly primal feasible [see near_primal()],
+  * and kError otherwise; never kOK, unless MOSEK says optimal. */
  int decode_status( MSKrescodee r , MSKrescodee trm );
 
  /// the domain of MOSEK of the cone \p c, the free one if \p c is relaxed
@@ -840,7 +856,29 @@ class MOSEKMILPSolver : public MILPRelaxationSolver {
  MSKsolstae solution_status( void ) const;
 
  /// true if the solution f_soltype has a primal part that can be used
+ /** That is, if MOSEK says it is feasible or optimal, or if its status is
+  * unknown and decode_status() has found it nearly primal feasible at the
+  * last solve [see f_near_primal]. */
  bool has_primal( void ) const;
+
+ /// true if the interior point solution is nearly primal feasible
+ /** For a continuous problem only: the largest primal violation of the
+  * interior point solution [see MSK_getsolutioninfonew()], i.e., of the
+  * rows, of the bounds and of the cones, is at most
+  * \f$ \varepsilon_p \, \rho \, ( 1 + \| b \|_\infty ) \f$, with
+  * \f$ \| b \|_\infty \f$ the largest finite bound of the rows and of
+  * the columns and the constants of the affine expressions of the cones, as
+  * MOSEK scales its own measure by the data and not by the iterate (which
+  * diverges on an infeasible problem), and with
+  * \f$ \varepsilon_p \f$ and \f$ \rho \f$ the primal feasibility
+  * tolerance and the near-optimality factor of the class of the problem
+  * that MOSEK solves: MSK_DPAR_INTPNT_CO_TOL_PFEAS and
+  * MSK_DPAR_INTPNT_CO_TOL_NEAR_REL with an ACC or a quadratic row, the
+  * MSK_DPAR_INTPNT_QO_TOL_* with a quadratic objective, the
+  * MSK_DPAR_INTPNT_TOL_* otherwise. \f$ \rho \f$ is the factor by which
+  * MOSEK multiplies its tolerances when it checks the last iterate of a
+  * run that fails the strict ones. */
+ bool near_primal( void ) const;
 
  /// the value of the solution f_soltype, constant_value comprised
  OFValue primal_value( void ) const;

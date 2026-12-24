@@ -586,6 +586,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `MOSEKMILPSolver` returns `kLowPrecision`, with the primal solution and
+  no dual one, when the interior point of a continuous problem stops on
+  `MSK_RES_TRM_STALL`, `MSK_RES_TRM_NUMERICAL_PROBLEM` or
+  `MSK_RES_TRM_MAX_NUM_SETBACKS` with a solution of unknown status whose
+  primal violation is within the feasibility tolerance of the class of the
+  problem times its near-optimality factor (`near_primal()`): it returned
+  `kError`, as on a QP of `batch-weight` (tests) whose tolerances of 1e-10
+  the dual does not reach
+
 - `CPXMILPSolver` and `GRBMILPSolver` kept the off-diagonal terms of a
   Variable removed from a `QuadFunction` in the Objective: they are taken
   away by the `QuadFunctionModSbst` that `QuadFunction` now issues for each
