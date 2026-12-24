@@ -18,8 +18,9 @@
  *
  * Built with MILPSolver_TEST_RESERVED (test_dynamic_rsv), it reads
  * LPPar-dynamic-rsv.txt instead, which has RsvHiGHSMILPSolver below, a
- * HiGHSMILPSolver keeping inert columns and rows of its own among those
- * of the Block, compared with HiGHSMILPSolver.
+ * HiGHSMILPSolver keeping inert columns and rows of its own, reserved at
+ * the load and fake dynamic ones, among those of the Block, compared with
+ * HiGHSMILPSolver.
  *
  * \author Enrico Calandrini \n
  *         Dipartimento di Informatica \n
@@ -176,12 +177,12 @@ static const std::string BSCFile = "LPPar-dynamic-rsv.txt";
 
 /// a HiGHSMILPSolver keeping columns and rows of its own
 /** It reserves 2 columns and 2 rows at the load [see
- * MILPSolver::reserved_slots()], takes one more column before adding
- * dynamic columns, one by one or as a group, and one more row before adding
- * dynamic rows [see HiGHSMILPSolver::take_reserved_cols()], and gives back
- * the oldest of those it has taken after removing dynamic ones [see
- * HiGHSMILPSolver::give_back_cols()]; they are all inert, so that its
- * results are those of HiGHSMILPSolver, which LPPar-dynamic-rsv.txt
+ * MILPSolver::reserved_slots()], adds one fake dynamic column before adding
+ * dynamic columns, one by one or as a group, and one fake dynamic row before
+ * adding dynamic rows [see HiGHSMILPSolver::highs_add_fake_cols()], and
+ * removes the oldest fake one after removing dynamic ones [see
+ * HiGHSMILPSolver::highs_remove_fake_cols()]; they are all inert, so that
+ * its results are those of HiGHSMILPSolver, which LPPar-dynamic-rsv.txt
  * attaches too. */
 
 class RsvHiGHSMILPSolver : public HiGHSMILPSolver {
@@ -200,24 +201,24 @@ class RsvHiGHSMILPSolver : public HiGHSMILPSolver {
 
  void add_dynamic_variables(
                    const std::vector< const ColVariable * > & vars ) override {
-  f_cols.push_back( take_reserved_cols( 1 ) );
+  f_cols.push_back( highs_add_fake_cols( 1 ) );
   HiGHSMILPSolver::add_dynamic_variables( vars );
   }
 
  bool add_columns( const std::vector< Variable * > & vars ,
                    const GroupModification * gmod ) override {
-  f_cols.push_back( take_reserved_cols( 1 ) );
+  f_cols.push_back( highs_add_fake_cols( 1 ) );
   return( HiGHSMILPSolver::add_columns( vars , gmod ) );
   }
 
  void add_dynamic_constraint( const FRowConstraint * con ) override {
-  f_rows.push_back( take_reserved_rows( 1 ) );
+  f_rows.push_back( highs_add_fake_rows( 1 ) );
   HiGHSMILPSolver::add_dynamic_constraint( con );
   }
 
  void add_dynamic_constraints(
                 const std::vector< const FRowConstraint * > & cons ) override {
-  f_rows.push_back( take_reserved_rows( 1 ) );
+  f_rows.push_back( highs_add_fake_rows( 1 ) );
   HiGHSMILPSolver::add_dynamic_constraints( cons );
   }
 
@@ -235,7 +236,7 @@ class RsvHiGHSMILPSolver : public HiGHSMILPSolver {
 
   std::vector< int > j = { f_cols.front() };
   f_cols.pop_front();
-  give_back_cols( j );
+  highs_remove_fake_cols( j );
   shift( f_cols , j );
   }
 
@@ -253,7 +254,7 @@ class RsvHiGHSMILPSolver : public HiGHSMILPSolver {
 
   std::vector< int > i = { f_rows.front() };
   f_rows.pop_front();
-  give_back_rows( i );
+  highs_remove_fake_rows( i );
   shift( f_rows , i );
   }
 
@@ -266,8 +267,8 @@ class RsvHiGHSMILPSolver : public HiGHSMILPSolver {
    k = shifted_index( k , del );
   }
 
- std::deque< int > f_cols;  ///< the columns taken after the load
- std::deque< int > f_rows;  ///< the rows taken after the load
+ std::deque< int > f_cols;  ///< the fake dynamic columns
+ std::deque< int > f_rows;  ///< the fake dynamic rows
 
  SMSpp_insert_in_factory_h;
 

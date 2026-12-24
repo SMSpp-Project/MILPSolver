@@ -2101,7 +2101,7 @@ void CPXMILPSolver::get_col_solution( std::vector< double > & x )
              "unable to get the solution with CPXgetx()" ) );
 
  // the auxiliary columns of the quadratic rows are reserved ones
- zero_reserved_cols( x );
+ zero_backend_cols( x );
  }
 
 /*--------------------------------------------------------------------------*/

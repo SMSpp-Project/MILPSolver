@@ -2045,7 +2045,7 @@ void HiGHSMILPSolver::get_col_solution( std::vector< double > & x )
  if( f_cert_answer ) {  // the kept solution [see certify_bounds()]
   x.assign( f_cert.col_value.begin() ,
             f_cert.col_value.begin() + numcols );
-  zero_reserved_cols( x );  // the columns reserved by the back-end
+  zero_backend_cols( x );  // the columns of the back-end
   return;
   }
 
@@ -2073,7 +2073,7 @@ void HiGHSMILPSolver::get_col_solution( std::vector< double > & x )
              "an error occurred in Highs_getSolution()" ) );
 
  x.resize( numcols );
- zero_reserved_cols( x );  // the columns reserved by the back-end
+ zero_backend_cols( x );  // the columns of the back-end
  }
 
 /*--------------------------------------------------------------------------*/
@@ -3802,22 +3802,22 @@ void HiGHSMILPSolver::delete_columns( const std::vector< HighsInt > & cols )
 
 /*--------------------------------------------------------------------------*/
 
-int HiGHSMILPSolver::take_reserved_cols( int n )
+int HiGHSMILPSolver::highs_add_fake_cols( int n )
 {
  // the slacks of the free rows are the last columns of HiGHS until the
  // problem is loaded again [see bind_free_rows()]
  if( n_free_slacks > 0 )
-  throw( std::logic_error( "HiGHSMILPSolver::take_reserved_cols: "
+  throw( std::logic_error( "HiGHSMILPSolver::highs_add_fake_cols: "
                            "the free rows have their slacks" ) );
 
- const int first = reserve_cols( n );
+ const int first = add_fake_cols( n );
  if( n <= 0 )
   return( first );
 
  const std::vector< double > zero( n , 0 );
  if( Highs_addVars( highs , n , zero.data() , zero.data() ) ==
      kHighsStatusError )
-  throw( std::runtime_error( "HiGHSMILPSolver::take_reserved_cols: "
+  throw( std::runtime_error( "HiGHSMILPSolver::highs_add_fake_cols: "
                              "unable to add the columns" ) );
  col_cost.resize( col_cost.size() + n , 0 );
  q_hessian.resize( numcols );
@@ -3826,9 +3826,9 @@ int HiGHSMILPSolver::take_reserved_cols( int n )
 
 /*--------------------------------------------------------------------------*/
 
-int HiGHSMILPSolver::take_reserved_rows( int n )
+int HiGHSMILPSolver::highs_add_fake_rows( int n )
 {
- const int first = reserve_rows( n );
+ const int first = add_fake_rows( n );
  if( n <= 0 )
   return( first );
 
@@ -3838,46 +3838,46 @@ int HiGHSMILPSolver::take_reserved_rows( int n )
  const double nil = 0;
  if( Highs_addRows( highs , n , lo.data() , up.data() , 0 , start.data() ,
                     & none , & nil ) == kHighsStatusError )
-  throw( std::runtime_error( "HiGHSMILPSolver::take_reserved_rows: "
+  throw( std::runtime_error( "HiGHSMILPSolver::highs_add_fake_rows: "
                              "unable to add the rows" ) );
  return( first );
  }
 
 /*--------------------------------------------------------------------------*/
 
-void HiGHSMILPSolver::give_back_cols( std::vector< int > & idx )
+void HiGHSMILPSolver::highs_remove_fake_cols( std::vector< int > & idx )
 {
  std::sort( idx.begin() , idx.end() );
  idx.erase( std::unique( idx.begin() , idx.end() ) , idx.end() );
  for( auto j : idx )
-  if( ! is_reserved_col( j ) )
-   throw( std::invalid_argument( "HiGHSMILPSolver::give_back_cols: column "
-                                 + std::to_string( j ) +
-                                 " is not reserved" ) );
+  if( ! is_fake_col( j ) )
+   throw( std::invalid_argument(
+                        "HiGHSMILPSolver::highs_remove_fake_cols: column " +
+                        std::to_string( j ) + " is not fake" ) );
 
  delete_columns( std::vector< HighsInt >( idx.begin() , idx.end() ) );
- release_cols( idx );
+ remove_fake_cols( idx );
  }
 
 /*--------------------------------------------------------------------------*/
 
-void HiGHSMILPSolver::give_back_rows( std::vector< int > & idx )
+void HiGHSMILPSolver::highs_remove_fake_rows( std::vector< int > & idx )
 {
  std::sort( idx.begin() , idx.end() );
  idx.erase( std::unique( idx.begin() , idx.end() ) , idx.end() );
  for( auto i : idx )
-  if( ! is_reserved_row( i ) )
-   throw( std::invalid_argument( "HiGHSMILPSolver::give_back_rows: row "
-                                 + std::to_string( i ) +
-                                 " is not reserved" ) );
+  if( ! is_fake_row( i ) )
+   throw( std::invalid_argument(
+                        "HiGHSMILPSolver::highs_remove_fake_rows: row " +
+                        std::to_string( i ) + " is not fake" ) );
 
  const std::vector< HighsInt > rows( idx.begin() , idx.end() );
  if( ( ! rows.empty() ) &&
      ( Highs_deleteRowsBySet( highs , HighsInt( rows.size() ) ,
                               rows.data() ) == kHighsStatusError ) )
-  throw( std::runtime_error( "HiGHSMILPSolver::give_back_rows: "
+  throw( std::runtime_error( "HiGHSMILPSolver::highs_remove_fake_rows: "
                              "unable to delete the rows" ) );
- release_rows( idx );
+ remove_fake_rows( idx );
  }
 
 /*--------------------------------------------------------------------------*/

@@ -9,40 +9,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `MILPSolver` numbers the columns and the rows that a back-end keeps for
-  itself among its own, after the static ones and before the dynamic ones:
-  the new protected virtual `reserved_slots()`, called by `load_problem()`
-  once the entries of the Block are counted, says how many, and the base
-  writes them inert (a column fixed to 0 with no cost, a row with
-  infinite right-hand side, `rsv_<k>` with the custom names), while
-  `reserve_cols()` / `reserve_rows()` append more of them after the load
-  and `release_cols()` / `release_rows()` give them back, the indices
+- `MILPSolver` numbers a buffer of columns and rows that a back-end
+  reserves for itself at the load, after the static ones and before the
+  dynamic ones: the new protected virtual `reserved_slots()`, called by
+  `load_problem()` once the entries of the Block are counted, says how
+  many, and the base writes them inert (a column fixed to 0 with no cost,
+  a row with infinite right-hand side, `rsv_<k>` with the custom names);
+  they keep their index for as long as the problem stays loaded, and
+  `get_num_reserved_cols()` / `get_num_reserved_rows()`,
+  `first_reserved_col()` / `first_reserved_row()` and `is_reserved_col()`
+  / `is_reserved_row()` say how many and where they are
+
+- `MILPSolver` has fake dynamic columns and rows of the back-end after the
+  load, numbered as dynamic entries with no Variable or Constraint:
+  `add_fake_cols()` / `add_fake_rows()` append them inert and
+  `remove_fake_cols()` / `remove_fake_rows()` remove them, the indices
   shifting as when dynamic entries are removed (`shifted_index()` says
-  how). A reserved index has no Variable or Constraint
+  how), and `get_num_fake_cols()` / `get_num_fake_rows()` and
+  `is_fake_col()` / `is_fake_row()` say how many and which. A column or a
+  row of the back-end, reserved or fake (`is_backend_col()` /
+  `is_backend_row()`), has no Variable or Constraint
   (`variable_with_index()` and `constraint_with_index()` give nullptr),
   is skipped by the solutions, the duals and the KKT check, and has 0 in
-  `get_col_solution()`; `get_numcols()` / `get_numrows()` count them, and
-  `get_num_reserved_cols()` / `get_num_reserved_rows()` say how many there
-  are
+  `get_col_solution()` (`zero_backend_cols()`); `get_numcols()` /
+  `get_numrows()` count them
 
-- `HiGHSMILPSolver` has the protected `take_reserved_cols()`,
-  `take_reserved_rows()`, `give_back_cols()` and `give_back_rows()`, the
-  reserved columns and rows of `MILPSolver` in HiGHS too
+- `HiGHSMILPSolver` has the protected `highs_add_fake_cols()`,
+  `highs_add_fake_rows()`, `highs_remove_fake_cols()` and
+  `highs_remove_fake_rows()`, the fake dynamic columns and rows of
+  `MILPSolver` in HiGHS too
 
 - `test_reserved` (CMake and makefile, `LPPar-rsv-cone.txt`,
   `LPPar-rsv-qcp.txt`, `LPCfg-rsv-CPX.txt`) adds and removes dynamic
   columns in a program with a cone and a quadratic Objective, which
   `MOSEKMILPSolver` must solve without loading it again, also once the
-  cone is removed, and whose infeasible variant must have a certificate
-  of the Block in `get_dual_direction()`, the cone of tau left out, and in
-  one with quadratic rows, which `CPXMILPSolver`
+  cone is removed, and in one with quadratic rows, which `CPXMILPSolver`
   and `GRBMILPSolver` solve with a MIP start, after changes in place that
   `CPXMILPSolver` must make without loading it again, comparing the
   values, the solutions and the duals with those of a Solver attached
-  afresh; `test_dynamic_rsv` (CMake and makefile,
-  `LPPar-dynamic-rsv.txt`) is `test_dynamic` with a `HiGHSMILPSolver`
-  that reserves columns and rows at the load and takes and gives back more
-  of them among the dynamic ones, also when they come in a
+  afresh, and checks the certificate of `get_dual_direction()` of
+  `MOSEKMILPSolver` on an infeasible program with a cone and a quadratic
+  Objective, which must be one of the Block; `test_dynamic_rsv` (CMake
+  and makefile, `LPPar-dynamic-rsv.txt`) is `test_dynamic` with a
+  `HiGHSMILPSolver` that reserves columns and rows at the load and adds
+  and removes fake dynamic ones among the dynamic ones, also when they
+  come in a
   `VariableGroupMod`, with the simplex and with the interior point
   (`LPCfg-dynamic-ipm.txt`), against `HiGHSMILPSolver` and
   `MOSEKMILPSolver`, and `LPPar-dynamic.txt` names `MOSEKMILPSolver` too,

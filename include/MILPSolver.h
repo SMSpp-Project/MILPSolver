@@ -753,18 +753,32 @@ class MILPSolver : public CDASolver
  /// returns the number of constraints/rows
  [[nodiscard]] int get_numrows( void ) const { return( numrows ); }
 
- /// returns the number of columns reserved by the back-end
+ /// returns the number of columns reserved by the back-end at the load
  /** These are among the get_numcols() ones, and have no ColVariable
   * [see reserved_slots()]. */
  [[nodiscard]] int get_num_reserved_cols( void ) const {
   return( f_rsv_cols );
   }
 
- /// returns the number of rows reserved by the back-end
+ /// returns the number of rows reserved by the back-end at the load
  /** These are among the get_numrows() ones, and have no FRowConstraint
   * [see reserved_slots()]. */
  [[nodiscard]] int get_num_reserved_rows( void ) const {
   return( f_rsv_rows );
+  }
+
+ /// returns the number of fake dynamic columns of the back-end
+ /** These are among the get_numcols() ones, and have no ColVariable
+  * [see add_fake_cols()]. */
+ [[nodiscard]] int get_num_fake_cols( void ) const {
+  return( f_fake_cols );
+  }
+
+ /// returns the number of fake dynamic rows of the back-end
+ /** These are among the get_numrows() ones, and have no FRowConstraint
+  * [see add_fake_rows()]. */
+ [[nodiscard]] int get_num_fake_rows( void ) const {
+  return( f_fake_rows );
   }
 
   /// returns the number of quadratic constraints/rows
@@ -995,8 +1009,8 @@ class MILPSolver : public CDASolver
   *
   * @param i a constraint matrix column index
   * @return a pointer to the corresponding ColVariable, or nullptr if \p i
-  *         is an invalid variable index or a column reserved by the
-  *         back-end [see reserved_slots()] */
+  *         is an invalid variable index or a column of the back-end
+  *         [see is_backend_col()] */
 
  const ColVariable * variable_with_index( int i ) const;
 
@@ -1028,8 +1042,8 @@ class MILPSolver : public CDASolver
   *
   * @param i a constraint matrix row index
   * @return a pointer to the corresponding FRowConstraint, or nullptr if \p i
-  *         is an invalid constraint index or a row reserved by the
-  *         back-end [see reserved_slots()] */
+  *         is an invalid constraint index or a row of the back-end
+  *         [see is_backend_row()] */
 
  const FRowConstraint * constraint_with_index( int i ) const;
 
@@ -1540,8 +1554,8 @@ class MILPSolver : public CDASolver
   * caller that only reads the values (say, to choose a variable to branch
   * upon) needs no lock on it, and their get_var_solution() is this method
   * followed by write_var_solution(); the base class writes the solution in
-  * the Block with get_var_solution() and reads it back. A column reserved by
-  * the back-end [see reserved_slots()] has 0 [see zero_reserved_cols()]. */
+  * the Block with get_var_solution() and reads it back. A column of the
+  * back-end [see is_backend_col()] has 0 [see zero_backend_cols()]. */
 
  virtual void get_col_solution( std::vector< double > & x );
 
@@ -2114,8 +2128,8 @@ class MILPSolver : public CDASolver
   *  - idx_to_dvar, idx_to_dcon : vectors that store the addresses of dynamic
   *    variables and constraints, respectively. The element at idx_to_d*[ i ]
   *    has index ( i + static_*s ), that is, it is the column/row
-  *    ( i + static_*s ) of the constraint matrix. A column or a row
-  *    reserved by the back-end [see reserved_slots()] has nullptr.
+  *    ( i + static_*s ) of the constraint matrix. A column or a row of
+  *    the back-end [see is_backend_col()] has nullptr.
   *
   *  - svar_to_bound : a OneVarConstraint * associated to each static
   *    variable (nullptr if it has none), in the order of the columns, so that
@@ -2280,14 +2294,14 @@ class MILPSolver : public CDASolver
  std::string output_file;  ///< output file
 
  /** An integer that specifies the number of columns in the constraint matrix,
-  * i.e., those of the ColVariable plus the ones reserved by the back-end
-  * [see reserved_slots()]. */
+  * i.e., those of the ColVariable plus the ones of the back-end [see
+  * is_backend_col()]. */
  int numcols{};
 
  /** An integer that specifies the number of rows in the constraint matrix,
   * not including the objective function or bounds on the variables, i.e.,
-  * those of the FRowConstraint plus the ones reserved by the back-end [see
-  * reserved_slots()]. */
+  * those of the FRowConstraint plus the ones of the back-end [see
+  * is_backend_row()]. */
  int numrows{};
 
  /** An integer that specifies the number of quadratic rows in the set of
@@ -2554,10 +2568,10 @@ class MILPSolver : public CDASolver
  int static_vars{};        ///< Number of static variables
  int static_cons{};        ///< Number of static constraints
  int static_quadcons{};    ///< Number of static quadratic constraints
- int f_rsv_cols{};         ///< Number of reserved columns
- int f_rsv_rows{};         ///< Number of reserved rows
- int f_rsv_cols_load{};    ///< Reserved columns asked at load_problem()
- int f_rsv_rows_load{};    ///< Reserved rows asked at load_problem()
+ int f_rsv_cols{};         ///< Reserved columns asked at load_problem()
+ int f_rsv_rows{};         ///< Reserved rows asked at load_problem()
+ int f_fake_cols{};        ///< Fake dynamic columns [see add_fake_cols()]
+ int f_fake_rows{};        ///< Fake dynamic rows [see add_fake_rows()]
 
  /// the values of strWarmStartVariables and strWarmStartSolution
  /**< Kept only so that get_str_par() gives back what set_par() was given:
@@ -3129,10 +3143,10 @@ class MILPSolver : public CDASolver
 
  /// gives the back-end the linear coefficients \p obj of the Objective
  /** \p obj has one coefficient per column, in the order of the columns,
-  * the weights comprised, and 0 on the reserved ones [see reserved_slots()],
-  * whose cost is the back-end's. The method of the base class sets f_reset,
-  * so that the problem is loaded again: a back-end that can change the
-  * coefficients of its Objective in place redefines it. */
+  * the weights comprised, and 0 on the ones of the back-end [see
+  * is_backend_col()], whose cost is the back-end's. The method of the base
+  * class sets f_reset, so that the problem is loaded again: a back-end that
+  * can change the coefficients of its Objective in place redefines it. */
  virtual void set_linear_objective( const std::vector< double > & obj ) {
   f_reset = true;
   }
@@ -3351,7 +3365,7 @@ class MILPSolver : public CDASolver
 /*--------------------------------------------------------------------------*/
 /*------------------- COLUMNS AND ROWS OF THE BACK-END ---------------------*/
 /*--------------------------------------------------------------------------*/
-/** @name Columns and rows reserved by the back-end
+/** @name Columns and rows of the back-end
  *
  * A :MILPSolver may need columns and rows of its own, which no Variable or
  * Constraint of the Block has, e.g., the epigraph \f$ \tau \f$ of a
@@ -3368,19 +3382,22 @@ class MILPSolver : public CDASolver
  *
  * MILPSolver writes inert data in them: a column fixed at \f$ [ 0 , 0 ] \f$,
  * continuous, with cost 0 and no entry; a row 'L' with rhs +Inf, i.e., always
- * satisfied, with no entry; a name "rsv_<k>" with intUseCustomNames. The
- * back-end gives them its own data in its own model.
+ * satisfied, with no entry; a name "rsv_<k>" with intUseCustomNames for the
+ * reserved ones. The back-end gives them its own data in its own model.
  *
- * The ones asked by reserved_slots() are numbered right after the static
+ * They are of two kinds. The reserved ones, asked by reserved_slots() at
+ * the load, are a buffer numbered right after the static
  * columns (rows) and before the dynamic ones, i.e., they are static_vars,
  * ..., static_vars + n - 1 (static_cons, ..., for the rows): since only the
  * columns and rows after the static ones are ever removed, and the dynamic
  * ones all come after them, they keep their index for as long as the problem
  * stays loaded, and dynamic columns and rows are added and removed with no
- * index of the back-end to change. Those taken later by reserve_cols() and
- * reserve_rows() are appended at the end, as the dynamic ones, and given back
- * by release_cols() and release_rows(), the following indices moving down as
- * for the removal of dynamic ones: the cost is the same.
+ * index of the back-end to change. The fake dynamic ones, added after the
+ * load by add_fake_cols() and add_fake_rows(), are numbered as dynamic
+ * entries with no Variable or Constraint: they are appended at the end and
+ * removed by remove_fake_cols() and remove_fake_rows(), the following
+ * indices moving down as for the removal of dynamic ones, at the same
+ * cost.
  * @{ */
 
  /// the columns and rows the back-end reserves at load_problem()
@@ -3404,50 +3421,70 @@ class MILPSolver : public CDASolver
   return( static_cons );
   }
 
- /// whether column \p j is reserved by the back-end
+ /// whether column \p j is reserved by the back-end at the load
  [[nodiscard]] bool is_reserved_col( int j ) const {
+  return( ( j >= static_vars ) && ( j < static_vars + f_rsv_cols ) );
+  }
+
+ /// whether row \p i is reserved by the back-end at the load
+ [[nodiscard]] bool is_reserved_row( int i ) const {
+  return( ( i >= static_cons ) && ( i < static_cons + f_rsv_rows ) );
+  }
+
+ /// whether column \p j is a fake dynamic one [see add_fake_cols()]
+ [[nodiscard]] bool is_fake_col( int j ) const {
+  return( is_backend_col( j ) && ( ! is_reserved_col( j ) ) );
+  }
+
+ /// whether row \p i is a fake dynamic one [see add_fake_rows()]
+ [[nodiscard]] bool is_fake_row( int i ) const {
+  return( is_backend_row( i ) && ( ! is_reserved_row( i ) ) );
+  }
+
+ /// whether column \p j is of the back-end, reserved or fake
+ [[nodiscard]] bool is_backend_col( int j ) const {
   return( ( j >= static_vars ) && ( j < numcols ) &&
           ( j - static_vars < int( idx_to_dvar.size() ) ) &&
           ( ! idx_to_dvar[ j - static_vars ] ) );
   }
 
- /// whether row \p i is reserved by the back-end
- [[nodiscard]] bool is_reserved_row( int i ) const {
+ /// whether row \p i is of the back-end, reserved or fake
+ [[nodiscard]] bool is_backend_row( int i ) const {
   return( ( i >= static_cons ) && ( i < numrows ) &&
           ( i - static_cons < int( idx_to_dcon.size() ) ) &&
           ( ! idx_to_dcon[ i - static_cons ] ) );
   }
 
- /// reserves \p n more columns, appended at the end, and gives the first
+ /// adds \p n fake dynamic columns, appended at the end, and gives the first
  /** The columns numcols, ..., numcols + \p n - 1 (numcols before the call)
-  * are reserved, with the inert data in the vectors of the problem that are
-  * kept; the back-end appends them to its own model. */
+  * are fake dynamic ones, with the inert data in the vectors of the problem
+  * that are kept; the back-end appends them to its own model. */
 
- int reserve_cols( int n );
+ int add_fake_cols( int n );
 
- /// reserves \p n more rows, appended at the end, and gives the first
- /** As reserve_cols(), for the rows. */
+ /// adds \p n fake dynamic rows, appended at the end, and gives the first
+ /** As add_fake_cols(), for the rows. */
 
- int reserve_rows( int n );
+ int add_fake_rows( int n );
 
- /// gives back the reserved columns of \p idx
+ /// removes the fake dynamic columns of \p idx
  /** The indices in \p idx are those before the removal, in any order; on
   * return \p idx is sorted and has no repetition, which is the form a
   * back-end removes them in. Each index past a removed one moves down by
   * as many removed ones as come before it [see shifted_index()], as at the
   * removal of dynamic columns. Throws std::invalid_argument if an index is
-  * not of a reserved column. */
+  * not of a fake dynamic column. */
 
- void release_cols( std::vector< int > & idx );
+ void remove_fake_cols( std::vector< int > & idx );
 
- /// gives back the reserved rows of \p idx
- /** As release_cols(), for the rows. */
+ /// removes the fake dynamic rows of \p idx
+ /** As remove_fake_cols(), for the rows. */
 
- void release_rows( std::vector< int > & idx );
+ void remove_fake_rows( std::vector< int > & idx );
 
- /// writes 0 in the entries of \p x of the reserved columns
- void zero_reserved_cols( std::vector< double > & x ) const {
-  if( ! f_rsv_cols )
+ /// writes 0 in the entries of \p x of the columns of the back-end
+ void zero_backend_cols( std::vector< double > & x ) const {
+  if( ! ( f_rsv_cols + f_fake_cols ) )
    return;
   const auto n = std::min( idx_to_dvar.size() ,
                            x.size() > std::size_t( static_vars ) ?
@@ -3559,7 +3596,7 @@ class MILPSolver : public CDASolver
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// removes the columns of the sorted \p del from the numbering
- /** What forget_dynamic_variables() and release_cols() share: the
+ /** What forget_dynamic_variables() and remove_fake_cols() share: the
   * dictionaries, numcols and the vectors of the problem that are kept. */
 
  void erase_cols( const std::vector< int > & del );

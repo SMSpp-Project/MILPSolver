@@ -1155,23 +1155,23 @@ void add_mip_starts(
  double f_cert_bound = 0;  ///< the bound of f_cert_answer == 2
 
 /*--------------------------------------------------------------------------*/
- /// appends n columns reserved by the back-end, fixed to 0 with no cost
- /** The columns of MILPSolver::reserve_cols() in HiGHS too; returns the
+ /// appends n fake dynamic columns, fixed to 0 with no cost
+ /** The columns of MILPSolver::add_fake_cols() in HiGHS too; returns the
   * index of the first one. */
- int take_reserved_cols( int n );
+ int highs_add_fake_cols( int n );
 
- /// appends n rows reserved by the back-end, empty and free
- /** The rows of MILPSolver::reserve_rows() in HiGHS too; returns the index
-  * of the first one. */
- int take_reserved_rows( int n );
+ /// appends n fake dynamic rows, empty and free
+ /** The rows of MILPSolver::add_fake_rows() in HiGHS too; returns the
+  * index of the first one. */
+ int highs_add_fake_rows( int n );
 
- /// gives back the reserved columns idx, in MILPSolver and in HiGHS
- /** [see MILPSolver::release_cols()] */
- void give_back_cols( std::vector< int > & idx );
+ /// removes the fake dynamic columns idx, in MILPSolver and in HiGHS
+ /** [see MILPSolver::remove_fake_cols()] */
+ void highs_remove_fake_cols( std::vector< int > & idx );
 
- /// gives back the reserved rows idx, in MILPSolver and in HiGHS
- /** [see MILPSolver::release_rows()] */
- void give_back_rows( std::vector< int > & idx );
+ /// removes the fake dynamic rows idx, in MILPSolver and in HiGHS
+ /** [see MILPSolver::remove_fake_rows()] */
+ void highs_remove_fake_rows( std::vector< int > & idx );
 
 /*--------------------------------------------------------------------------*/
 /*---------------------- PRIVATE PART OF THE CLASS -------------------------*/
@@ -1272,7 +1272,7 @@ void add_mip_starts(
   * free slack s appended as the last column, which IPX keeps as it is: the
   * rows keep their index, the slack has cost 0, and the dual value of the
   * row is 0, as that of a free row. A free row with no entries, e.g., one
-  * reserved by the back-end [see MILPSolver::reserved_slots()], needs no
+  * of the back-end [see MILPSolver::is_backend_row()], needs no
   * slack: its sides become -1 and 1, which its activity 0 never reaches,
   * so that its dual value is 0 too [see f_free_ranged]. The columns of
   * HiGHS are then more than those of the Block, and are cut to numcols

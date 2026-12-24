@@ -292,8 +292,8 @@ void MILPSolver::load_problem( void )
  static_vars = 0;
  static_cons = 0;
  static_quadcons = 0;
- f_rsv_cols = f_rsv_cols_load = 0;
- f_rsv_rows = f_rsv_rows_load = 0;
+ f_rsv_cols = f_fake_cols = 0;
+ f_rsv_rows = f_fake_rows = 0;
  constant_value = 0;
  Index nzelements = 0;
  Index nst_linrow = 0;
@@ -533,8 +533,8 @@ void MILPSolver::load_problem( void )
   if( ( rc < 0 ) || ( rr < 0 ) )
    throw( std::logic_error( "MILPSolver::load_problem: a negative number "
                             "of reserved columns or rows" ) );
-  f_rsv_cols = f_rsv_cols_load = rc;
-  f_rsv_rows = f_rsv_rows_load = rr;
+  f_rsv_cols = rc;
+  f_rsv_rows = rr;
   numcols += rc;
   numrows += rr;
   }
@@ -2011,7 +2011,7 @@ void MILPSolver::scan_dynamic_variable_bound( const ColVariable & var )
 void MILPSolver::scan_reserved_cols( Index & col )
 {
  // inert columns [see reserved_slots()], with no entry of the matrix
- for( int k = 0 ; k < f_rsv_cols_load ; ++k ) {
+ for( int k = 0 ; k < f_rsv_cols ; ++k ) {
   idx_to_dvar.push_back( nullptr );
   dvar_to_bound.push_back( nullptr );
   lb[ col ] = ub[ col ] = 0;
@@ -2034,7 +2034,7 @@ void MILPSolver::scan_reserved_cols( Index & col )
 void MILPSolver::scan_reserved_rows( Index & row )
 {
  // rows always satisfied [see reserved_slots()], with no entry
- for( int k = 0 ; k < f_rsv_rows_load ; ++k ) {
+ for( int k = 0 ; k < f_rsv_rows ; ++k ) {
   idx_to_dcon.push_back( nullptr );
   sense[ row ] = 'L';
   rhs[ row ] = Inf< double >();
@@ -5056,7 +5056,7 @@ void MILPSolver::erase_cols( const std::vector< int > & del )
 
 /*--------------------------------------------------------------------------*/
 
-int MILPSolver::reserve_cols( int n )
+int MILPSolver::add_fake_cols( int n )
 {
  const int first = numcols;
  if( n <= 0 )
@@ -5065,9 +5065,9 @@ int MILPSolver::reserve_cols( int n )
  idx_to_dvar.insert( idx_to_dvar.end() , n , nullptr );
  dvar_to_bound.insert( dvar_to_bound.end() , n , nullptr );
  numcols += n;
- f_rsv_cols += n;
+ f_fake_cols += n;
 
- // the inert data, in the vectors that are kept [see reserved_slots()]
+ // the inert data, in the vectors that are kept [see is_backend_col()]
  if( ! lb.empty() ) {
   lb.insert( lb.end() , n , 0.0 );
   ub.insert( ub.end() , n , 0.0 );
@@ -5085,7 +5085,7 @@ int MILPSolver::reserve_cols( int n )
 
 /*--------------------------------------------------------------------------*/
 
-int MILPSolver::reserve_rows( int n )
+int MILPSolver::add_fake_rows( int n )
 {
  const int first = numrows;
  if( n <= 0 )
@@ -5093,7 +5093,7 @@ int MILPSolver::reserve_rows( int n )
 
  idx_to_dcon.insert( idx_to_dcon.end() , n , nullptr );
  numrows += n;
- f_rsv_rows += n;
+ f_fake_rows += n;
 
  if( ! rhs.empty() ) {
   sense.insert( sense.end() , n , 'L' );
@@ -5106,32 +5106,32 @@ int MILPSolver::reserve_rows( int n )
 
 /*--------------------------------------------------------------------------*/
 
-void MILPSolver::release_cols( std::vector< int > & idx )
+void MILPSolver::remove_fake_cols( std::vector< int > & idx )
 {
  std::sort( idx.begin() , idx.end() );
  idx.erase( std::unique( idx.begin() , idx.end() ) , idx.end() );
  for( auto j : idx )
-  if( ! is_reserved_col( j ) )
-   throw( std::invalid_argument( "MILPSolver::release_cols: column " +
-                                 std::to_string( j ) + " is not reserved" ) );
+  if( ! is_fake_col( j ) )
+   throw( std::invalid_argument( "MILPSolver::remove_fake_cols: column " +
+                                 std::to_string( j ) + " is not fake" ) );
 
  erase_cols( idx );
- f_rsv_cols -= int( idx.size() );
+ f_fake_cols -= int( idx.size() );
  }
 
 /*--------------------------------------------------------------------------*/
 
-void MILPSolver::release_rows( std::vector< int > & idx )
+void MILPSolver::remove_fake_rows( std::vector< int > & idx )
 {
  std::sort( idx.begin() , idx.end() );
  idx.erase( std::unique( idx.begin() , idx.end() ) , idx.end() );
  for( auto i : idx )
-  if( ! is_reserved_row( i ) )
-   throw( std::invalid_argument( "MILPSolver::release_rows: row " +
-                                 std::to_string( i ) + " is not reserved" ) );
+  if( ! is_fake_row( i ) )
+   throw( std::invalid_argument( "MILPSolver::remove_fake_rows: row " +
+                                 std::to_string( i ) + " is not fake" ) );
 
  erase_rows( idx );
- f_rsv_rows -= int( idx.size() );
+ f_fake_rows -= int( idx.size() );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -5825,13 +5825,15 @@ void MILPSolver::check_status( void )
  if( ! owned )
   f_Block->read_unlock();
 
- if( numcols != v + f_rsv_cols )
+ if( numcols != v + f_rsv_cols + f_fake_cols )
   DEBUG_LOG( "numcols is " << numcols << ", it should be " << v
-	     << " plus " << f_rsv_cols << " reserved" << std::endl );
+	     << " plus " << f_rsv_cols + f_fake_cols << " of the back-end"
+	     << std::endl );
 
- if( numrows != c + f_rsv_rows )
+ if( numrows != c + f_rsv_rows + f_fake_rows )
   DEBUG_LOG( "numrows is " << numrows << ", it should be " << c
-	     << " plus " << f_rsv_rows << " reserved" << std::endl );
+	     << " plus " << f_rsv_rows + f_fake_rows << " of the back-end"
+	     << std::endl );
 
  if( static_vars != sv )
   DEBUG_LOG( "static_vars is " << static_vars
@@ -5886,7 +5888,7 @@ void MILPSolver::check_status( void )
 
  for( auto & i: idx_to_dvar ) {
   if( ! i )
-   continue;  // a reserved column
+   continue;  // a column of the back-end
   auto j = std::find_if( dvar_to_idx.begin(), dvar_to_idx.end(),
                          [ & ]( auto & pair ) { return( pair.first == i ); } );
   if( j == dvar_to_idx.end() ) {
@@ -5906,10 +5908,10 @@ void MILPSolver::check_status( void )
   }
  }
 
- if( idx_to_dvar.size() != dv + f_rsv_cols ) {
+ if( idx_to_dvar.size() != dv + f_rsv_cols + f_fake_cols ) {
   DEBUG_LOG( "Size of idx_to_dvar is " << idx_to_dvar.size()
                                        << ", it should be "
-                                       << dv + f_rsv_cols
+                                       << dv + f_rsv_cols + f_fake_cols
                                        << std::endl );
  }
 
@@ -5964,7 +5966,7 @@ void MILPSolver::check_status( void )
 
  for( auto & i: idx_to_dcon ) {
   if( ! i )
-   continue;  // a reserved row
+   continue;  // a row of the back-end
   auto j = std::find_if( dcon_to_idx.begin(), dcon_to_idx.end(),
                          [ & ]( auto & pair ) { return( pair.first == i ); } );
   if( j == dcon_to_idx.end() ) {
@@ -5983,10 +5985,10 @@ void MILPSolver::check_status( void )
   }
  }
 
- if( idx_to_dcon.size() != dc + f_rsv_rows ) {
+ if( idx_to_dcon.size() != dc + f_rsv_rows + f_fake_rows ) {
   DEBUG_LOG( "Size of idx_to_dcon is " << idx_to_dcon.size()
                                        << ", it should be "
-                                       << dc + f_rsv_rows
+                                       << dc + f_rsv_rows + f_fake_rows
                                        << std::endl );
  }
 
