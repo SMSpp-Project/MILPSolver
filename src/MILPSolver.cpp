@@ -292,6 +292,8 @@ void MILPSolver::load_problem( void )
  static_vars = 0;
  static_cons = 0;
  static_quadcons = 0;
+ f_rsv_cols = f_rsv_cols_load = 0;
+ f_rsv_rows = f_rsv_rows_load = 0;
  constant_value = 0;
  Index nzelements = 0;
  Index nst_linrow = 0;
@@ -524,6 +526,19 @@ void MILPSolver::load_problem( void )
  for( int i = 0 ; i < int( v_cone.size() ) ; ++i )
   m_cone_slot.emplace( v_cone[ i ] , i );
 
+ // the columns and rows the back-end reserves, between the static and the
+ // dynamic ones
+ {
+  const auto [ rc , rr ] = reserved_slots();
+  if( ( rc < 0 ) || ( rr < 0 ) )
+   throw( std::logic_error( "MILPSolver::load_problem: a negative number "
+                            "of reserved columns or rows" ) );
+  f_rsv_cols = f_rsv_cols_load = rc;
+  f_rsv_rows = f_rsv_rows_load = rr;
+  numcols += rc;
+  numrows += rr;
+  }
+
  DEBUG_LOG( "Number of blocks      = " << num_block << std::endl );
  DEBUG_LOG( "numrows (constraints) = " << numrows << " (S:" << static_cons
 	    << "/D:" << numrows - static_cons << ")" << std::endl );
@@ -615,6 +630,7 @@ void MILPSolver::load_problem( void )
   num_block++;
   }
  std::sort( scon_to_idx.begin() , scon_to_idx.end() );
+ scan_reserved_rows( row );
 
  // scan the dynamic constraints- - - - - - - - - - - - - - - - - - - - - - -
  // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -655,6 +671,7 @@ void MILPSolver::load_problem( void )
   }
 
  std::sort( svar_to_idx.begin() , svar_to_idx.end() );
+ scan_reserved_cols( col );
 
  // scan the dynamic variables- - - - - - - - - - - - - - - - - - - - - - - -
  // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -695,6 +712,7 @@ void MILPSolver::load_problem( void )
    num_block++;
    }
   std::sort( scon_to_idx.begin() , scon_to_idx.end() );
+  scan_reserved_rows( row );
 
   // scan the dynamic constraints - - - - - - - - - - - - - - - - - - - - - -
   // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -1423,7 +1441,7 @@ const ColVariable * MILPSolver::variable_with_index( int i ) const
 
 const ColVariable * MILPSolver::static_variable_with_index( int i ) const
 {
- if( idx_to_svar.empty() )
+ if( ( i < 0 ) || ( i >= static_vars ) || idx_to_svar.empty() )
   return( nullptr );
 
  #ifdef MILPSolver_DEBUG
@@ -1470,7 +1488,7 @@ const FRowConstraint * MILPSolver::constraint_with_index( int i ) const
 
 const FRowConstraint * MILPSolver::static_constraint_with_index( int i )
  const {
- if( idx_to_scon.empty() )
+ if( ( i < 0 ) || ( i >= static_cons ) || idx_to_scon.empty() )
   return( nullptr );
 
  #ifdef MILPSolver_DEBUG
@@ -1986,6 +2004,51 @@ void MILPSolver::scan_dynamic_variable_bound( const ColVariable & var )
 
  dvar_to_bound.push_back( nullptr );
  set_column_bounds( dvar_to_bound.back() , var , active_bounds );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MILPSolver::scan_reserved_cols( Index & col )
+{
+ // inert columns [see reserved_slots()], with no entry of the matrix
+ for( int k = 0 ; k < f_rsv_cols_load ; ++k ) {
+  idx_to_dvar.push_back( nullptr );
+  dvar_to_bound.push_back( nullptr );
+  lb[ col ] = ub[ col ] = 0;
+  objective[ col ] = q_objective[ col ] = 0;
+  xctype[ col ] = 'C';
+  if( numquadrows == 0 ) {
+   matcnt[ col ] = 0;
+   matbeg[ col ] = ( col == 0 ) ? 0 : matbeg[ col - 1 ] + matcnt[ col - 1 ];
+   }
+  if( use_custom_names ) {
+   const std::string name = "rsv_" + std::to_string( k );
+   colname[ col ] = strcpy( new char[ name.length() + 1 ] , name.c_str() );
+   }
+  ++col;
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MILPSolver::scan_reserved_rows( Index & row )
+{
+ // rows always satisfied [see reserved_slots()], with no entry
+ for( int k = 0 ; k < f_rsv_rows_load ; ++k ) {
+  idx_to_dcon.push_back( nullptr );
+  sense[ row ] = 'L';
+  rhs[ row ] = Inf< double >();
+  rngval[ row ] = 0;
+  if( numquadrows != 0 ) {
+   matcnt[ row ] = 0;
+   matbeg[ row ] = ( row == 0 ) ? 0 : matbeg[ row - 1 ] + matcnt[ row - 1 ];
+   }
+  if( use_custom_names ) {
+   const std::string name = "rsv_" + std::to_string( k );
+   rowname[ row ] = strcpy( new char[ name.length() + 1 ] , name.c_str() );
+   }
+  ++row;
+  }
  }
 
 /*--------------------------------------------------------------------------*/
@@ -4848,6 +4911,27 @@ void MILPSolver::forget_dynamic_constraints(
  std::sort( del.begin() , del.end() );
  del.erase( std::unique( del.begin() , del.end() ) , del.end() );
 
+ if( ! f_inverted_rows.empty() )
+  for( auto * con : cons )
+   f_inverted_rows.erase( con );
+
+ erase_rows( del );
+
+ }  // end( MILPSolver::forget_dynamic_constraints )
+
+/*--------------------------------------------------------------------------*/
+
+void MILPSolver::erase_rows( const std::vector< int > & del )
+{
+ if( del.empty() )
+  return;
+
+ // the matrix, if kept, is not updated [see add_dynamic_constraint()]
+ if( ! matval.empty() )
+  throw( std::logic_error(
+             "MILPSolver::erase_rows: removing rows with the matrix kept "
+             "is not implemented" ) );
+
  // the dictionaries: the removed go, the others move down by as many
  // removed rows as come before them
  std::erase_if( dcon_to_idx , [ & del ]( const con_int & p ) {
@@ -4855,14 +4939,14 @@ void MILPSolver::forget_dynamic_constraints(
   } );
  for( auto & p : dcon_to_idx )
   p.second -= below( del , p.second );
+ const auto old = idx_to_dcon.size();
  erase_sorted( idx_to_dcon , del , static_cons );
+ if( idx_to_dcon.size() + del.size() != old )
+  throw( std::logic_error( "MILPSolver::erase_rows: a row that is not "
+                           "after the static ones" ) );
 
  // update the counter
  numrows -= int( del.size() );
-
- if( ! f_inverted_rows.empty() )
-  for( auto * con : cons )
-   f_inverted_rows.erase( con );
 
  // update the vectors, if any
  if( ! rhs.empty() ) {
@@ -4871,13 +4955,7 @@ void MILPSolver::forget_dynamic_constraints(
   erase_sorted( rngval , del , 0 );
   }
 
- // update the matrix, if any
- if( ! matval.empty() )
-  throw( std::logic_error(
-             "MILPSolver::remove_dynamic_constraint: "
-             "not fully implemented yet" ) );
-
- }  // end( MILPSolver::forget_dynamic_constraints )
+ }  // end( MILPSolver::erase_rows )
 
 /*--------------------------------------------------------------------------*/
 
@@ -4916,13 +4994,34 @@ void MILPSolver::forget_dynamic_variables(
  std::sort( del.begin() , del.end() );
  del.erase( std::unique( del.begin() , del.end() ) , del.end() );
 
- // the dictionaries [see forget_dynamic_constraints()]
+ erase_cols( del );
+
+ }  // end( MILPSolver::forget_dynamic_variables )
+
+/*--------------------------------------------------------------------------*/
+
+void MILPSolver::erase_cols( const std::vector< int > & del )
+{
+ if( del.empty() )
+  return;
+
+ // the matrix, if kept, is not updated [see add_dynamic_variable()]
+ if( ! matval.empty() )
+  throw( std::logic_error(
+             "MILPSolver::erase_cols: removing columns with the matrix kept "
+             "is not implemented" ) );
+
+ // the dictionaries [see erase_rows()]
  std::erase_if( dvar_to_idx , [ & del ]( const var_int & p ) {
   return( std::binary_search( del.begin() , del.end() , p.second ) );
   } );
  for( auto & p : dvar_to_idx )
   p.second -= below( del , p.second );
+ const auto old = idx_to_dvar.size();
  erase_sorted( idx_to_dvar , del , static_vars );
+ if( idx_to_dvar.size() + del.size() != old )
+  throw( std::logic_error( "MILPSolver::erase_cols: a column that is not "
+                           "after the static ones" ) );
  erase_sorted( dvar_to_bound , del , static_vars );
 
  // update the counter
@@ -4941,13 +5040,91 @@ void MILPSolver::forget_dynamic_variables(
    erase_sorted( q_objective , del , 0 );
   }
 
- // update the matrix, if any
- if( ! matval.empty() )
-  throw( std::logic_error(
-             "MILPSolver::remove_dynamic_variable: "
-             "not fully implemented yet" ) );
+ // the type vector, which register_dynamic_variables() appends to
+ if( ! xctype.empty() )
+  erase_sorted( xctype , del , 0 );
 
- }  // end( MILPSolver::forget_dynamic_variables )
+ }  // end( MILPSolver::erase_cols )
+
+/*--------------------------------------------------------------------------*/
+
+int MILPSolver::reserve_cols( int n )
+{
+ const int first = numcols;
+ if( n <= 0 )
+  return( first );
+
+ idx_to_dvar.insert( idx_to_dvar.end() , n , nullptr );
+ dvar_to_bound.insert( dvar_to_bound.end() , n , nullptr );
+ numcols += n;
+ f_rsv_cols += n;
+
+ // the inert data, in the vectors that are kept [see reserved_slots()]
+ if( ! lb.empty() ) {
+  lb.insert( lb.end() , n , 0.0 );
+  ub.insert( ub.end() , n , 0.0 );
+  }
+ if( ! objective.empty() ) {
+  objective.insert( objective.end() , n , 0.0 );
+  if( ! q_objective.empty() )
+   q_objective.insert( q_objective.end() , n , 0.0 );
+  }
+ if( ! xctype.empty() )
+  xctype.insert( xctype.end() , n , 'C' );
+
+ return( first );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+int MILPSolver::reserve_rows( int n )
+{
+ const int first = numrows;
+ if( n <= 0 )
+  return( first );
+
+ idx_to_dcon.insert( idx_to_dcon.end() , n , nullptr );
+ numrows += n;
+ f_rsv_rows += n;
+
+ if( ! rhs.empty() ) {
+  sense.insert( sense.end() , n , 'L' );
+  rhs.insert( rhs.end() , n , Inf< double >() );
+  rngval.insert( rngval.end() , n , 0.0 );
+  }
+
+ return( first );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MILPSolver::release_cols( std::vector< int > & idx )
+{
+ std::sort( idx.begin() , idx.end() );
+ idx.erase( std::unique( idx.begin() , idx.end() ) , idx.end() );
+ for( auto j : idx )
+  if( ! is_reserved_col( j ) )
+   throw( std::invalid_argument( "MILPSolver::release_cols: column " +
+                                 std::to_string( j ) + " is not reserved" ) );
+
+ erase_cols( idx );
+ f_rsv_cols -= int( idx.size() );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MILPSolver::release_rows( std::vector< int > & idx )
+{
+ std::sort( idx.begin() , idx.end() );
+ idx.erase( std::unique( idx.begin() , idx.end() ) , idx.end() );
+ for( auto i : idx )
+  if( ! is_reserved_row( i ) )
+   throw( std::invalid_argument( "MILPSolver::release_rows: row " +
+                                 std::to_string( i ) + " is not reserved" ) );
+
+ erase_rows( idx );
+ f_rsv_rows -= int( idx.size() );
+ }
 
 /*--------------------------------------------------------------------------*/
 
@@ -5640,13 +5817,13 @@ void MILPSolver::check_status( void )
  if( ! owned )
   f_Block->read_unlock();
 
- if( numcols != v )
+ if( numcols != v + f_rsv_cols )
   DEBUG_LOG( "numcols is " << numcols << ", it should be " << v
-	     << std::endl );
+	     << " plus " << f_rsv_cols << " reserved" << std::endl );
 
- if( numrows != c )
+ if( numrows != c + f_rsv_rows )
   DEBUG_LOG( "numrows is " << numrows << ", it should be " << c
-	     << std::endl );
+	     << " plus " << f_rsv_rows << " reserved" << std::endl );
 
  if( static_vars != sv )
   DEBUG_LOG( "static_vars is " << static_vars
@@ -5700,6 +5877,8 @@ void MILPSolver::check_status( void )
  // ------------------ Dvar dictionaries ------------------
 
  for( auto & i: idx_to_dvar ) {
+  if( ! i )
+   continue;  // a reserved column
   auto j = std::find_if( dvar_to_idx.begin(), dvar_to_idx.end(),
                          [ & ]( auto & pair ) { return( pair.first == i ); } );
   if( j == dvar_to_idx.end() ) {
@@ -5719,9 +5898,10 @@ void MILPSolver::check_status( void )
   }
  }
 
- if( idx_to_dvar.size() != dv ) {
+ if( idx_to_dvar.size() != dv + f_rsv_cols ) {
   DEBUG_LOG( "Size of idx_to_dvar is " << idx_to_dvar.size()
-                                       << ", it should be " << dv
+                                       << ", it should be "
+                                       << dv + f_rsv_cols
                                        << std::endl );
  }
 
@@ -5775,6 +5955,8 @@ void MILPSolver::check_status( void )
  // ------------------ Dcon dictionaries ------------------
 
  for( auto & i: idx_to_dcon ) {
+  if( ! i )
+   continue;  // a reserved row
   auto j = std::find_if( dcon_to_idx.begin(), dcon_to_idx.end(),
                          [ & ]( auto & pair ) { return( pair.first == i ); } );
   if( j == dcon_to_idx.end() ) {
@@ -5793,9 +5975,10 @@ void MILPSolver::check_status( void )
   }
  }
 
- if( idx_to_dcon.size() != dc ) {
+ if( idx_to_dcon.size() != dc + f_rsv_rows ) {
   DEBUG_LOG( "Size of idx_to_dcon is " << idx_to_dcon.size()
-                                       << ", it should be " << dc
+                                       << ", it should be "
+                                       << dc + f_rsv_rows
                                        << std::endl );
  }
 

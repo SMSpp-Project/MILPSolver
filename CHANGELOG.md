@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `MILPSolver` numbers the columns and the rows that a back-end keeps for
+  itself among its own, after the static ones and before the dynamic ones:
+  the new protected virtual `reserved_slots()`, called by `load_problem()`
+  once the entries of the Block are counted, says how many, and the base
+  writes them inert (a column fixed to 0 with no cost, a row with
+  infinite right-hand side, `rsv_<k>` with the custom names), while
+  `reserve_cols()` / `reserve_rows()` append more of them after the load
+  and `release_cols()` / `release_rows()` give them back, the indices
+  shifting as when dynamic entries are removed (`shifted_index()` says
+  how). A reserved index has no Variable or Constraint
+  (`variable_with_index()` and `constraint_with_index()` give nullptr),
+  is skipped by the solutions, the duals and the KKT check, and has 0 in
+  `get_col_solution()`; `get_numcols()` / `get_numrows()` count them, and
+  `get_num_reserved_cols()` / `get_num_reserved_rows()` say how many there
+  are
+
 - `MILPSolver::compute()` uses the estimate of `set_value_estimate()`, of
   which `MILPSolver::set_value_estimate()` keeps only the end that the
   optimum is not worse than (the upper one when minimizing, the lower one
@@ -511,6 +527,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instead of being taken for one whose duals do not fit the Block.
   `test_safe_bound_rc` (CMake and makefile, `LPPar-safe-bound.txt`) checks
   it
+
+- `MILPSolver::static_variable_with_index()` and
+  `static_constraint_with_index()` give nullptr for an index past the static
+  columns or rows, which they looked up in the dictionary of the static
+  ones, and removing dynamic columns takes them out of `xctype` too, which
+  kept their types
 
 - `MILPSolver`, `MILPRelaxationSolver` and all the `:MILPSolver` of the
   backends keep in view all the `set_par()` and `get_*_par()` of their base,
