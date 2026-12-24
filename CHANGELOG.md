@@ -59,21 +59,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `MOSEKMILPSolver`, and `LPPar-dynamic.txt` names `MOSEKMILPSolver` too,
   its ComputeConfig being `LPCfg-dynamic.txt`
 
-- `MILPRelaxationSolver::intRoundRelaxation` (default 1): a solution of the
-  relaxation of a node with a fractional integer variable is rounded, each
-  integer variable to the nearest integer within its bounds in the node,
-  and the point is a true solution [see `has_true_var_solution()`], of the
-  value of the `Objective` at it, if it is better than the cutoff and each
-  row with a variable whose value changes is within its sides up to the
-  `dblFAccSol` of the back-end; the node is still branched upon. The check
-  reads the rows of the `Block` that the rounded variables are in, with no
-  call to the back-end, and gives no solution with an enforced
+- `MILPRelaxationSolver::intRoundRelaxation` (default 1): the solution of
+  a kOK solve of the relaxation of a node with a fractional integer
+  variable is rounded, each integer variable that is not integer to the
+  nearest integer within its bounds in the node, and the point is a true
+  solution [see `has_true_var_solution()`], of the value of the
+  `Objective` at it, if that value is better than the cutoff and not
+  better than the bound of the node, and each row with a variable whose
+  value changes is within its sides up to the `dblFAccSol` of the
+  back-end, an absolute tolerance; the node is still branched upon. The
+  check reads the rows of the `Block` that the rounded variables are in,
+  with no call to the back-end, and gives no solution with an enforced
   `ConeConstraint` on a rounded variable, with rows that the `Block`
   separates (`intRelaxIntVars` 2 or `intCutSepPar`), or with a `Function`
   other than a `LinearFunction` or a `DQuadFunction`.
   `FASTQPARelaxationSolver` ignores it. `test_rounding` (CMake and
-  makefile, `MILPPar-round.txt`) checks a feasible rounding, one that
-  violates a row, the rounding off and a cutoff that it does not beat
+  makefile, `MILPPar-round.txt` and `MILPPar-round-cone.txt`) checks it on
+  small MIQPs, minimizing and maximizing, with the rounding off, the
+  cutoffs, the bounds of a node in the solver only, the bounds of the
+  variables, the weights of a sub-Block, a `QuadFunction`, a cone, a
+  stopped solve, `intRelaxIntVars` 2, `intCutSepPar` and a rounding better
+  than the bound of the node
 
 - `MILPSolver::compute()` uses the estimate of `set_value_estimate()`, of
   which `MILPSolver::set_value_estimate()` keeps only the end that the

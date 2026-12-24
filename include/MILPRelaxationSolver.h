@@ -158,11 +158,11 @@ class MILPRelaxationChange : public AbstractChange
  * the node has a true solution [see has_true_var_solution()], the solution
  * itself with its integer variables rounded, whose value is that of the
  * relaxation, and branch() returns no Change. Otherwise, with
- * intRoundRelaxation, the solution with its integer variables rounded is
- * a true solution of the node if it is feasible [see round_solution()],
- * which does not solve the node; and branch() returns the
- * two children of the candidate that intBranchStrategy chooses among the
- * fractional integer variables, the most fractional first [see
+ * intRoundRelaxation, the solution of a kOK solve with its integer
+ * variables rounded is a true solution of the node if it is feasible [see
+ * round_solution()], which does not solve the node; and branch() returns
+ * the two children of the candidate that intBranchStrategy chooses among
+ * the fractional integer variables, the most fractional first [see
  * BranchingRule], the one whose side is nearer to the value of the variable
  * first: the "down" child, \f$ x_j \leq \lfloor \hat{x}_j \rfloor \f$, and
  * the "up" one, \f$ x_j \geq \lceil \hat{x}_j \rceil \f$. With
@@ -407,30 +407,38 @@ class MILPRelaxationSolver : public MILPSolver , public RelaxationSolver ,
  void read_solution( void );
 
  /// rounds the solution f_x of the relaxation into a true one, if it can
- /** Each integer variable takes the integer nearest to its value within
-  * its bounds in the node [see node_bounds()], the others keep theirs. The
-  * point is a true solution, in f_round_x with its value in f_round_value
-  * and f_rounded true, if each integer variable has an integer within its
-  * bounds, the value of the point is better than the cutoff (dblUpCutOff
-  * for a minimization, dblLwCutOff for a maximization), and each row of
-  * the problem with a variable whose value changes, which has to be one of
-  * a LinearFunction or of a DQuadFunction (a QuadFunction included), has
-  * its activity \f$ a \f$ within its sides \f$ [ l , u ] \f$ up to
+ /** Called only after a kOK solve, since a solve stopped early (kStopTime,
+  * kStopIter, kLowPrecision, ...) leaves rows that are not those of the
+  * relaxation unchecked. Each integer variable that is not integer in f_x
+  * (within dblIntFeasTol or not) takes the integer nearest to its value
+  * within its bounds in the node [see node_bounds()], the others keep
+  * theirs. The point is a true solution, in f_round_x with its value in
+  * f_round_value and f_rounded true, if each such variable has an integer
+  * within its bounds, the value of the point is better than the cutoff
+  * (dblUpCutOff for a minimization, dblLwCutOff for a maximization) and
+  * not better than the bound of the node [see node_bound()], and each row
+  * of the problem with a variable whose value changes, which has to be one
+  * of a LinearFunction or of a DQuadFunction (a QuadFunction included),
+  * has its activity \f$ a \f$ within its sides \f$ [ l , u ] \f$ up to
   * \f[
-  *  \max \{ l - a , a - u , 0 \} \leq \varepsilon \max \{ 1 , | s | \}
+  *  \max \{ l - a , a - u \} \leq \varepsilon
   * \f]
-  * with \f$ \varepsilon \f$ the dblFAccSol of the back-end (its primal
-  * feasibility tolerance) and \f$ s \f$ the side that \f$ a \f$ violates;
-  * the other rows, and the bounds of the continuous variables, are as in
-  * the relaxation. The value is that of the Objective at the point, the
+  * with \f$ \varepsilon \f$ the dblFAccSol of the back-end, its absolute
+  * primal feasibility tolerance; the other rows, and the bounds of the
+  * continuous variables, are as in the relaxation. A value better than the
+  * bound, which the tolerances allow, would be taken by a driver such as
+  * BranchAndXSolver for a contradictory certificate of the node, whatever
+  * its own tolerance. The value is that of the Objective at the point, the
   * Objective of each sub-Block with its weight [see
-  * MILPSolver::objective_weight()]. There is no true solution if the
-  * Objective has a Function of another type, if an enforced ConeConstraint
-  * has a variable whose value changes (a cone is not checked), or if the
-  * Block separates rows of the problem (intRelaxIntVars == 2 or
-  * intCutSepPar != 0), which the point may violate. The cost is one pass
-  * over the nonzeros of the rows of the variables whose value changes and
-  * over those of the Objective, with no call to the back-end. */
+  * MILPSolver::objective_weight()], the rows with their constraints weights
+  * [see MILPSolver::constraints_weight()]. There is no true solution if
+  * the Objective has a Function of another type, if an enforced
+  * ConeConstraint has a variable whose value changes (a cone is not
+  * checked), or if the Block separates rows of the problem
+  * (intRelaxIntVars == 2 or intCutSepPar != 0), which the point may
+  * violate. The cost is one pass over the nonzeros of the rows of the
+  * variables whose value changes and over those of the Objective, with no
+  * call to the back-end. */
 
  void round_solution( void );
 

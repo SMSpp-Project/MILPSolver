@@ -531,7 +531,7 @@ void MILPRelaxationSolver::read_solution( void )
    break;
    }
 
- if( fractional && f_round )
+ if( fractional && f_round && ( f_status == kOK ) )
   round_solution();
  }
 
@@ -543,17 +543,22 @@ void MILPRelaxationSolver::round_solution( void )
  if( ( relax_int_vars == 2 ) || CutSepPar )
   return;
 
- // each integer variable at the integer nearest to it within its bounds
+ // each integer variable that is not integer at the integer nearest to it
+ // within its bounds, those that are integer being within them already
  auto x = f_x;
  std::vector< const ColVariable * > moved;
  std::array< bool , 2 > con;
  for( std::size_t k = 0 ; k < v_int_col.size() ; ++k ) {
+  double & xj = x[ v_int_col[ k ] ];
+  const double r = std::round( xj );
+  if( r == xj )
+   continue;
+  if( ! std::isfinite( r ) )
+   return;
   const auto bd = node_bounds( *v_int_var[ k ] , con );
   const double lo = std::ceil( bd[ 0 ] );
   const double up = std::floor( bd[ 1 ] );
-  double & xj = x[ v_int_col[ k ] ];
-  const double r = std::round( xj );
-  if( ( lo > up ) || ( ! std::isfinite( r ) ) )
+  if( lo > up )
    return;
   if( const double c = std::clamp( r , lo , up ) ; c != xj ) {
    xj = c;
@@ -566,7 +571,8 @@ void MILPRelaxationSolver::round_solution( void )
  // any, NaN for another Function or for a Variable that is not a column
  const double NaN = std::numeric_limits< double >::quiet_NaN();
  auto at = [ & ]( const Variable * v ) {
-  const int j = index_of_variable( static_cast< const ColVariable * >( v ) );
+  const auto cv = memo_cast< const ColVariable * >( v );
+  const int j = cv ? index_of_variable( cv ) : -1;
   return( ( j >= 0 ) && ( j < int( x.size() ) ) ? x[ j ] : NaN );
   };
  auto value = [ & ]( const Function * f , const Constraint * c ) {
@@ -612,11 +618,15 @@ void MILPRelaxationSolver::round_solution( void )
            : fv >= get_dbl_par( dblUpCutOff ) )
   return;
 
- // the rows of the problem with a variable that has moved
+ // a value better than the bound of the node, which the tolerances of the
+ // rows and of the integrality allow, is not taken: a driver may read it as
+ // a contradictory certificate
+ if( const double bound = node_bound() ; f_max ? fv > bound : fv < bound )
+  return;
+
+ // the rows of the problem with a variable that has moved, up to an
+ // absolute tolerance, as that of the back-end
  const double eps = get_dbl_par( dblFAccSol );
- auto scale = []( double v ) {
-  return( std::isfinite( v ) ? std::max( 1.0 , std::abs( v ) ) : 1.0 );
-  };
  std::unordered_set< const FRowConstraint * > seen;
  for( auto var : moved )
   for( Block::Index i = 0 ; i < var->get_num_active() ; ++i ) {
@@ -630,9 +640,7 @@ void MILPRelaxationSolver::round_solution( void )
      return;
     const double l = row->get_lhs();
     const double u = row->get_rhs();
-    if( ( a < l ) && ( l - a > eps * scale( l ) ) )
-     return;
-    if( ( a > u ) && ( a - u > eps * scale( u ) ) )
+    if( ( l - a > eps ) || ( a - u > eps ) )
      return;
     }
    else
@@ -656,18 +664,18 @@ std::array< double , 2 > MILPRelaxationSolver::node_bounds(
  con = { false , false };
  for( Block::Index i = 0 ; i < var.get_num_active() ; ++i ) {
   auto dep = var.get_active( i );
-  if( auto c = dynamic_cast< const BoxConstraint * >( dep ) ) {
+  if( auto c = memo_cast< const BoxConstraint * >( dep ) ) {
    bd[ 0 ] = std::max( bd[ 0 ] , double( c->get_lhs() ) );
    bd[ 1 ] = std::min( bd[ 1 ] , double( c->get_rhs() ) );
    con = { true , true };
    }
   else
-   if( auto c = dynamic_cast< const LBConstraint * >( dep ) ) {
+   if( auto c = memo_cast< const LBConstraint * >( dep ) ) {
     bd[ 0 ] = std::max( bd[ 0 ] , double( c->get_lhs() ) );
     con[ 0 ] = true;
     }
    else
-    if( auto c = dynamic_cast< const UBConstraint * >( dep ) ) {
+    if( auto c = memo_cast< const UBConstraint * >( dep ) ) {
      bd[ 1 ] = std::min( bd[ 1 ] , double( c->get_rhs() ) );
      con[ 1 ] = true;
      }

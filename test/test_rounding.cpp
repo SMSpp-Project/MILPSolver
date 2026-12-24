@@ -4,27 +4,57 @@
 /** @file
  * Checks the rounding of the solution of the relaxation of a
  * MILPRelaxationSolver [see MILPRelaxationSolver::intRoundRelaxation] on
- * the MIP
+ * small MIPs, x and z integer, y and t continuous, each variable in
+ * [ 0 , 10 ] unless said otherwise:
  *
- *     min   3 x + 0.25 x^2 + 4 y
- *     s.t.  2 x + y >= 3.4 (= 3.4) , 0 <= x <= 10 , 0 <= y <= u ,
- *           x integer
+ * - "inequality": min 3 x + 0.25 x^2 + 4 y , 2 x + y >= 3.4, whose
+ *   relaxation has x = 1.7, and whose rounding x = 2 is feasible, of value
+ *   7;
  *
- * with the row an inequality and u = 10 in the first problem, an equality
- * and u = 0.5 in the second. The relaxation of both has the solution
- * x = 1.7, y = 0, of value 5.8225; its rounding x = 2 is feasible in the
- * first, of value 7 + 4 y with the y of the relaxation, and in the second
- * no rounding of x is.
+ * - "equality": the same with 2 x + y = 3.4 and y <= 0.5, where no
+ *   rounding of x is feasible;
  *
- * Each Solver of MILPPar-round.txt that is in the factory solves the
- * relaxation of either problem, which has to end kOK, and has to give two
- * children by branch(), since the relaxation does not solve the node;
- * then, with the rounding (LPCfg-round.txt), the first problem has to have
- * a true solution, which get_true_var_solution() writes in the Block, with
- * x = 2 and the value of the objective at it, about 7, and the second
- * none; with no rounding (LPCfg-round-off.txt), and with an upper cutoff
- * of 6.5 that the rounding does not beat (LPCfg-round-cutoff.txt),
- * neither has one. The test is skipped (exit status 77) if no Solver is in
+ * - "maximization": the first one as the maximization of the opposite;
+ *
+ * - "bounds": min - x - 0.5 y , x + y <= 3 , x <= 1.6, whose relaxation
+ *   has x = 1.6, rounded to 1 within the bound of x (2 being infeasible),
+ *   of value - 1.7;
+ *
+ * - "weights": the first one, linear, with x and its Objective 3 x + 5 in
+ *   a sub-Block of objective weight 2 and constraints weight 3, i.e., the
+ *   row is 6 x + y >= 3.4 and the objective 4 y + 1 + 2 ( 3 x + 5 ), whose
+ *   rounding x = 1 has value 17;
+ *
+ * - "quadratic": a QuadFunction, min 3 x + 0.25 x^2 + 4 y + 0.1 y^2 +
+ *   0.1 x y , 2 x + y >= 3.9 , y >= 0.5, rounded to x = 2, of value 9.125;
+ *
+ * - "branching": min 3 x + 3.1 z + 4 y , 2 x + 2 z + y >= 3.4, solved at
+ *   the root (x = 1.7) and at its "down" child x <= 1, whose bound
+ *   apply() writes in the solver only, where z = 0.7 is rounded to 1, of
+ *   value 6.1;
+ *
+ * - "bound": min 10^4 x + 10^{-4} z , x >= 1 + 5 10^{-8} , z >= 0.5, whose
+ *   rounding x = z = 1 is within the tolerance of the rows but better than
+ *   the bound of the relaxation, hence no true solution;
+ *
+ * - "cone": min t + 3 x , 2 x >= 3.4 , t >= | x | (a SOConeConstraint),
+ *   whose rounding x = 2 violates the cone, hence no true solution.
+ *
+ * Each Solver of MILPPar-round.txt (of MILPPar-round-cone.txt for the cone)
+ * that is in the factory solves the relaxation of each problem, which has
+ * to end kOK, and has to give two children by branch(), since the
+ * relaxation does not solve the node. With the rounding (LPCfg-round.txt)
+ * a problem whose rounding is feasible has to have a true solution, which
+ * get_true_var_solution() writes in the Block, at the point said above and
+ * with the value of the objective there, never better than the bound of
+ * the node; the other problems have none, and neither have any of them
+ * with no rounding (LPCfg-round-off.txt), with intRelaxIntVars 2
+ * (LPCfg-round-relax2.txt) and with intCutSepPar (LPCfg-round-sep.txt).
+ * With the cutoffs 6.5 and -6.5 (LPCfg-round-cutoff.txt) only a rounding
+ * that beats them is a true solution, and with no time
+ * (LPCfg-round-stop.txt) a solve that does not end kOK has none; a solve
+ * that ends kCutOff with the cutoffs, or not kOK with no time, has nothing
+ * else to check. The test is skipped (exit status 77) if no Solver is in
  * the factory.
  *
  * \author Donato Meoli \n
@@ -38,6 +68,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -45,6 +76,8 @@
 #include "AbstractBlock.h"
 
 #include "BlockSolverConfig.h"
+
+#include "ConeConstraint.h"
 
 #include "DQuadFunction.h"
 
@@ -58,6 +91,8 @@
 
 #include "OneVarConstraint.h"
 
+#include "QuadFunction.h"
+
 #include "test_common.h"
 
 /*--------------------------------------------------------------------------*/
@@ -65,61 +100,248 @@
 using namespace SMSpp_di_unipi_it;
 
 /*--------------------------------------------------------------------------*/
-// the MIP, whose row is an equality and y <= 0.5 if eq
 
-static AbstractBlock * make_problem( bool eq ,
-				     std::vector< ColVariable > * & xy )
+using Vars = std::vector< ColVariable * >;
+
+/// a problem, and what its rounding gives
+struct Case {
+ std::string name;
+ std::string config;  ///< the BlockSolverConfig of its Solver
+ bool max;            ///< whether it is a maximization
+ bool feasible;       ///< whether its rounding is a true solution
+ double rounded;      ///< the value of the rounding, about
+ std::function< AbstractBlock * ( Vars & ) > make;  ///< the Block
+ std::function< double( const Vars & ) > value;     ///< the objective
+ std::vector< double > point;  ///< the integer variables of the rounding
+ bool down;           ///< whether the "down" child of the root is solved
+ };
+
+/*--------------------------------------------------------------------------*/
+// n variables of b, the first ni integer, each in [ 0 , 10 ] but for the
+// sides in lo and up
+
+static void add_vars( AbstractBlock * b , Vars & v , int n , int ni ,
+		      std::vector< double > lo = {} ,
+		      std::vector< double > up = {} )
 {
- auto block = new AbstractBlock;
- auto & v = * ( xy = new std::vector< ColVariable >( 2 ) );
- v[ 0 ].set_type( ColVariable::kInteger , eNoMod );
- block->add_static_variable( v , "xy" );
-
- auto & box = * new std::vector< BoxConstraint >( 2 );
- for( int i = 0 ; i < 2 ; ++i ) {
-  box[ i ].set_variable( & v[ i ] );
-  box[ i ].set_lhs( 0 );
-  box[ i ].set_rhs( ( i && eq ) ? 0.5 : 10 );
+ auto & x = * new std::vector< ColVariable >( n );
+ auto & box = * new std::vector< BoxConstraint >( n );
+ lo.resize( n , 0 );
+ up.resize( n , 10 );
+ for( int i = 0 ; i < n ; ++i ) {
+  if( i < ni )
+   x[ i ].set_type( ColVariable::kInteger , eNoMod );
+  box[ i ].set_variable( & x[ i ] );
+  box[ i ].set_lhs( lo[ i ] );
+  box[ i ].set_rhs( up[ i ] );
+  v.push_back( & x[ i ] );
   }
- block->add_static_constraint( box , "box" );
+ b->add_static_variable( x , "v" );
+ b->add_static_constraint( box , "box" );
+ }
 
- auto & row = * new FRowConstraint;
- LinearFunction::v_coeff_pair a = { { & v[ 0 ] , 2 } , { & v[ 1 ] , 1 } };
- row.set_function( new LinearFunction( std::move( a ) ) );
- row.set_lhs( 3.4 );
- row.set_rhs( eq ? 3.4 : Inf< double >() );
- block->add_static_constraint( row , "row" );
+/*--------------------------------------------------------------------------*/
+// the row l <= a^T x <= u of b
 
- DQuadFunction::v_coeff_triple c = { { & v[ 0 ] , 3 , 0.25 } ,
-				      { & v[ 1 ] , 4 , 0 } };
- auto obj = new FRealObjective( block ,
-				new DQuadFunction( std::move( c ) ) );
- obj->set_sense( Objective::eMin , eNoMod );
- block->set_objective( obj , eNoMod );
+static void add_row( AbstractBlock * b , LinearFunction::v_coeff_pair && a ,
+		     double l , double u )
+{
+ auto & rows = * new std::vector< FRowConstraint >( 1 );
+ rows[ 0 ].set_function( new LinearFunction( std::move( a ) ) );
+ rows[ 0 ].set_lhs( l );
+ rows[ 0 ].set_rhs( u );
+ b->add_static_constraint( rows , "row" );
+ }
 
- return( block );
+/*--------------------------------------------------------------------------*/
+// the Objective of b, whose Function is f
+
+static void set_obj( AbstractBlock * b , Function * f , bool max )
+{
+ auto obj = new FRealObjective( b , f );
+ obj->set_sense( max ? Objective::eMax : Objective::eMin , eNoMod );
+ b->set_objective( obj , eNoMod );
+ }
+
+/*--------------------------------------------------------------------------*/
+// the first problem, the row an equality and y <= 0.5 if eq, maximizing the
+// opposite if max
+
+static AbstractBlock * first( Vars & v , bool eq , bool max )
+{
+ auto b = new AbstractBlock;
+ add_vars( b , v , 2 , 1 , {} , { 10 , eq ? 0.5 : 10 } );
+ add_row( b , { { v[ 0 ] , 2 } , { v[ 1 ] , 1 } } , 3.4 ,
+	  eq ? 3.4 : Inf< double >() );
+ const double s = max ? -1 : 1;
+ set_obj( b , new DQuadFunction( DQuadFunction::v_coeff_triple{
+			    { v[ 0 ] , s * 3 , s * 0.25 } ,
+			    { v[ 1 ] , s * 4 , 0 } } ) , max );
+ return( b );
+ }
+
+static double first_value( const Vars & v , bool max )
+{
+ const double x = v[ 0 ]->get_value() , y = v[ 1 ]->get_value();
+ return( ( max ? -1 : 1 ) * ( 3 * x + 0.25 * x * x + 4 * y ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+static std::vector< Case > cases( void )
+{
+ std::vector< Case > c;
+ const std::string cfg = "MILPPar-round.txt";
+
+ c.push_back( { "inequality" , cfg , false , true , 7 ,
+		[]( Vars & v ) { return( first( v , false , false ) ); } ,
+		[]( const Vars & v ) { return( first_value( v , false ) ); } ,
+		{ 2 } , false } );
+
+ c.push_back( { "equality" , cfg , false , false , 0 ,
+		[]( Vars & v ) { return( first( v , true , false ) ); } ,
+		[]( const Vars & v ) { return( first_value( v , false ) ); } ,
+		{} , false } );
+
+ c.push_back( { "maximization" , cfg , true , true , -7 ,
+		[]( Vars & v ) { return( first( v , false , true ) ); } ,
+		[]( const Vars & v ) { return( first_value( v , true ) ); } ,
+		{ 2 } , false } );
+
+ c.push_back( { "bounds" , cfg , false , true , -1.7 ,
+		[]( Vars & v ) {
+		 auto b = new AbstractBlock;
+		 add_vars( b , v , 2 , 1 , {} , { 1.6 , 10 } );
+		 add_row( b , { { v[ 0 ] , 1 } , { v[ 1 ] , 1 } } ,
+			  - Inf< double >() , 3 );
+		 set_obj( b , new LinearFunction( LinearFunction::v_coeff_pair{
+			    { v[ 0 ] , -1 } , { v[ 1 ] , -0.5 } } ) , false );
+		 return( b ); } ,
+		[]( const Vars & v ) {
+		 return( - v[ 0 ]->get_value() -
+			 0.5 * v[ 1 ]->get_value() ); } ,
+		{ 1 } , false } );
+
+ c.push_back( { "weights" , cfg , false , true , 17 ,
+		[]( Vars & v ) {
+		 auto b = new AbstractBlock;
+		 auto sub = new AbstractBlock( b );
+		 b->add_nested_Block( sub );
+		 add_vars( sub , v , 1 , 1 );
+		 add_vars( b , v , 1 , 0 );
+		 set_obj( sub , new LinearFunction(
+			  LinearFunction::v_coeff_pair{ { v[ 0 ] , 3 } } ,
+			  5 ) ,
+			  false );
+		 sub->set_objective_weight( 2 , eNoMod );
+		 sub->set_constraints_weight( 3 , eNoMod );
+		 add_row( b , { { v[ 0 ] , 2 } , { v[ 1 ] , 1 } } , 3.4 ,
+			  Inf< double >() );
+		 set_obj( b , new LinearFunction(
+			  LinearFunction::v_coeff_pair{ { v[ 1 ] , 4 } } ,
+			  1 ) ,
+			  false );
+		 return( b ); } ,
+		[]( const Vars & v ) {
+		 return( 4 * v[ 1 ]->get_value() + 1 +
+			 2 * ( 3 * v[ 0 ]->get_value() + 5 ) ); } ,
+		{ 1 } , false } );
+
+ c.push_back( { "quadratic" , cfg , false , true , 9.125 ,
+		[]( Vars & v ) {
+		 auto b = new AbstractBlock;
+		 add_vars( b , v , 2 , 1 , { 0 , 0.5 } );
+		 add_row( b , { { v[ 0 ] , 2 } , { v[ 1 ] , 1 } } , 3.9 ,
+			  Inf< double >() );
+		 set_obj( b , new QuadFunction( QuadFunction::v_coeff_triple{
+			   { v[ 0 ] , 3 , 0.25 } , { v[ 1 ] , 4 , 0.1 } } ,
+			   QuadFunction::v_off_diag_term{ { 0 , 1 , 0.1 } } ) ,
+			  false );
+		 return( b ); } ,
+		[]( const Vars & v ) {
+		 const double x = v[ 0 ]->get_value();
+		 const double y = v[ 1 ]->get_value();
+		 return( 3 * x + 0.25 * x * x + 4 * y + 0.1 * y * y +
+			 0.1 * x * y ); } ,
+		{ 2 } , false } );
+
+ c.push_back( { "branching" , cfg , false , true , 6.1 ,
+		[]( Vars & v ) {
+		 auto b = new AbstractBlock;
+		 add_vars( b , v , 3 , 2 );
+		 add_row( b , { { v[ 0 ] , 2 } , { v[ 1 ] , 2 } ,
+				{ v[ 2 ] , 1 } } , 3.4 , Inf< double >() );
+		 set_obj( b , new LinearFunction( LinearFunction::v_coeff_pair{
+			    { v[ 0 ] , 3 } , { v[ 1 ] , 3.1 } ,
+			    { v[ 2 ] , 4 } } ) ,
+			  false );
+		 return( b ); } ,
+		[]( const Vars & v ) {
+		 return( 3 * v[ 0 ]->get_value() + 3.1 * v[ 1 ]->get_value() +
+			 4 * v[ 2 ]->get_value() ); } ,
+		{ 1 , 1 } , true } );
+
+ c.push_back( { "bound" , cfg , false , false , 0 ,
+		[]( Vars & v ) {
+		 auto b = new AbstractBlock;
+		 add_vars( b , v , 2 , 2 );
+		 add_row( b , { { v[ 0 ] , 1 } } , 1 + 5e-8 ,
+			  Inf< double >() );
+		 add_row( b , { { v[ 1 ] , 1 } } , 0.5 , Inf< double >() );
+		 set_obj( b , new LinearFunction( LinearFunction::v_coeff_pair{
+			    { v[ 0 ] , 1e4 } , { v[ 1 ] , 1e-4 } } ) , false );
+		 return( b ); } ,
+		[]( const Vars & v ) {
+		 return( 1e4 * v[ 0 ]->get_value() +
+			 1e-4 * v[ 1 ]->get_value() ); } ,
+		{} , false } );
+
+ c.push_back( { "cone" , "MILPPar-round-cone.txt" , false , false , 0 ,
+		[]( Vars & v ) {
+		 auto b = new AbstractBlock;
+		 add_vars( b , v , 2 , 1 );
+		 add_row( b , { { v[ 0 ] , 2 } } , 3.4 , Inf< double >() );
+		 auto & cone = * new std::vector< SOConeConstraint >( 1 );
+		 cone[ 0 ].set_affine_map( { v[ 1 ] , v[ 0 ] } ,
+					   { { 0 , 0 , 1 } , { 1 , 1 , 1 } } ,
+					   2 , {} , eNoMod );
+		 b->add_static_constraint( cone , "cone" );
+		 set_obj( b , new LinearFunction( LinearFunction::v_coeff_pair{
+			    { v[ 0 ] , 3 } , { v[ 1 ] , 1 } } ) , false );
+		 return( b ); } ,
+		[]( const Vars & v ) {
+		 return( 3 * v[ 0 ]->get_value() + v[ 1 ]->get_value() ); } ,
+		{} , false } );
+
+ return( c );
  }
 
 /*--------------------------------------------------------------------------*/
 
 int main( void )
 {
- const std::string fn = "MILPPar-round.txt";
-
  int failures = 0;
- for( const bool eq : { false , true } ) {
+ bool any = false;
+ for( const auto & cs : cases() ) {
   auto bsc = dynamic_cast< BlockSolverConfig * >(
-                                           Configuration::deserialize( fn ) );
+				  Configuration::deserialize( cs.config ) );
   Block::Index there = 0;
   if( bsc )
    for( Block::Index i = 0 ; i < bsc->num_ComputeConfig() ; ++i )
     if( Solver::has_Solver( bsc->get_SolverName( i ) ) )
      ++there;
-  keep_available_Solvers( bsc , fn , std::max( there , Block::Index( 1 ) ) );
+  if( ( cs.name == "cone" ) && ( ! there ) ) {
+   std::cout << "no Solver of " << cs.config << ": cone skipped"
+	     << std::endl;
+   delete bsc;
+   continue;
+   }
+  keep_available_Solvers( bsc , cs.config ,
+			  std::max( there , Block::Index( 1 ) ) );
+  any = true;
 
-  std::vector< ColVariable > * xy = nullptr;
-  auto block = make_problem( eq , xy );
-  const auto & v = * xy;
+  Vars v;
+  auto block = cs.make( v );
   bsc->apply( block );
   bsc->clear();  // the clear()-ed BlockSolverConfig is for the cleanup
 
@@ -132,36 +354,64 @@ int main( void )
     }
    const bool round = s->get_int_par(
 			    MILPRelaxationSolver::intRoundRelaxation );
+   const bool relax2 = ( s->get_int_par( MILPSolver::intRelaxIntVars ) ==
+			 2 );
+   const bool sep = s->get_int_par( MILPSolver::intCutSepPar );
    const bool cut = ( s->get_dbl_par( Solver::dblUpCutOff ) == 6.5 );
-   const std::string what = slv->classname() +
-    ( eq ? " (equality" : " (inequality" ) +
-    ( cut ? ", cutoff)" : round ? ", rounding)" : ", no rounding)" );
+   const bool stop = ( s->get_dbl_par( Solver::dblMaxTime ) == 0 );
+   const std::string what = slv->classname() + " (" + cs.name + ", " +
+    ( ! round ? "no rounding" : relax2 ? "intRelaxIntVars 2" :
+      sep ? "intCutSepPar" : cut ? "cutoffs" : stop ? "no time" :
+      "rounding" ) + ")";
    bool ok = true;
 
-   const int st = s->compute();
+   int st = s->compute();
+   if( cs.down && ( st == Solver::kOK ) ) {  // the "down" child of the root
+    auto ch = s->branch();
+    for( auto c : ch ) {
+     auto mc = dynamic_cast< MILPRelaxationChange * >( c );
+     if( mc && mc->get_branching() && ( mc->get_branching()->dir == 0 ) )
+      s->apply( c );
+     delete c;
+     }
+    st = s->compute();
+    }
+
+   std::cout << what << ": status " << st;
    if( st != Solver::kOK ) {
-    std::cout << what << ": status " << st << std::endl;
-    ok = false;
+    // only the cutoffs and no time may stop the solve
+    const bool may = cut || stop;
+    ok = may && ( ! s->has_true_var_solution() );
+    std::cout << ( may ? "" : ", not kOK" );
     }
    else {
-    const bool expect = round && ( ! cut ) && ( ! eq );
     const bool has = s->has_true_var_solution();
-    const double ub = s->get_true_ub();
-    std::cout << what << ": relaxation " << s->get_lb()
-              << ", true solution " << ( has ? "" : "none " ) << ub;
-    if( has != expect )
-     ok = false;
-    if( expect ) {
+    const double tv = cs.max ? s->get_true_lb() : s->get_true_ub();
+    const double bound = cs.max ? s->get_ub() : s->get_lb();
+    std::cout << ", relaxation " << bound << ", true solution "
+              << ( has ? "" : "none " ) << tv;
+    const bool beats = cs.max ? cs.rounded > -6.5 : cs.rounded < 6.5;
+    const bool expect = cs.feasible && round && ( ! relax2 ) &&
+                        ( ! sep ) && ( beats || ( ! cut ) );
+    if( has ) {
      block->lock( s );
      s->get_true_var_solution();
      block->unlock( s );
-     const double x = v[ 0 ].get_value() , y = v[ 1 ].get_value();
-     std::cout << " at ( " << x << " , " << y << " )";
-     ok = ok && ( x == 2 ) && ( std::abs( y ) <= 1e-6 ) &&
-          ( std::abs( ub - ( 3 * x + 0.25 * x * x + 4 * y ) ) <= 1e-12 );
+     std::cout << " at (";
+     for( auto x : v )
+      std::cout << " " << x->get_value();
+     std::cout << " )";
+     const double f = cs.value( v );
+     for( std::size_t i = 0 ; i < cs.point.size() ; ++i )
+      ok = ok && ( v[ i ]->get_value() == cs.point[ i ] );
+     ok = ok && ( std::abs( tv - f ) <= 1e-12 * std::max( 1.0 ,
+							    std::abs( f ) ) )
+             && ( std::abs( tv - cs.rounded ) <= 1e-6 )
+             && ( cs.max ? tv <= bound : tv >= bound );
      }
     else
-     ok = ok && ( ub == Inf< double >() );
+     ok = ok && ( ! std::isfinite( tv ) );
+    ok = ok && ( has == expect );
 
     // the rounding does not solve the node
     auto ch = s->branch();
@@ -169,10 +419,10 @@ int main( void )
     ok = ok && ( ch.size() == 2 );
     for( auto c : ch )
      delete c;
-    std::cout << std::endl;
     }
 
-   std::cout << what << ( ok ? " -> OK" : " -> KO" ) << std::endl;
+   std::cout << std::endl << what << ( ok ? " -> OK" : " -> KO" )
+	     << std::endl;
    if( ! ok )
     ++failures;
    }
@@ -182,6 +432,8 @@ int main( void )
   delete block;
   }
 
+ if( ! any )
+  return( 77 );
  return( failures ? 1 : 0 );
  }
 

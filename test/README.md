@@ -116,11 +116,16 @@ Three testers for the `MILPSolver` module, each registered as a separate
   other infinite, is not used.
 
 - `test_rounding` verifies the rounding of the solution of the relaxation
-  (`intRoundRelaxation` of `MILPRelaxationSolver`) on two small MIQPs whose
+  (`intRoundRelaxation` of `MILPRelaxationSolver`) on small MIPs whose
   relaxation has a fractional integer variable, with each `:MILPSolver` of
-  `MILPPar-round.txt`: the rounding is a true solution, of the exact value,
-  when it is feasible, there is none when it violates a row, with the
-  rounding off or with a cutoff that it does not beat, and the node is
+  `MILPPar-round.txt` (`MILPPar-round-cone.txt` for a cone): the rounding
+  is a true solution, at the right point and of the exact value, when it
+  is feasible, minimizing and maximizing, within the bounds of a variable,
+  with the weights of a sub-Block, a `QuadFunction` and the bound of a node
+  in the solver only; there is none when it violates a row or a cone, when
+  it is better than the bound of the node, with the rounding off, with a
+  cutoff that it does not beat, with `intRelaxIntVars` 2, with
+  `intCutSepPar` and after a solve that does not end `kOK`; the node is
   branched upon in all cases.
 
 - `test_daqp_reuse` verifies that a `DAQPMILPSolver` that gives each new

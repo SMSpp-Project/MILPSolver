@@ -2,8 +2,8 @@
 # - - - - - - - - - - - -  LPCfg-round-cutoff.txt - - - - - - - - - - - - - -
 #
 # A txt description of a ComputeConfig of each :MILPSolver of
-# test_rounding: that of LPCfg-round.txt with an upper cutoff that the
-# value of the rounding does not beat
+# test_rounding: that of LPCfg-round.txt with an upper cutoff of 6.5 and
+# a lower one of -6.5
 #
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -17,10 +17,11 @@
 # now all the integer parameters
 # [none]
 
-1  # number of double parameters
+2  # number of double parameters
 
 # now all the double parameters
-dblUpCutOff          6.5  # better than the rounding, 7
+dblUpCutOff          6.5  # better than 7
+dblLwCutOff         -6.5  # better than -7
 
 0  # number of string parameters
 
