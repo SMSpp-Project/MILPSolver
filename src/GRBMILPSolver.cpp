@@ -3960,8 +3960,8 @@ void GRBMILPSolver::objective_fvars_modification( const FunctionModVars *mod )
         indices.push_back( idx );
         values.push_back( 0 );
       }
-    // TODO: BUilt a specific Modification to include non-diagonal terms
-    // to be set to 0.
+    // the non-diagonal terms of the removed Variable have already been
+    // taken away by the QuadFunctionModSbst issued before this one
     }
     set_obj_coefficients( int( indices.size() ) , indices.data() ,
                           values.data() );

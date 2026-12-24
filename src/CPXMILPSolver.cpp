@@ -3686,8 +3686,8 @@ void CPXMILPSolver::objective_fvars_modification( const FunctionModVars *mod )
         indices.push_back( idx );
         values.push_back( 0 );
       }
-    // Note: non-diagonal Q coefficients are not zeroed here; the
-    // surrounding Modification only reaches the diagonal block.
+    // the non-diagonal terms of the removed Variable have already been
+    // taken away by the QuadFunctionModSbst issued before this one
     }
     CPXchgobj( env , lp , indices.size() , indices.data() , values.data() );
     return;

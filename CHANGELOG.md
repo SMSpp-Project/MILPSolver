@@ -493,6 +493,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `CPXMILPSolver` and `GRBMILPSolver` kept the off-diagonal terms of a
+  Variable removed from a `QuadFunction` in the Objective: they are taken
+  away by the `QuadFunctionModSbst` that `QuadFunction` now issues for each
+  of them (SMS++), which both apply, and `test_quad_modify` checks it on
+  every back-end
+
 - `MILPSolver`, `MILPRelaxationSolver` and all the `:MILPSolver` of the
   backends keep in view all the `set_par()` and `get_*_par()` of their base,
   by index and by name, which those they redefine hid when the class is the

@@ -11,7 +11,11 @@
  * is loaded with ( a0 , b0 ), a and b are changed by
  * QuadFunction::modify_term() and the problem is solved again, and the value
  * is compared with that of a fresh Solver of the same type loaded with the
- * new coefficients. Each :MILPSolver among CPXMILPSolver, GRBMILPSolver,
+ * new coefficients. Then x_2 is removed from the QuadFunction, which takes
+ * away its off-diagonal terms as well, and given back as x_2^2 alone (so
+ * that the Hessian stays positive definite, as some back-ends need): what
+ * is left is x_1^2 - x_1 + x_2^2 + x_3^2 - 3 x_3, whose minimum is -2.5,
+ * which the Solver finds only if the old off-diagonal terms are gone. Each :MILPSolver among CPXMILPSolver, GRBMILPSolver,
  * MOSEKMILPSolver, SCIPMILPSolver, HiGHSMILPSolver, DAQPMILPSolver,
  * QPOASESMILPSolver, ClarabelMILPSolver, ProxQPMILPSolver, PIQPMILPSolver,
  * OSQPMILPSolver, QPMADMILPSolver, QuadProgMILPSolver, HPIPMMILPSolver and
@@ -142,6 +146,19 @@ int main( void )
             << after << ", loaded anew = " << fresh
             << ( ok ? " -> OK" : " -> KO" ) << std::endl;
   if( ! ok )
+   ++failures;
+
+  // x_2 goes, and with it a1 x_1 x_2 and b1 x_2 x_3, and comes back alone
+  auto x2 = static_cast< ColVariable * >( p.f->get_active_var( 1 ) );
+  p.f->remove_variable( 1 );
+  p.f->add_variables( { { x2 , 0.0 , 1.0 } } , {} );
+  double removed = NAN;
+  const bool ok_removed = solve( s , removed ) &&
+                          ( std::abs( removed + 2.5 ) <= 1e-6 * 2.5 );
+  std::cout << name << ": after the removal of x_2 = " << removed
+            << " (-2.5)" << ( ok_removed ? " -> OK" : " -> KO" )
+            << std::endl;
+  if( ! ok_removed )
    ++failures;
 
   p.block->unregister_Solver( s );
