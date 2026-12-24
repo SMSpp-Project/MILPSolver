@@ -678,6 +678,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `write_dual_solution()` gives it a zero dual. The back-ends solved the
   problem with the relaxed bounds still there (`test_free_rows`)
 
+- `GRBMILPSolver` did not find the slack of a ranged row that comes after
+  a quadratic row with no linear part, when its sides changed: the slacks
+  were recorded with the index of the row in `MILPSolver` and looked for
+  with that of the linear row of Gurobi, which skips the quadratic rows
+  with no linear part, so the row was given a second slack and its
+  left-hand side was lost. `test_qcp_dual` checks it by changing the sides
+  of its last row, ranged, with the left-hand side binding
+
 - `GRBMILPSolver` threw in `get_dual_solution()` on a problem with a row
   whose Function is a `DQuadFunction` or a `QuadFunction` with no
   quadratic part: such a row, counted among the quadratic ones by

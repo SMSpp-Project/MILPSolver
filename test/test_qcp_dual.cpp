@@ -31,6 +31,11 @@
  * MILPSolver::get_numquadrows()], and its dual and those of the rows after
  * it must be the same.
  *
+ * After each solve the sides of r4 are changed in place to -2 <= t <= 2 and
+ * the cost of t to 3: the optimum is then t = -2, on the left-hand side,
+ * with the multiplier 3 of the opposite sign and the same value; a slack of
+ * the ranged row that the back-end does not find again would lose that side.
+ *
  * The problem being feasible, none of them may have a dual direction
  * either, and asking for it is no error: a back-end whose log is in a file
  * [see strLogFileName] must have written no error there, as CPLEX does when
@@ -225,6 +230,49 @@ static int run( BlockSolverConfig * bsc ,
    }
 
   std::cout << ( ok ? " -> OK" : " -> KO" ) << std::endl;
+  if( ! ok )
+   ++failures;
+  }
+
+ // the sides of r4 changed in place to -2 <= t <= 2 and the cost of t to
+ // 3: t = -2, on the other side, with the multiplier 3 of the opposite
+ // sign, and the same value
+ ( * pb.rows )[ 4 ].set_rhs( 2 );
+ ( * pb.rows )[ 4 ].set_lhs( -2 );
+ static_cast< LinearFunction * >( static_cast< FRealObjective * >(
+    pb.block->get_objective() )->get_function() )->modify_coefficient( 5 ,
+									3.0 );
+ i = 0;
+ for( auto s : pb.block->get_registered_solvers() ) {
+  const auto & base = names[ i++ ];
+  const auto name = base + ( zeroq ? " (r0 with Q = 0)" : "" );
+  auto solver = static_cast< CDASolver * >( s );
+  int status;
+  try {
+   status = solver->compute();
+   }
+  catch( std::exception & ) {
+   status = Solver::kError;
+   }
+  if( ( status != Solver::kOK ) || ( ! solver->has_dual_solution() ) ) {
+   if( must.count( base ) ) {
+    std::cout << name << ", r4 changed: no optimal solution with duals"
+	      << " -> KO" << std::endl;
+    ++failures;
+    }
+   continue;
+   }
+  solver->get_var_solution();
+  solver->get_dual_solution();
+  const double sign = ( ( * pb.rows )[ 0 ].get_dual() < 0 ) ? -1 : 1;
+  const double t = ( * pb.vars )[ 6 ].get_value();
+  const double d = ( * pb.rows )[ 4 ].get_dual();
+  const bool ok = close( solver->get_var_value() , ValStar + 3 , 1e-5 ) &&
+		  close( t , -2 , 1e-4 ) && close( d , - sign * MuStar[ 4 ] ,
+						   1e-4 );
+  std::cout << name << ", r4 changed: value " << solver->get_var_value()
+	    << " t " << t << " dual " << d << ( ok ? " -> OK" : " -> KO" )
+	    << std::endl;
   if( ! ok )
    ++failures;
   }

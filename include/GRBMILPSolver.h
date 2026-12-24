@@ -1247,7 +1247,9 @@ void add_mip_starts(
   * of the ranged constraints of the model with the indices of those
   * corresponding variables. To do so, we will use a vector of pair
   * ( idx_rng_con , idx_aux_var ) which will be constantly updated if the
-  * model changes. It is important to note that indices corresponding to
+  * model changes; idx_rng_con is the index of the linear row of Gurobi
+  * [see grb_index_of_linear_constraint()], which skips the quadratic rows
+  * that have none. It is important to note that indices corresponding to
   * static constraints cannot change. Thus, due to the fact that in SMS++
   * static constraints are added before dynamic ones, an int element will
   * point to the last static ranged constraint added (default -1 if no

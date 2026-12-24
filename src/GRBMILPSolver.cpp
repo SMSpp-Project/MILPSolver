@@ -960,15 +960,23 @@ void GRBMILPSolver::load_problem( void )
  // index of the row and binds nothing
  std::vector< char > row_sense( sense );
  std::vector< double > grb_rngval( rngval );
+ // free_rows has the indices of the linear rows of GUROBI, which skip the
+ // quadratic rows with no linear part, as the map of the slacks has
+ // [see map_rng_con_aux_var]
  std::vector< int > free_rows;
- for( int i = 0 ; i < numrows ; ++i )
-  if( is_free_row( sense[ i ] , rhs[ i ] ) &&
-      ( ( ! is_qcp ) || q_part[ i ].empty() ) ) {
+ for( int i = 0 , nolin = 0 ; i < numrows ; ++i ) {
+  if( is_qcp && ( ! q_part[ i ].empty() ) ) {
+   if( matcnt[ i ] == 0 )
+    ++nolin;
+   continue;
+   }
+  if( is_free_row( sense[ i ] , rhs[ i ] ) ) {
    row_sense[ i ] = 'R';
    grb_rhs[ i ] = 0;
    grb_rngval[ i ] = 0;
-   free_rows.push_back( i );
+   free_rows.push_back( i - nolin );
    }
+  }
 
  // creating model with only variables inside; the model copies the
  // environment, which is shared with the Solver of the other threads, and
@@ -1173,6 +1181,7 @@ void GRBMILPSolver::load_problem( void )
   int count_quad = 0; // Counter of already inserted quadratic constraint
   int n_ranged_con = 0; // Counter of already inserted ranged constraint
   int num_qauxvar = 0; // Counter of already inserted auxiliary variables
+  int nlin = 0;  // the linear rows of GUROBI so far
 
   // Initialize vector storing the indices of ranged constraints
   std::vector< int > ranged_idxs;
@@ -1207,7 +1216,7 @@ void GRBMILPSolver::load_problem( void )
         // GRBupdatemodel() is called. Since we only call it at the end of
         // the loading phase, we assume that all auxiliary ranged variables
         // are located in the last columns of the Gurobi matrix.
-        ranged_idxs.push_back( i );
+        ranged_idxs.push_back( nlin );
         
         if( i < static_cons)
           last_static_rng_con = n_ranged_con;
@@ -1225,6 +1234,7 @@ void GRBMILPSolver::load_problem( void )
         
         ++n_ranged_con;
       }
+      ++nlin;
      }
     else{
       // Quadratic Constraint
@@ -1288,6 +1298,7 @@ void GRBMILPSolver::load_problem( void )
         GRBaddconstr( model , rmatind.size() , rmatind.data() , 
                         rmatval.data() , sense[ i ] , grb_rhs[ i ] , 
                         name );
+        ++nlin;
 
         // Now we have to create the auxiliary quadratic constraint
         std::vector< int > lidx = { numcols + num_qauxvar };
@@ -4299,7 +4310,8 @@ void GRBMILPSolver::add_dynamic_constraint( const FRowConstraint * con )
                      rmatval.data() , lhs , rhs , nullptr );
   // the new aux var has the largest column index, so the map stays sorted
   // ascending by .second when the entry is appended at the back
-  map_rng_con_aux_var.push_back( { numrows - 1 , aux_idx } );
+  map_rng_con_aux_var.push_back( { grb_index_of_linear_constraint( con ) ,
+                                   aux_idx } );
   f_aux_valid = false;
   }
 
