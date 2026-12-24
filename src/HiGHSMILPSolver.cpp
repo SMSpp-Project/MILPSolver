@@ -462,7 +462,7 @@ void HiGHSMILPSolver::load_problem( void )
  // column-wise format declared below would misread it and fail with a cryptic
  // "duplicate index" error instead of this explanation.
  if( is_qcp )
-  throw( std::runtime_error( "HiGHS cannot solve QCP models" ) );
+  refuse< std::runtime_error >( "HiGHS cannot solve QCP models" );
 
  // HiGHS uses different function to instantiate a model based on
  // his type

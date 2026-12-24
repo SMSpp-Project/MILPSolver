@@ -710,6 +710,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `write_dual_solution()` gives it a zero dual. The back-ends solved the
   problem with the relaxed bounds still there (`test_free_rows`)
 
+- `HiGHSMILPSolver` threw on a problem with quadratic rows at the load
+  without marking it refused, so that the next `compute()` solved what had
+  been loaded of it: it refuses it now [see `refuse()`], with the same
+  `std::runtime_error`, as the other back-ends that do not take quadratic
+  rows do. `test_quad_row_modify` checks it on each of them
+
 - `MILPSolver` loads right a problem refused before [see `refuse()`] once
   a Modification has made it acceptable: the load that refused it, e.g.,
   that of `MOSEKMILPSolver` refusing quadratic rows with a cone, left the

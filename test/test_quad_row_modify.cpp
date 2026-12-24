@@ -50,6 +50,10 @@
  * removed, and then solve it again, of value 5: the Modification of the
  * removal must not reach the problem loaded again without the row.
  *
+ * Each other :MILPSolver of the build, which does not take quadratic rows,
+ * must refuse the problem of the file comment, by an exception, and refuse
+ * it again, with the same one, at the next compute().
+ *
  * Each :MILPSolver among CPXMILPSolver, GRBMILPSolver, MOSEKMILPSolver and
  * SCIPMILPSolver, the ones that take quadratic rows, that is not in the
  * factory is skipped.
@@ -479,6 +483,44 @@ static int cone_refusal( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// the problem with a quadratic row of the file comment for :MILPSolver
+/// \p name, which does not take quadratic rows
+
+static int load_refusal( const std::string & name )
+{
+ Data d{ 1 , 1 , 0 , 4 , true };
+ auto p = make_problem( d );
+ auto s = Solver::new_Solver( name );
+ s->set_par( Solver::intLogVerb , 0 );
+
+ // a back-end that loads the problem when attached may refuse it there
+ auto what = [ & ]( bool reg ) {
+  try {
+   if( reg )
+    p.block->register_Solver( s );
+   s->compute();
+   }
+  catch( std::exception & e ) {
+   return( std::string( e.what() ) );
+   }
+  return( std::string() );
+  };
+ const auto first = what( true );
+ const auto again = what( false );
+ const bool ok = ( ! first.empty() ) && ( again == first );
+ std::cout << name << ", quadratic row: refused \"" << first << "\", then \""
+	   << again << "\"" << ( ok ? " -> OK" : " -> KO" ) << std::endl;
+
+ try {
+  p.block->unregister_Solver( s );
+  }
+ catch( std::exception & ) {}
+ delete s;
+ delete p.block;
+ return( ok ? 0 : 1 );
+ }
+
+/*--------------------------------------------------------------------------*/
 
 int main( void )
 {
@@ -544,6 +586,15 @@ int main( void )
   }
 
  failures += cone_refusal();
+
+ for( const std::string name :
+      { "HiGHSMILPSolver" , "DAQPMILPSolver" , "QPOASESMILPSolver" ,
+	"ClarabelMILPSolver" , "ProxQPMILPSolver" , "PIQPMILPSolver" ,
+	"OSQPMILPSolver" , "QPMADMILPSolver" , "QuadProgMILPSolver" ,
+	"HPIPMMILPSolver" , "PERMONMILPSolver" , "PIPSMILPSolver" ,
+	"FASTQPAMILPSolver" } )
+  if( Solver::has_Solver( name ) )
+   failures += load_refusal( name );
 
  return( failures ? 1 : 0 );
  }

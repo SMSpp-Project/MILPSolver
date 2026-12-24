@@ -210,7 +210,9 @@ Three testers for the `MILPSolver` module, each registered as a separate
   solve without that side, and `GRBMILPSolver` and `SCIPMILPSolver` must
   solve; then `MOSEKMILPSolver` must refuse a quadratic row when it is added
   to a problem with a cone, and the problem until the row is removed, and
-  then solve it again right.
+  then solve it again right; each other `:MILPSolver` of the build must
+  refuse the problem with a quadratic row, and refuse it again at the next
+  `compute()`.
 
 - `test_fail_feas` verifies that a `:MILPSolver` whose solver ends a MIP
   with a solution and no accuracy promise answers `kLowPrecision` with that
