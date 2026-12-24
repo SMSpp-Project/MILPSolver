@@ -17,9 +17,8 @@ NAMES = test_batch_fix test_cone test_cutoff_status test_cuts test_daqp_reuse \
 	test_lock_params \
 	test_ipm_free_rows test_optimal_infeasible test_partial_solution \
 	test_qcp_dual test_qp test_quad_modify test_quad_row_modify \
-	test_reduced_costs test_safe_bound_rc test_stopped_bounds \
-	test_value_estimate \
-	test_variable_op
+	test_reduced_costs test_reserved test_safe_bound_rc \
+	test_stopped_bounds test_value_estimate test_variable_op
 
 # GRBMILPSolver opening Gurobi when it is used [see test_grb_runtime.cpp],
 # and CPXMILPSolver opening CPLEX [see test_cpx_runtime.cpp]
@@ -116,6 +115,21 @@ $(DIR)/test_dual: $(MOBJ) $(DIR)/test_dual.o
 $(DIR)/test_dynamic: $(MOBJ) $(DIR)/test_dynamic.o
 	$(CC) -o $@ $(DIR)/test_dynamic.o $(MOBJ) $(MLIB) $(SW)
 
+# test_dynamic with a HiGHSMILPSolver that keeps columns and rows of its own
+# [see LPPar-dynamic-rsv.txt]: it derives from the class, whose plugin it
+# links where the library of the module is made
+ifneq ($(HiGHS_PRESENT),)
+    NAMES += test_dynamic_rsv
+debug debug_asan release: $(DIR)/test_dynamic_rsv
+endif
+
+$(DIR)/test_dynamic_rsv.o: $(DIR)/test_dynamic.cpp $(MH)
+	$(CC) -c $< -o $@ $(MINC) -DMILPSolver_TEST_RESERVED=1 $(SW)
+
+$(DIR)/test_dynamic_rsv: $(MOBJ) $(DIR)/test_dynamic_rsv.o
+	$(CC) -o $@ $(DIR)/test_dynamic_rsv.o $(MILPSPLG_HiGHSMILPSolver) \
+	$(MOBJ) $(MLIB) $(SW)
+
 $(DIR)/test_fail_feas: $(MOBJ) $(DIR)/test_fail_feas.o
 	$(CC) -o $@ $(DIR)/test_fail_feas.o $(MOBJ) $(MLIB) $(SW)
 
@@ -169,6 +183,9 @@ $(DIR)/test_quad_row_modify: $(MOBJ) $(DIR)/test_quad_row_modify.o
 
 $(DIR)/test_reduced_costs: $(MOBJ) $(DIR)/test_reduced_costs.o
 	$(CC) -o $@ $(DIR)/test_reduced_costs.o $(MOBJ) $(MLIB) $(SW)
+
+$(DIR)/test_reserved: $(MOBJ) $(DIR)/test_reserved.o
+	$(CC) -o $@ $(DIR)/test_reserved.o $(MOBJ) $(MLIB) $(SW)
 
 $(DIR)/test_safe_bound_rc: $(MOBJ) $(DIR)/test_safe_bound_rc.o
 	$(CC) -o $@ $(DIR)/test_safe_bound_rc.o $(MOBJ) $(MLIB) $(SW)

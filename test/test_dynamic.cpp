@@ -16,6 +16,11 @@
  * results are compared.  The Block is then repeatedly randomly modified
  * "in all possible ways", and re-solved several times.
  *
+ * Built with MILPSolver_TEST_RESERVED (test_dynamic_rsv), it reads
+ * LPPar-dynamic-rsv.txt instead, which has RsvHiGHSMILPSolver below, a
+ * HiGHSMILPSolver keeping inert columns and rows of its own among those
+ * of the Block, compared with HiGHSMILPSolver.
+ *
  * \author Enrico Calandrini \n
  *         Dipartimento di Informatica \n
  *         Universita' di Pisa \n
@@ -146,6 +151,14 @@
 
 #include "OneVarConstraint.h"
 
+#ifdef MILPSolver_TEST_RESERVED
+ #include <deque>
+
+ #include <interfaces/highs_c_api.h>
+
+ #include "HiGHSMILPSolver.h"
+#endif
+
 /*--------------------------------------------------------------------------*/
 /*-------------------------------- USING -----------------------------------*/
 /*--------------------------------------------------------------------------*/
@@ -153,6 +166,141 @@
 using namespace std;
 
 using namespace SMSpp_di_unipi_it;
+
+/*--------------------------------------------------------------------------*/
+/*---------------------------- TEST BACK-END -------------------------------*/
+/*--------------------------------------------------------------------------*/
+
+#ifdef MILPSolver_TEST_RESERVED
+
+/// the BlockSolverConfig, with RsvHiGHSMILPSolver
+static const std::string BSCFile = "LPPar-dynamic-rsv.txt";
+
+/// a HiGHSMILPSolver keeping columns and rows of its own
+/** It reserves 2 columns and 2 rows at the load [see
+ * MILPSolver::reserved_slots()], takes one more column before adding
+ * dynamic columns and one more row before adding dynamic rows [see
+ * MILPSolver::reserve_cols()], and gives back the oldest of those it has
+ * taken after removing dynamic ones [see MILPSolver::release_cols()]; they
+ * are all inert, so that its results are those of HiGHSMILPSolver, which
+ * LPPar-dynamic-rsv.txt attaches too. */
+
+class RsvHiGHSMILPSolver : public HiGHSMILPSolver {
+
+ public:
+
+ RsvHiGHSMILPSolver( void ) : HiGHSMILPSolver() {}
+
+ protected:
+
+ std::pair< int , int > reserved_slots( void ) override {
+  f_cols.clear();
+  f_rows.clear();
+  return( std::make_pair( 2 , 2 ) );
+  }
+
+ void add_dynamic_variables(
+                   const std::vector< const ColVariable * > & vars ) override {
+  take_col();
+  HiGHSMILPSolver::add_dynamic_variables( vars );
+  }
+
+ void add_dynamic_constraint( const FRowConstraint * con ) override {
+  take_row();
+  HiGHSMILPSolver::add_dynamic_constraint( con );
+  }
+
+ void add_dynamic_constraints(
+                const std::vector< const FRowConstraint * > & cons ) override {
+  take_row();
+  HiGHSMILPSolver::add_dynamic_constraints( cons );
+  }
+
+ void remove_dynamic_variables(
+                   const std::vector< const ColVariable * > & vars ) override {
+  std::vector< int > del;
+  for( auto v : vars )
+   if( auto j = index_of_dynamic_variable( v ) ; j < Inf< int >() )
+    del.push_back( j );
+  std::sort( del.begin() , del.end() );
+  HiGHSMILPSolver::remove_dynamic_variables( vars );
+  shift( f_cols , del );
+  if( f_cols.empty() )
+   return;
+
+  std::vector< int > j = { f_cols.front() };
+  f_cols.pop_front();
+  const HighsInt hj = j[ 0 ];
+  Highs_deleteColsBySet( highs , 1 , & hj );
+  col_cost.erase( col_cost.begin() + j[ 0 ] );
+  q_hessian.erase( q_hessian.begin() + j[ 0 ] );
+  release_cols( j );
+  shift( f_cols , j );
+  }
+
+ void remove_dynamic_constraints(
+                const std::vector< const FRowConstraint * > & cons ) override {
+  std::vector< int > del;
+  for( auto c : cons )
+   if( auto i = index_of_dynamic_constraint( c ) ; i < Inf< int >() )
+    del.push_back( i );
+  std::sort( del.begin() , del.end() );
+  HiGHSMILPSolver::remove_dynamic_constraints( cons );
+  shift( f_rows , del );
+  if( f_rows.empty() )
+   return;
+
+  std::vector< int > i = { f_rows.front() };
+  f_rows.pop_front();
+  const HighsInt hi = i[ 0 ];
+  Highs_deleteRowsBySet( highs , 1 , & hi );
+  release_rows( i );
+  shift( f_rows , i );
+  }
+
+ private:
+
+ /// one more column, fixed to 0 with no cost, after the ones there are
+ void take_col( void ) {
+  const double zero = 0;
+  f_cols.push_back( reserve_cols( 1 ) );
+  Highs_addVars( highs , 1 , & zero , & zero );
+  col_cost.push_back( 0 );
+  q_hessian.resize( numcols );
+  }
+
+ /// one more free row, after the ones there are
+ void take_row( void ) {
+  const double lo = - kHighsInf;
+  const double up = kHighsInf;
+  const HighsInt start = 0;
+  const double val = 0;
+  f_rows.push_back( reserve_rows( 1 ) );
+  Highs_addRows( highs , 1 , & lo , & up , 0 , & start , & start , & val );
+  }
+
+ /// the indices in \p idx after the entries in \p del are removed
+ static void shift( std::deque< int > & idx ,
+                    const std::vector< int > & del ) {
+  for( auto & k : idx )
+   k = shifted_index( k , del );
+  }
+
+ std::deque< int > f_cols;  ///< the columns taken after the load
+ std::deque< int > f_rows;  ///< the rows taken after the load
+
+ SMSpp_insert_in_factory_h;
+
+ };  // end( class( RsvHiGHSMILPSolver ) )
+
+SMSpp_insert_in_factory_cpp_0( RsvHiGHSMILPSolver );
+
+#else
+
+/// the BlockSolverConfig
+static const std::string BSCFile = "LPPar-dynamic.txt";
+
+#endif
 
 /*--------------------------------------------------------------------------*/
 /*-------------------------------- TYPES -----------------------------------*/
@@ -1025,8 +1173,19 @@ int main( int argc , char **argv )
  // do it by using a single a BlockSolverConfig, read from file
  
  auto lpbsc = dynamic_cast< BlockSolverConfig * >(
-		     Configuration::deserialize( "LPPar-dynamic.txt" ) );
- keep_available_Solvers( lpbsc , "LPPar-dynamic.txt" , 2 );
+				    Configuration::deserialize( BSCFile ) );
+ #ifdef MILPSolver_TEST_RESERVED
+  // all of those the build has, RsvHiGHSMILPSolver and HiGHSMILPSolver at
+  // least
+  Index there = 0;
+  if( lpbsc )
+   for( Index i = 0 ; i < lpbsc->num_ComputeConfig() ; ++i )
+    if( Solver::has_Solver( lpbsc->get_SolverName( i ) ) )
+     ++there;
+  keep_available_Solvers( lpbsc , BSCFile , std::max( there , Index( 2 ) ) );
+ #else
+  keep_available_Solvers( lpbsc , BSCFile , 2 );
+ #endif
 
  lpbsc->apply( LPBlock );
  lpbsc->clear();  // keep the clear()-ed BlockSolverConfig for final cleanup

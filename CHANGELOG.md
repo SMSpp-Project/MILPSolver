@@ -25,6 +25,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `get_num_reserved_cols()` / `get_num_reserved_rows()` say how many there
   are
 
+- `test_reserved` (CMake and makefile, `LPPar-rsv-cone.txt`,
+  `LPPar-rsv-qcp.txt`, `LPCfg-rsv-CPX.txt`) adds and removes dynamic
+  columns in a program with a cone and a quadratic Objective, which
+  `MOSEKMILPSolver` must solve without loading it again, and in one with
+  quadratic rows, which `CPXMILPSolver` and `GRBMILPSolver` solve with a
+  MIP start, comparing the values, the solutions and the duals with those
+  of a Solver attached afresh; `test_dynamic_rsv` (CMake and makefile,
+  `LPPar-dynamic-rsv.txt`) is `test_dynamic` with a `HiGHSMILPSolver`
+  that reserves columns and rows at the load and takes and gives back more
+  of them among the dynamic ones, against `HiGHSMILPSolver` and
+  `MOSEKMILPSolver`, and `LPPar-dynamic.txt` names `MOSEKMILPSolver` too,
+  its ComputeConfig being `LPCfg-dynamic.txt`
+
 - `MILPSolver::compute()` uses the estimate of `set_value_estimate()`, of
   which `MILPSolver::set_value_estimate()` keeps only the end that the
   optimum is not worse than (the upper one when minimizing, the lower one

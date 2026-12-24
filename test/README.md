@@ -38,7 +38,20 @@ Three testers for the `MILPSolver` module, each registered as a separate
   it with two attached solvers, then repeatedly modifies the LP (rows,
   variables, bounds, constants) and re-solves, comparing the results each
   time. The solvers are configured by `LPPar-dynamic.txt`; see `batch-dynamic`
-  and `batch-dynamic-L`.
+  and `batch-dynamic-L`. `test_dynamic_rsv`, built from the same source
+  where HiGHS is there, compares `HiGHSMILPSolver` with a `HiGHSMILPSolver`
+  of the tester that keeps inert columns and rows of its own, reserved at
+  the load and taken and given back among the dynamic ones, and with
+  `MOSEKMILPSolver` (`LPPar-dynamic-rsv.txt`, run by `batch-dynamic`).
+
+- `test_reserved` verifies the columns that a `:MILPSolver` reserves for
+  itself: dynamic columns are added and removed in a program with a cone
+  and a quadratic Objective, which `MOSEKMILPSolver` has to solve without
+  loading it again, its epigraph being in a reserved column, and in one
+  with quadratic rows, whose auxiliary columns `CPXMILPSolver` reserves,
+  with a MIP start once a binary column is there; the values, the
+  solutions and the duals are compared with those of a Solver attached
+  afresh (`LPPar-rsv-cone.txt`, `LPPar-rsv-qcp.txt`).
 
 - `test_reduced_costs` verifies that the reduced costs become the duals of
   the bounds of the right Variable when the model has dynamic Variable in a

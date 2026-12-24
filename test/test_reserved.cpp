@@ -1,0 +1,543 @@
+/*--------------------------------------------------------------------------*/
+/*------------------------ File test_reserved.cpp --------------------------*/
+/*--------------------------------------------------------------------------*/
+/** @file
+ * Checks the columns that a :MILPSolver reserves for itself [see
+ * MILPSolver::reserved_slots()] on two programs whose dynamic columns are
+ * added and removed after the first solve.
+ *
+ * The first one is
+ *
+ *     min  t + x0^2 + x1^2 + sum_k ( c_k y_k + q_k y_k^2 )
+ *     s.t. x0 + x1 + sum_k y_k >= 2 ,  || ( x0 , x1 ) ||_2 <= t ,  y >= 0
+ *
+ * with the cone in a static group and the y_k dynamic, which MOSEK solves
+ * with the epigraph tau of the quadratic part in the column it reserves
+ * [see MOSEKMILPSolver::f_tau]. The y_k are added with q_k = 0 (out of the
+ * support of tau) and q_k > 0 (in it, the cone growing), removed out of the
+ * support and in it (its position becoming free), added again (taking the
+ * free position), and a q_k is changed. The :MILPSolver of LPPar-rsv-cone.txt
+ * of the build solve it after each step, and a fresh copy of them, attached
+ * to the Block then and detached after, solves it from scratch: the value,
+ * the primal solution and the duals of the row and of the cone must be the
+ * same. MOSEKMILPSolver must also have loaded the problem once only, i.e.,
+ * previous_column_index() is still -1 at the end, must have one reserved
+ * column, with no ColVariable, and must give 0 on it in get_col_solution().
+ *
+ * The second one is that of test_qcp_dual, with the quadratic rows
+ * x^2 + y^2 <= 2 (no linear part) and z + w^2 <= 1 (with one), to which a
+ * continuous dynamic column y_1 is added in the first linear row, then a
+ * binary y_2 in the last one, whose optimum then is -27, and then y_1 is
+ * removed. The :MILPSolver of LPPar-rsv-qcp.txt of the build are checked
+ * against a fresh copy of them as above, the duals of all the rows
+ * included when the problem is continuous; with y_2, the solution of the
+ * fresh copy is given as a MIP start [see MILPSolver::add_mip_starts()]
+ * before the solve. CPXMILPSolver, which reserves the auxiliary column of
+ * each quadratic row [see CPXMILPSolver::cpx_quad_var_aux], must have one
+ * per quadratic row, with no ColVariable, and 0 on them.
+ *
+ * With none of the :MILPSolver of the two files in the build the test exits
+ * with 77, which ctest reads as "skipped".
+ *
+ * \author Donato Meoli \n
+ *         Dipartimento di Informatica \n
+ *         Universita' di Pisa \n
+ *
+ * \copyright &copy; by Donato Meoli
+ */
+/*--------------------------------------------------------------------------*/
+/*------------------------------ INCLUDES ----------------------------------*/
+/*--------------------------------------------------------------------------*/
+
+#include <algorithm>
+#include <cmath>
+#include <iostream>
+#include <list>
+#include <string>
+#include <vector>
+
+#include "AbstractBlock.h"
+
+#include "BlockSolverConfig.h"
+
+#include "ConeConstraint.h"
+
+#include "DQuadFunction.h"
+
+#include "FRealObjective.h"
+
+#include "FRowConstraint.h"
+
+#include "LinearFunction.h"
+
+#include "MILPSolver.h"
+
+#include "OneVarConstraint.h"
+
+#include "test_common.h"
+
+/*--------------------------------------------------------------------------*/
+/*-------------------------------- USING -----------------------------------*/
+/*--------------------------------------------------------------------------*/
+
+using namespace SMSpp_di_unipi_it;
+
+/*--------------------------------------------------------------------------*/
+/*----------------------------- CONSTANTS ----------------------------------*/
+/*--------------------------------------------------------------------------*/
+
+/// the tolerance of the values, and that of the solutions and the duals
+
+static constexpr double EpsVal = 1e-6;
+static constexpr double EpsSol = 1e-4;
+
+/*--------------------------------------------------------------------------*/
+/*------------------------------ FUNCTIONS ---------------------------------*/
+/*--------------------------------------------------------------------------*/
+
+static bool close( double a , double b , double eps )
+{
+ return( std::abs( a - b ) <= eps * ( 1 + std::abs( b ) ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// what a Solver gives: value, primal values and duals
+
+struct Result {
+ bool ok = false;
+ double value = 0;
+ std::vector< double > x;
+ std::vector< double > d;
+ };
+
+/*--------------------------------------------------------------------------*/
+/// the :MILPSolver of the file \p fn that the build has, with their names
+/** Returns nullptr if there is none. */
+
+static BlockSolverConfig * available( const std::string & fn ,
+				      std::vector< std::string > & names )
+{
+ auto bsc = dynamic_cast< BlockSolverConfig * >(
+				       Configuration::deserialize( fn ) );
+ Block::Index there = 0;
+ if( bsc )
+  for( Block::Index i = 0 ; i < bsc->num_ComputeConfig() ; ++i )
+   if( Solver::has_Solver( bsc->get_SolverName( i ) ) )
+    ++there;
+ if( bsc && ( ! there ) ) {
+  delete bsc;
+  return( nullptr );
+  }
+ keep_available_Solvers( bsc , fn , there );
+ names.clear();
+ for( Block::Index i = 0 ; i < bsc->num_ComputeConfig() ; ++i )
+  names.push_back( bsc->get_SolverName( i ) );
+ return( bsc );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// solves with \p s, reading \p cols and the duals that \p duals gives
+
+template< class Duals >
+static Result solve( Solver * s , const std::vector< ColVariable * > & cols ,
+		     bool dual , Duals && duals )
+{
+ Result r;
+ auto solver = static_cast< CDASolver * >( s );
+ if( solver->compute( false ) != Solver::kOK )
+  return( r );
+ solver->get_var_solution();
+ r.ok = true;
+ r.value = solver->get_var_value();
+ for( auto c : cols )
+  r.x.push_back( c->get_value() );
+ if( dual && solver->has_dual_solution() ) {
+  solver->get_dual_solution();
+  duals( r.d );
+  }
+ return( r );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// compares \p a with the fresh \p b, saying what differs
+
+static bool same( const Result & a , const Result & b )
+{
+ bool ok = true;
+ if( ( ! a.ok ) || ( ! b.ok ) ) {
+  std::cout << " not solved";
+  return( false );
+  }
+ if( ! close( a.value , b.value , EpsVal ) ) {
+  std::cout << " value " << a.value << " != " << b.value;
+  ok = false;
+  }
+ for( std::size_t i = 0 ; i < a.x.size() ; ++i )
+  if( ! close( a.x[ i ] , b.x[ i ] , EpsSol ) ) {
+   std::cout << " x[" << i << "] " << a.x[ i ] << " != " << b.x[ i ];
+   ok = false;
+   }
+ if( a.d.size() != b.d.size() ) {
+  std::cout << " duals " << a.d.size() << " != " << b.d.size();
+  return( false );
+  }
+ for( std::size_t i = 0 ; i < a.d.size() ; ++i )
+  if( ! close( a.d[ i ] , b.d[ i ] , EpsSol ) ) {
+   std::cout << " dual[" << i << "] " << a.d[ i ] << " != " << b.d[ i ];
+   ok = false;
+   }
+ return( ok );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// whether the reserved columns of \p s are \p n, from \p first, inert
+
+static bool check_reserved( Solver * s , int first , int n )
+{
+ auto ms = static_cast< MILPSolver * >( s );
+ bool ok = true;
+ if( ms->get_num_reserved_cols() != n ) {
+  std::cout << " " << ms->get_num_reserved_cols() << " reserved columns";
+  ok = false;
+  }
+ std::vector< double > x;
+ ms->get_col_solution( x );
+ for( int j = first ; j < first + n ; ++j ) {
+  if( ms->variable_with_index( j ) ) {
+   std::cout << " a ColVariable in reserved column " << j;
+   ok = false;
+   }
+  if( ( std::size_t( j ) < x.size() ) && ( x[ j ] != 0 ) ) {
+   std::cout << " " << x[ j ] << " in reserved column " << j;
+   ok = false;
+   }
+  }
+ return( ok );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// solves with every Solver of \p ab and with a fresh copy of \p fn
+
+template< class Duals >
+static bool step( AbstractBlock * ab , const std::string & fn ,
+		  const std::vector< std::string > & names ,
+		  const std::vector< ColVariable * > & cols , bool dual ,
+		  Duals && duals , const char * what ,
+		  bool start = false )
+{
+ std::vector< std::string > fnames;
+ auto fresh = available( fn , fnames );
+ const std::vector< Solver * > old( ab->get_registered_solvers().begin() ,
+				    ab->get_registered_solvers().end() );
+
+ // the attached ones first, which solve the changed problem in place
+ std::vector< Result > res;
+ for( auto s : old )
+  res.push_back( solve( s , cols , dual , duals ) );
+
+ // then the fresh ones, which load it from scratch
+ fresh->apply( ab );
+ fresh->clear();
+ std::vector< Solver * > nu;
+ for( auto s : ab->get_registered_solvers() )
+  if( std::find( old.begin() , old.end() , s ) == old.end() )
+   nu.push_back( s );
+ if( nu.size() != old.size() ) {
+  std::cout << what << ": " << nu.size() << " fresh Solver -> KO"
+	    << std::endl;
+  fresh->apply( ab );
+  delete fresh;
+  return( false );
+  }
+ bool ok = true;
+ for( std::size_t i = 0 ; i < old.size() ; ++i ) {
+  auto b = solve( nu[ i ] , cols , dual , duals );
+
+  // the fresh solution as a MIP start of the attached one, which then
+  // solves again
+  if( start && b.ok ) {
+   auto ms = static_cast< MILPSolver * >( old[ i ] );
+   std::vector< int > idx;
+   for( auto c : cols )
+    idx.push_back( ms->index_of_variable( c ) );
+   try {
+    ms->add_mip_starts( { idx } , { b.x } );
+    res[ i ] = solve( old[ i ] , cols , dual , duals );
+    }
+   catch( const std::runtime_error & ) {}  // no MIP start in the back-end
+   }
+
+  std::cout << names[ i ] << ", " << what << ":";
+  const bool si = same( res[ i ] , b );
+  std::cout << ( si ? " -> OK" : " -> KO" ) << std::endl;
+  ok = si && ok;
+  }
+
+ fresh->apply( ab );
+ delete fresh;
+ return( ok );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the program with the cone and the quadratic Objective of the file comment
+
+static int cone_program( void )
+{
+ const std::string fn = "LPPar-rsv-cone.txt";
+ std::vector< std::string > names;
+ auto bsc = available( fn , names );
+ if( ! bsc )
+  return( -1 );
+
+ auto ab = new AbstractBlock();
+ auto v = new std::vector< ColVariable >( 3 );
+ ab->add_static_variable( *v , "x" );
+ ColVariable * x = v->data();
+ ColVariable & t = ( *v )[ 2 ];
+ t.set_type( ColVariable::kNonNegative , eNoMod );
+
+ auto y = new std::list< ColVariable >();
+ ab->add_dynamic_variable( *y , "y" );
+
+ auto r = new std::vector< FRowConstraint >( 1 );
+ auto lf = new LinearFunction(
+  { std::make_pair( & x[ 0 ] , 1.0 ) , std::make_pair( & x[ 1 ] , 1.0 ) } );
+ ( *r )[ 0 ].set_function( lf , eNoMod );
+ ( *r )[ 0 ].set_lhs( 2 , eNoMod );
+ ( *r )[ 0 ].set_rhs( Inf< double >() , eNoMod );
+ ab->add_static_constraint( *r , "r" );
+
+ auto sv = new std::vector< SOConeConstraint >( 1 );
+ SOConeConstraint * cone = & sv->front();
+ cone->set_affine_map( { & t , & x[ 0 ] , & x[ 1 ] } ,
+		       { { 0 , 0 , 1 } , { 1 , 1 , 1 } , { 2 , 2 , 1 } } , 3 ,
+		       {} , eNoMod );
+ ab->add_static_constraint( *sv , "cone" );
+
+ auto f = new DQuadFunction( { { & x[ 0 ] , 0.0 , 1.0 } ,
+			       { & x[ 1 ] , 0.0 , 1.0 } , { & t , 1.0 , 0.0 } } );
+ auto obj = new FRealObjective( ab , f );
+ obj->set_sense( Objective::eMin , eNoMod );
+ ab->set_objective( obj , eNoMod );
+
+ bsc->apply( ab );
+ bsc->clear();
+
+ // the columns compared, the y_k in the order of the list
+ auto cols = [ & ]() {
+  std::vector< ColVariable * > c = { & x[ 0 ] , & x[ 1 ] , & t };
+  for( auto & yk : *y )
+   c.push_back( & yk );
+  return( c );
+  };
+ auto duals = [ & ]( std::vector< double > & d ) {
+  d.push_back( ( *r )[ 0 ].get_dual() );
+  for( auto di : cone->get_dual() )
+   d.push_back( di );
+  };
+
+ // a y_k with cost c y_k + q y_k^2 , in the row with coefficient 1
+ auto add = [ & ]( double c , double q ) {
+  std::list< ColVariable > more( 1 );
+  more.front().set_type( ColVariable::kNonNegative , eNoMod );
+  ab->add_dynamic_variables( *y , more );
+  lf->add_variable( & y->back() , 1.0 );
+  f->add_variable( & y->back() , c , q );
+  };
+ auto remove = [ & ]( int k ) {
+  auto it = y->begin();
+  std::advance( it , k );
+  ab->remove_dynamic_variable( *y , it );
+  };
+
+ bool ok = step( ab , fn , names , cols() , true , duals , "loaded" );
+
+ add( 1.0 , 0 );
+ ok = step( ab , fn , names , cols() , true , duals , "y out of tau" ) && ok;
+
+ add( 0.5 , 1 );
+ add( 0.2 , 2 );
+ add( 0.8 , 0.5 );
+ ok = step( ab , fn , names , cols() , true , duals , "3 y in tau" ) && ok;
+
+ remove( 0 );
+ ok = step( ab , fn , names , cols() , true , duals ,
+	    "removed y out of tau" ) && ok;
+
+ remove( 1 );
+ ok = step( ab , fn , names , cols() , true , duals ,
+	    "removed y in tau" ) && ok;
+
+ add( 0.1 , 3 );
+ ok = step( ab , fn , names , cols() , true , duals ,
+	    "y in a free position" ) && ok;
+
+ // the q of the first y, at position 3 in f
+ f->modify_term( 3 , 0.5 , 4 );
+ ok = step( ab , fn , names , cols() , true , duals , "q changed" ) && ok;
+
+ // MOSEKMILPSolver has loaded the problem once, with tau reserved
+ std::size_t i = 0;
+ for( auto s : ab->get_registered_solvers() ) {
+  if( names[ i++ ] != "MOSEKMILPSolver" )
+   continue;
+  std::cout << "MOSEKMILPSolver, reserved column:";
+  bool mok = check_reserved( s , 3 , 1 );
+  if( static_cast< MILPSolver * >( s )->previous_column_index( 0 ) != -1 ) {
+   std::cout << " the problem was loaded again";
+   mok = false;
+   }
+  std::cout << ( mok ? " -> OK" : " -> KO" ) << std::endl;
+  ok = mok && ok;
+  }
+
+ bsc->apply( ab );
+ delete bsc;
+ delete ab;
+ return( ok ? 0 : 1 );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the program with quadratic rows of the file comment
+
+static int qcp_program( void )
+{
+ const std::string fn = "LPPar-rsv-qcp.txt";
+ std::vector< std::string > names;
+ auto bsc = available( fn , names );
+ if( ! bsc )
+  return( -1 );
+
+ auto ab = new AbstractBlock;
+ auto vars = new std::vector< ColVariable >( 7 );
+ auto & x = *vars;
+ for( auto & xi : x )
+  xi.set_type( ColVariable::kContinuous );
+ ab->add_static_variable( x , "x" );
+
+ auto bounds = new std::vector< BoxConstraint >( 7 );
+ for( int i = 0 ; i < 7 ; ++i ) {
+  ( *bounds )[ i ].set_variable( & x[ i ] );
+  ( *bounds )[ i ].set_lhs( -10 );
+  ( *bounds )[ i ].set_rhs( 10 );
+  }
+ ab->add_static_constraint( *bounds , "bounds" );
+
+ auto y = new std::list< ColVariable >();
+ ab->add_dynamic_variable( *y , "y" );
+
+ auto rows = new std::vector< FRowConstraint >( 5 );
+ auto & r = *rows;
+ std::vector< LinearFunction * > lin;
+ for( int i : { 0 , 3 , 6 } )
+  lin.push_back( new LinearFunction(
+			     LinearFunction::v_coeff_pair{ { & x[ i ] , 1.0 } } ) );
+ r[ 0 ].set_function( lin[ 0 ] );
+ r[ 1 ].set_function( new DQuadFunction( DQuadFunction::v_coeff_triple{
+		     { & x[ 1 ] , 0.0 , 1.0 } , { & x[ 2 ] , 0.0 , 1.0 } } ) );
+ r[ 2 ].set_function( lin[ 1 ] );
+ r[ 3 ].set_function( new DQuadFunction( DQuadFunction::v_coeff_triple{
+		     { & x[ 4 ] , 1.0 , 0.0 } , { & x[ 5 ] , 0.0 , 1.0 } } ) );
+ r[ 4 ].set_function( lin[ 2 ] );
+ const double rhs[ 5 ] = { 4 , 2 , 5 , 1 , 3 };
+ for( int i = 0 ; i < 5 ; ++i ) {
+  r[ i ].set_lhs( - Inf< double >() );
+  r[ i ].set_rhs( rhs[ i ] );
+  }
+ ab->add_static_constraint( r , "rows" );
+
+ auto of = new LinearFunction(
+  LinearFunction::v_coeff_pair{ { & x[ 0 ] , -1.0 } , { & x[ 1 ] , 1.0 } ,
+                                { & x[ 2 ] , 1.0 } , { & x[ 3 ] , -2.0 } ,
+                                { & x[ 4 ] , -1.0 } , { & x[ 6 ] , -3.0 } } );
+ auto obj = new FRealObjective( ab , of );
+ obj->set_sense( Objective::eMin );
+ ab->set_objective( obj );
+
+ bsc->apply( ab );
+ bsc->clear();
+
+ auto cols = [ & ]() {
+  std::vector< ColVariable * > c;
+  for( auto & xi : x )
+   c.push_back( & xi );
+  for( auto & yk : *y )
+   c.push_back( & yk );
+  return( c );
+  };
+ auto duals = [ & ]( std::vector< double > & d ) {
+  for( auto & ri : r )
+   d.push_back( ri.get_dual() );
+  };
+
+ // a y >= 0, or binary, in the row of lin[ k ], with cost c
+ auto add = [ & ]( int k , double c , bool binary ) {
+  std::list< ColVariable > more( 1 );
+  more.front().set_type( binary ? ColVariable::kBinary
+                                : ColVariable::kNonNegative , eNoMod );
+  ab->add_dynamic_variables( *y , more );
+  lin[ k ]->add_variable( & y->back() , 1.0 );
+  of->add_variable( & y->back() , c );
+  };
+
+ bool ok = step( ab , fn , names , cols() , true , duals , "loaded" );
+
+ add( 0 , -0.5 , false );
+ ok = step( ab , fn , names , cols() , true , duals , "y_1 added" ) && ok;
+
+ add( 2 , -4 , true );
+ ok = step( ab , fn , names , cols() , false , duals , "y_2 added" ,
+	    true ) && ok;
+
+ // the value with y_2 = 1
+ std::size_t i = 0;
+ for( auto s : ab->get_registered_solvers() ) {
+  auto solver = static_cast< CDASolver * >( s );
+  std::cout << names[ i++ ] << ", optimum with y_2:";
+  bool sok = ( solver->compute( false ) == Solver::kOK ) &&
+	     close( solver->get_var_value() , -27 , EpsVal );
+  if( ! sok )
+   std::cout << " " << solver->get_var_value() << " != -27";
+  std::cout << ( sok ? " -> OK" : " -> KO" ) << std::endl;
+  ok = sok && ok;
+  }
+
+ ab->remove_dynamic_variable( *y , y->begin() );
+ ok = step( ab , fn , names , cols() , false , duals , "y_1 removed" ) && ok;
+
+ // CPXMILPSolver has the column v of z + w^2 <= 1, and an inert one for
+ // x^2 + y^2 <= 2, after the 7 static ones
+ i = 0;
+ for( auto s : ab->get_registered_solvers() ) {
+  if( names[ i++ ] != "CPXMILPSolver" )
+   continue;
+  std::cout << "CPXMILPSolver, reserved columns:";
+  const bool cok = check_reserved( s , 7 , 2 );
+  std::cout << ( cok ? " -> OK" : " -> KO" ) << std::endl;
+  ok = cok && ok;
+  }
+
+ bsc->apply( ab );
+ delete bsc;
+ delete ab;
+ return( ok ? 0 : 1 );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+int main( void )
+{
+ const int c = cone_program();
+ const int q = qcp_program();
+
+ if( ( c < 0 ) && ( q < 0 ) ) {
+  std::cout << "no :MILPSolver in this build" << std::endl;
+  return( 77 );
+  }
+
+ return( ( c > 0 ) || ( q > 0 ) ? 1 : 0 );
+ }
+
+/*--------------------------------------------------------------------------*/
+/*----------------------- End File test_reserved.cpp -----------------------*/
+/*--------------------------------------------------------------------------*/

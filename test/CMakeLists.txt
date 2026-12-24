@@ -213,6 +213,29 @@ add_milp_test(test_dynamic test_dynamic.cpp)
 add_batch_test(test_dynamic batch-dynamic)
 add_batch_test(test_dynamic batch-dynamic-L)
 
+# ----- test_dynamic_rsv ---------------------------------------------------- #
+
+# test_dynamic with a HiGHSMILPSolver that keeps columns and rows of its own,
+# against HiGHSMILPSolver [see LPPar-dynamic-rsv.txt]: it derives from the
+# class, whose plugin it links with the shared libraries.
+if (MILPSolver_USE_HiGHS)
+    add_milp_test(test_dynamic_rsv test_dynamic.cpp)
+    target_compile_definitions(test_dynamic_rsv PRIVATE
+                               MILPSolver_TEST_RESERVED=1)
+    if (TARGET SMS++::HiGHSMILPSolver)
+        target_link_libraries(test_dynamic_rsv PRIVATE
+                              SMS++::HiGHSMILPSolver)
+    endif ()
+    add_batch_test(test_dynamic_rsv batch-dynamic)
+endif ()
+
+# ----- test_reserved ------------------------------------------------------- #
+
+add_milp_test(test_reserved test_reserved.cpp)
+add_test(NAME test_reserved
+         COMMAND test_reserved
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
 # ----- test_certify_basis -------------------------------------------------- #
 
 add_milp_test(test_certify_basis test_certify_basis.cpp)
