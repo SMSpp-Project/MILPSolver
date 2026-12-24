@@ -1142,32 +1142,11 @@ void MOSEKMILPSolver::get_dual_direction( Configuration * dirc )
  // - g' doty in the value
  value -= get_cone_duals( & dj );
 
- // and the same for the cone of tau [see f_tau], whose F and g are read
- // back from MOSEK
- if( ( f_tau >= 0 ) && ( f_tau_acc >= 0 ) ) {
-  std::vector< double > doty( f_tau_afe.size() );
-  check( MSK_getaccdoty( task , f_soltype , f_tau_acc , doty.data() ) ,
-	 "get_dual_direction" );
-  std::vector< MSKint32t > sub;
-  std::vector< double > val;
-  for( std::size_t i = 0 ; i < f_tau_afe.size() ; ++i ) {
-   double g = 0;
-   check( MSK_getafeg( task , f_tau_afe[ i ] , & g ) ,
-	  "get_dual_direction" );
-   value -= g * doty[ i ];
-   MSKint32t nz = 0;
-   check( MSK_getafefrownumnz( task , f_tau_afe[ i ] , & nz ) ,
-	  "get_dual_direction" );
-   sub.resize( nz );
-   val.resize( nz );
-   if( nz > 0 )
-    check( MSK_getafefrow( task , f_tau_afe[ i ] , & nz , sub.data() ,
-			   val.data() ) , "get_dual_direction" );
-   for( MSKint32t p = 0 ; p < nz ; ++p )
-    if( sub[ p ] < numcols )
-     dj[ sub[ p ] ] -= val[ p ] * doty[ i ];
-   }
-  }
+ // the cone of tau [see f_tau] is left out: tau being free and its cone
+ // holding at any x, a certificate has 0 on its column and on its support,
+ // and what it has on the constant 1 / 2 only makes the value weaker, the
+ // certificate of the Block being that of the rows, the bounds and the
+ // ConeConstraint alone
 
  f_dual_direction_value = value;
 

@@ -33,7 +33,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `LPPar-rsv-qcp.txt`, `LPCfg-rsv-CPX.txt`) adds and removes dynamic
   columns in a program with a cone and a quadratic Objective, which
   `MOSEKMILPSolver` must solve without loading it again, also once the
-  cone is removed, and in one with quadratic rows, which `CPXMILPSolver`
+  cone is removed, and whose infeasible variant must have a certificate
+  of the Block in `get_dual_direction()`, the cone of tau left out, and in
+  one with quadratic rows, which `CPXMILPSolver`
   and `GRBMILPSolver` solve with a MIP start, after changes in place that
   `CPXMILPSolver` must make without loading it again, comparing the
   values, the solutions and the duals with those of a Solver attached
@@ -567,11 +569,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `MOSEKMILPSolver` keeps a quadratic term in the cone of tau also once
   the last ConeConstraint is gone, where a column entering the quadratic
-  Objective did not reach MOSEK; the certificate of `get_dual_direction()`
-  has the dual of the cone of tau, which its value and the multipliers of
-  the columns left out; a MIP start gives tau the value of the quadratic
-  part of now, and not of the last solve; the rows of F of the free
-  positions of tau are emptied explicitly
+  Objective did not reach MOSEK; a MIP start gives tau the value of the
+  quadratic part of now, and not of the last solve; the rows of F of the
+  free positions of tau are emptied explicitly
 
 - the `get_col_solution()` of `HiGHSMILPSolver`, `GRBMILPSolver`,
   `SCIPMILPSolver` and `DAQPMILPSolver` give 0 on the reserved columns, as

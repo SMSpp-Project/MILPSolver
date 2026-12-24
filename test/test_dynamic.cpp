@@ -464,7 +464,7 @@ static Subset GenerateRand( Index m , Index k )
  return( std::move( rnd ) );
  }
 
- /*--------------------------------------------------------------------------*/
+/*--------------------------------------------------------------------------*/
 
 static void ConstructLPConstraint( Index i , FRowConstraint & ci ,
 				   bool setblock = true )

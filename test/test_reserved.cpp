@@ -4,7 +4,7 @@
 /** @file
  * Checks the columns that a :MILPSolver reserves for itself [see
  * MILPSolver::reserved_slots()] on two programs whose dynamic columns are
- * added and removed after the first solve.
+ * added and removed after the first solve, and on an infeasible one.
  *
  * The first one is
  *
@@ -43,7 +43,17 @@
  * and removed have the problem loaded again [see
  * MILPSolver::dynamic_modification()].
  *
- * With none of the :MILPSolver of the two files in the build the test exits
+ * The third one is the infeasible
+ *
+ *     min  t + x0^2 + x1^2
+ *     s.t. 2 x0 + x1 >= 3 ,  x0 + 2 x1 >= 3 ,  x0 + x1 <= 7/5 ,
+ *          || ( x0 , x1 ) ||_2 <= t ,  x >= 0
+ *
+ * where MOSEK has tau: its certificate [see get_dual_direction()] must be
+ * one of the Block, i.e., - A' d + F' w equal to the multipliers of the
+ * bounds on x and to 0 on t, with the value | b' d | > 0.
+ *
+ * With none of the :MILPSolver of the files in the build the test exits
  * with 77, which ctest reads as "skipped".
  *
  * \author Donato Meoli \n
@@ -565,18 +575,143 @@ static int qcp_program( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// the infeasible program with the cone of the file comment
+
+static int farkas_program( void )
+{
+ const std::string fn = "LPPar-rsv-cone.txt";
+ std::vector< std::string > names;
+ auto bsc = available( fn , names );
+ if( ! bsc )
+  return( -1 );
+
+ auto ab = new AbstractBlock();
+ auto v = new std::vector< ColVariable >( 3 );
+ ab->add_static_variable( *v , "x" );
+ ColVariable * x = v->data();
+ ColVariable & t = ( *v )[ 2 ];
+
+ auto bx = new std::vector< BoxConstraint >( 2 );
+ for( int i = 0 ; i < 2 ; ++i ) {
+  ( *bx )[ i ].set_variable( & x[ i ] );
+  ( *bx )[ i ].set_lhs( 0 );
+  ( *bx )[ i ].set_rhs( Inf< double >() );
+  }
+ ab->add_static_constraint( *bx , "bounds" );
+
+ // 2 x0 + x1 >= 3 , x0 + 2 x1 >= 3 , x0 + x1 <= 7 / 5
+ const double a[ 3 ][ 2 ] = { { 2 , 1 } , { 1 , 2 } , { 1 , 1 } };
+ const double lhs[ 3 ] = { 3 , 3 , - Inf< double >() };
+ const double rhs[ 3 ] = { Inf< double >() , Inf< double >() , 1.4 };
+ auto r = new std::vector< FRowConstraint >( 3 );
+ for( int i = 0 ; i < 3 ; ++i ) {
+  ( *r )[ i ].set_function( new LinearFunction(
+   { std::make_pair( & x[ 0 ] , a[ i ][ 0 ] ) ,
+     std::make_pair( & x[ 1 ] , a[ i ][ 1 ] ) } ) , eNoMod );
+  ( *r )[ i ].set_lhs( lhs[ i ] , eNoMod );
+  ( *r )[ i ].set_rhs( rhs[ i ] , eNoMod );
+  }
+ ab->add_static_constraint( *r , "r" );
+
+ auto sv = new std::vector< SOConeConstraint >( 1 );
+ sv->front().set_affine_map( { & t , & x[ 0 ] , & x[ 1 ] } ,
+		       { { 0 , 0 , 1 } , { 1 , 1 , 1 } , { 2 , 2 , 1 } } , 3 ,
+		       {} , eNoMod );
+ ab->add_static_constraint( *sv , "cone" );
+
+ auto f = new DQuadFunction( { { & x[ 0 ] , 0.0 , 1.0 } ,
+			       { & x[ 1 ] , 0.0 , 1.0 } , { & t , 1.0 , 0.0 } } );
+ auto obj = new FRealObjective( ab , f );
+ obj->set_sense( Objective::eMin , eNoMod );
+ ab->set_objective( obj , eNoMod );
+
+ bsc->apply( ab );
+ bsc->clear();
+
+ bool ok = true;
+ std::size_t k = 0;
+ for( auto s : ab->get_registered_solvers() ) {
+  auto ms = static_cast< MILPSolver * >( s );
+  std::cout << names[ k++ ] << ", infeasible:";
+  const int status = ms->compute( false );
+  if( ms->get_num_reserved_cols() != 1 ) {
+   std::cout << " " << ms->get_num_reserved_cols() << " reserved columns";
+   ok = false;
+   }
+  if( ( status != Solver::kInfeasible ) || ( ! ms->has_dual_direction() ) ) {
+   std::cout << " status " << status << ", no certificate -> KO"
+	     << std::endl;
+   ok = false;
+   continue;
+   }
+  ms->get_dual_direction();
+  const double val = ms->get_dual_direction_value();
+
+  // the certificate: d on the rows, z on the bounds, w on the cone, with
+  // - A' d + F' w equal to z on x0 and x1 and to 0 on t, and its value
+  // positive and | b' d |, the cone and the bounds having no constant,
+  // the multipliers of the cone of tau being left out [see
+  // MOSEKMILPSolver::get_dual_direction()]
+  double d[ 3 ];
+  for( int i = 0 ; i < 3 ; ++i )
+   d[ i ] = ( *r )[ i ].get_dual();
+  const auto & w = sv->front().get_dual();
+  double bd = 0;
+  for( int i = 0 ; i < 3 ; ++i )
+   bd += d[ i ] * ( std::isfinite( lhs[ i ] ) ? lhs[ i ] : rhs[ i ] );
+  double scale = std::abs( val ) + std::abs( bd );
+  for( int i = 0 ; i < 3 ; ++i )
+   scale += std::abs( d[ i ] );
+  std::cout << " value " << val << " , b' d " << bd << " , d (" << d[ 0 ]
+	    << " , " << d[ 1 ] << " , " << d[ 2 ] << ") , w (";
+  for( auto wi : w )
+   std::cout << " " << wi;
+  std::cout << " ) , z (" << ( *bx )[ 0 ].get_dual() << " , "
+	    << ( *bx )[ 1 ].get_dual() << ")";
+
+  bool fok = ( val > 0 ) &&
+	     ( std::abs( val - std::abs( bd ) ) <= 1e-6 * scale );
+  if( w.size() == 3 ) {
+   for( int j = 0 ; j < 2 ; ++j ) {
+    const double res = - ( a[ 0 ][ j ] * d[ 0 ] + a[ 1 ][ j ] * d[ 1 ] +
+			   a[ 2 ][ j ] * d[ 2 ] ) + w[ j + 1 ] -
+                       ( *bx )[ j ].get_dual();
+    if( std::abs( res ) > 1e-6 * scale ) {
+     std::cout << " , residual " << res << " on x" << j;
+     fok = false;
+     }
+    }
+   if( std::abs( w[ 0 ] ) > 1e-6 * scale ) {
+    std::cout << " , residual " << w[ 0 ] << " on t";
+    fok = false;
+    }
+   }
+  else
+   fok = false;
+  std::cout << ( fok ? " -> OK" : " -> KO" ) << std::endl;
+  ok = fok && ok;
+  }
+
+ bsc->apply( ab );
+ delete bsc;
+ delete ab;
+ return( ok ? 0 : 1 );
+ }
+
+/*--------------------------------------------------------------------------*/
 
 int main( void )
 {
  const int c = cone_program();
  const int q = qcp_program();
+ const int g = farkas_program();
 
- if( ( c < 0 ) && ( q < 0 ) ) {
+ if( ( c < 0 ) && ( q < 0 ) && ( g < 0 ) ) {
   std::cout << "no :MILPSolver in this build" << std::endl;
   return( 77 );
   }
 
- return( ( c > 0 ) || ( q > 0 ) ? 1 : 0 );
+ return( ( c > 0 ) || ( q > 0 ) || ( g > 0 ) ? 1 : 0 );
  }
 
 /*--------------------------------------------------------------------------*/
