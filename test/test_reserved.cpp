@@ -27,21 +27,31 @@
  * previous_column_index() is still -1 at the end, must have one reserved
  * column, with no ColVariable, and must give 0 on it in get_col_solution().
  *
- * The second one is that of test_qcp_dual, with the quadratic rows
- * x^2 + y^2 <= 2 (no linear part) and z + w^2 <= 1 (with one), to which a
- * bound, a cost, a coefficient and a side are changed in place (CPLEX not
- * loading it again, the problem having no column added or removed yet), a
- * continuous dynamic column y_1 is added in the first linear row, then a
- * binary y_2 in the last one, whose optimum then is -27, and then y_1 is
- * removed. The :MILPSolver of LPPar-rsv-qcp.txt of the build are checked
- * against a fresh copy of them as above, the duals of all the rows
- * included when the problem is continuous; with y_2, the solution of the
- * fresh copy is given as a MIP start [see MILPSolver::add_mip_starts()]
- * before the solve. CPXMILPSolver, which reserves the auxiliary column of
- * each quadratic row [see CPXMILPSolver::cpx_quad_var_aux], must have one
- * per quadratic row, with no ColVariable, and 0 on them; the columns added
- * and removed have the problem loaded again [see
- * MILPSolver::dynamic_modification()].
+ * The second one is that of test_qcp_dual, with the quadratic rows x^2 + y^2
+ * <= 2 (no linear part) and z + w^2 <= 1 (with one), and a dynamic one, w +
+ * v^2 <= 100, slack. A bound, a cost, a coefficient and a side are changed
+ * in place, and a continuous dynamic column y_1 is added in the first linear
+ * row. Then dynamic quadratic rows come and go [see
+ * MILPSolver::quad_rows_in_place()]: w + v^2 <= 100 is removed; u + w^2 <= 4
+ * is added (u = 4 with dual 2); x^2 + y^2 + x y <= 1 (a QuadFunction with no
+ * linear part, x = y = - 1 / sqrt( 3 )) and t + v^2 <= 50 (slack) are added
+ * together; z + t^2 <= 3 is added (z = 3 / 4, t = 3 / 2); a column y_3 with
+ * cost - 1 / 4 is added in the row of u (y_3 = 1); y_1 is removed; z + t^2
+ * <= 3 and x^2 + y^2 + x y <= 1 are removed together; and y_3, the other two
+ * rows and y_1 are removed, y_1 being added again, so that the problem is
+ * the one before these changes. Then a binary y_2 is added in the last
+ * linear row, whose optimum then is -27, and y_1 is removed. The :MILPSolver
+ * of LPPar-rsv-qcp.txt of the build are checked against a fresh copy of them
+ * as above, the duals of all the rows included when the problem is
+ * continuous; with y_2, the solution of the fresh copy is given as a MIP
+ * start [see MILPSolver::add_mip_starts()] before the solve. CPXMILPSolver,
+ * which reserves the auxiliary column of each quadratic row of the load [see
+ * CPXMILPSolver::cpx_quad_var_aux], must have one per quadratic row, with no
+ * ColVariable, and 0 on them, and must never load the problem again; u + w^2
+ * <= 4 and t + v^2 <= 50 must take for their auxiliary column the reserved
+ * ones left free by w + v^2 <= 100 and by x^2 + y^2 <= 2, and z + t^2 <= 3 a
+ * fake dynamic one [see MILPSolver::add_fake_cols()], which moves down with
+ * the removal of y_1 and goes with its row.
  *
  * The third one is the infeasible
  *
@@ -90,6 +100,8 @@
 #include "MILPSolver.h"
 
 #include "OneVarConstraint.h"
+
+#include "QuadFunction.h"
 
 #include "test_common.h"
 
@@ -469,6 +481,20 @@ static int qcp_program( void )
   }
  ab->add_static_constraint( r , "rows" );
 
+ // the dynamic quadratic rows: q x + sum_j q_j x_j^2 <= rhs
+ auto dr = new std::list< FRowConstraint >();
+ auto qrow = []( std::list< FRowConstraint > & l ,
+		 DQuadFunction::v_coeff_triple && t , double rhs ) {
+  l.emplace_back();
+  l.back().set_function( new DQuadFunction( std::move( t ) ) );
+  l.back().set_lhs( - Inf< double >() );
+  l.back().set_rhs( rhs );
+  return( & l.back() );
+  };
+ auto d0 = qrow( *dr ,
+		 { { & x[ 5 ] , 1.0 , 0.0 } , { & x[ 0 ] , 0.0 , 1.0 } } , 100 );
+ ab->add_dynamic_constraint( *dr , "qrows" );
+
  auto of = new LinearFunction(
   LinearFunction::v_coeff_pair{ { & x[ 0 ] , -1.0 } , { & x[ 1 ] , 1.0 } ,
                                 { & x[ 2 ] , 1.0 } , { & x[ 3 ] , -2.0 } ,
@@ -491,6 +517,38 @@ static int qcp_program( void )
  auto duals = [ & ]( std::vector< double > & d ) {
   for( auto & ri : r )
    d.push_back( ri.get_dual() );
+  for( auto & ri : *dr )
+   d.push_back( ri.get_dual() );
+  };
+
+ // the rows of dr of the given addresses removed together
+ auto remove = [ & ]( const std::vector< FRowConstraint * > & which ) {
+  std::vector< std::list< FRowConstraint >::iterator > its;
+  for( auto it = dr->begin() ; it != dr->end() ; ++it )
+   if( std::find( which.begin() , which.end() , & *it ) != which.end() )
+    its.push_back( it );
+  ab->remove_dynamic_constraints( *dr , its );
+  };
+
+ // a check of CPXMILPSolver, which must also not have loaded the problem
+ // again
+ auto cpx = [ & ]( const char * what , auto && check ) {
+  std::size_t k = 0;
+  bool all = true;
+  for( auto s : ab->get_registered_solvers() ) {
+   if( names[ k++ ] != "CPXMILPSolver" )
+    continue;
+   auto ms = static_cast< MILPSolver * >( s );
+   std::cout << "CPXMILPSolver, " << what << ":";
+   bool cok = check( ms );
+   if( ms->previous_column_index( 0 ) != -1 ) {
+    std::cout << " the problem was loaded again";
+    cok = false;
+    }
+   std::cout << ( cok ? " -> OK" : " -> KO" ) << std::endl;
+   all = cok && all;
+   }
+  return( all );
   };
 
  // a y >= 0, or binary, in the row of lin[ k ], with cost c
@@ -512,20 +570,9 @@ static int qcp_program( void )
  r[ 2 ].set_rhs( 6 );
  ok = step( ab , fn , names , cols() , true , duals , "in place" ) && ok;
 
- // CPXMILPSolver has not loaded the problem again
- std::size_t i = 0;
- for( auto s : ab->get_registered_solvers() ) {
-  if( names[ i++ ] != "CPXMILPSolver" )
-   continue;
-  std::cout << "CPXMILPSolver, in place:";
-  bool cok = check_reserved( s , 7 , 2 );
-  if( static_cast< MILPSolver * >( s )->previous_column_index( 0 ) != -1 ) {
-   std::cout << " the problem was loaded again";
-   cok = false;
-   }
-  std::cout << ( cok ? " -> OK" : " -> KO" ) << std::endl;
-  ok = cok && ok;
-  }
+ // one reserved column per quadratic row of the load
+ ok = cpx( "in place" , [ & ]( MILPSolver * ms ) {
+   return( check_reserved( ms , 7 , 3 ) ); } ) && ok;
 
  // back to the problem of the file comment
  ( *bounds )[ 3 ].set_rhs( 10 );
@@ -536,12 +583,106 @@ static int qcp_program( void )
  add( 0 , -0.5 , false );
  ok = step( ab , fn , names , cols() , true , duals , "y_1 added" ) && ok;
 
+ // the dynamic quadratic rows, which CPXMILPSolver changes in place: the
+ // number of its columns, and of the fake ones among them
+ int ncols = 0;
+ auto counts = [ & ]( int n , int nfake ) {
+  return( [ & , n , nfake ]( MILPSolver * ms ) {
+    bool cok = true;
+    if( ms->get_numcols() != ncols + n ) {
+     std::cout << " " << ms->get_numcols() << " columns, not "
+	       << ncols + n;
+     cok = false;
+     }
+    if( ms->get_num_fake_cols() != nfake ) {
+     std::cout << " " << ms->get_num_fake_cols() << " fake columns";
+     cok = false;
+     }
+    return( cok );
+    } );
+  };
+ cpx( "y_1 added" , [ & ]( MILPSolver * ms ) {
+   ncols = ms->get_numcols();
+   return( true ); } );
+
+ remove( { d0 } );
+ ok = step( ab , fn , names , cols() , true , duals ,
+	    "row of the load removed" ) && ok;
+ ok = cpx( "row of the load removed" , counts( 0 , 0 ) ) && ok;
+
+ // its reserved column is taken by the new row
+ FRowConstraint * d1;
+ {
+  std::list< FRowConstraint > more;
+  d1 = qrow( more , { { & x[ 3 ] , 1.0 , 0.0 } , { & x[ 5 ] , 0.0 , 1.0 } } ,
+	     4 );
+  ab->add_dynamic_constraints( *dr , more );
+  }
+ ok = step( ab , fn , names , cols() , true , duals ,
+	    "quadratic row added" ) && ok;
+ ok = cpx( "quadratic row added" , counts( 0 , 0 ) ) && ok;
+
+ // one with no linear part and one with, which takes the reserved column of
+ // x^2 + y^2 <= 2
+ FRowConstraint * d2 , * d3;
+ {
+  std::list< FRowConstraint > more;
+  more.emplace_back();
+  d2 = & more.back();
+  d2->set_function( new QuadFunction(
+	     { { & x[ 1 ] , 0.0 , 1.0 } , { & x[ 2 ] , 0.0 , 1.0 } } ,
+	     { { 1 , 0 , 1.0 } } ) );
+  d2->set_lhs( - Inf< double >() );
+  d2->set_rhs( 1 );
+  d3 = qrow( more , { { & x[ 6 ] , 1.0 , 0.0 } , { & x[ 0 ] , 0.0 , 1.0 } } ,
+	     50 );
+  ab->add_dynamic_constraints( *dr , more );
+  }
+ ok = step( ab , fn , names , cols() , true , duals ,
+	    "two quadratic rows added" ) && ok;
+ ok = cpx( "two quadratic rows added" , counts( 0 , 0 ) ) && ok;
+
+ // no reserved column is left: this one has a fake dynamic one
+ FRowConstraint * d4;
+ {
+  std::list< FRowConstraint > more;
+  d4 = qrow( more , { { & x[ 4 ] , 1.0 , 0.0 } , { & x[ 6 ] , 0.0 , 1.0 } } ,
+	     3 );
+  ab->add_dynamic_constraints( *dr , more );
+  }
+ ok = step( ab , fn , names , cols() , true , duals ,
+	    "row with a fake column added" ) && ok;
+ ok = cpx( "row with a fake column added" , counts( 1 , 1 ) ) && ok;
+
+ // a column after the fake one, then one before it removed
+ add( 1 , -0.25 , false );
+ ok = step( ab , fn , names , cols() , true , duals , "y_3 added" ) && ok;
+ ok = cpx( "y_3 added" , counts( 2 , 1 ) ) && ok;
+
+ ab->remove_dynamic_variable( *y , y->begin() );
+ ok = step( ab , fn , names , cols() , true , duals , "y_1 removed" ) && ok;
+ ok = cpx( "y_1 removed" , counts( 1 , 1 ) ) && ok;
+
+ remove( { d4 , d2 } );
+ ok = step( ab , fn , names , cols() , true , duals ,
+	    "two quadratic rows removed" ) && ok;
+ ok = cpx( "two quadratic rows removed" , counts( 0 , 0 ) ) && ok;
+
+ // back to the problem before the quadratic rows
+ ab->remove_dynamic_variable( *y , y->begin() );
+ remove( { d1 , d3 } );
+ add( 0 , -0.5 , false );
+ ok = step( ab , fn , names , cols() , true , duals , "y_1 back" ) && ok;
+ ok = cpx( "y_1 back" , [ & ]( MILPSolver * ms ) {
+   return( counts( 0 , 0 )( ms ) && check_reserved( ms , 7 , 3 ) ); } )
+      && ok;
+
  add( 2 , -4 , true );
  ok = step( ab , fn , names , cols() , false , duals , "y_2 added" ,
 	    true ) && ok;
 
  // the value with y_2 = 1
- i = 0;
+ std::size_t i = 0;
  for( auto s : ab->get_registered_solvers() ) {
   auto solver = static_cast< CDASolver * >( s );
   std::cout << names[ i++ ] << ", optimum with y_2:";
@@ -556,17 +697,10 @@ static int qcp_program( void )
  ab->remove_dynamic_variable( *y , y->begin() );
  ok = step( ab , fn , names , cols() , false , duals , "y_1 removed" ) && ok;
 
- // CPXMILPSolver has the column v of z + w^2 <= 1, and an inert one for
- // x^2 + y^2 <= 2, after the 7 static ones
- i = 0;
- for( auto s : ab->get_registered_solvers() ) {
-  if( names[ i++ ] != "CPXMILPSolver" )
-   continue;
-  std::cout << "CPXMILPSolver, reserved columns:";
-  const bool cok = check_reserved( s , 7 , 2 );
-  std::cout << ( cok ? " -> OK" : " -> KO" ) << std::endl;
-  ok = cok && ok;
-  }
+ // CPXMILPSolver has the column v of z + w^2 <= 1, and inert ones for
+ // x^2 + y^2 <= 2 and w + v^2 <= 100, after the 7 static ones
+ ok = cpx( "reserved columns" , [ & ]( MILPSolver * ms ) {
+   return( check_reserved( ms , 7 , 3 ) ); } ) && ok;
 
  bsc->apply( ab );
  delete bsc;

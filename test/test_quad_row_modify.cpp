@@ -13,9 +13,19 @@
  * DQuadFunction::modify_term(), (ii) the right-hand side r is changed, and
  * (iii) a Variable is removed from the DQuadFunction, and after each change
  * the problem is solved again and the value is compared with that of a fresh
- * Solver of the same type loaded with the changed data. Each :MILPSolver
- * among CPXMILPSolver, GRBMILPSolver, MOSEKMILPSolver and SCIPMILPSolver,
- * the ones that take quadratic rows, that is not in the factory is skipped.
+ * Solver of the same type loaded with the changed data.
+ *
+ * Then the row x_1^2 + x_2^2 + x_1 <= 4 is dynamic, out of the problem at
+ * the load, which is then an LP of value -30: it is added, removed and
+ * added again, and after each change the value is compared with that of a
+ * fresh Solver as above, -30 with no row. CPXMILPSolver, which adds and
+ * removes it in place [see MILPSolver::quad_rows_in_place()], with its
+ * auxiliary column among the fake dynamic ones [see
+ * MILPSolver::add_fake_cols()], must not have loaded the problem again.
+ *
+ * Each :MILPSolver among CPXMILPSolver, GRBMILPSolver, MOSEKMILPSolver and
+ * SCIPMILPSolver, the ones that take quadratic rows, that is not in the
+ * factory is skipped.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -28,6 +38,7 @@
 
 #include <cmath>
 #include <iostream>
+#include <list>
 
 #include "AbstractBlock.h"
 
@@ -38,6 +49,8 @@
 #include "FRowConstraint.h"
 
 #include "LinearFunction.h"
+
+#include "MILPSolver.h"
 
 #include "OneVarConstraint.h"
 
@@ -61,6 +74,18 @@ struct Problem {
  DQuadFunction * f;
  };
 
+/// the function of the row of \p d
+static DQuadFunction * row_function( const Data & d ,
+				     std::vector< ColVariable > & x )
+{
+ DQuadFunction::v_coeff_triple terms = { { & x[ 0 ] , d.l1 , d.q1 } };
+ if( d.both )
+  terms.emplace_back( & x[ 1 ] , 0.0 , d.q2 );
+ return( new DQuadFunction( std::move( terms ) ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 static Problem make_problem( const Data & d )
 {
  auto block = new AbstractBlock;
@@ -76,12 +101,8 @@ static Problem make_problem( const Data & d )
   }
  block->add_static_constraint( box , "box" );
 
- DQuadFunction::v_coeff_triple terms = { { & ( * x )[ 0 ] , d.l1 , d.q1 } };
- if( d.both )
-  terms.emplace_back( & ( * x )[ 1 ] , 0.0 , d.q2 );
-
  auto & row = * new FRowConstraint;
- auto f = new DQuadFunction( std::move( terms ) );
+ auto f = row_function( d , * x );
  row.set_function( f );
  row.set_lhs( - Inf< double >() );
  row.set_rhs( d.r );
@@ -126,6 +147,84 @@ static bool fresh_value( const std::string & name , const Data & d ,
  q.block->unregister_Solver( s );
  delete s;
  return( ok );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the row of the file comment added, removed and added again, dynamic
+
+static int dynamic_row( const std::string & name )
+{
+ const Data d{ 1 , 1 , 1 , 4 , true };
+ auto block = new AbstractBlock;
+ auto x = new std::vector< ColVariable >( 2 );
+ block->add_static_variable( * x , "x" );
+ auto & box = * new std::vector< BoxConstraint >( 2 );
+ for( int i = 0 ; i < 2 ; ++i ) {
+  box[ i ].set_variable( & ( * x )[ i ] );
+  box[ i ].set_lhs( -10 );
+  box[ i ].set_rhs( 10 );
+  }
+ block->add_static_constraint( box , "box" );
+ auto rows = new std::list< FRowConstraint >();
+ block->add_dynamic_constraint( * rows , "row" );
+ auto obj = new FRealObjective( block , new LinearFunction(
+		     { { & ( * x )[ 0 ] , -1.0 } , { & ( * x )[ 1 ] , -2.0 } } ) );
+ obj->set_sense( Objective::eMin , eNoMod );
+ block->set_objective( obj , eNoMod );
+
+ auto s = Solver::new_Solver( name );
+ s->set_par( Solver::intLogVerb , 0 );
+ block->register_Solver( s );
+ auto ms = dynamic_cast< MILPSolver * >( s );
+
+ int failures = 0;
+ auto check = [ & ]( const std::string & what , bool row , int quad ) {
+  double value , fresh = -30;
+  bool ok = solve( s , value ) &&
+	    ( ( ! row ) || fresh_value( name , d , fresh ) ) &&
+	    ( std::abs( value - fresh ) <=
+	      1e-6 * std::max( 1.0 , std::abs( fresh ) ) );
+  std::cout << name << ", dynamic row " << what << ": " << value
+	    << " against " << fresh;
+  if( ms && ( name == "CPXMILPSolver" ) ) {
+   if( ms->previous_column_index( 0 ) != -1 ) {
+    std::cout << ", loaded again";
+    ok = false;
+    }
+   if( ms->get_numquadrows() != quad ) {
+    std::cout << ", " << ms->get_numquadrows() << " quadratic rows";
+    ok = false;
+    }
+   if( ms->get_num_fake_cols() != quad ) {
+    std::cout << ", " << ms->get_num_fake_cols() << " fake columns";
+    ok = false;
+    }
+   }
+  std::cout << ( ok ? " -> OK" : " -> KO" ) << std::endl;
+  if( ! ok )
+   ++failures;
+  };
+
+ auto add = [ & ]( void ) {
+  std::list< FRowConstraint > more( 1 );
+  more.front().set_function( row_function( d , * x ) );
+  more.front().set_lhs( - Inf< double >() );
+  more.front().set_rhs( d.r );
+  block->add_dynamic_constraints( * rows , more );
+  };
+
+ check( "out" , false , 0 );
+ add();
+ check( "added" , true , 1 );
+ block->remove_dynamic_constraint( * rows , rows->begin() );
+ check( "removed" , false , 0 );
+ add();
+ check( "added again" , true , 1 );
+
+ block->unregister_Solver( s );
+ delete s;
+ delete block;
+ return( failures );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -185,6 +284,8 @@ int main( void )
 
   p.block->unregister_Solver( s );
   delete s;
+
+  failures += dynamic_row( name );
   }
 
  return( failures ? 1 : 0 );

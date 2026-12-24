@@ -2780,6 +2780,36 @@ class MILPSolver : public CDASolver
   return( false );
   }
 
+ /// whether the back-end changes the quadratic rows in place
+ /** If this returns false, as it does here, the problem is loaded again
+  * whole when a row whose Function is a DQuadFunction or a QuadFunction
+  * [see is_quad_function()] is added or removed, and when any row or column
+  * is added or removed while such rows are there. If it returns true, all
+  * these go to add_dynamic_constraints(), remove_dynamic_constraints(),
+  * add_dynamic_variables() and remove_dynamic_variables(), and numquadrows
+  * counts the quadratic rows added and removed, before the call for the
+  * added ones and after it for the removed ones. */
+
+ virtual bool quad_rows_in_place( void ) const { return( false ); }
+
+ /// whether \p f makes a quadratic row, i.e., is a (D)QuadFunction
+ /** These are the rows counted in numquadrows, also when their quadratic
+  * part is empty. */
+
+ static bool is_quad_function( const Function * f );
+
+ /// the data of the quadratic row \p con in the indices of the problem
+ /** For the row \f$ q x + x^\top Q x \f$ of \p con, whose Function is a
+  * DQuadFunction or a QuadFunction: \p lind and \p lval get the nonzero
+  * entries of \f$ q \f$, \p q the nonzero entries \f$ Q_{jk} \f$, keyed
+  * by \f$ ( j , k ) \f$, both \f$ ( j , k ) \f$ and \f$ ( k , j ) \f$ of
+  * an off-diagonal one being there as the QuadFunction has them. All the
+  * Variable must have a column. */
+
+ void read_quad_row( const FRowConstraint & con , std::vector< int > & lind ,
+                     std::vector< double > & lval ,
+                     std::map< mat_indices , double > & q ) const;
+
  /// process all not-GroupModification (bulk of the work)
  void guts_of_process_modifications( const p_Mod mod );
 

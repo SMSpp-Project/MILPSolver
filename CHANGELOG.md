@@ -373,6 +373,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   auxiliary ones, and the auxiliary columns have no name of their own
   (`rsv_<k>` with the custom names)
 
+- `CPXMILPSolver` adds and removes the dynamic quadratic rows, and the
+  rows and columns of a problem with quadratic rows, in place, rather than
+  loading the problem again: the auxiliary column v of a new quadratic row
+  with a linear part is a reserved one left free (by a quadratic row with
+  no linear part at the load, or by a dynamic quadratic row of the load
+  since removed), or else a fake dynamic one, which goes with its row. The
+  new protected virtual `MILPSolver::quad_rows_in_place()` says whether a
+  back-end does so (false by default, the other back-ends loading the
+  problem again as before), `MILPSolver` keeps `numquadrows` right through
+  the rows added and removed, and `read_quad_row()` gives the data of a
+  quadratic row in the indices of the problem. `test_reserved` and
+  `test_quad_row_modify` check it
+
 - `MOSEKMILPSolver` keeps the epigraph tau of a quadratic Objective with
   ConeConstraint in a column it reserves at the load, after the static
   ones, so that adding and removing dynamic columns no longer loads the

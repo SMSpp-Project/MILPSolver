@@ -192,6 +192,7 @@ CPXMILPSolver::~CPXMILPSolver()
 
  cpx_quad_var_aux.clear();
  cpx_quad_con_aux.clear();
+ cpx_free_aux.clear();
  }
 
 /*--------------------------------------------------------------------------*/
@@ -224,6 +225,7 @@ void CPXMILPSolver::load_problem( void )
  cpx_quad_var_aux.clear();
  cpx_quad_con_aux.clear();
  cpx_qrows_nolin.clear();
+ cpx_free_aux.clear();
  f_farkas_status = -1;
 
  if( lp )
@@ -466,6 +468,16 @@ void CPXMILPSolver::load_problem( void )
       ++count_quad;
       }
     }
+
+  // the reserved columns that are the v of no row, free for the quadratic
+  // rows to come, the first one last
+  std::vector< bool > used( get_num_reserved_cols() , false );
+  for( auto aux : cpx_quad_var_aux )
+   if( aux != -1 )
+    used[ aux - first_reserved_col() ] = true;
+  for( int k = get_num_reserved_cols() ; k-- > 0 ; )
+   if( ! used[ k ] )
+    cpx_free_aux.push_back( first_reserved_col() + k );
   }
 
  // Add objective quadratic terms
@@ -2350,9 +2362,7 @@ int CPXMILPSolver::cpx_index_of_linear_constraint(
 
   // a quadratic row with a linear part has a linear row in CPLEX too [see
   // load_problem()], so only those with none are skipped
-  return( idx - int( std::lower_bound( cpx_qrows_nolin.begin() ,
-                                       cpx_qrows_nolin.end() , idx ) -
-                     cpx_qrows_nolin.begin() ) );
+  return( cpx_linear_row( idx ) );
   }
  }
 
@@ -3800,8 +3810,9 @@ void CPXMILPSolver::add_dynamic_constraints(
  if( cons.empty() )
   return;
 
- // the rows in CSR form, with the sense and the rhs of each, the positions
- // and the ranges of the ranged ones
+ // the linear rows in CSR form, with the sense and the rhs of each, the
+ // positions and the ranges of the ranged ones; a quadratic row with a
+ // linear part is q x + v here, one with none has no linear row
  std::vector< const FRowConstraint * > batch;
  batch.reserve( cons.size() );
  std::vector< int > rmatbeg;
@@ -3815,86 +3826,193 @@ void CPXMILPSolver::add_dynamic_constraints(
  std::vector< int > rngidx;
  std::vector< double > rngval;
 
+ // the quadratic rows: position in batch, v (-1 if no linear part), sense
+ // and rhs, and Q in the triplets of CPXaddqconstr()
+ struct QRow {
+  int pos;
+  int aux;
+  char sense;
+  double rhs;
+  std::vector< int > qidx1 , qidx2;
+  std::vector< double > qcoeff;
+  };
+ std::vector< QRow > qrows;
+
  const auto idx_of = [ this ]( const ColVariable * v ) {
                       return( index_of_variable( v ) );
                       };
 
+ std::vector< int > lind;
+ std::vector< double > lval;
+ std::map< mat_indices , double > qmat;
+
  for( auto * c : cons ) {
   if( ! c )
    continue;
-
-  // a row with no Function is an empty one
-  rmatbeg.push_back( int( rmatind.size() ) );
-  if( auto f = c->get_function() ) {
-   auto lf = memo_cast< const LinearFunction * >( f );
-   if( ! lf )
-    throw( std::invalid_argument(
-              "CPXMILPSolver::add_dynamic_constraints: "
-              "the FRowConstraint is not linear" ) );
-   scatter_lf_to_csr( lf , idx_of , rmatind , rmatval );
-   }
 
   // the (lhs, rhs) pair in the sense-and-rhs format of CPLEX; a row with
   // lhs > rhs is a feasible equality at rhs, and compute() answers
   // kInfeasible while it stays so [see MILPSolver::track_inverted_row()]
   auto con_lhs = c->get_lhs();
   auto con_rhs = c->get_rhs();
+  char sns;
+  double r , rng = 0;
   if( con_lhs >= con_rhs ) {
-   sense.push_back( 'E' );
-   rhs.push_back( con_rhs );
+   sns = 'E';
+   r = con_rhs;
    }
   else
    if( con_lhs == -Inf< double >() ) {
-    sense.push_back( 'L' );
-    rhs.push_back( con_rhs );
+    sns = 'L';
+    r = con_rhs;
     }
    else
     if( con_rhs == Inf< double >() ) {
-     sense.push_back( 'G' );
-     rhs.push_back( con_lhs );
+     sns = 'G';
+     r = con_lhs;
      }
     else {
-     sense.push_back( 'R' );
-     rhs.push_back( con_lhs );
-     rngidx.push_back( int( batch.size() ) );
-     rngval.push_back( con_rhs - con_lhs );
+     sns = 'R';
+     r = con_lhs;
+     rng = con_rhs - con_lhs;
      }
+  r = cpx_bound( r );
 
-  rhs.back() = cpx_bound( rhs.back() );
+  // a row with no Function is an empty one; a quadratic one with no
+  // quadratic part is a linear one
+  bool linear = true;
+  const int beg = int( rmatind.size() );
+  if( auto f = c->get_function() ) {
+   if( auto lf = memo_cast< const LinearFunction * >( f ) )
+    scatter_lf_to_csr( lf , idx_of , rmatind , rmatval );
+   else {
+    if( ! is_quad_function( f ) )
+     throw( std::invalid_argument(
+               "CPXMILPSolver::add_dynamic_constraints: the FRowConstraint "
+               "is neither linear nor quadratic" ) );
+    read_quad_row( *c , lind , lval , qmat );
+    rmatind.insert( rmatind.end() , lind.begin() , lind.end() );
+    rmatval.insert( rmatval.end() , lval.begin() , lval.end() );
+    if( ! qmat.empty() ) {
+     linear = false;
+     QRow qr{ int( batch.size() ) , -1 , sns , r , {} , {} , {} };
+     if( lind.empty() )  // x^T Q x <= q_0 alone
+      qcon_triplets( qmat , qr.qidx1 , qr.qidx2 , qr.qcoeff , true );
+     else {
+      // q x + v <= q_0 and v >= x^T Q x, i.e., v - x^T Q x >= 0
+      qr.aux = cpx_take_aux();
+      rmatind.push_back( qr.aux );
+      rmatval.push_back( 1 );
+      qcon_triplets( qmat , qr.qidx1 , qr.qidx2 , qr.qcoeff , false );
+      qr.sense = ( sns == 'L' ) ? 'G' : ( sns == 'G' ) ? 'L' : 'E';
+      qr.rhs = 0;
+      }
+     qrows.push_back( std::move( qr ) );
+     }
+    }
+   }
+
   batch.push_back( c );
+  if( ( ! linear ) && ( qrows.back().aux == -1 ) )
+   continue;  // no linear row in CPLEX
+
+  if( sns == 'R' ) {
+   rngidx.push_back( int( rmatbeg.size() ) );
+   rngval.push_back( rng );
+   }
+  rmatbeg.push_back( beg );
+  sense.push_back( sns );
+  rhs.push_back( r );
   }
 
  if( batch.empty() )
   return;
 
- const int n = int( batch.size() );
+ const int n = int( rmatbeg.size() );
  const int first = CPXgetnumrows( env , lp );
+ const int base = numrows;
 
- // the dictionaries of all the rows at once, in the order of the CSR layout
+ // the dictionaries of all the rows at once, in the order of the batch
  // [see MILPSolver::register_dynamic_constraints()]
  register_dynamic_constraints( batch );
 
- const int rc = CPXaddrows( env , lp , 0 , n , int( rmatind.size() ) ,
-                            rhs.data() , sense.data() , rmatbeg.data() ,
-                            rmatind.data() , rmatval.data() ,
-                            nullptr , nullptr );
- if( rc )
-  throw( std::runtime_error(
-              std::string( "CPXMILPSolver::add_dynamic_constraints: "
-                           "CPXaddrows returned status " ) +
-              std::to_string( rc ) ) );
+ if( n ) {
+  const int rc = CPXaddrows( env , lp , 0 , n , int( rmatind.size() ) ,
+                             rhs.data() , sense.data() , rmatbeg.data() ,
+                             rmatind.data() , rmatval.data() ,
+                             nullptr , nullptr );
+  if( rc )
+   throw( std::runtime_error(
+               std::string( "CPXMILPSolver::add_dynamic_constraints: "
+                            "CPXaddrows returned status " ) +
+               std::to_string( rc ) ) );
 
- // the ranges, the new rows being at the end
- if( ! rngidx.empty() ) {
-  for( auto & i : rngidx )
-   i += first;
-  CPXchgrngval( env , lp , int( rngidx.size() ) , rngidx.data() ,
-                rngval.data() );
+  // the ranges, the new rows being at the end
+  if( ! rngidx.empty() ) {
+   for( auto & i : rngidx )
+    i += first;
+   CPXchgrngval( env , lp , int( rngidx.size() ) , rngidx.data() ,
+                 rngval.data() );
+   }
+
+  basis_add( n );
   }
 
- basis_add( n );
+ // the quadratic constraints, appended to those of CPLEX, and the maps of
+ // all the rows, -1 for the linear ones
+ if( qrows.empty() && cpx_quad_con_aux.empty() )
+  return;
+ cpx_quad_var_aux.resize( numrows , -1 );
+ cpx_quad_con_aux.resize( numrows , -1 );
+ for( auto & qr : qrows ) {
+  const int row = base + qr.pos;
+  const int lnz = ( qr.aux == -1 ) ? 0 : 1;
+  const double one = 1;
+  cpx_quad_con_aux[ row ] = CPXgetnumqconstrs( env , lp );
+  const int rc = CPXaddqconstr( env , lp , lnz , int( qr.qidx1.size() ) ,
+                                qr.rhs , qr.sense , lnz ? & qr.aux : nullptr ,
+                                lnz ? & one : nullptr , qr.qidx1.data() ,
+                                qr.qidx2.data() , qr.qcoeff.data() ,
+                                nullptr );
+  if( rc )
+   throw( std::runtime_error(
+               std::string( "CPXMILPSolver::add_dynamic_constraints: "
+                            "CPXaddqconstr returned status " ) +
+               std::to_string( rc ) ) );
+  cpx_quad_var_aux[ row ] = qr.aux;
+  if( ! lnz )
+   cpx_qrows_nolin.push_back( row );  // the rows come in order
+  }
 
  }  // end( CPXMILPSolver::add_dynamic_constraints )
+
+/*--------------------------------------------------------------------------*/
+
+int CPXMILPSolver::cpx_take_aux( void )
+{
+ static const char lu[] = { 'L' , 'U' };
+ const double bd[] = { -CPX_INFBOUND , CPX_INFBOUND };
+
+ if( ! cpx_free_aux.empty() ) {
+  const int aux = cpx_free_aux.back();
+  cpx_free_aux.pop_back();
+  const int ix[] = { aux , aux };
+  CPXchgbds( env , lp , 2 , ix , lu , bd );
+  return( aux );
+  }
+
+ // a new continuous free column, born empty and with no cost
+ const int aux = add_fake_cols( 1 );
+ const char ctype = 'C';
+ const int rc = CPXnewcols( env , lp , 1 , nullptr , & bd[ 0 ] , & bd[ 1 ] ,
+                            int_vars > 0 ? & ctype : nullptr , nullptr );
+ if( rc )
+  throw( std::runtime_error( "CPXMILPSolver::cpx_take_aux: CPXnewcols "
+                             "returned status " + std::to_string( rc ) ) );
+ basis_add( 0 , { bd[ 0 ] } , { bd[ 1 ] } );
+ return( aux );
+
+ }  // end( CPXMILPSolver::cpx_take_aux )
 
 /*--------------------------------------------------------------------------*/
 
@@ -3965,6 +4083,7 @@ void CPXMILPSolver::add_dynamic_variables(
  switch( CPXgetprobtype( env, lp ) ) {
   case( CPXPROB_LP ): CPXchgprobtype( env , lp , CPXPROB_MILP ); break;
   case( CPXPROB_QP ): CPXchgprobtype( env , lp , CPXPROB_MIQP ); break;
+  case( CPXPROB_QCP ): CPXchgprobtype( env , lp , CPXPROB_MIQCP ); break;
   default:
    throw( std::runtime_error(
               "CPXMILPSolver::add_dynamic_variables: "
@@ -4063,16 +4182,78 @@ void CPXMILPSolver::remove_dynamic_constraints(
  std::sort( rows.begin() , rows.end() );
  rows.erase( std::unique( rows.begin() , rows.end() ) , rows.end() );
 
- cpx_del( env , lp , rows , CPXgetnumrows( env , lp ) , true );
+ // what CPLEX has of them: the linear rows, the quadratic constraints and
+ // the columns v, of which the fake ones go and the reserved ones become
+ // inert and free [see cpx_free_aux]
+ std::vector< int > lin , qcon , aux;
+ lin.reserve( rows.size() );
+ for( auto i : rows ) {
+  if( ! is_quad_row( i ) ) {
+   lin.push_back( cpx_linear_row( i ) );
+   continue;
+   }
+  qcon.push_back( cpx_quad_con_aux[ i ] );
+  const int v = cpx_quad_var_aux[ i ];
+  if( v == -1 )
+   continue;
+  lin.push_back( cpx_linear_row( i ) );
+  if( is_reserved_col( v ) ) {
+   static const char lu[] = { 'L' , 'U' };
+   static const double zero[] = { 0 , 0 };
+   const int ix[] = { v , v };
+   CPXchgbds( env , lp , 2 , ix , lu , zero );
+   cpx_free_aux.push_back( v );
+   }
+  else
+   aux.push_back( v );
+  }
 
- basis_del( rows , true );
+ if( ! lin.empty() ) {
+  cpx_del( env , lp , lin , CPXgetnumrows( env , lp ) , true );
+  basis_del( lin , true );
+  }
 
- // NOTE: the quadratic structures need no update, as a problem with
- // quadratic rows is loaded again rather than changed [see
- // MILPSolver::dynamic_modification()]
+ // the quadratic constraints, from the last, each one moving those after
+ std::sort( qcon.begin() , qcon.end() );
+ for( auto k = qcon.rbegin() ; k != qcon.rend() ; ++k )
+  CPXdelqconstrs( env , lp , *k , *k );
 
  // call the method of MILPSolver to update the dictionaries (only)
  forget_dynamic_constraints( cons );
+
+ // the maps of the rows that are left, renumbered
+ if( ! cpx_quad_con_aux.empty() ) {
+  std::size_t w = 0;
+  for( std::size_t i = 0 , d = 0 ; i < cpx_quad_con_aux.size() ; ++i ) {
+   if( ( d < rows.size() ) && ( int( i ) == rows[ d ] ) ) {
+    ++d;
+    continue;
+    }
+   int q = cpx_quad_con_aux[ i ];
+   if( q != -1 )
+    q -= int( std::lower_bound( qcon.begin() , qcon.end() , q ) -
+              qcon.begin() );
+   cpx_quad_con_aux[ w ] = q;
+   cpx_quad_var_aux[ w++ ] = cpx_quad_var_aux[ i ];
+   }
+  cpx_quad_con_aux.resize( w );
+  cpx_quad_var_aux.resize( w );
+  }
+
+ std::size_t w = 0;
+ for( auto i : cpx_qrows_nolin )
+  if( const int j = shifted_index( i , rows ) ; j >= 0 )
+   cpx_qrows_nolin[ w++ ] = j;
+ cpx_qrows_nolin.resize( w );
+
+ // the fake columns v, those after them moving down
+ if( ! aux.empty() ) {
+  std::sort( aux.begin() , aux.end() );
+  cpx_del( env , lp , aux , CPXgetnumcols( env , lp ) , false );
+  basis_del( aux , false );
+  remove_fake_cols( aux );
+  cpx_shift_aux( aux );
+  }
 
  }  // end( CPXMILPSolver::remove_dynamic_constraints )
 
@@ -4113,7 +4294,23 @@ void CPXMILPSolver::remove_dynamic_variables(
  // call the method of MILPSolver to update the dictionaries (only)
  forget_dynamic_variables( vars );
 
+ // the fake columns v among the dynamic ones move down with them
+ cpx_shift_aux( cols );
+
  }  // end( CPXMILPSolver::remove_dynamic_variables )
+
+/*--------------------------------------------------------------------------*/
+
+void CPXMILPSolver::cpx_shift_aux( const std::vector< int > & del )
+{
+ for( auto & v : cpx_quad_var_aux )
+  if( v != -1 ) {
+   v = shifted_index( v , del );
+   if( v < 0 )
+    throw( std::logic_error( "CPXMILPSolver::cpx_shift_aux: the column v "
+                             "of a quadratic row is deleted" ) );
+   }
+ }
 
 /*--------------------------------------------------------------------------*/
 void CPXMILPSolver::remove_dynamic_bound( const OneVarConstraint * con )
@@ -5513,24 +5710,29 @@ void CPXMILPSolver::generate_qcon_matrix( std::vector< int > & qidx1 ,
         Index row,
         bool lin_null )
 {
-  auto qmat = q_part[ row ];
+ qcon_triplets( q_part[ row ] , qidx1 , qidx2 , qcoeff , lin_null );
+ }
 
-  qidx1.resize( qmat.size() );
-  qidx2.resize( qmat.size() );
-  qcoeff.resize( qmat.size() );
-  int k_term = 0;
+/*--------------------------------------------------------------------------*/
 
-  for ( auto entry : qmat ) {
-    auto idx = entry.first; // couple of indices
-    qidx1[ k_term ] = idx.first;
-    qidx2[ k_term ] = idx.second;
-    if( lin_null )
-      qcoeff[ k_term ] = entry.second;
-    else
-      qcoeff[ k_term ] = - entry.second;
-    ++k_term;
+void CPXMILPSolver::qcon_triplets(
+                             const std::map< mat_indices , double > & qmat ,
+                             std::vector< int > & qidx1 ,
+                             std::vector< int > & qidx2 ,
+                             std::vector< double > & qcoeff , bool lin_null )
+{
+ qidx1.clear();
+ qidx2.clear();
+ qcoeff.clear();
+ qidx1.reserve( qmat.size() );
+ qidx2.reserve( qmat.size() );
+ qcoeff.reserve( qmat.size() );
+ for( const auto & [ jk , q ] : qmat ) {
+  qidx1.push_back( jk.first );
+  qidx2.push_back( jk.second );
+  qcoeff.push_back( lin_null ? q : - q );
   }
-}
+ }
 
 /*--------------------------------------------------------------------------*/
 

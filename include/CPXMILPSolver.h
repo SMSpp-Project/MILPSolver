@@ -624,10 +624,17 @@ class CPXMILPSolver : public MILPRelaxationSolver {
 
  /// one column per quadratic row, for its auxiliary variable
  /** The column v of q x + v <= q_0 , v >= x^T Q x [see cpx_quad_var_aux];
-  * that of a quadratic row with no linear part stays inert. */
+  * that of a quadratic row with no linear part stays inert, and free for a
+  * quadratic row added later [see cpx_free_aux]. */
  std::pair< int , int > reserved_slots( void ) override {
   return( std::make_pair( numquadrows , 0 ) );
   }
+
+ /// the quadratic rows are added and removed in place
+ /** A new quadratic row with a linear part takes for its \f$ v \f$ a
+  * reserved column that is free [see cpx_free_aux], or else a fake dynamic
+  * one [see MILPSolver::add_fake_cols()], which goes with the row. */
+ bool quad_rows_in_place( void ) const override { return( true ); }
 
  /// CPLEX back-end solve, called by MILPSolver::compute()
  /** Performs the actual CPLEX optimisation. Locking, Modification
@@ -965,9 +972,11 @@ class CPXMILPSolver : public MILPRelaxationSolver {
   *    constraints. v is a column reserved at load_problem() [see
   *    reserved_slots()]: the one of the k-th quadratic row is
   *    first_reserved_col() + k, so that the indices of the base are those
-  *    of CPLEX. cpx_quad_var_aux and cpx_quad_con_aux, with length equal
-  *    to the number of rows and value -1 for a linear row, give the column
-  *    v and the index of the quadratic constraint of each row.
+  *    of CPLEX; that of a quadratic row added later is a reserved one left
+  *    free [see cpx_free_aux] or a fake dynamic one. cpx_quad_var_aux and
+  *    cpx_quad_con_aux, with length equal to the number of rows (or empty
+  *    if no row has been quadratic) and value -1 for a linear row, give the
+  *    column v and the index of the quadratic constraint of each row.
   *
   * NOTE: The set of indices of quadratic and linear rows are disjoint. 
   * For this reason, if the n-th constraint is quadratic, we will store 
@@ -979,6 +988,31 @@ class CPXMILPSolver : public MILPRelaxationSolver {
  /// the sorted indices of the quadratic rows with no linear part
  /**< CPLEX has no linear row for them [see load_problem()]. */
  std::vector< int > cpx_qrows_nolin;
+
+ /// the reserved columns that are the \f$ v \f$ of no row
+ /**< Those of the quadratic rows with no linear part, or with no quadratic
+  * part, at the load, and those of the dynamic quadratic rows of the load
+  * since removed; they are inert, and the next quadratic row with a linear
+  * part added takes the last one. */
+ std::vector< int > cpx_free_aux;
+
+ /// the index in CPLEX of the linear row of row \p i of the problem
+ /** CPLEX has a linear row for each row but the quadratic ones with no
+  * linear part [see cpx_qrows_nolin]; \p i must not be one of these. */
+ [[nodiscard]] int cpx_linear_row( int i ) const {
+  return( i - int( std::lower_bound( cpx_qrows_nolin.begin() ,
+                                     cpx_qrows_nolin.end() , i ) -
+                   cpx_qrows_nolin.begin() ) );
+  }
+
+ /// a column for the \f$ v \f$ of a new quadratic row, free in CPLEX
+ /** The last of cpx_free_aux if there is one, else a new fake dynamic
+  * column [see MILPSolver::add_fake_cols()], appended in CPLEX too. */
+ int cpx_take_aux( void );
+
+ /// the columns v once the sorted columns \p del are deleted
+ /** Throws std::logic_error if one of them is in \p del. */
+ void cpx_shift_aux( const std::vector< int > & del );
 
  /// true if row i is a quadratic constraint
  /** After load_problem() the base representation, q_part included, is gone
@@ -1175,6 +1209,14 @@ class CPXMILPSolver : public MILPRelaxationSolver {
 			  std::vector< double > & qcoeff ,
         Index row ,
         bool lin_null );
+
+ /// as generate_qcon_matrix() for a row, from the entries \p qmat of Q
+ /** The coefficients are those of \p qmat if \p lin_null, else their
+  * opposites, as in \f$ v - x^\top Q x \f$. */
+ static void qcon_triplets( const std::map< mat_indices , double > & qmat ,
+                            std::vector< int > & qidx1 ,
+                            std::vector< int > & qidx2 ,
+                            std::vector< double > & qcoeff , bool lin_null );
 
  /// the dual of the quadratic row with no linear part of index row
  /** CPLEX gives no dual of a quadratic constraint, but its dual slack, which

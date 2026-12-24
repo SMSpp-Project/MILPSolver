@@ -41,6 +41,8 @@
 /*------------------------------ INCLUDES ----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
+#include <cassert>
+
 #include <map>
 
 #include <cmath>
@@ -439,11 +441,8 @@ void MILPSolver::load_problem( void )
    if( memo_cast< LinearFunction * >( cons.get_function() ) )
     ++nst_linrow;
    else
-    if( memo_cast< DQuadFunction * >( cons.get_function() ) )
+    if( is_quad_function( cons.get_function() ) )
      ++nst_quadrow;
-    else
-     if( memo_cast< QuadFunction * >( cons.get_function() ) )
-      ++nst_quadrow;
    };
 
   auto counter_dynamic_lin_quad_row = [ this , & ndy_linrow, & ndy_quadrow ]
@@ -451,11 +450,8 @@ void MILPSolver::load_problem( void )
    if( memo_cast< LinearFunction * >( cons.get_function() ) )
     ++ndy_linrow;
    else
-    if( memo_cast< DQuadFunction * >( cons.get_function() ) )
+    if( is_quad_function( cons.get_function() ) )
      ++ndy_quadrow;
-    else
-     if( memo_cast< QuadFunction * >( cons.get_function() ) )
-      ++ndy_quadrow;
    };
 
   for( const auto & group : qb->get_static_constraint_groups() )
@@ -1689,114 +1685,21 @@ void MILPSolver::scan_constraint( const FRowConstraint & con , Index & row  )
         j++;
       }
     }
-    else if( auto qf = memo_cast< const QuadFunction * >( f ) ) {
-      int nnz = 0;
+    else if( is_quad_function( f ) ) {
+      // the linear part goes in the matrix, the quadratic one in q_part
+      std::vector< int > lind;
+      std::vector< double > lval;
+      read_quad_row( con , lind , lval , q_part[ row ] );
+      matcnt[ row ] = lind.size();
+      for( std::size_t k = 0 ; k < lind.size() ; ++k ) {
+        matval[ matbeg[ row ] + k ] = lval[ k ];
+        matind[ matbeg[ row ] + k ] = lind[ k ];
 
-      /* The quadratic part of the constraint will be represented as an
-       * Eigen::SparseMatrix, as already done in QuadFunction. However, we
-       * need to translate the local indices stored in a specific QuadFunction
-       * into the global one of the model. */
-
-      // Retrieve sparse quadratic matrix
-      auto local_qmatrix = qf->get_matrix();
-      std::map< mat_indices , double > global_qmatrix;
-      //Qmat global_qmatrix;
-      //global_qmatrix.reserve(5);
-
-      // Create map from local indices to global ones
-      std::vector< int > map_local_to_global( qf->get_num_active_var() );
-      int num_var = 0;
-
-      for( auto el : qf->get_v_var() ) {
-        // Fill linear part of the constraint
-        auto * v = memo_cast< ColVariable * >( std::get< 0 >( el ) );
-        auto idx_v = index_of_variable( v );
-        map_local_to_global[ num_var ] = idx_v;
-
-        // If the linear coefficient is nonzero
-        if( std::get< 1 >( el ) != 0 ) {
-          matval[ matbeg[ row ] + nnz ] = std::get< 1 >( el );
-          matind[ matbeg[ row ] + nnz ] = idx_v;
-          nnz++;
-
-          #ifdef MILPSolver_DEBUG
-            // Add the variable index to the safety vector
-            idxs_av.push_back( idx_v );
-          #endif
-        }
-
-        // Note: the quadratic matrix does not contain the diagonal elements.
-        // Thus, if there are nonzeros, we have to insert them.
-        double q_coeff = std::get< 2 >( el );
-        if( q_coeff != 0 ) {
-          global_qmatrix[ { idx_v , idx_v } ] = q_coeff;
-          //Eigen::Triplet< Coefficient > term( idx_v , idx_v , q_coeff );
-          //vv_nd.push_back( term );
-        }
-        ++num_var;
+        #ifdef MILPSolver_DEBUG
+          // Add the variable index to the safety vector
+          idxs_av.push_back( lind[ k ] );
+        #endif
       }
-      matcnt[ row ] = nnz;
-
-      // Now update local quadratic matrix into global one
-      int k_term = 0;
-      for (int k=0; k < local_qmatrix.outerSize(); ++k) {
-        for( Qmat::InnerIterator it( local_qmatrix , k ) ; it ; ++it ) {
-          int glob_idx1 = map_local_to_global[ it.row() ];
-          int glob_idx2 = map_local_to_global[ it.col() ];
-          global_qmatrix[ { glob_idx1 , glob_idx2 } ] = it.value();
-          ++k_term;
-        }
-      }
-
-      //global_qmatrix.setFromTriplets( vv_nd.begin(), vv_nd.end() );
-      //global_qmatrix.makeCompressed();
-
-      q_part[ row ] = global_qmatrix;
-    }
-    else if( auto dqf = memo_cast< const DQuadFunction * >( f ) ) {
-      int nnz = 0;
-
-      /* The quadratic part of the constraint will be represented as an
-       * Eigen::SparseMatrix, as already done in QuadFunction. However, we
-       * need to translate the local indices stored in a specific DQuadFunction
-       * into the global one of the model. */
-
-      // In this case we can simply insert the non-zero diagonal element
-      std::map< mat_indices , double > global_qmatrix;
-      //Qmat global_qmatrix;
-      //std::vector<Eigen::Triplet<Coefficient>> vv_nd;
-
-      for( auto el : dqf->get_v_var() ) {
-        // Fill linear part of the constraint
-        auto * v = memo_cast< ColVariable * >( std::get< 0 >( el ) );
-        auto idx_v = index_of_variable( v );
-
-        // If the linear coefficient is nonzero
-        if( std::get< 1 >( el ) != 0 ) {
-          matval[ matbeg[ row ] + nnz ] = std::get< 1 >( el );
-          matind[ matbeg[ row ] + nnz ] = idx_v;
-          nnz++;
-
-          #ifdef MILPSolver_DEBUG
-            // Add the variable index to the safety vector
-            idxs_av.push_back( idx_v );
-          #endif
-        }
-
-        // Check if the diagonal quadratic coefficient is nonzero
-        double q_coeff = std::get< 2 >( el );
-        if( q_coeff != 0 ) {
-          global_qmatrix[ { idx_v , idx_v } ] = q_coeff;
-          //Eigen::Triplet< Coefficient > term( idx_v , idx_v , q_coeff );
-          //vv_nd.push_back( term );
-        }
-      }
-      matcnt[ row ] = nnz;
-
-      //global_qmatrix.setFromTriplets( vv_nd.begin(), vv_nd.end() );
-      //global_qmatrix.makeCompressed();
-
-      q_part[ row ] = global_qmatrix;
     }
     else
       throw( std::invalid_argument(
@@ -1964,6 +1867,65 @@ void MILPSolver::read_row_sides( const FRowConstraint & con , int row )
     rhs[ row ] = con_lhs;
     rngval[ row ] = con_rhs - con_lhs;
     }
+ }
+
+/*--------------------------------------------------------------------------*/
+
+bool MILPSolver::is_quad_function( const Function * f )
+{
+ // a QuadFunction is a DQuadFunction too
+ return( f && ( ! memo_cast< const LinearFunction * >( f ) ) &&
+         memo_cast< const DQuadFunction * >( f ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MILPSolver::read_quad_row( const FRowConstraint & con ,
+                                std::vector< int > & lind ,
+                                std::vector< double > & lval ,
+                                std::map< mat_indices , double > & q ) const
+{
+ lind.clear();
+ lval.clear();
+ q.clear();
+
+ // the linear coefficients that are nonzero and the diagonal of Q, which
+ // QuadFunction keeps apart from the off-diagonal part
+ auto diag = [ & ]( const auto & v_var , std::vector< int > & glob ) {
+  for( const auto & el : v_var ) {
+   const int j = index_of_variable(
+                   memo_cast< const ColVariable * >( std::get< 0 >( el ) ) );
+   glob.push_back( j );
+   if( std::get< 1 >( el ) != 0 ) {
+    lind.push_back( j );
+    lval.push_back( std::get< 1 >( el ) );
+    }
+   if( std::get< 2 >( el ) != 0 )
+    q[ { j , j } ] = std::get< 2 >( el );
+   }
+  };
+
+ // a QuadFunction is a DQuadFunction too, with the off-diagonal part
+ std::vector< int > glob;
+ auto qf = memo_cast< const QuadFunction * >( con.get_function() );
+ if( ! qf ) {
+  auto dqf = memo_cast< const DQuadFunction * >( con.get_function() );
+  if( ! dqf )
+   throw( std::invalid_argument( "MILPSolver::read_quad_row: the Function "
+                                 "is neither DQuadFunction nor "
+                                 "QuadFunction" ) );
+  diag( dqf->get_v_var() , glob );
+  return;
+  }
+
+ glob.reserve( qf->get_num_active_var() );
+ diag( qf->get_v_var() , glob );
+
+ // the off-diagonal part, from the local indices to those of the problem
+ const auto & local = qf->get_matrix();
+ for( int k = 0 ; k < local.outerSize() ; ++k )
+  for( Qmat::InnerIterator it( local , k ) ; it ; ++it )
+   q[ { glob[ it.row() ] , glob[ it.col() ] } ] = it.value();
  }
 
 /*--------------------------------------------------------------------------*/
@@ -3673,13 +3635,16 @@ bool MILPSolver::batch_leaf( const Modification * mod )
 
 bool MILPSolver::batch_rows( const Modification * mod )
 {
+ // with quadratic rows the problem is loaded again, unless the back-end
+ // changes them in place [see quad_rows_in_place()]
  auto tmod = memo_cast< const BlockModAdd< FRowConstraint > * >( mod );
- if( ( ! tmod ) || numquadrows )  // quadratic rows: the problem is reloaded
+ if( ( ! tmod ) || ( numquadrows && ( ! quad_rows_in_place() ) ) )
   return( false );
 
+ // a row that is not linear goes on its own [see dynamic_modification()]
  for( auto * i : tmod->added() )
   if( ! memo_cast< const LinearFunction * >( i->get_function() ) )
-   return( false );  // nor is it with a row that is not linear
+   return( false );
 
  flush_batch();
  for( auto * i : tmod->added() )
@@ -4322,18 +4287,28 @@ void MILPSolver::dynamic_modification( const BlockModAD * mod )
 {
  if( auto tmod = memo_cast< const BlockModAdd< FRowConstraint > * >( mod
 									) ) {
-  // the back-ends add only linear rows to a loaded problem, and only to one
-  // with no quadratic row, while loading it reads them all [see
-  // load_problem()]
-  if( numquadrows ) {
+  // most back-ends add only linear rows to a loaded problem, and only to
+  // one with no quadratic row, while loading it reads them all [see
+  // load_problem()]; those that change the quadratic rows in place [see
+  // quad_rows_in_place()] add these too
+  const bool qip = quad_rows_in_place();
+  if( numquadrows && ( ! qip ) ) {
    f_reset = true;
    return;
    }
-  for( auto * i : tmod->added() )
-   if( ! memo_cast< const LinearFunction * >( i->get_function() ) ) {
-    f_reset = true;
-    return;
+  int nquad = 0;
+  for( auto * i : tmod->added() ) {
+   auto f = i->get_function();
+   if( memo_cast< const LinearFunction * >( f ) )
+    continue;
+   if( qip && is_quad_function( f ) ) {
+    ++nquad;
+    continue;
     }
+   f_reset = true;
+   return;
+   }
+  numquadrows += nquad;
 
   if( ! m_cut_pool.empty() ) {
    // the rows of the pool are not rows of the model
@@ -4380,8 +4355,9 @@ void MILPSolver::dynamic_modification( const BlockModAD * mod )
 
  if( auto tmod = memo_cast< const BlockModRmv< FRowConstraint > * >( mod
 									) ) {
-  // as above, a problem with quadratic rows is loaded again
-  if( numquadrows ) {
+  // as above, a problem with quadratic rows is loaded again, unless the
+  // back-end changes them in place
+  if( numquadrows && ( ! quad_rows_in_place() ) ) {
    for( const auto & i : tmod->removed() )
     erase_from_cut_pool( & i );
    f_reset = true;
@@ -4389,18 +4365,23 @@ void MILPSolver::dynamic_modification( const BlockModAD * mod )
    }
   std::vector< const FRowConstraint * > rows;
   rows.reserve( tmod->removed().size() );
-  for( const auto & i : tmod->removed() )
+  int nquad = 0;
+  for( const auto & i : tmod->removed() ) {
+   if( is_quad_function( i.get_function() ) )  // counted as by
+    ++nquad;                                    // load_problem()
    if( ! erase_from_cut_pool( & i ) )  // a row of the pool is not in the
     rows.push_back( & i );             // model
+   }
 
   remove_dynamic_constraints( rows );
+  numquadrows -= nquad;
   return;
   }
 
  // and so is it if columns come or go
- if( numquadrows && ( memo_cast< const BlockModAdd< ColVariable > * >( mod )
-                      || memo_cast< const BlockModRmv< ColVariable > * >(
-                                                                    mod ) ) ) {
+ if( numquadrows && ( ! quad_rows_in_place() ) &&
+     ( memo_cast< const BlockModAdd< ColVariable > * >( mod ) ||
+       memo_cast< const BlockModRmv< ColVariable > * >( mod ) ) ) {
   f_reset = true;
   return;
   }
@@ -5825,9 +5806,27 @@ void MILPSolver::check_status( void )
   dv = v - sv;
  }
 
+ // the quadratic rows, counted as load_problem() counts them, which those
+ // added and removed in place [see quad_rows_in_place()] must have kept
+ int nq = 0;
+ for( auto qb : v_BFS )
+  for( auto groups : { & qb->get_static_constraint_groups() ,
+                       & qb->get_dynamic_constraint_groups() } )
+   for( const auto & group : *groups )
+    if( group )
+     group->for_each_as< FRowConstraint >( [ & nq ]( FRowConstraint & con ) {
+       if( is_quad_function( con.get_function() ) )
+        ++nq;
+       } );
+
  // Unlock the Block
  if( ! owned )
   f_Block->read_unlock();
+
+ if( numquadrows != nq )
+  DEBUG_LOG( "numquadrows is " << numquadrows << ", it should be " << nq
+	     << std::endl );
+ assert( numquadrows == nq );
 
  if( numcols != v + f_rsv_cols + f_fake_cols )
   DEBUG_LOG( "numcols is " << numcols << ", it should be " << v
