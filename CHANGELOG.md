@@ -648,6 +648,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `GRBMILPSolver::callback()` throws nothing: an exception of the
+  separation (or of Gurobi), which crossed Gurobi, is kept, Gurobi is
+  stopped, and `compute()` throws it again once `GRBoptimize()` has returned
+
 - `CPXMILPSolver::callback()` throws nothing: an exception of the
   separation (or of CPLEX), which crossed CPLEX, and in one of its threads
   ended the program, is kept, CPLEX is stopped, and `compute()` throws it

@@ -34,6 +34,7 @@
 #include <map>
 #include <numeric>
 #include <thread>
+#include <utility>
 
 #include <LinearFunction.h>
 
@@ -1379,7 +1380,13 @@ int GRBMILPSolver::guts_of_compute( void )
     }
   }
 
-  if( int status = optimize_model( elapsed_iter ) ) { //error
+  int opt_status = optimize_model( elapsed_iter );
+
+  // an exception of the callback, kept there, is thrown again here
+  if( f_cb_failed.exchange( false ) )
+   std::rethrow_exception( std::exchange( f_cb_exception , nullptr ) );
+
+  if( int status = opt_status ) { //error
 
    sol_status = decode_grb_error( status );
    return( sol_status );
@@ -4981,9 +4988,25 @@ void GRBMILPSolver::remove_dynamic_bound( const OneVarConstraint * con )
 
 /*--------------------------------------------------------------------------*/
 
-int GRBMILPSolver::callback( GRBmodel *model,
-           void *cbdata,
-           int where )
+int GRBMILPSolver::callback( GRBmodel * model , void * cbdata ,
+			     int where ) noexcept
+{
+ // an exception must not cross Gurobi: the first one is kept, and Gurobi
+ // is told to stop by the nonzero return value
+ try {
+  return( guts_of_callback( model , cbdata , where ) );
+  }
+ catch( ... ) {
+  if( ! f_cb_failed.exchange( true ) )
+   f_cb_exception = std::current_exception();
+  return( 1 );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+
+int GRBMILPSolver::guts_of_callback( GRBmodel * model , void * cbdata ,
+				     int where )
 {
  // main switch: depending on where - - - - - - - - - - - - - - - - - - -
  // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

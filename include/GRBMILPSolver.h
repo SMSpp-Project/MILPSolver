@@ -34,6 +34,8 @@
 /*------------------------------ INCLUDES ----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
+#include <atomic>
+#include <exception>
 #include <map>
 #include <mutex>
 #include <tuple>
@@ -605,9 +607,14 @@ void add_mip_starts(
   * dynamic Constraint will be properly added to the formulation. This is
   * consistent with the view that Modification happening when the Solver is
   * running must not *necessarily* be immediately acted upon by changing the
-  * model that the Solver is solving. */
+  * model that the Solver is solving.
+  *
+  * The method throws nothing, since it is called by Gurobi: an exception of
+  * the separation (or of Gurobi) is kept, the method returns nonzero, so
+  * that Gurobi stops, and the exception is thrown again by compute() once
+  * GRBoptimize() has returned. */
 
- int callback( GRBmodel *model , void *cbdata , int where );
+ int callback( GRBmodel *model , void *cbdata , int where ) noexcept;
 
  /// returns the current best solution for the problem when the callback is
  /// set.
@@ -1237,6 +1244,15 @@ void add_mip_starts(
   * Block. Thus, GRBMILPSolver will use this mutex to ensure mutual exclusion
   * of the GUROBI threads for the critical sections of the callback(). */
  std::mutex f_callback_mutex;
+
+ std::atomic< bool > f_cb_failed{ false };
+ ///< true if callback() has caught an exception, kept in f_cb_exception
+
+ std::exception_ptr f_cb_exception;
+ ///< the first exception caught by callback(), thrown again by compute()
+
+ int guts_of_callback( GRBmodel * model , void * cbdata , int where );
+ ///< the body of callback(), which may throw
 
  /* Unlike SMS++, Gurobi handles ranged constraints adding an auxiliary
   * variable to the model. Thus, it is important to map exactly the indices
