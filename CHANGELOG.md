@@ -615,7 +615,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   primal violation is within the feasibility tolerance of the class of the
   problem times its near-optimality factor (`near_primal()`): it returned
   `kError`, as on a QP of `batch-weight` (tests) whose tolerances of 1e-10
-  the dual does not reach
+  the dual does not reach. The factor is read by name, so that the module
+  also compiles with MOSEK 11, which has none for the linear problems: with
+  it the factor of a linear problem is 1
 
 - `CPXMILPSolver` gave the range of a ranged linear row that comes after a
   quadratic row with a linear part to another row, at the load: the

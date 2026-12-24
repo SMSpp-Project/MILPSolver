@@ -878,20 +878,23 @@ bool MOSEKMILPSolver::near_primal( void ) const
  MSK_getnumacc( task , & nacc );
  MSK_getnumqobjnz( task , & nq );
  MSKdparame tol = MSK_DPAR_INTPNT_TOL_PFEAS;
- MSKdparame rel = MSK_DPAR_INTPNT_TOL_NEAR_REL;
+ const char * rel = "MSK_DPAR_INTPNT_TOL_NEAR_REL";
  if( ( nacc > 0 ) || ( numquadrows > 0 ) ) {
   tol = MSK_DPAR_INTPNT_CO_TOL_PFEAS;
-  rel = MSK_DPAR_INTPNT_CO_TOL_NEAR_REL;
+  rel = "MSK_DPAR_INTPNT_CO_TOL_NEAR_REL";
   }
  else
   if( nq > 0 ) {
    tol = MSK_DPAR_INTPNT_QO_TOL_PFEAS;
-   rel = MSK_DPAR_INTPNT_QO_TOL_NEAR_REL;
+   rel = "MSK_DPAR_INTPNT_QO_TOL_NEAR_REL";
    }
  double eps = 0 , rho = 0;
- if( ( MSK_getdouparam( task , tol , & eps ) != MSK_RES_OK ) ||
-     ( MSK_getdouparam( task , rel , & rho ) != MSK_RES_OK ) )
+ if( MSK_getdouparam( task , tol , & eps ) != MSK_RES_OK )
   return( false );
+ // the relaxation is read by name, since the one of the linear problems is
+ // not there before MOSEK 12: without it no relaxation is allowed
+ if( MSK_getnadouparam( task , rel , & rho ) != MSK_RES_OK )
+  rho = 0;
 
  // the largest finite bound of the rows and of the columns, and the constants
  // of the affine expressions of the cones
