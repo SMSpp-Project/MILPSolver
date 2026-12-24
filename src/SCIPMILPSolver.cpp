@@ -1019,20 +1019,29 @@ void SCIPMILPSolver::get_dual_solution( Configuration * solc )
 
 /*--------------------------------------------------------------------------*/
 
+bool SCIPMILPSolver::is_linear_cons( int i ) const
+{
+ return( std::strcmp( SCIPconshdlrGetName( SCIPconsGetHdlr( cons[ i ] ) ) ,
+                      "linear" ) == 0 );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 bool SCIPMILPSolver::has_dual_direction( void )
 {
  /* The Farkas certificate is the dual solution of the infeasible LP, and it
   * only exists if the infeasibility was proved by the LP: if the presolve
   * found it first, or if the problem is a MILP whose infeasibility comes
   * from the branching, SCIP has nothing to give. A certificate is a nonzero
-  * vector, so this is what it is recognised by. */
+  * vector, so this is what it is recognised by; only the linear rows have
+  * one [see is_linear_cons()]. */
 
  if( ( SCIPgetStage( scip ) != SCIP_STAGE_SOLVED ) ||
      ( SCIPgetStatus( scip ) != SCIP_STATUS_INFEASIBLE ) )
   return( false );
 
  for( int i = 0 ; i < numrows ; ++i )
-  if( SCIPgetDualfarkasLinear( scip , cons[ i ] ) )
+  if( is_linear_cons( i ) && SCIPgetDualfarkasLinear( scip , cons[ i ] ) )
    return( true );
 
  return( false );
@@ -1048,10 +1057,12 @@ void SCIPMILPSolver::get_dual_direction( Configuration * dirc )
  // the Farkas certificate y is such that y' A x >= y' b holds for no x,
  // with y[ i ] <= 0 for a <= constraint and y[ i ] >= 0 for a >= one, which
  // is the sign convention of the other :MILPSolver; SCIP has the opposite
- // one, whence the sign
+ // one, whence the sign; a row that is not linear, e.g., a quadratic one,
+ // has none of its own, and 0
 
  for( int i = 0 ; i < numrows ; ++i )
-  y[ i ] = - SCIPgetDualfarkasLinear( scip , cons[ i ] );
+  if( is_linear_cons( i ) )
+   y[ i ] = - SCIPgetDualfarkasLinear( scip , cons[ i ] );
 
  for( int j = 0 ; j < numcols ; ++j ) {
   const double fj = SCIPgetVarFarkasCoef( scip , vars[ j ] );
@@ -2178,8 +2189,7 @@ void SCIPMILPSolver::remove_dynamic_constraints(
  // quadratic row is gone the problem may be convex [see
  // set_assume_convex()]
  for( auto i : del ) {
-  if( std::strcmp( SCIPconshdlrGetName( SCIPconsGetHdlr( cons[ i ] ) ) ,
-                   "linear" ) )
+  if( ! is_linear_cons( i ) )
    f_check_convex = true;
   SCIP_CALL_ABORT( SCIPdelCons( scip , cons[ i ] ) );
   }

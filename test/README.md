@@ -194,7 +194,9 @@ Three testers for the `MILPSolver` module, each registered as a separate
   them; the same is checked with the first row, linear, written as a
   `DQuadFunction` with no quadratic part, and after each solve the sides of
   the ranged row are changed in place and the cost of its Variable reversed,
-  so that the other side binds.
+  so that the other side binds; last, a linear row is made infeasible
+  against a bound, and a dual direction, if any, must be finite in every
+  row, the quadratic ones included.
 
 - `test_quad_row_modify` verifies that each `:MILPSolver` of the build that
   takes quadratic rows solves right a small problem with one of them after a

@@ -36,8 +36,13 @@
  * with the multiplier 3 of the opposite sign and the same value; a slack of
  * the ranged row that the back-end does not find again would lose that side.
  *
- * The problem being feasible, none of them may have a dual direction
- * either, and asking for it is no error: a back-end whose log is in a file
+ * Then r2 becomes u <= -11, against the bound u >= -10: the problem is
+ * infeasible, and a dual direction, if a Solver gives one, must be finite
+ * in every row, e.g., not SCIP_INVALID in a quadratic row of SCIP, which
+ * has no Farkas value.
+ *
+ * The problem being feasible before, none of them may have a dual direction
+ * there, and asking for it is no error: a back-end whose log is in a file
  * [see strLogFileName] must have written no error there, as CPLEX does when
  * it is asked for a Farkas certificate of a problem with quadratic rows.
  *
@@ -273,6 +278,42 @@ static int run( BlockSolverConfig * bsc ,
   std::cout << name << ", r4 changed: value " << solver->get_var_value()
 	    << " t " << t << " dual " << d << ( ok ? " -> OK" : " -> KO" )
 	    << std::endl;
+  if( ! ok )
+   ++failures;
+  }
+
+ // u <= -11 against u >= -10 makes the problem infeasible: a dual
+ // direction, if any, must be finite in every row, the quadratic ones
+ // included
+ ( * pb.rows )[ 2 ].set_rhs( -11 );
+ i = 0;
+ for( auto s : pb.block->get_registered_solvers() ) {
+  const auto & base = names[ i++ ];
+  const auto name = base + ( zeroq ? " (r0 with Q = 0)" : "" );
+  auto solver = static_cast< CDASolver * >( s );
+  int status;
+  try {
+   status = solver->compute();
+   }
+  catch( std::exception & ) {
+   status = Solver::kError;
+   }
+  if( ( status != Solver::kInfeasible ) ||
+      ( ! solver->has_dual_direction() ) ) {
+   std::cout << name << ", infeasible: status " << status
+	     << ", no dual direction" << std::endl;
+   continue;
+   }
+  solver->get_dual_direction();
+  bool ok = true;
+  std::cout << name << ", infeasible: dual direction";
+  for( int j = 0 ; j < 5 ; ++j ) {
+   const double d = ( * pb.rows )[ j ].get_dual();
+   std::cout << " " << d;
+   if( ! ( std::abs( d ) < 1e20 ) )
+    ok = false;
+   }
+  std::cout << ( ok ? " -> OK" : " -> KO" ) << std::endl;
   if( ! ok )
    ++failures;
   }

@@ -702,6 +702,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `write_dual_solution()` gives it a zero dual. The back-ends solved the
   problem with the relaxed bounds still there (`test_free_rows`)
 
+- `SCIPMILPSolver` asked SCIP for the Farkas value of a quadratic row,
+  which SCIP has only for a linear one: `has_dual_direction()` answered
+  true on any infeasible problem with quadratic rows, and
+  `get_dual_direction()` wrote 1e99 in those rows, with an error of SCIP
+  for each. Only the linear rows are asked now, the others getting 0.
+  `test_qcp_dual` checks it
+
 - `SCIPMILPSolver` lost a MIP start given after a solve, which SCIP does
   not take once the problem is transformed, with an error in the output:
   `add_mip_starts()` frees the transformed problem first, gives SCIP a

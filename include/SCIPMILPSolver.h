@@ -626,6 +626,12 @@ class SCIPMILPSolver : public MILPRelaxationSolver
 
  bool quad_rows_in_place( void ) const override { return( true ); }
 
+ /// whether the constraint of SCIP of row \p i is a linear one
+ /** That of a quadratic row is a nonlinear one, unless its quadratic part is
+  * empty; only a linear one has the values of SCIPgetDualfarkasLinear(). */
+
+ [[nodiscard]] bool is_linear_cons( int i ) const;
+
 /*--------------------------------------------------------------------------*/
  /// gives the back-end the limit out of the estimate of the optimal value
  /** The limit [see MILPSolver::set_objective_limit()] becomes the objective
