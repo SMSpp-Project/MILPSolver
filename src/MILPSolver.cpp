@@ -259,6 +259,10 @@ void MILPSolver::load_problem( void )
  load_refused = false;  // a new problem, which has not been refused yet
  f_bounds_only = false;  // no basis of this problem yet
 
+ // the vectors are filled anew, also when a load refused before has left
+ // them filled [see refuse()]
+ MILPSolver::clear_problem( 31 );
+
  // the columns and rows of the problem loaded before, by address, for
  // previous_column_index() and previous_row_index(); the addresses are only
  // compared, never followed, since the Block may have deleted them
@@ -2794,13 +2798,18 @@ int MILPSolver::compute( bool changedvars )
 
  // a problem refused before [see refuse()] is loaded again, rather than
  // solving what had been loaded of it: a parameter (say, intRelaxIntVars)
- // may have changed since, and if not it is refused again; if the load, or
- // a Modification, throws, the locks are given back before the exception
+ // may have changed since, and if not it is refused again; the load reads
+ // the Block as it is, so the Modification issued so far are ignored, as
+ // after any other load of process_modifications(); if the load, or a
+ // Modification, throws, the locks are given back before the exception
  // leaves
  try {
   PhaseTimer model( *this , ePhaseModel );
-  if( load_refused )
+  if( load_refused ) {
+   f_reset = false;
    load_problem();
+   mod_clear();
+   }
   MILPSolver::process_modifications();
 
   // a Variable that is not a column is a constant at its value, which

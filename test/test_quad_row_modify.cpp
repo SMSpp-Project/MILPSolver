@@ -42,6 +42,14 @@
  * :MILPSolver that adds and removes the quadratic rows in place must do
  * without loading the problem again.
  *
+ * Last, MOSEKMILPSolver, on min t with t >= || ( x_1 , x_2 ) || (a
+ * SOConeConstraint) and x_1 = 3, x_2 = 4, must refuse the dynamic
+ * quadratic row x_1^2 <= 10 once it is added, throwing
+ * std::invalid_argument, as it refuses a problem with quadratic rows and
+ * ConeConstraint at the load, then refuse the problem until the row is
+ * removed, and then solve it again, of value 5: the Modification of the
+ * removal must not reach the problem loaded again without the row.
+ *
  * Each :MILPSolver among CPXMILPSolver, GRBMILPSolver, MOSEKMILPSolver and
  * SCIPMILPSolver, the ones that take quadratic rows, that is not in the
  * factory is skipped.
@@ -60,6 +68,8 @@
 #include <list>
 
 #include "AbstractBlock.h"
+
+#include "ConeConstraint.h"
 
 #include "DQuadFunction.h"
 
@@ -224,7 +234,8 @@ static int dynamic_row( const std::string & name )
   std::cout << name << ", dynamic row " << what << ": " << value
 	    << " against " << fresh;
   if( ms && in_place( name ) ) {
-   if( basis && ( name != "SCIPMILPSolver" ) ) {
+   if( basis && ( ( name == "CPXMILPSolver" ) ||
+		  ( name == "GRBMILPSolver" ) ) ) {
     // an LP again, solved by the simplex
     auto st = ms->get_State();
     auto mst = dynamic_cast< MILPSolverState * >( st );
@@ -391,6 +402,83 @@ static int ranged_row( const std::string & name , bool lin , bool dyn )
  }
 
 /*--------------------------------------------------------------------------*/
+/// a dynamic quadratic row added to a problem with a ConeConstraint, which
+/// MOSEKMILPSolver refuses as at the load
+
+static int cone_refusal( void )
+{
+ const std::string name = "MOSEKMILPSolver";
+ if( ! Solver::has_Solver( name ) )
+  return( 0 );
+
+ // min t with t >= || ( x_1 , x_2 ) ||, x_1 = 3, x_2 = 4: t = 5
+ auto block = new AbstractBlock;
+ auto x = new std::vector< ColVariable >( 3 );
+ block->add_static_variable( * x , "x" );
+ auto & box = * new std::vector< BoxConstraint >( 2 );
+ for( int i = 0 ; i < 2 ; ++i ) {
+  box[ i ].set_variable( & ( * x )[ i + 1 ] );
+  box[ i ].set_lhs( 3 + i );
+  box[ i ].set_rhs( 3 + i );
+  }
+ block->add_static_constraint( box , "box" );
+ auto sv = new std::vector< SOConeConstraint >( 1 );
+ sv->front().set_affine_map( { & ( * x )[ 0 ] , & ( * x )[ 1 ] ,
+			       & ( * x )[ 2 ] } ,
+			     { { 0 , 0 , 1 } , { 1 , 1 , 1 } , { 2 , 2 , 1 } } ,
+			     3 , {} , eNoMod );
+ block->add_static_constraint( * sv , "cone" );
+ auto dr = new std::list< FRowConstraint >();
+ block->add_dynamic_constraint( * dr , "row" );
+ auto obj = new FRealObjective( block , new LinearFunction(
+			     { { & ( * x )[ 0 ] , 1.0 } } ) );
+ obj->set_sense( Objective::eMin , eNoMod );
+ block->set_objective( obj , eNoMod );
+
+ auto s = Solver::new_Solver( name );
+ s->set_par( Solver::intLogVerb , 0 );
+ block->register_Solver( s );
+ double value = 0;
+ int failures = 0;
+ auto check = [ & ]( const std::string & step , bool ok ) {
+  std::cout << name << ", " << step << ( ok ? " -> OK" : " -> KO" )
+	    << std::endl;
+  if( ! ok )
+   ++failures;
+  };
+ check( "cone: " + std::to_string( value ) ,
+	solve( s , value ) && ( std::abs( value - 5 ) <= 1e-6 ) );
+
+ // x_1^2 <= 10 is added: the Modification is refused
+ std::list< FRowConstraint > more( 1 );
+ more.front().set_function( new DQuadFunction( DQuadFunction::v_coeff_triple{
+			     { & ( * x )[ 1 ] , 0.0 , 1.0 } } ) );
+ more.front().set_lhs( - Inf< double >() );
+ more.front().set_rhs( 10 );
+ block->add_dynamic_constraints( * dr , more );
+ bool refused = false;
+ try {
+  s->compute();
+  }
+ catch( std::invalid_argument & e ) {
+  refused = true;
+  std::cout << "  " << e.what() << std::endl;
+  }
+ check( "quadratic row added to the cone: refused" , refused );
+
+ // and so is the problem, until the row is removed
+ check( "refused again" , ! solve( s , value ) );
+ block->remove_dynamic_constraint( * dr , dr->begin() );
+ check( "row removed: " + std::to_string( value ) ,
+	solve( s , value ) && ( std::abs( value - 5 ) <= 1e-6 ) );
+
+ block->unregister_Solver( s );
+ delete s;
+ delete block;
+ return( failures );
+ }
+
+/*--------------------------------------------------------------------------*/
 
 int main( void )
 {
@@ -454,6 +542,8 @@ int main( void )
    failures += ranged_row( name , true , dyn );
    }
   }
+
+ failures += cone_refusal();
 
  return( failures ? 1 : 0 );
  }

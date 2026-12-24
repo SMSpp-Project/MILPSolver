@@ -702,6 +702,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `write_dual_solution()` gives it a zero dual. The back-ends solved the
   problem with the relaxed bounds still there (`test_free_rows`)
 
+- `MILPSolver` loads right a problem refused before [see `refuse()`] once
+  a Modification has made it acceptable: the load that refused it, e.g.,
+  that of `MOSEKMILPSolver` refusing quadratic rows with a cone, left the
+  vectors of the model filled, so the next load added the objective to the
+  old one, and the Modification that made it acceptable reached the
+  problem just loaded, which had it already (the removal of a row it did
+  not have threw). Now `load_problem()` starts from empty vectors, and the
+  Modification issued before the load are ignored, as after any other
+  load. `test_quad_row_modify` checks it
+
 - `SCIPMILPSolver` asked SCIP for the Farkas value of a quadratic row,
   which SCIP has only for a linear one: `has_dual_direction()` answered
   true on any infeasible problem with quadratic rows, and

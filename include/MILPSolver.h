@@ -1748,7 +1748,8 @@ class MILPSolver : public CDASolver
   * not relaxed): the next compute() loads the problem again, rather than
   * solving what had been loaded of it, so that it is refused again unless
   * something (a Modification, or a parameter such as intRelaxIntVars) has
-  * made it acceptable since. */
+  * made it acceptable since; that load reads the Block as it is, and the
+  * Modification issued before it are ignored. */
 
  template< class E = std::invalid_argument >
  [[noreturn]] void refuse( const std::string & what ) {

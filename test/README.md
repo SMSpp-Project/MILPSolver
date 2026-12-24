@@ -210,7 +210,10 @@ Three testers for the `MILPSolver` module, each registered as a separate
   last, a problem with a ranged quadratic row whose
   left-hand side binds, with and without a linear part, at the load and
   dynamic, which a back-end may refuse but not solve without that side,
-  and `GRBMILPSolver` and `SCIPMILPSolver` must solve.
+  and `GRBMILPSolver` and `SCIPMILPSolver` must solve; then
+  `MOSEKMILPSolver` must refuse a quadratic row added to a problem with a
+  cone, and the problem until the row is removed, and then solve it again
+  right.
 
 - `test_fail_feas` verifies that a `:MILPSolver` whose solver ends a MIP
   with a solution and no accuracy promise answers `kLowPrecision` with that
