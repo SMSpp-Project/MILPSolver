@@ -11,7 +11,7 @@
  *          x^2 + y^2 <= 2                (r1 , quadratic , no linear part)
  *          u <= 5                        (r2 , linear)
  *          z + w^2 <= 1                  (r3 , quadratic with a linear part)
- *          t <= 3                        (r4 , linear)
+ *          -1 <= t <= 3                  (r4 , linear , ranged)
  *
  * with every Variable in [ -10 , 10 ]. Its optimum is v = 4, x = y = -1,
  * u = 5, z = 1, w = 0 and t = 3, of value -26, every row is active there and
@@ -21,7 +21,9 @@
  * be these, all with the sign that the Solver gives to r0, whose convention
  * test_dual checks: a dual of r1 or r3 with the wrong value, or a dual of r2
  * or r4 taken from another row (the linear rows of the back-end not being
- * those of the Block when a quadratic row has no linear part) is an error.
+ * those of the Block when a quadratic row has no linear part) is an error,
+ * and so is the range of r4 given to another row, which leaves r4 the
+ * equality t = -1.
  *
  * The problem being feasible, none of them may have a dual direction
  * either, and asking for it is no error: a back-end whose log is in a file
@@ -122,6 +124,7 @@ static Problem make_problem( void )
   r[ i ].set_lhs( - Inf< double >() );
   r[ i ].set_rhs( rhs[ i ] );
   }
+ r[ 4 ].set_lhs( -1 );
  pb.block->add_static_constraint( r , "rows" );
 
  auto of = new FRealObjective( pb.block , new LinearFunction(

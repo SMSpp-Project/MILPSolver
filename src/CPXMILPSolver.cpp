@@ -360,10 +360,9 @@ void CPXMILPSolver::load_problem( void )
                   rmatval.data() , nullptr , &name );
 
       if( sense[ i ] == 'R' ) {
-        // We have to be sure of not considering the quadratic
-        // constraints in the set of linear ones, because CPLEX keeps
-        // the two separated.
-        int linear_idx = i - count_quad;
+        // the index of the linear row in CPLEX, which has none for the
+        // quadratic rows with no linear part met so far
+        int linear_idx = i - int( cpx_qrows_nolin.size() );
         CPXchgrngval( env , lp , 1 , & linear_idx , & rngval[ i ] );
       }
      }

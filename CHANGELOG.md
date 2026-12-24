@@ -595,6 +595,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `kError`, as on a QP of `batch-weight` (tests) whose tolerances of 1e-10
   the dual does not reach
 
+- `CPXMILPSolver` gave the range of a ranged linear row that comes after a
+  quadratic row with a linear part to another row, at the load: the
+  quadratic rows with a linear part have a linear row in CPLEX too, and the
+  index skipped them; the ranged row was left an equality at its left-hand
+  side. `test_qcp_dual` checks it with its last row ranged
+
 - `CPXMILPSolver` and `GRBMILPSolver` kept the off-diagonal terms of a
   Variable removed from a `QuadFunction` in the Objective: they are taken
   away by the `QuadFunctionModSbst` that `QuadFunction` now issues for each

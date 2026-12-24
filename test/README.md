@@ -166,8 +166,8 @@ Three testers for the `MILPSolver` module, each registered as a separate
 
 - `test_qcp_dual` verifies the duals that each `:MILPSolver` of the build
   solving a convex problem with quadratic rows writes in them, one with and
-  one without a linear part, and in the linear rows that follow them, on a
-  small problem whose multipliers are known; the `:MILPSolver` are those
+  one without a linear part, and in the linear rows that follow them, the
+  last one ranged, on a small problem whose multipliers are known; the `:MILPSolver` are those
   that take quadratic rows (`LPPar-qcp.txt`), CPLEX and Gurobi have to solve
   it, SCIP is skipped if it gives no duals of them.
 
