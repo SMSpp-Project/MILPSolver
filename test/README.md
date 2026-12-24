@@ -83,6 +83,14 @@ Three testers for the `MILPSolver` module, each registered as a separate
   reaches and to give the optimal value otherwise, and a second solve with
   a cutoff after a first one has to give either, and not throw.
 
+- `test_value_estimate` verifies the estimate of the optimal value of
+  `set_value_estimate()` on the same MIPs, with each `:MILPSolver` of
+  `MILPPar-estimate.txt`: a valid estimate, one at the optimum and a wrong
+  one all give the optimal value, the back-ends that take the limit
+  (`CPXMILPSolver`, `GRBMILPSolver`, `SCIPMILPSolver`, `HiGHSMILPSolver`
+  when minimizing) take it in those solves only, and solve again without it
+  after the wrong one only.
+
 - `test_daqp_reuse` verifies that a `DAQPMILPSolver` that gives each new
   problem to its workspace already set up solves it as one that sets DAQP
   up again (`QPPar-reuse.txt`), after rows added, a row outside the working

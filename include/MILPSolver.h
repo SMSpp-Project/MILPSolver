@@ -1169,6 +1169,20 @@ class MILPSolver : public CDASolver
   * get_var_solution() gives the incumbent. The cutoffs are not checked on
   * a continuous problem, nor with intRelaxIntVars == 2.
   *
+  * The estimate of the optimal value given by set_value_estimate() serves
+  * this compute() only. For a MIP (not with intRelaxIntVars == 2), its end
+  * that the optimum is not worse than (the upper one when minimizing, the
+  * lower one when maximizing), made weaker by the accuracy of the Solver
+  * (the largest of 1e-6, dblRelAcc, both relative to max{ 1 , |v| }, and
+  * dblAbsAcc, if finite), is given to the back-end as a limit on the value
+  * of the solutions it looks for [see set_objective_limit()]. If the solve
+  * then ends kInfeasible, kCutOff or kOK with no solution or with one worse
+  * than the limit, and not because of dblUpCutOff or dblLwCutOff, the
+  * estimate was wrong and the problem is solved again without the limit,
+  * so that the answer is that of a solve without the estimate [see
+  * get_num_estimate_limits() and get_num_estimate_retries()]. The other
+  * end is not used.
+  *
   * If the Block cannot be locked (or read_lock()-ed, when the solve does
   * not write in it), compute() returns kBlockLocked without solving, as
   * Solver::compute() prescribes, and no solution is available until the
@@ -1314,6 +1328,26 @@ class MILPSolver : public CDASolver
 
  [[nodiscard]] long get_num_certified( void ) const {
   return( f_num_certified );
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// the compute() whose back-end had the limit of the estimate
+ /** The number of compute(), since the Solver was constructed, whose solve
+  * the back-end has made with the limit on the value of the solutions that
+  * comes from the estimate of set_value_estimate() [see compute()]. */
+
+ [[nodiscard]] long get_num_estimate_limits( void ) const {
+  return( f_num_est_limits );
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// the compute() that solved again without the limit of the estimate
+ /** The number of compute(), among those of get_num_estimate_limits(),
+  * whose solve with the limit has found no solution, and that have then
+  * solved the problem again without it [see compute()]. */
+
+ [[nodiscard]] long get_num_estimate_retries( void ) const {
+  return( f_num_est_retries );
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
@@ -1871,6 +1905,36 @@ class MILPSolver : public CDASolver
  virtual int guts_of_compute( void ) { return( kOK ); }
 
 /*--------------------------------------------------------------------------*/
+ /// gives the back-end a limit on the value of the solutions of a MIP
+ /** Called by MILPSolver::compute() before guts_of_compute() for a MIP
+  * that has been given an estimate of its optimal value [see
+  * set_value_estimate()], with \p limit the value (the constant of the
+  * objective included) that the optimum is not worse than, already made
+  * weaker by the accuracy of the Solver: an upper one when minimizing, a
+  * lower one when maximizing. The back-end is to discard the solutions
+  * worse than \p limit (say, by a cutoff of its search). Returns true if
+  * the limit has been given, in which case reset_objective_limit() is
+  * called after the solve; false (as the base class does) if the back-end
+  * has no such limit, or if it has one already that is not weaker. */
+
+ virtual bool set_objective_limit( double limit ) { return( false ); }
+
+/*--------------------------------------------------------------------------*/
+ /// gives back the limit that set_objective_limit() has changed
+
+ virtual void reset_objective_limit( void ) {}
+
+/*--------------------------------------------------------------------------*/
+ /// gives set_objective_limit() the limit out of the estimate [ lo , up ]
+ /** Calls set_objective_limit() with the end of the estimate [ \p lo ,
+  * \p up ] that the optimum is not worse than, made weaker by the accuracy
+  * [see compute()], and returns the limit if it has been given, NaN if not;
+  * NaN, without calling it, if that end is infinite or the problem has no
+  * objective sense. */
+
+ double set_objective_limit_of( OFValue lo , OFValue up );
+
+/*--------------------------------------------------------------------------*/
  /// answers compute() from the optimal basis of the last solve, if it can
  /** Called by MILPSolver::compute() in place of guts_of_compute() when
   * intCertifyBasis allows it and the Modification processed since the last
@@ -2307,6 +2371,12 @@ class MILPSolver : public CDASolver
 
  /// compute() that ran the back-end [see get_num_solved()]
  long f_num_solved = 0;
+
+ /// compute() with the limit of the estimate [see get_num_estimate_limits()]
+ long f_num_est_limits = 0;
+
+ /// compute() solved again without it [see get_num_estimate_retries()]
+ long f_num_est_retries = 0;
 
  /// whether the safe bound is computed (see intSafeBound)
  bool safe_bound = false;

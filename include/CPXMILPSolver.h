@@ -630,6 +630,19 @@ class CPXMILPSolver : public MILPRelaxationSolver {
  int guts_of_compute( void ) override;
 
 /*--------------------------------------------------------------------------*/
+ /// gives the back-end the limit out of the estimate of the optimal value
+ /** The limit [see MILPSolver::set_objective_limit()] becomes the cutoff of
+  * the search of CPLEX, the upper one (UpperCutoff) of a minimization and
+  * the lower one (LowerCutoff) of a maximization, without the constant of
+  * the objective, which CPLEX lacks. Returns false if a limit is set already
+  * that is not weaker. */
+
+ bool set_objective_limit( double limit ) override;
+
+ /// gives back the limit that set_objective_limit() has changed
+ void reset_objective_limit( void ) override;
+
+/*--------------------------------------------------------------------------*/
 
  /** @name Get variable bounds for the problem
   *
@@ -854,6 +867,8 @@ class CPXMILPSolver : public MILPRelaxationSolver {
  int f_lp_cutoff_par = 0;      ///< the limit set_lp_cutoff() has set
  double f_saved_cutoff = 0;    ///< its value before set_lp_cutoff()
  int f_saved_method = 0;       ///< LPMethod before set_lp_cutoff()
+ int f_est_limit_par = 0;      ///< the cutoff set_objective_limit() has set
+ double f_saved_est_limit = 0; ///< its value before set_objective_limit()
 
  /// the solution of the last solve, kept by free_workspace()
  /**< Valid from the end of the solve that free_workspace() follows to the

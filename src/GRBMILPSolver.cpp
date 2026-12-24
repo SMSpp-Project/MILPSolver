@@ -1816,6 +1816,35 @@ void GRBMILPSolver::reset_lp_cutoff( void )
 
 /*--------------------------------------------------------------------------*/
 
+bool GRBMILPSolver::set_objective_limit( double limit )
+{
+ // the Cutoff of GUROBI, which lacks the constant of the objective
+ int sense;
+ GRBgetintattr( updated_model() , GRB_INT_ATTR_MODELSENSE , & sense );
+ auto menv = GRBgetenv( model );
+ GRBgetdblparam( menv , GRB_DBL_PAR_CUTOFF , & f_saved_est_limit );
+ // an infinite Cutoff is none, whatever its sign and the sense
+ const double lim = limit - constant_value;
+ if( ( std::abs( f_saved_est_limit ) < GRB_INFINITY ) &&
+     ( ( sense == GRB_MINIMIZE ) ? ( lim >= f_saved_est_limit )
+                                 : ( lim <= f_saved_est_limit ) ) )
+  return( false );
+ GRBsetdblparam( menv , GRB_DBL_PAR_CUTOFF , lim );
+ return( true );
+
+ }  // end( GRBMILPSolver::set_objective_limit )
+
+/*--------------------------------------------------------------------------*/
+
+void GRBMILPSolver::reset_objective_limit( void )
+{
+ GRBsetdblparam( GRBgetenv( model ) , GRB_DBL_PAR_CUTOFF ,
+                 f_saved_est_limit );
+
+ }  // end( GRBMILPSolver::reset_objective_limit )
+
+/*--------------------------------------------------------------------------*/
+
 void GRBMILPSolver::compute_certificate( int m_status )
 {
  auto menv = GRBgetenv( model );

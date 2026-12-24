@@ -615,6 +615,20 @@ class SCIPMILPSolver : public MILPRelaxationSolver
  int guts_of_compute( void ) override;
 
 /*--------------------------------------------------------------------------*/
+ /// gives the back-end the limit out of the estimate of the optimal value
+ /** The limit [see MILPSolver::set_objective_limit()] becomes the objective
+  * limit of SCIP, without the constant of the objective, which SCIP lacks;
+  * since SCIP can only make it tighter once the problem is transformed, the
+  * transformed problem is freed first, and the previous limit is given back
+  * at the next solve [see f_objlimit_reset]. Returns false if a limit is set
+  * already that is not weaker. */
+
+ bool set_objective_limit( double limit ) override;
+
+ /// gives back the limit that set_objective_limit() has changed
+ void reset_objective_limit( void ) override;
+
+/*--------------------------------------------------------------------------*/
 /*-------------------- PROTECTED FIELDS OF THE CLASS -----------------------*/
 /*--------------------------------------------------------------------------*/
 
@@ -725,6 +739,12 @@ class SCIPMILPSolver : public MILPRelaxationSolver
 
  /// whether the cutoffs stop the current solve, i.e., that of a MIP
  bool f_cutoff_on;
+
+ /// the objective limit before set_objective_limit()
+ double f_saved_objlimit = 0;
+
+ /// whether f_saved_objlimit is to be given back before the next solve
+ bool f_objlimit_reset = false;
 
  /// whether the bounds of SCIP have reached a cutoff
  /** True if the cutoffs stop the current solve [see f_cutoff_on] and either

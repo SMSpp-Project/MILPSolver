@@ -144,6 +144,13 @@ add_test(NAME test_cutoff_status
          COMMAND test_cutoff_status
          WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
+# ----- test_value_estimate ------------------------------------------------- #
+
+add_milp_test(test_value_estimate test_value_estimate.cpp)
+add_test(NAME test_value_estimate
+         COMMAND test_value_estimate
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
 # ----- test_free_workspace ------------------------------------------------- #
 
 add_milp_test(test_free_workspace test_free_workspace.cpp)
@@ -206,7 +213,7 @@ add_test(NAME test_certify_basis
          COMMAND test_certify_basis
          WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
-# ----- test_lock_params --------------------------------------------------- #
+# ----- test_lock_params ---------------------------------------------------- #
 
 add_milp_test(test_lock_params test_lock_params.cpp)
 add_test(NAME test_lock_params

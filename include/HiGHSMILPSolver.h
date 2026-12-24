@@ -747,6 +747,19 @@ void add_mip_starts(
 
  int guts_of_compute( void ) override;
 
+/*--------------------------------------------------------------------------*/
+ /// gives the back-end the limit out of the estimate of the optimal value
+ /** The limit [see MILPSolver::set_objective_limit()] becomes the
+  * objective_bound option of HiGHS, without the constant of the objective,
+  * which HiGHS lacks; HiGHS acts on it only when minimizing, and a
+  * maximization is given nothing. Returns false if a limit is set already
+  * that is not weaker. */
+
+ bool set_objective_limit( double limit ) override;
+
+ /// gives back the limit that set_objective_limit() has changed
+ void reset_objective_limit( void ) override;
+
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// answers compute() from the optimal basis of the last solve, if it can
  /** The last solve of an LP that has ended optimal has left its solution,
@@ -1023,6 +1036,8 @@ void add_mip_starts(
  bool f_lp_cutoff_stop = false;  ///< stopped at set_lp_cutoff()'s bound
  bool f_roundoff_optimum = false;  ///< an Unknown LP solved up to rounding
  double f_saved_cutoff = 0;       ///< objective_bound before set_lp_cutoff()
+ double f_saved_est_limit = 0;    ///< objective_bound before
+                                  ///< set_objective_limit()
  HighsInt f_saved_strategy = 0;   ///< simplex_strategy before it
  std::string f_saved_solver;      ///< solver before it
  std::string f_saved_presolve;    ///< presolve before it

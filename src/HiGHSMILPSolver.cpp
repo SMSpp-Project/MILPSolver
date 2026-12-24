@@ -1415,6 +1415,33 @@ void HiGHSMILPSolver::reset_lp_cutoff( void )
 
 /*--------------------------------------------------------------------------*/
 
+bool HiGHSMILPSolver::set_objective_limit( double limit )
+{
+ // objective_bound, which HiGHS acts upon only when minimizing, and which
+ // lacks the constant of the objective
+ HighsInt sense;
+ Highs_getObjectiveSense( highs , & sense );
+ if( sense != kHighsObjSenseMinimize )
+  return( false );
+ Highs_getDoubleOptionValue( highs , "objective_bound" , & f_saved_est_limit );
+ const double lim = limit - constant_value;
+ if( lim >= f_saved_est_limit )
+  return( false );
+ Highs_setDoubleOptionValue( highs , "objective_bound" , lim );
+ return( true );
+
+ }  // end( HiGHSMILPSolver::set_objective_limit )
+
+/*--------------------------------------------------------------------------*/
+
+void HiGHSMILPSolver::reset_objective_limit( void )
+{
+ Highs_setDoubleOptionValue( highs , "objective_bound" , f_saved_est_limit );
+
+ }  // end( HiGHSMILPSolver::reset_objective_limit )
+
+/*--------------------------------------------------------------------------*/
+
 void HiGHSMILPSolver::keep_basis( int m_status )
 {
  f_cert.ready = false;

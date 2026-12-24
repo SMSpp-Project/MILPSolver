@@ -633,6 +633,17 @@ void add_mip_starts(
  int guts_of_compute( void ) override;
 
 /*--------------------------------------------------------------------------*/
+ /// gives the back-end the limit out of the estimate of the optimal value
+ /** The limit [see MILPSolver::set_objective_limit()] becomes the Cutoff
+  * parameter of GUROBI, without the constant of the objective, which GUROBI
+  * lacks. Returns false if a limit is set already that is not weaker. */
+
+ bool set_objective_limit( double limit ) override;
+
+ /// gives back the limit that set_objective_limit() has changed
+ void reset_objective_limit( void ) override;
+
+/*--------------------------------------------------------------------------*/
 
  /** @name Get variable bounds for the problem
   *
@@ -1093,6 +1104,7 @@ void add_mip_starts(
  double f_saved_cutoff = 0;        ///< Cutoff before set_lp_cutoff()
  int f_saved_method = -1;          ///< Method before set_lp_cutoff()
  int f_saved_presolve = -1;        ///< Presolve before set_lp_cutoff()
+ double f_saved_est_limit = 0;     ///< Cutoff before set_objective_limit()
 
  /// the attributes of the solution kept by free_workspace()
  /**< Valid until the model is changed or solved again, which is when GUROBI

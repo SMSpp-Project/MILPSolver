@@ -1163,6 +1163,32 @@ void CPXMILPSolver::reset_lp_cutoff( void )
 
 /*--------------------------------------------------------------------------*/
 
+bool CPXMILPSolver::set_objective_limit( double limit )
+{
+ // the cutoff of the search, the upper one of a minimization and the lower
+ // one of a maximization; CPLEX lacks the constant of the objective
+ const bool min = ( CPXgetobjsen( env , lp ) == CPX_MIN );
+ f_est_limit_par = min ? CPXPARAM_MIP_Tolerances_UpperCutoff
+                       : CPXPARAM_MIP_Tolerances_LowerCutoff;
+ CPXgetdblparam( env , f_est_limit_par , & f_saved_est_limit );
+ const double lim = limit - constant_value;
+ if( min ? ( lim >= f_saved_est_limit ) : ( lim <= f_saved_est_limit ) )
+  return( false );
+ CPXsetdblparam( env , f_est_limit_par , lim );
+ return( true );
+
+ }  // end( CPXMILPSolver::set_objective_limit )
+
+/*--------------------------------------------------------------------------*/
+
+void CPXMILPSolver::reset_objective_limit( void )
+{
+ CPXsetdblparam( env , f_est_limit_par , f_saved_est_limit );
+
+ }  // end( CPXMILPSolver::reset_objective_limit )
+
+/*--------------------------------------------------------------------------*/
+
 int CPXMILPSolver::decode_mip_status( int status )
 {
  DEBUG_LOG( "CPXgetstat() returned " << status << std::endl );

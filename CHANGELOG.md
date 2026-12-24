@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `MILPSolver::compute()` uses the estimate of `set_value_estimate()`: for a
+  MIP, its end that the optimum is not worse than (the upper one when
+  minimizing, the lower one when maximizing), made weaker by the accuracy,
+  is a limit on the value of the solutions of the back-end, given by the new
+  virtual `set_objective_limit()` / `reset_objective_limit()`: the MIP
+  cutoff of `CPXMILPSolver` (UpperCutoff / LowerCutoff), the Cutoff of
+  `GRBMILPSolver`, the objective limit of `SCIPMILPSolver` and the
+  objective_bound of `HiGHSMILPSolver` (when minimizing); a solve that then
+  finds no solution is done again without it.
+  `get_num_estimate_limits()` and `get_num_estimate_retries()` count them,
+  and `test_value_estimate` (CMake and makefile, `MILPPar-estimate.txt`)
+  checks on the knapsack, in both senses, that a valid estimate gives the
+  optimum, that a wrong one is solved again and gives it too, and that the
+  estimate serves one `compute()` only
+
 - `MILPSolver_GUROBI_RUNTIME` (CMake option, `GUROBI_RUNTIME` of the
   makefiles, default off), with which `GRBMILPSolver` does not link Gurobi
   but opens its library when the first one is constructed, so that it is

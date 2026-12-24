@@ -486,11 +486,55 @@ std::array< double , 2 > SCIPMILPSolver::get_problem_bounds(
 
 /*--------------------------------------------------------------------------*/
 
+bool SCIPMILPSolver::set_objective_limit( double limit )
+{
+ // the objective limit of SCIP, which lacks the constant of the objective;
+ // SCIP only lets it be tightened once the problem is transformed, hence
+ // the transformed problem is freed, and the limit of before is given back
+ // first if it is still to be [see f_objlimit_reset]
+ if( SCIPisTransformed( scip ) )
+  SCIP_CALL_ABORT( SCIPfreeTransform( scip ) );
+ if( f_objlimit_reset ) {
+  SCIP_CALL_ABORT( SCIPsetObjlimit( scip , f_saved_objlimit ) );
+  f_objlimit_reset = false;
+  }
+ const bool min = ( SCIPgetObjsense( scip ) == SCIP_OBJSENSE_MINIMIZE );
+ const double saved = SCIPgetObjlimit( scip );
+ const double lim = limit - constant_value;
+ if( min ? ( lim >= saved ) : ( lim <= saved ) )
+  return( false );
+ f_saved_objlimit = saved;
+ SCIP_CALL_ABORT( SCIPsetObjlimit( scip , lim ) );
+ return( true );
+
+ }  // end( SCIPMILPSolver::set_objective_limit )
+
+/*--------------------------------------------------------------------------*/
+
+void SCIPMILPSolver::reset_objective_limit( void )
+{
+ // the transformed problem holds the solution, which is still to be read:
+ // the limit is given back before the next solve [see guts_of_compute()]
+ f_objlimit_reset = true;
+
+ }  // end( SCIPMILPSolver::reset_objective_limit )
+
+/*--------------------------------------------------------------------------*/
+
 int SCIPMILPSolver::guts_of_compute( void )
 {
  // Note: locking, process_modifications() and the LP cut separation loop
  // (when intRelaxIntVars == 2) are all handled by MILPSolver::compute().
  // This method is only responsible for the actual SCIP call.
+
+ // the objective limit that set_objective_limit() gave to the previous
+ // solve is given back, which needs the transformed problem gone
+ if( f_objlimit_reset ) {
+  if( SCIPisTransformed( scip ) )
+   SCIP_CALL_ABORT( SCIPfreeTransform( scip ) );
+  SCIP_CALL_ABORT( SCIPsetObjlimit( scip , f_saved_objlimit ) );
+  f_objlimit_reset = false;
+  }
 
  // if required, write the problem to file- - - - - - - - - - - - - - - - - -
  if( ! output_file.empty() ) {
