@@ -622,6 +622,13 @@ class CPXMILPSolver : public MILPRelaxationSolver {
 /*-------------------- PROTECTED METHODS OF THE CLASS ----------------------*/
 /*--------------------------------------------------------------------------*/
 
+ /// one column per quadratic row, for its auxiliary variable
+ /** The column v of q x + v <= q_0 , v >= x^T Q x [see cpx_quad_var_aux];
+  * that of a quadratic row with no linear part stays inert. */
+ std::pair< int , int > reserved_slots( void ) override {
+  return( std::make_pair( numquadrows , 0 ) );
+  }
+
  /// CPLEX back-end solve, called by MILPSolver::compute()
  /** Performs the actual CPLEX optimisation. Locking, Modification
   * processing and the LP cut-separation loop (intRelaxIntVars == 2) are
@@ -955,13 +962,12 @@ class CPXMILPSolver : public MILPRelaxationSolver {
   *  - otherwise, we build two separate constraint: q x + v <= q_0 
   *    and v >= x^T Q x, with v being an auxiliary variable. This is 
   *    because CPLEX does not allow to directly modify quadratic 
-  *    constraints. Thus, we will need to store for each quadratic constraint 
-  *    the CPLEX index of relative auxiliary variable and constraint being 
-  *    built. To achieve this goal we will use two auxiliary vectors 
-  *    cpx_quad_var_aux and cpx_quad_con_aux, with length equal to the 
-  *    number of rows and value -1 for linear constraint. In the vector
-  *    cpx_idx_aux_qvar we will simply keep track of the indices of 
-  *    auxiliary variables built for this pourpose.
+  *    constraints. v is a column reserved at load_problem() [see
+  *    reserved_slots()]: the one of the k-th quadratic row is
+  *    first_reserved_col() + k, so that the indices of the base are those
+  *    of CPLEX. cpx_quad_var_aux and cpx_quad_con_aux, with length equal
+  *    to the number of rows and value -1 for a linear row, give the column
+  *    v and the index of the quadratic constraint of each row.
   *
   * NOTE: The set of indices of quadratic and linear rows are disjoint. 
   * For this reason, if the n-th constraint is quadratic, we will store 
@@ -969,14 +975,10 @@ class CPXMILPSolver : public MILPRelaxationSolver {
   * relative set. */
   std::vector< int > cpx_quad_var_aux;
   std::vector< int > cpx_quad_con_aux;
-  std::vector< int > cpx_idx_aux_qvar; // Need to be sorted
 
  /// the sorted indices of the quadratic rows with no linear part
  /**< CPLEX has no linear row for them [see load_problem()]. */
  std::vector< int > cpx_qrows_nolin;
-
- /// the CPLEX index of the column of index idx, past the auxiliary ones
- int cpx_skip_aux( int idx ) const;
 
  /// true if row i is a quadratic constraint
  /** After load_problem() the base representation, q_part included, is gone
@@ -985,13 +987,6 @@ class CPXMILPSolver : public MILPRelaxationSolver {
   return( ( i < int( cpx_quad_con_aux.size() ) ) &&
           ( cpx_quad_con_aux[ i ] != -1 ) );
   }
-
- // function to retrieve actual idx of variable considering auxiliary ones
- int cpx_index_of_variable( const ColVariable * var ) const;
-
- // function to retrieve actual idx of dynamic variable considering
- // auxiliary ones
- int cpx_index_of_dynamic_variable( const ColVariable * var ) const;
 
  // function to retrieve actual idx of constraint. In CPLEX indices of
  // linear and quadratic constraint are disjoint, so we need to retrieve

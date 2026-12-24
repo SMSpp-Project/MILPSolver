@@ -308,6 +308,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `CPXMILPSolver` keeps the auxiliary column v of each quadratic row
+  (q x + v <= q_0 with v >= x^T Q x) among the columns it reserves at the
+  load, one per quadratic row, after the static ones: the indices of the
+  columns are those of `MILPSolver`, with no translation past the
+  auxiliary ones, and the auxiliary columns have no name of their own
+  (`rsv_<k>` with the custom names)
+
 - `MOSEKMILPSolver` keeps the epigraph tau of a quadratic Objective with
   ConeConstraint in a column it reserves at the load, after the static
   ones, so that adding and removing dynamic columns no longer loads the
