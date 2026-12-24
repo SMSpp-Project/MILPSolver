@@ -648,6 +648,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `CPXMILPSolver::callback()` throws nothing: an exception of the
+  separation (or of CPLEX), which crossed CPLEX, and in one of its threads
+  ended the program, is kept, CPLEX is stopped, and `compute()` throws it
+  again once `CPXmipopt()` has returned
+
 - `MILPSolver::compute()` gives back the mutex of the `Solver` (after the
   lock of the `Block`) also when the back-end throws in
   `guts_of_compute()`, which left both taken

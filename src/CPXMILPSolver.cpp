@@ -61,6 +61,7 @@
 #include <numeric>
 #include <algorithm>
 #include <queue>
+#include <utility>
 
 #include <LinearFunction.h>
 
@@ -653,10 +654,16 @@ int CPXMILPSolver::guts_of_compute( void )
     current_Cntx_id = 0;
     }
 
-  if( int status = timed( ePhaseSolve , [ this ] {
+  int status = timed( ePhaseSolve , [ this ] {
 	return( solve_or_one_thread( [ this ] {
 				      return( CPXmipopt( env , lp ) ); } ) );
-	} ) ) {
+	} );
+
+  // an exception of the callback, kept there, is thrown again here
+  if( f_cb_failed.exchange( false ) )
+   std::rethrow_exception( std::exchange( f_cb_exception , nullptr ) );
+
+  if( status ) {
    if( status == CPXERR_SUBPROB_SOLVE )
     sol_status = decode_lqp_status( CPXgetsubstat( env , lp ) );
    else
@@ -4418,7 +4425,24 @@ void CPXMILPSolver::remove_dynamic_bound( const OneVarConstraint * con )
 /*--------------------------------------------------------------------------*/
 
 int CPXMILPSolver::callback( CPXCALLBACKCONTEXTptr context ,
-			     CPXLONG contextid )
+			     CPXLONG contextid ) noexcept
+{
+ // an exception must not cross CPLEX: the first one is kept, and CPLEX is
+ // told to stop by the nonzero return value
+ try {
+  return( guts_of_callback( context , contextid ) );
+  }
+ catch( ... ) {
+  if( ! f_cb_failed.exchange( true ) )
+   f_cb_exception = std::current_exception();
+  return( 1 );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+
+int CPXMILPSolver::guts_of_callback( CPXCALLBACKCONTEXTptr context ,
+				     CPXLONG contextid )
 {
  // main switch: depending on contextid - - - - - - - - - - - - - - - - - - -
  // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

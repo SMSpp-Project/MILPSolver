@@ -39,7 +39,10 @@
 /*------------------------------ INCLUDES ----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
+#include <atomic>
+#include <exception>
 #include <functional>
+#include <mutex>
 #include <unordered_set>
 
 #include "MILPRelaxationSolver.h"
@@ -610,9 +613,14 @@ class CPXMILPSolver : public MILPRelaxationSolver {
   * dynamic Constraint will be properly added to the formulation. This is
   * consistent with the view that Modification happening when the Solver is
   * running must not *necessarily* be immediately acted upon by changing the
-  * model that the Solver is solving. */
+  * model that the Solver is solving.
+  *
+  * The method throws nothing, since it is called by CPLEX, possibly in one
+  * of its threads: an exception of the separation (or of CPLEX) is kept,
+  * the method returns nonzero, so that CPLEX stops, and the exception is
+  * thrown again by compute() once CPXmipopt() has returned. */
 
- int callback( CPXCALLBACKCONTEXTptr context , CPXLONG contextid );
+ int callback( CPXCALLBACKCONTEXTptr context , CPXLONG contextid ) noexcept;
  
 /** @} ---------------------------------------------------------------------*/
 /*--------------------- PROTECTED PART OF THE CLASS ------------------------*/
@@ -962,6 +970,15 @@ class CPXMILPSolver : public MILPRelaxationSolver {
   * Block. Thus, CPXMILPSolver will use this mutex to ensure mutual exclusion
   * of the CPLEX threads for the critical sections of the callback(). */
  std::mutex f_callback_mutex;
+
+ std::atomic< bool > f_cb_failed{ false };
+ ///< true if callback() has caught an exception, kept in f_cb_exception
+
+ std::exception_ptr f_cb_exception;
+ ///< the first exception caught by callback(), thrown again by compute()
+
+ int guts_of_callback( CPXCALLBACKCONTEXTptr context , CPXLONG contextid );
+ ///< the body of callback(), which may throw
 
  /* In CPXMILPSolver we handle quadratic constraints like 
   * q x + x^T Q x <= q_0 by considering different scenarios:
