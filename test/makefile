@@ -17,7 +17,8 @@ NAMES = test_batch_fix test_cone test_cutoff_status test_cuts test_daqp_reuse \
 	test_lock_params \
 	test_ipm_free_rows test_optimal_infeasible test_partial_solution \
 	test_qcp_dual test_qp test_quad_modify test_quad_row_modify \
-	test_reduced_costs test_stopped_bounds test_value_estimate \
+	test_reduced_costs test_safe_bound_rc test_stopped_bounds \
+	test_value_estimate \
 	test_variable_op
 
 # GRBMILPSolver opening Gurobi when it is used [see test_grb_runtime.cpp],
@@ -168,6 +169,9 @@ $(DIR)/test_quad_row_modify: $(MOBJ) $(DIR)/test_quad_row_modify.o
 
 $(DIR)/test_reduced_costs: $(MOBJ) $(DIR)/test_reduced_costs.o
 	$(CC) -o $@ $(DIR)/test_reduced_costs.o $(MOBJ) $(MLIB) $(SW)
+
+$(DIR)/test_safe_bound_rc: $(MOBJ) $(DIR)/test_safe_bound_rc.o
+	$(CC) -o $@ $(DIR)/test_safe_bound_rc.o $(MOBJ) $(MLIB) $(SW)
 
 $(DIR)/test_stopped_bounds: $(MOBJ) $(DIR)/test_stopped_bounds.o
 	$(CC) -o $@ $(DIR)/test_stopped_bounds.o $(MOBJ) $(MLIB) $(SW)

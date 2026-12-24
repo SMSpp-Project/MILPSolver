@@ -116,6 +116,13 @@ add_test(NAME test_stopped_bounds
          COMMAND test_stopped_bounds
          WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
+# ----- test_safe_bound_rc -------------------------------------------------- #
+
+add_milp_test(test_safe_bound_rc test_safe_bound_rc.cpp)
+add_test(NAME test_safe_bound_rc
+         COMMAND test_safe_bound_rc
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
 # ----- test_free_rows ------------------------------------------------------ #
 
 add_milp_test(test_free_rows test_free_rows.cpp)

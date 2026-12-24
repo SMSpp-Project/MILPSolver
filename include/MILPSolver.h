@@ -478,8 +478,14 @@ class MILPSolver : public CDASolver
    * solution is, up to the rounding of these sums, and it is \f$ - \infty
    * \f$ as soon as a \f$ z_j \neq 0 \f$ points to an infinite bound, which
    * happens on any variable with no bound on one side (integer or not)
-   * unless \f$ z_j \f$ is exactly 0. A finite safe bound replaces the
-   * get_lb() of a minimization (the get_ub() of a maximization) of
+   * unless \f$ z_j \f$ is exactly 0. The bounds \f$ \underline{x} \f$
+   * and \f$ \overline{x} \f$ are those of the Block intersected with the
+   * ones in the solver only [see write_col_bounds()], and z is computed out
+   * of \f$ \pi \f$, the reduced costs of the back-end not being read: the
+   * bound is computed also when they do not fit the OneVarConstraint of the
+   * Block (one pointing to a bound in the solver only, say), for which
+   * write_dual_solution() throws after it has written \f$ \pi \f$. A
+   * finite safe bound replaces the get_lb() of a minimization (the get_ub() of a maximization) of
    * GRBMILPSolver, CPXMILPSolver, HiGHSMILPSolver, SCIPMILPSolver and
    * DAQPMILPSolver, which is how a driver such as BranchAndXSolver bounds a
    * node with it [see MILPRelaxationSolver]. The default is 0, i.e., no
@@ -2403,6 +2409,10 @@ class MILPSolver : public CDASolver
 
  /// the safe bound of the last compute() [see get_safe_bound()]
  double f_safe_bound = std::numeric_limits< double >::quiet_NaN();
+
+ /// whether the last write_dual_solution() has written the duals of the
+ /// rows, which it does before the reduced costs [see check_kkt()]
+ bool f_rows_dual_written = false;
 
  /// bounds of columns in the solver only, intersected with those of the
  /// Block by get_problem_bounds() [see write_col_bounds()]

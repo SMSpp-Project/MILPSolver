@@ -46,6 +46,12 @@ Three testers for the `MILPSolver` module, each registered as a separate
   solving a small LP whose duals are known, and that a new one of each has
   `intThrowReducedCostException` at its default.
 
+- `test_safe_bound_rc` verifies that each `:MILPSolver` that gives a safe
+  bound computes it with `intSafeBound` also when a reduced cost points to
+  a bound with no `OneVarConstraint` (that of the sign of a Variable, or
+  one in the solver only, as a branching writes it), the bound being
+  computed out of the duals of the rows.
+
 - `test_stopped_bounds` verifies that each `:MILPSolver` of the build,
   stopped by its time limit on a continuous problem, gives on the side of
   the optimum it has not proved an infinite or a valid bound, and not zero

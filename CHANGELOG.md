@@ -502,6 +502,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of them (SMS++), which both apply, and `test_quad_modify` checks it on
   every back-end
 
+- with `intSafeBound`, `MILPSolver::compute()` computes the safe bound also
+  when a reduced cost of the back-end points to a bound with no
+  `OneVarConstraint` (that of the sign of a Variable, or one in the solver
+  only, as a branching writes it), for which `write_dual_solution()` throws
+  after it has written the duals of the rows: the bound, which only needs
+  these, was NaN; with `dblKKTTol` such a solution is now checked too,
+  instead of being taken for one whose duals do not fit the Block.
+  `test_safe_bound_rc` (CMake and makefile) checks it
+
 - `MILPSolver`, `MILPRelaxationSolver` and all the `:MILPSolver` of the
   backends keep in view all the `set_par()` and `get_*_par()` of their base,
   by index and by name, which those they redefine hid when the class is the

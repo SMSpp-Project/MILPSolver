@@ -1127,12 +1127,19 @@ double MILPSolver::check_kkt( void )
    }
   }
 
+ // only the multipliers of the rows are read here, z being computed out of
+ // them: reduced costs that do not fit the OneVarConstraint of the Block
+ // (one pointing to a bound in the solver only, say) make
+ // write_dual_solution() throw after it has written those multipliers
+ f_rows_dual_written = false;
  try {
   get_dual_solution( nullptr );
   }
- catch( std::exception & ) {  // the duals do not even fit the Block
-  kkt_residuals[ 1 ] = Inf< double >();
-  return( Inf< double >() );
+ catch( std::exception & ) {
+  if( ! f_rows_dual_written ) {  // the duals do not even fit the Block
+   kkt_residuals[ 1 ] = Inf< double >();
+   return( Inf< double >() );
+   }
   }
 
  // the multipliers of the rows, and z = g - A' pi - - - - - - - - - - - - - -
@@ -5925,6 +5932,8 @@ void MILPSolver::write_dual_solution( const std::vector< double > & pi ,
 				      const std::vector< double > & rc ,
 				      Configuration * solc )
 {
+ f_rows_dual_written = false;
+
  std::unordered_set< const Block * > sel;
  const bool part = selected_Blocks( solc , "MILPSolver::write_dual_solution" ,
                                     sel );
@@ -5976,6 +5985,8 @@ void MILPSolver::write_dual_solution( const std::vector< double > & pi ,
    if( row < pi.size() )
     c->set_dual( - pi[ row ] );
    }
+
+  f_rows_dual_written = true;
   }  // end( ! p.empty() )
 
  // handle reduced costs, if any - - - - - - - - - - - - - - - - - - - - - -
