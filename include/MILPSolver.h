@@ -520,9 +520,10 @@ class MILPSolver : public CDASolver
    * \overline{x} \} \f$, where \f$ f \f$ is the sum of the Function of
    * each Objective times its weight in the problem [see
    * Block::get_objective_weight()] (a maximization is checked as the
-   * minimization of \f$ - f \f$), with \f$ \pi = - y \f$ the multipliers
-   * of the rows,
-   * \f$ y \f$ being their get_dual(), and
+   * minimization of \f$ - f \f$), with \f$ \pi = - \sigma y \f$ the
+   * multipliers of the rows, \f$ y \f$ being their get_dual() and
+   * \f$ \sigma \f$ being 1 for a minimization and -1 for a maximization,
+   * and
    * \f$ z = \nabla f(x) - A^\top \pi \f$ the ones of the bounds, three
    * residuals are measured:
    *

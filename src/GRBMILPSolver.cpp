@@ -1721,9 +1721,10 @@ int GRBMILPSolver::guts_of_compute( void )
    }
   }
 
- // with intFreeWorkspace, an LP optimal or stopped by the cutoff, whose
- // solution is all in X, Pi and RC, does without the workspace of GUROBI
- // until the next solve [see free_workspace()]
+ // with intFreeWorkspace, an LP optimal, whose solution is all in X, Pi and
+ // RC, or stopped by the cutoff, which has no solution information, does
+ // without the workspace of GUROBI until the next solve [see
+ // free_workspace()]
  if( free_ws &&
      ( ( m_status == GRB_OPTIMAL ) || ( m_status == GRB_CUTOFF ) ) &&
      ( ! is_qp ) && ( numquadrows == 0 ) )

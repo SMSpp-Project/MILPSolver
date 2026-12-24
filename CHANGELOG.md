@@ -1096,6 +1096,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `add_columns()`); `scan_group()` has its own brief, and the note on the
   dual information in `GRBMILPSolver` is no longer the Doxygen of
   `has_dual_solution()`
+- the Doxygen of `dblKKTTol` gives the multipliers of the rows as
+  `pi = - sigma y`, with `sigma = -1` for a maximization, as the check
+  computes them, rather than `pi = - y` also for a maximization; the
+  comment of `GRBMILPSolver` on `intFreeWorkspace` says that an LP stopped
+  by `GRB_CUTOFF` has no solution information, as GUROBI documents, rather
+  than its solution being in X, Pi and RC
 
 ## [0.12.0] - 2026-11-16
 
