@@ -51,7 +51,8 @@ Three testers for the `MILPSolver` module, each registered as a separate
   loading it again, its epigraph being in a reserved column, and in one
   with quadratic rows, whose auxiliary columns `CPXMILPSolver` reserves,
   with dynamic quadratic rows added and removed among them, which
-  `CPXMILPSolver` and `GRBMILPSolver` have to change in place, the
+  `CPXMILPSolver`, `GRBMILPSolver` and `SCIPMILPSolver` have to change in
+  place, the
   auxiliary columns of `CPXMILPSolver` being reserved ones left free or
   fake dynamic ones, and with a MIP start once a binary column is there;
   the values, the
@@ -199,10 +200,11 @@ Three testers for the `MILPSolver` module, each registered as a separate
   change of its coefficients, of its right-hand side and of its Variable,
   against the same problem loaded anew, and then with the row dynamic,
   added to the LP of the load, removed and added again, which
-  `CPXMILPSolver` and `GRBMILPSolver` have to do in place; with the row in,
-  a column becomes integer and continuous again, and after each step the
-  value is that of a fresh `:MILPSolver` (with those two, also the basis
-  once the row is out); last, a problem with a ranged quadratic row whose
+  `CPXMILPSolver`, `GRBMILPSolver` and `SCIPMILPSolver` have to do in
+  place; with the row in, a column becomes integer and continuous again,
+  and after each step the value is that of a fresh `:MILPSolver` (with
+  `CPXMILPSolver` and `GRBMILPSolver`, also the basis once the row is out);
+  last, a problem with a ranged quadratic row whose
   left-hand side binds, with and without a linear part, at the load and
   dynamic, which a back-end may refuse but not solve without that side,
   and `GRBMILPSolver` and `SCIPMILPSolver` must solve.

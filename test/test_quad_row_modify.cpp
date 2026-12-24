@@ -19,11 +19,11 @@
  * the load, which is then an LP of value -30: it is added, x_1 is made
  * integer and then continuous again, the row is removed and added again,
  * and after each change the value is compared with that of a fresh Solver
- * of the same problem. CPXMILPSolver and GRBMILPSolver, which add and
- * remove the row in place [see MILPSolver::quad_rows_in_place()], must not
- * have loaded the problem again; CPXMILPSolver has the auxiliary column of
- * the row among the fake dynamic ones [see MILPSolver::add_fake_cols()],
- * GRBMILPSolver none, and
+ * of the same problem. CPXMILPSolver, GRBMILPSolver and SCIPMILPSolver,
+ * which add and remove the row in place [see
+ * MILPSolver::quad_rows_in_place()], must not have loaded the problem
+ * again; CPXMILPSolver has the auxiliary column of the row among the fake
+ * dynamic ones [see MILPSolver::add_fake_cols()], the other two none, and
  * CPXMILPSolver and GRBMILPSolver must have a basis [see get_State()] when
  * the problem is an LP, at the load and once the row is removed, i.e., must
  * have given their solver back an LP.
@@ -182,7 +182,8 @@ static bool fresh_value( const std::string & name , const Data & d ,
 
 static bool in_place( const std::string & name )
 {
- return( ( name == "CPXMILPSolver" ) || ( name == "GRBMILPSolver" ) );
+ return( ( name == "CPXMILPSolver" ) || ( name == "GRBMILPSolver" ) ||
+	 ( name == "SCIPMILPSolver" ) );
  }
 
 /*--------------------------------------------------------------------------*/

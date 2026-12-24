@@ -383,6 +383,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   constraints with it (`GRBdelqconstrs()`). `test_reserved` and
   `test_quad_row_modify` check it
 
+- `SCIPMILPSolver` adds and removes the dynamic quadratic rows, and the
+  rows and columns of a problem with quadratic rows, in place, rather than
+  loading the problem again: a new quadratic row is a quadratic nonlinear
+  constraint of SCIP, as at the load, and the convexity of the problem is
+  checked again at the next solve when one comes or goes.
+  `test_reserved` and `test_quad_row_modify` check it
+
 - `CPXMILPSolver` keeps the auxiliary column v of each quadratic row
   (q x + v <= q_0 with v >= x^T Q x) among the columns it reserves at the
   load, one per quadratic row, after the static ones: the indices of the

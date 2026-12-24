@@ -614,6 +614,14 @@ class SCIPMILPSolver : public MILPRelaxationSolver
 
  int guts_of_compute( void ) override;
 
+ /// the quadratic rows are added and removed in place
+ /** A quadratic row is a quadratic nonlinear constraint of SCIP, one entry
+  * of cons as any row, and adding or removing one, or a row or a column
+  * while there are some, changes nothing else; the convexity of the
+  * problem is checked again at the next solve [see set_assume_convex()]. */
+
+ bool quad_rows_in_place( void ) const override { return( true ); }
+
 /*--------------------------------------------------------------------------*/
  /// gives the back-end the limit out of the estimate of the optimal value
  /** The limit [see MILPSolver::set_objective_limit()] becomes the objective

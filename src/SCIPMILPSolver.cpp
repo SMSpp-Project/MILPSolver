@@ -33,6 +33,7 @@
 #include <functional>
 #include <cstdio>
 #include <cmath>
+#include <cstring>
 #include <iostream>
 #include <map>
 #include <unordered_set>
@@ -1978,10 +1979,11 @@ void SCIPMILPSolver::add_dynamic_constraints(
 
  for( auto * con : rows )
   if( auto f = con->get_function() ;
-      f && ( ! memo_cast< const LinearFunction * >( f ) ) )
+      f && ( ! memo_cast< const LinearFunction * >( f ) ) &&
+      ( ! is_quad_function( f ) ) )
    throw( std::invalid_argument(
-             "SCIPMILPSolver::add_dynamic_constraints: "
-             "the FRowConstraint is not linear" ) );
+             "SCIPMILPSolver::add_dynamic_constraints: the FRowConstraint "
+             "is neither linear nor quadratic" ) );
 
  // call the method of MILPSolver to update the dictionaries (only), for
  // all the rows at once
@@ -1994,19 +1996,36 @@ void SCIPMILPSolver::add_dynamic_constraints(
   SCIP_CALL_ABORT( SCIPfreeTransform( scip ) );
 
  // each row is created with all its coefficients, an empty one if it has
- // no Function, so that cons keeps one entry for each row
+ // no Function, so that cons keeps one entry for each row; a quadratic row
+ // is a quadratic nonlinear constraint, as at the load, unless its
+ // quadratic part is empty
  cons.reserve( cons.size() + rows.size() );
- std::vector< SCIP_VAR * > rvar;
- std::vector< double > rval;
+ std::vector< SCIP_VAR * > rvar , qvar1 , qvar2;
+ std::vector< double > rval , qval;
+ std::vector< int > lind;
  for( auto * con : rows ) {
   rvar.clear();
   rval.clear();
+  qvar1.clear();
+  qvar2.clear();
+  qval.clear();
   if( auto lf = memo_cast< const LinearFunction * >( con->get_function() ) )
    for( auto & el : lf->get_v_var() )
     if( auto idx = index_of_variable( el.first ) ; idx < Inf< int >() ) {
      rvar.push_back( vars[ idx ] );
      rval.push_back( el.second * constraints_weight( el.first , con ) );
      }
+  if( con->get_function() && is_quad_function( con->get_function() ) ) {
+   std::map< mat_indices , double > q;
+   read_quad_row( *con , lind , rval , q );
+   for( auto j : lind )
+    rvar.push_back( vars[ j ] );
+   for( const auto & [ jk , v ] : q ) {
+    qvar1.push_back( vars[ jk.first ] );
+    qvar2.push_back( vars[ jk.second ] );
+    qval.push_back( v );
+    }
+   }
 
   const SCIP_Real con_lhs = con->get_lhs() == -Inf< double >() ?
                             -SCIPinfinity( scip ) : con->get_lhs();
@@ -2020,10 +2039,26 @@ void SCIPMILPSolver::add_dynamic_constraints(
   std::snprintf( name , sizeof( name ) , "%p" , ( const void * ) con );
 
   SCIP_CONS * scip_con = nullptr;
-  SCIP_CALL_ABORT( SCIPcreateConsBasicLinear( scip , & scip_con , name ,
-                                              int( rvar.size() ) ,
-                                              rvar.data() , rval.data() ,
-                                              con_lhs , con_rhs ) );
+  if( qval.empty() )
+   SCIP_CALL_ABORT( SCIPcreateConsBasicLinear( scip , & scip_con , name ,
+                                               int( rvar.size() ) ,
+                                               rvar.data() , rval.data() ,
+                                               con_lhs , con_rhs ) );
+  else {
+   #if SCIP_VERSION < 800
+    SCIP_CALL_ABORT( SCIPcreateConsBasicQuadratic( scip , & scip_con , name ,
+                     int( rvar.size() ) , rvar.data() , rval.data() ,
+                     int( qval.size() ) , qvar1.data() , qvar2.data() ,
+                     qval.data() , con_lhs , con_rhs ) );
+   #else
+    SCIP_CALL_ABORT( SCIPcreateConsBasicQuadraticNonlinear( scip ,
+                     & scip_con , name ,
+                     int( rvar.size() ) , rvar.data() , rval.data() ,
+                     int( qval.size() ) , qvar1.data() , qvar2.data() ,
+                     qval.data() , con_lhs , con_rhs ) );
+   #endif
+   f_check_convex = true;  // the problem may no longer be convex
+   }
   SCIP_CALL_ABORT( SCIPaddCons( scip , scip_con ) );
   cons.push_back( scip_con );
   SCIP_CALL_ABORT( SCIPreleaseCons( scip , & scip_con ) );
@@ -2139,9 +2174,15 @@ void SCIPMILPSolver::remove_dynamic_constraints(
  if( SCIPisTransformed( scip ) )
   SCIP_CALL_ABORT( SCIPfreeTransform( scip ) );
 
- // SCIP deletes one constraint at a time, cons is compacted once
- for( auto i : del )
+ // SCIP deletes one constraint at a time, cons is compacted once; once a
+ // quadratic row is gone the problem may be convex [see
+ // set_assume_convex()]
+ for( auto i : del ) {
+  if( std::strcmp( SCIPconshdlrGetName( SCIPconsGetHdlr( cons[ i ] ) ) ,
+                   "linear" ) )
+   f_check_convex = true;
   SCIP_CALL_ABORT( SCIPdelCons( scip , cons[ i ] ) );
+  }
  erase_sorted( cons , del );
 
  // call the method of MILPSolver to update the dictionaries (only)
