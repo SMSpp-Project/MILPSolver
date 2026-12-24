@@ -21,7 +21,7 @@
  * and after each change the value is compared with that of a fresh Solver
  * of the same problem. CPXMILPSolver, GRBMILPSolver, MOSEKMILPSolver and
  * SCIPMILPSolver, which add and remove the row in place [see
- * MILPSolver::quad_rows_in_place()], must not have loaded the problem
+ * MILPSolver::takes_quad_rows()], must not have loaded the problem
  * again; CPXMILPSolver has the auxiliary column of the row among the fake
  * dynamic ones [see MILPSolver::add_fake_cols()], the others none, and
  * CPXMILPSolver and GRBMILPSolver must have a basis [see get_State()] when
@@ -50,9 +50,14 @@
  * removed, and then solve it again, of value 5: the Modification of the
  * removal must not reach the problem loaded again without the row.
  *
- * Each other :MILPSolver of the build, which does not take quadratic rows,
- * must refuse the problem of the file comment, by an exception, and refuse
- * it again, with the same one, at the next compute().
+ * Each other :MILPSolver of the build, which does not take quadratic rows
+ * [see MILPSolver::takes_quad_rows()], must refuse the problem of the file
+ * comment, by an exception, and refuse it again, with the same one, at the
+ * next compute(). Then it solves min - x_1 - x_2 with x in [ 0 , 10 ], of
+ * value - 20; the dynamic row x_1^2 + x_2^2 <= 4 is added, and compute()
+ * must throw std::invalid_argument with the message of the load, and refuse
+ * the problem at the next compute(), until the row is removed, after which
+ * the value is - 20 again; one that does not solve the LP is skipped.
  *
  * Each :MILPSolver among CPXMILPSolver, GRBMILPSolver, MOSEKMILPSolver and
  * SCIPMILPSolver, the ones that take quadratic rows, that is not in the
@@ -521,6 +526,123 @@ static int load_refusal( const std::string & name )
  }
 
 /*--------------------------------------------------------------------------*/
+/// a dynamic quadratic row added to an LP of :MILPSolver \p name, which
+/// does not take quadratic rows
+
+static int refusal( const std::string & name )
+{
+ // min - x_1 - x_2 with x in [ 0 , 10 ]: - 20
+ auto block = new AbstractBlock;
+ auto x = new std::vector< ColVariable >( 2 );
+ block->add_static_variable( * x , "x" );
+ auto & box = * new std::vector< BoxConstraint >( 2 );
+ for( int i = 0 ; i < 2 ; ++i ) {
+  box[ i ].set_variable( & ( * x )[ i ] );
+  box[ i ].set_lhs( 0 );
+  box[ i ].set_rhs( 10 );
+  }
+ block->add_static_constraint( box , "box" );
+ auto dr = new std::list< FRowConstraint >();
+ block->add_dynamic_constraint( * dr , "row" );
+ auto obj = new FRealObjective( block , new LinearFunction(
+	     { { & ( * x )[ 0 ] , -1.0 } , { & ( * x )[ 1 ] , -1.0 } } ) );
+ obj->set_sense( Objective::eMin , eNoMod );
+ block->set_objective( obj , eNoMod );
+
+ // a back-end that does not solve the LP, or not this one, is skipped
+ auto s = Solver::new_Solver( name );
+ s->set_par( Solver::intLogVerb , 0 );
+ double v0 = 0;
+ bool lp0 = false;
+ try {
+  block->register_Solver( s );
+  lp0 = solve( s , v0 ) && ( std::abs( v0 + 20 ) <= 1e-3 * 20 );
+  }
+ catch( std::exception & ) {}
+ if( ! lp0 ) {
+  std::cout << name << ": does not solve the LP, skipped" << std::endl;
+  try {
+   block->unregister_Solver( s );
+   }
+  catch( std::exception & ) {}
+  delete s;
+  delete block;
+  return( 0 );
+  }
+
+ int failures = 0;
+ auto check = [ & ]( const std::string & step , bool ok ) {
+  std::cout << name << ", " << step << ( ok ? " -> OK" : " -> KO" )
+	    << std::endl;
+  if( ! ok )
+   ++failures;
+  };
+ auto lp = [ & ]( const std::string & step ) {
+  double value = 0;
+  const bool ok = solve( s , value ) &&
+		  ( std::abs( value + 20 ) <= 1e-3 * 20 );
+  check( step + ": " + std::to_string( value ) , ok );
+  };
+ auto what = []( Solver * t ) {
+  try {
+   t->compute();
+   }
+  catch( std::exception & e ) {
+   return( std::string( e.what() ) );
+   }
+  return( std::string() );
+  };
+ // x_1^2 + x_2^2 <= 4 is added: the Modification is refused with the
+ // message of the load
+ std::list< FRowConstraint > more( 1 );
+ more.front().set_function( new DQuadFunction( DQuadFunction::v_coeff_triple{
+	     { & ( * x )[ 0 ] , 0.0 , 1.0 } , { & ( * x )[ 1 ] , 0.0 , 1.0 } } ) );
+ more.front().set_lhs( - Inf< double >() );
+ more.front().set_rhs( 4 );
+ block->add_dynamic_constraints( * dr , more );
+ bool refused = false;
+ std::string why;
+ try {
+  s->compute();
+  }
+ catch( std::invalid_argument & e ) {
+  refused = true;
+  why = e.what();
+  }
+ catch( std::exception & e ) {
+  why = e.what();
+  }
+ // a back-end that loads the problem when attached may refuse it there
+ auto fresh = Solver::new_Solver( name );
+ fresh->set_par( Solver::intLogVerb , 0 );
+ std::string load;
+ try {
+  block->register_Solver( fresh );
+  load = what( fresh );
+  }
+ catch( std::exception & e ) {
+  load = e.what();
+  }
+ try {
+  block->unregister_Solver( fresh );
+  }
+ catch( std::exception & ) {}
+ delete fresh;
+ check( "quadratic row added: \"" + why + "\"" ,
+	refused && ( ! why.empty() ) && ( why == load ) );
+
+ // and so is the problem, until the row is removed
+ check( "refused again: \"" + what( s ) + "\"" , ! what( s ).empty() );
+ block->remove_dynamic_constraint( * dr , dr->begin() );
+ lp( "row removed" );
+
+ block->unregister_Solver( s );
+ delete s;
+ delete block;
+ return( failures );
+ }
+
+/*--------------------------------------------------------------------------*/
 
 int main( void )
 {
@@ -594,7 +716,7 @@ int main( void )
 	"HPIPMMILPSolver" , "PERMONMILPSolver" , "PIPSMILPSolver" ,
 	"FASTQPAMILPSolver" } )
   if( Solver::has_Solver( name ) )
-   failures += load_refusal( name );
+   failures += load_refusal( name ) + refusal( name );
 
  return( failures ? 1 : 0 );
  }

@@ -173,9 +173,7 @@ void PIPSMILPSolver::load_problem( void )
  MILPSolver::load_problem();
 
  if( numquadrows > 0 )
-  refuse< std::runtime_error >( "PIPSMILPSolver::load_problem: PIPS-IPM++ "
-				"cannot solve quadratically constrained "
-				"models" );
+  refuse< std::runtime_error >( quad_rows_refusal() );
 
  if( int_vars > 0 )
   refuse< std::runtime_error >( "PIPSMILPSolver::load_problem: only "

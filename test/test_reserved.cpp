@@ -32,7 +32,7 @@
  * v^2 <= 100, slack. A bound, a cost, a coefficient and a side are changed
  * in place, and a continuous dynamic column y_1 is added in the first linear
  * row. Then dynamic quadratic rows come and go [see
- * MILPSolver::quad_rows_in_place()]: w + v^2 <= 100 is removed; u + w^2 <= 4
+ * MILPSolver::takes_quad_rows()]: w + v^2 <= 100 is removed; u + w^2 <= 4
  * is added (u = 4 with dual 2); x^2 + y^2 + x y <= 1 (a QuadFunction with no
  * linear part, x = y = - 1 / sqrt( 3 )) and t + v^2 <= 50 (slack) are added
  * together; z + t^2 <= 3 is added (z = 3 / 4, t = 3 / 2); a column y_3 with

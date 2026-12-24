@@ -156,8 +156,7 @@ void PIQPMILPSolver::load_problem( void )
  free_solver();
 
  if( numquadrows > 0 )
-  refuse( "PIQPMILPSolver::load_problem: "
-	  "quadratic constraints are not supported" );
+  refuse( quad_rows_refusal() );
 
  if( ( int_vars > 0 ) && ( relax_int_vars == 0 ) )
   refuse( "PIQPMILPSolver::load_problem: integer "

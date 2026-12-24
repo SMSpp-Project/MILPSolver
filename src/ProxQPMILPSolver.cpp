@@ -139,8 +139,7 @@ void ProxQPMILPSolver::load_problem( void )
  d_ws_backend = ws_backend;
 
  if( numquadrows > 0 )
-  refuse( "ProxQPMILPSolver::load_problem: "
-	  "quadratic constraints are not supported" );
+  refuse( quad_rows_refusal() );
 
  if( ( int_vars > 0 ) && ( relax_int_vars == 0 ) )
   refuse( "ProxQPMILPSolver::load_problem: integer "

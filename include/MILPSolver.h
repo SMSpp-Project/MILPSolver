@@ -1745,7 +1745,9 @@ class MILPSolver : public CDASolver
  /// refuses the problem being loaded, throwing E( what )
  /** To be called by load_problem() of a derived class on a problem that its
   * engine does not take (e.g., quadratic rows, or integer Variable that are
-  * not relaxed): the next compute() loads the problem again, rather than
+  * not relaxed), or on a Modification that makes the problem one of these
+  * (e.g., a quadratic row added [see takes_quad_rows()]): the next
+  * compute() loads the problem again, rather than
   * solving what had been loaded of it, so that it is refused again unless
   * something (a Modification, or a parameter such as intRelaxIntVars) has
   * made it acceptable since; that load reads the Block as it is, and the
@@ -2829,17 +2831,29 @@ class MILPSolver : public CDASolver
   return( false );
   }
 
- /// whether the back-end changes the quadratic rows in place
- /** If this returns false, as it does here, the problem is loaded again
-  * whole when a row whose Function is a DQuadFunction or a QuadFunction
-  * [see is_quad_function()] is added or removed, and when any row or column
-  * is added or removed while such rows are there. If it returns true, all
-  * these go to add_dynamic_constraints(), remove_dynamic_constraints(),
+ /// whether the back-end takes quadratic rows
+ /** A back-end that takes the rows whose Function is a DQuadFunction or a
+  * QuadFunction [see is_quad_function()] adds and removes them in place:
+  * these rows, and the rows and columns added or removed while there are
+  * some, go to add_dynamic_constraints(), remove_dynamic_constraints(),
   * add_dynamic_variables() and remove_dynamic_variables(), and numquadrows
   * counts the quadratic rows added and removed, before the call for the
-  * added ones and after it for the removed ones. */
+  * added ones and after it for the removed ones. One that does not, as
+  * here, refuses a problem with quadratic rows at the load, and refuses it
+  * with std::invalid_argument and the same message [see refuse() and
+  * quad_rows_refusal()] when one is added, the next compute() loading the
+  * problem again and refusing it until the row is removed. */
 
- virtual bool quad_rows_in_place( void ) const { return( false ); }
+ virtual bool takes_quad_rows( void ) const { return( false ); }
+
+ /// why a back-end that does not take quadratic rows refuses them
+ /** The message of the refusal by load_problem(), and of the exception
+  * thrown when a quadratic row is added [see takes_quad_rows()]. */
+
+ [[nodiscard]] virtual std::string quad_rows_refusal( void ) const {
+  return( classname() + "::load_problem: quadratic constraints are not "
+          "supported" );
+  }
 
  /// whether \p f makes a quadratic row, i.e., is a (D)QuadFunction
  /** These are the rows counted in numquadrows, also when their quadratic

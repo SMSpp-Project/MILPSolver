@@ -512,12 +512,12 @@ class MOSEKMILPSolver : public MILPRelaxationSolver {
   return( true );
   }
 
- /// the quadratic rows are added and removed in place
+ /// the quadratic rows are taken, and added and removed in place
  /** A quadratic row is a row of the task with its quadratic part
   * (MSK_putqconk()), and adding or removing one, or a row or a column while
   * there are some, changes nothing else; a quadratic row is refused while
   * there are ConeConstraint, as at the load [see load_problem()]. */
- bool quad_rows_in_place( void ) const override { return( true ); }
+ bool takes_quad_rows( void ) const override { return( true ); }
 
  /// handles a bound (OneVarConstraint) Modification
  void bound_modification( const OneVarConstraintMod * mod ) override;

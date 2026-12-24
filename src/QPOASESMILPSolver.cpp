@@ -107,8 +107,7 @@ void QPOASESMILPSolver::load_problem( void )
  d_qp_solved = qp_solved;
 
  if( numquadrows > 0 )
-  refuse( "QPOASESMILPSolver::load_problem: "
-	  "quadratic constraints are not supported" );
+  refuse( quad_rows_refusal() );
 
  if( ( int_vars > 0 ) && ( relax_int_vars == 0 ) )
   refuse( "QPOASESMILPSolver::load_problem: integer "

@@ -281,8 +281,7 @@ void PERMONMILPSolver::load_problem( void )
  d_x = std::move( x );
 
  if( numquadrows > 0 )
-  refuse( "PERMONMILPSolver::load_problem: "
-	  "quadratic constraints are not supported" );
+  refuse( quad_rows_refusal() );
 
  if( ( int_vars > 0 ) && ( relax_int_vars == 0 ) )
   refuse( "PERMONMILPSolver::load_problem: integer "

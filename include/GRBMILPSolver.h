@@ -1320,11 +1320,11 @@ void add_mip_starts(
                                      i ) - grb_qrows.begin() ) );
   }
 
- /// the quadratic rows are added and removed in place
+ /// the quadratic rows are taken, and added and removed in place
  /** A quadratic row is a quadratic constraint of GUROBI, with no column of
   * its own [see grb_add_qrow()]: adding or removing one, or a row or a
   * column while there are some, changes nothing else. */
- bool quad_rows_in_place( void ) const override { return( true ); }
+ bool takes_quad_rows( void ) const override { return( true ); }
 
  /// \p x, of the columns of MILPSolver, out of \p xg, of those of GUROBI
  /** These are the columns of MILPSolver with the slacks of the ranged rows

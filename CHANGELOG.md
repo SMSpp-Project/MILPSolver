@@ -375,6 +375,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that of the linear row it had; a change of a quadratic row loads the
   problem again as before
 
+- `MILPSolver` no longer loads the problem again when a quadratic row is
+  added or removed, or a row or a column while there are some: the new
+  protected virtual `takes_quad_rows()` says whether a back-end takes
+  quadratic rows, and those that do (`CPXMILPSolver`, `GRBMILPSolver`,
+  `MOSEKMILPSolver` and `SCIPMILPSolver`) add and remove them in place,
+  while the others refuse a quadratic row when it is added [see
+  `refuse()`], throwing `std::invalid_argument` with the message of their
+  `load_problem()`, which the new protected virtual `quad_rows_refusal()`
+  gives. `test_quad_row_modify` checks it
+
 - `GRBMILPSolver` adds and removes the dynamic quadratic rows, and the
   rows and columns of a problem with quadratic rows, in place, rather than
   loading the problem again: a new quadratic row is one quadratic
@@ -410,13 +420,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   loading the problem again: the auxiliary column v of a new quadratic row
   with a linear part is a reserved one left free (by a quadratic row with
   no linear part at the load, or by a dynamic quadratic row of the load
-  since removed), or else a fake dynamic one, which goes with its row. The
-  new protected virtual `MILPSolver::quad_rows_in_place()` says whether a
-  back-end does so (false by default, the other back-ends loading the
-  problem again as before), `MILPSolver` keeps `numquadrows` right through
-  the rows added and removed, and `read_quad_row()` gives the data of a
-  quadratic row in the indices of the problem. `test_reserved` and
-  `test_quad_row_modify` check it
+  since removed), or else a fake dynamic one, which goes with its row.
+  `MILPSolver` keeps `numquadrows` right through the rows added and
+  removed, and `read_quad_row()` gives the data of a quadratic row in the
+  indices of the problem. `test_reserved` and `test_quad_row_modify` check
+  it
 
 - `CPXMILPSolver` sets the type of the problem of CPLEX when quadratic rows
   come or go in place as the load would: back to LP or MILP (QP or MIQP

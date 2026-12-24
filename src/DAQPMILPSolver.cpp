@@ -113,8 +113,7 @@ void DAQPMILPSolver::load_problem( void )
 
  if( numquadrows > 0 ) {
   free_workspace();
-  refuse( "DAQPMILPSolver::load_problem: "
-	  "quadratic constraints are not supported" );
+  refuse( quad_rows_refusal() );
   }
 
  if( ( int_vars > 0 ) && ( relax_int_vars == 0 ) ) {

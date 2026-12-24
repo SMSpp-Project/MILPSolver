@@ -212,7 +212,8 @@ Three testers for the `MILPSolver` module, each registered as a separate
   to a problem with a cone, and the problem until the row is removed, and
   then solve it again right; each other `:MILPSolver` of the build must
   refuse the problem with a quadratic row, and refuse it again at the next
-  `compute()`.
+  `compute()`, and refuse a quadratic row added to an LP when it is added,
+  with the same message, until the row is removed.
 
 - `test_fail_feas` verifies that a `:MILPSolver` whose solver ends a MIP
   with a solution and no accuracy promise answers `kLowPrecision` with that

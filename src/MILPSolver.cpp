@@ -3866,10 +3866,8 @@ bool MILPSolver::batch_leaf( const Modification * mod )
 
 bool MILPSolver::batch_rows( const Modification * mod )
 {
- // with quadratic rows the problem is loaded again, unless the back-end
- // changes them in place [see quad_rows_in_place()]
  auto tmod = memo_cast< const BlockModAdd< FRowConstraint > * >( mod );
- if( ( ! tmod ) || ( numquadrows && ( ! quad_rows_in_place() ) ) )
+ if( ! tmod )
   return( false );
 
  // a row that is not linear goes on its own [see dynamic_modification()]
@@ -4539,21 +4537,17 @@ void MILPSolver::dynamic_modification( const BlockModAD * mod )
 {
  if( auto tmod = memo_cast< const BlockModAdd< FRowConstraint > * >( mod
 									) ) {
-  // most back-ends add only linear rows to a loaded problem, and only to
-  // one with no quadratic row, while loading it reads them all [see
-  // load_problem()]; those that change the quadratic rows in place [see
-  // quad_rows_in_place()] add these too
-  const bool qip = quad_rows_in_place();
-  if( numquadrows && ( ! qip ) ) {
-   f_reset = true;
-   return;
-   }
+  // a back-end that takes quadratic rows [see takes_quad_rows()] adds them
+  // in place, one that does not refuses them as its load_problem() does;
+  // a row of any other Function makes the problem be loaded again
   int nquad = 0;
   for( auto * i : tmod->added() ) {
    auto f = i->get_function();
    if( memo_cast< const LinearFunction * >( f ) )
     continue;
-   if( qip && is_quad_function( f ) ) {
+   if( is_quad_function( f ) ) {
+    if( ! takes_quad_rows() )
+     refuse( quad_rows_refusal() );
     ++nquad;
     continue;
     }
@@ -4607,14 +4601,6 @@ void MILPSolver::dynamic_modification( const BlockModAD * mod )
 
  if( auto tmod = memo_cast< const BlockModRmv< FRowConstraint > * >( mod
 									) ) {
-  // as above, a problem with quadratic rows is loaded again, unless the
-  // back-end changes them in place
-  if( numquadrows && ( ! quad_rows_in_place() ) ) {
-   for( const auto & i : tmod->removed() )
-    erase_from_cut_pool( & i );
-   f_reset = true;
-   return;
-   }
   std::vector< const FRowConstraint * > rows;
   rows.reserve( tmod->removed().size() );
   int nquad = 0;
@@ -4627,14 +4613,6 @@ void MILPSolver::dynamic_modification( const BlockModAD * mod )
 
   remove_dynamic_constraints( rows );
   numquadrows -= nquad;
-  return;
-  }
-
- // and so is it if columns come or go
- if( numquadrows && ( ! quad_rows_in_place() ) &&
-     ( memo_cast< const BlockModAdd< ColVariable > * >( mod ) ||
-       memo_cast< const BlockModRmv< ColVariable > * >( mod ) ) ) {
-  f_reset = true;
   return;
   }
 
@@ -6065,7 +6043,7 @@ void MILPSolver::check_status( void )
  }
 
  // the quadratic rows, counted as load_problem() counts them, which those
- // added and removed in place [see quad_rows_in_place()] must have kept
+ // added and removed in place [see takes_quad_rows()] must have kept
  int nq = 0;
  for( auto qb : v_BFS )
   for( auto groups : { & qb->get_static_constraint_groups() ,

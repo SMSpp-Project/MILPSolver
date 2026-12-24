@@ -411,6 +411,12 @@ class PIPSMILPSolver : public MILPRelaxationSolver
   * all handled by MILPSolver::compute(). */
  int guts_of_compute( void ) override;
 
+ /// why PIPS-IPM++ refuses quadratic rows [see load_problem()]
+ [[nodiscard]] std::string quad_rows_refusal( void ) const override {
+  return( "PIPSMILPSolver::load_problem: PIPS-IPM++ cannot solve "
+          "quadratically constrained models" );
+  }
+
  /// applies the total thread budget to this rank after MPI initialization
  void apply_thread_budget( void ) const;
 

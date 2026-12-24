@@ -2346,12 +2346,10 @@ void MOSEKMILPSolver::add_dynamic_constraints(
              "MOSEKMILPSolver::add_dynamic_constraints: the FRowConstraint "
              "is neither linear nor quadratic" ) );
   // refused as at the load, which the next compute() does again
-  if( ( ! lf ) && ( ! v_cone.empty() ) ) {
-   f_reset = true;
-   throw( std::invalid_argument( "MOSEKMILPSolver::add_dynamic_constraints:"
-    " quadratic rows together with ConeConstraint are not supported by "
-    "MOSEK, use the cone form of the Block" ) );
-   }
+  if( ( ! lf ) && ( ! v_cone.empty() ) )
+   refuse( "MOSEKMILPSolver::add_dynamic_constraints: quadratic rows "
+	   "together with ConeConstraint are not supported by MOSEK, use the "
+	   "cone form of the Block" );
 
   ptrb.push_back( index.size() );
   if( lf )

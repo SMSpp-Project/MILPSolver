@@ -150,8 +150,7 @@ void FASTQPAMILPSolver::load_problem( void )
  MILPSolver::load_problem();
 
  if( numquadrows > 0 )
-  refuse( "FASTQPAMILPSolver::load_problem: "
-	  "quadratic constraints are not supported" );
+  refuse( quad_rows_refusal() );
 
  f_dirty = true;
  f_prep = false;

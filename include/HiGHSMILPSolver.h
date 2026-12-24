@@ -735,6 +735,11 @@ void add_mip_starts(
 /*-------------------- PROTECTED METHODS OF THE CLASS ----------------------*/
 /*--------------------------------------------------------------------------*/
 
+ /// why HiGHS refuses quadratic rows [see load_problem()]
+ [[nodiscard]] std::string quad_rows_refusal( void ) const override {
+  return( "HiGHS cannot solve QCP models" );
+  }
+
  /// HiGHS back-end solve, called by MILPSolver::compute()
  /** Performs the actual HiGHS optimisation. Locking, Modification
   * processing and the LP cut-separation loop (intRelaxIntVars == 2) are

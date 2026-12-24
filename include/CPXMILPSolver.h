@@ -632,11 +632,11 @@ class CPXMILPSolver : public MILPRelaxationSolver {
   return( std::make_pair( numquadrows , 0 ) );
   }
 
- /// the quadratic rows are added and removed in place
+ /// the quadratic rows are taken, and added and removed in place
  /** A new quadratic row with a linear part takes for its \f$ v \f$ a
   * reserved column that is free [see cpx_free_aux], or else a fake dynamic
   * one [see MILPSolver::add_fake_cols()], which goes with the row. */
- bool quad_rows_in_place( void ) const override { return( true ); }
+ bool takes_quad_rows( void ) const override { return( true ); }
 
  /// CPLEX back-end solve, called by MILPSolver::compute()
  /** Performs the actual CPLEX optimisation. Locking, Modification

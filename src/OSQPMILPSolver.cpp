@@ -154,8 +154,7 @@ void OSQPMILPSolver::load_problem( void )
  d_reloading = false;
 
  if( numquadrows > 0 )
-  refuse( "OSQPMILPSolver::load_problem: "
-	  "quadratic constraints are not supported" );
+  refuse( quad_rows_refusal() );
 
  if( ( int_vars > 0 ) && ( relax_int_vars == 0 ) )
   refuse( "OSQPMILPSolver::load_problem: integer "
