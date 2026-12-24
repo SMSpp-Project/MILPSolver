@@ -608,6 +608,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `CPXMILPSolver` solves again on one thread a problem whose threads
+  CPLEX cannot create (`CPXERR_THREAD_FAILED`, the process or its user at
+  its limit of threads or of address space, as on a machine under heavy
+  load), restoring `CPXPARAM_Threads` afterwards
+  (`solve_or_one_thread()`, around `CPXmipopt()`, `CPXlpopt()`,
+  `CPXqpopt()` and `CPXbaropt()`): `compute()` returned `kError` +
+  `CPXERR_THREAD_FAILED`, i.e., 1252, which reads as
+  `CPXERR_NEED_OPT_SOLN`, at every solve for as long as the limit held, as
+  in `batch-weight` (tests) on a loaded machine. `test_thread_limit`
+  solves a QP with the limit on the processes of the user at 1
+
 - A relaxed `OneVarConstraint` is no longer a bound of the problem in any
   `:MILPSolver`: the bounds of its column are those of the `ColVariable`
   intersected with the ones of the other `OneVarConstraint` on it that are

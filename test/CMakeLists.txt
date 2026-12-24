@@ -257,6 +257,17 @@ add_test(NAME test_lock_params
          COMMAND test_lock_params
          WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
+# ----- test_thread_limit --------------------------------------------------- #
+
+# The limit on the threads of a process is a POSIX one [see
+# test_thread_limit.cpp].
+if (UNIX)
+    add_milp_test(test_thread_limit test_thread_limit.cpp)
+    add_test(NAME test_thread_limit
+             COMMAND test_thread_limit
+             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+endif ()
+
 # ----- test_cpx_api -------------------------------------------------------- #
 
 # The lists of CPXMILPSolverAPI.h against the header of CPLEX, where it is

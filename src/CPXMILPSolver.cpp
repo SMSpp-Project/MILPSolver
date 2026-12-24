@@ -654,7 +654,9 @@ int CPXMILPSolver::guts_of_compute( void )
     }
 
   if( int status = timed( ePhaseSolve , [ this ] {
-				 return( CPXmipopt( env , lp ) ); } ) ) {
+	return( solve_or_one_thread( [ this ] {
+				      return( CPXmipopt( env , lp ) ); } ) );
+	} ) ) {
    if( status == CPXERR_SUBPROB_SOLVE )
     sol_status = decode_lqp_status( CPXgetsubstat( env , lp ) );
    else
@@ -682,7 +684,9 @@ int CPXMILPSolver::guts_of_compute( void )
  restore_basis();
  const bool lp_cutoff = set_lp_cutoff();
  const int status = timed( ePhaseSolve , [ & ] {
-			     return( optimize_ipm_fallback( is_qp ) ); } );
+	return( solve_or_one_thread( [ & ] {
+				      return( optimize_ipm_fallback( is_qp ) );
+				      } ) ); } );
  if( lp_cutoff )
   reset_lp_cutoff();
 
@@ -710,7 +714,9 @@ int CPXMILPSolver::guts_of_compute( void )
   CPXgetintparam( env , CPXPARAM_Advance , & advance );
   CPXsetintparam( env , CPXPARAM_Advance , 0 );
   const int status2 = timed( ePhaseSolve , [ & ] {
-			      return( optimize_ipm_fallback( is_qp ) ); } );
+	return( solve_or_one_thread( [ & ] {
+				      return( optimize_ipm_fallback( is_qp ) );
+				      } ) ); } );
   CPXsetintparam( env , CPXPARAM_Advance , advance );
   if( status2 ) {
    sol_status = decode_cpx_error( status2 );
@@ -796,6 +802,27 @@ int CPXMILPSolver::optimize_ipm_fallback( bool is_qp )
 
  return( CPXbaropt( env , lp ) );
  }
+
+/*--------------------------------------------------------------------------*/
+
+int CPXMILPSolver::solve_or_one_thread(
+                               const std::function< int( void ) > & solve )
+{
+ const int status = solve();
+ if( status != CPXERR_THREAD_FAILED )
+  return( status );
+
+ int threads = 0;
+ if( CPXgetintparam( env , CPXPARAM_Threads , & threads ) ||
+     ( threads == 1 ) ||
+     CPXsetintparam( env , CPXPARAM_Threads , 1 ) )
+  return( status );
+
+ const int status1 = solve();
+ CPXsetintparam( env , CPXPARAM_Threads , threads );
+ return( status1 );
+
+ }  // end( CPXMILPSolver::solve_or_one_thread )
 
 /*--------------------------------------------------------------------------*/
 

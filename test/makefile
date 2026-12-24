@@ -18,8 +18,8 @@ NAMES = test_batch_fix test_cone test_cutoff_status test_cuts test_daqp_reuse \
 	test_ipm_free_rows test_optimal_infeasible test_partial_solution \
 	test_qcp_dual test_qp test_quad_modify test_quad_row_modify \
 	test_reduced_costs test_reserved test_rounding \
-	test_safe_bound_rc test_stopped_bounds test_value_estimate \
-	test_variable_op
+	test_safe_bound_rc test_stopped_bounds test_thread_limit \
+	test_value_estimate test_variable_op
 
 # GRBMILPSolver opening Gurobi when it is used [see test_grb_runtime.cpp],
 # and CPXMILPSolver opening CPLEX [see test_cpx_runtime.cpp]
@@ -196,6 +196,9 @@ $(DIR)/test_safe_bound_rc: $(MOBJ) $(DIR)/test_safe_bound_rc.o
 
 $(DIR)/test_stopped_bounds: $(MOBJ) $(DIR)/test_stopped_bounds.o
 	$(CC) -o $@ $(DIR)/test_stopped_bounds.o $(MOBJ) $(MLIB) $(SW)
+
+$(DIR)/test_thread_limit: $(MOBJ) $(DIR)/test_thread_limit.o
+	$(CC) -o $@ $(DIR)/test_thread_limit.o $(MOBJ) $(MLIB) $(SW)
 
 $(DIR)/test_grb_runtime: $(MOBJ) $(DIR)/test_grb_runtime.o
 	$(CC) -o $@ $(DIR)/test_grb_runtime.o $(MOBJ) $(MLIB) $(SW)

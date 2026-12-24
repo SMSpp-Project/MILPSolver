@@ -39,6 +39,7 @@
 /*------------------------------ INCLUDES ----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
+#include <functional>
 #include <unordered_set>
 
 #include "MILPRelaxationSolver.h"
@@ -361,7 +362,8 @@ class CPXMILPSolver : public MILPRelaxationSolver {
   * parameters supported by Cplex:
   *
   * - intMaxThread: maps to CPXPARAM_Threads. The current and default values
-  *   are read from CPLEX.
+  *   are read from CPLEX. A solve whose threads CPLEX cannot create is run
+  *   again on one thread [see solve_or_one_thread()].
   *
   * - intCutSepPar [0]: coded bit-wise, indicate if and when separation of
   *                     either user cuts or lazy constraints is performed:
@@ -1143,6 +1145,22 @@ class CPXMILPSolver : public MILPRelaxationSolver {
   * error code. */
 
  int optimize_ipm_fallback( bool is_qp );
+
+ /// runs an optimizer of CPLEX, again on one thread if it cannot start its
+ /// threads
+ /** Calls \p solve, which runs an optimizer of CPLEX and returns its error
+  * code. CPLEX gives CPXERR_THREAD_FAILED when it cannot create the
+  * threads it asks for, i.e., when the process or its user is at the limit
+  * of the threads or of the address space, as it happens on a machine
+  * under heavy load; then, unless CPXPARAM_Threads is 1 already, \p solve
+  * is called again with CPXPARAM_Threads = 1, which needs no thread but
+  * the calling one, and the parameter is restored afterwards. Without the
+  * second call the error would come back at every solve for as long as
+  * the limit is reached, and compute() would return kError +
+  * CPXERR_THREAD_FAILED each time. Returns the error code of the last
+  * call. */
+
+ int solve_or_one_thread( const std::function< int( void ) > & solve );
 
  /// appends to the kept basis, if any, k rows and the given columns
  /** A row is basic, a column is at its lower bound, or at its upper one if
