@@ -19,11 +19,11 @@
  * the load, which is then an LP of value -30: it is added, x_1 is made
  * integer and then continuous again, the row is removed and added again,
  * and after each change the value is compared with that of a fresh Solver
- * of the same problem. CPXMILPSolver, GRBMILPSolver and SCIPMILPSolver,
- * which add and remove the row in place [see
+ * of the same problem. CPXMILPSolver, GRBMILPSolver, MOSEKMILPSolver and
+ * SCIPMILPSolver, which add and remove the row in place [see
  * MILPSolver::quad_rows_in_place()], must not have loaded the problem
  * again; CPXMILPSolver has the auxiliary column of the row among the fake
- * dynamic ones [see MILPSolver::add_fake_cols()], the other two none, and
+ * dynamic ones [see MILPSolver::add_fake_cols()], the others none, and
  * CPXMILPSolver and GRBMILPSolver must have a basis [see get_State()] when
  * the problem is an LP, at the load and once the row is removed, i.e., must
  * have given their solver back an LP.
@@ -44,7 +44,7 @@
  *
  * Last, MOSEKMILPSolver, on min t with t >= || ( x_1 , x_2 ) || (a
  * SOConeConstraint) and x_1 = 3, x_2 = 4, must refuse the dynamic
- * quadratic row x_1^2 <= 10 once it is added, throwing
+ * quadratic row x_1^2 <= 10 when it is added, throwing
  * std::invalid_argument, as it refuses a problem with quadratic rows and
  * ConeConstraint at the load, then refuse the problem until the row is
  * removed, and then solve it again, of value 5: the Modification of the
@@ -193,7 +193,7 @@ static bool fresh_value( const std::string & name , const Data & d ,
 static bool in_place( const std::string & name )
 {
  return( ( name == "CPXMILPSolver" ) || ( name == "GRBMILPSolver" ) ||
-	 ( name == "SCIPMILPSolver" ) );
+	 ( name == "MOSEKMILPSolver" ) || ( name == "SCIPMILPSolver" ) );
  }
 
 /*--------------------------------------------------------------------------*/

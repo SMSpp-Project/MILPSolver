@@ -45,8 +45,9 @@
  * as above, the duals of all the rows included when the problem is
  * continuous; with y_2, the solution of the fresh copy is given as a MIP
  * start [see MILPSolver::add_mip_starts()] before the solve. CPXMILPSolver,
- * GRBMILPSolver and SCIPMILPSolver must never load the problem again, and
- * the last two must have no column other than those of the Block.
+ * GRBMILPSolver, MOSEKMILPSolver and SCIPMILPSolver must never load the
+ * problem again, and the last three must have no column other than those
+ * of the Block.
  * CPXMILPSolver, which reserves the auxiliary column of each quadratic row
  * of the load [see CPXMILPSolver::cpx_quad_var_aux], must have one per
  * quadratic row, with no ColVariable, and 0 on them; u + w^2 <= 4 and t +
@@ -441,7 +442,7 @@ static int cone_program( void )
 static bool in_place( const std::string & name )
 {
  return( ( name == "CPXMILPSolver" ) || ( name == "GRBMILPSolver" ) ||
-	 ( name == "SCIPMILPSolver" ) );
+	 ( name == "MOSEKMILPSolver" ) || ( name == "SCIPMILPSolver" ) );
  }
 
 /*--------------------------------------------------------------------------*/

@@ -46,22 +46,20 @@ Three testers for the `MILPSolver` module, each registered as a separate
   `batch-dynamic`).
 
 - `test_reserved` verifies the columns that a `:MILPSolver` reserves for
-  itself: dynamic columns are added and removed in a program with a cone
-  and a quadratic Objective, which `MOSEKMILPSolver` has to solve without
-  loading it again, its epigraph being in a reserved column, and in one
-  with quadratic rows, whose auxiliary columns `CPXMILPSolver` reserves,
-  with dynamic quadratic rows added and removed among them, which
-  `CPXMILPSolver`, `GRBMILPSolver` and `SCIPMILPSolver` have to change in
-  place, the
-  auxiliary columns of `CPXMILPSolver` being reserved ones left free or
-  fake dynamic ones, and with a MIP start once a binary column is there,
-  which `SCIPMILPSolver` has to take after a solve (`MILPCfg-start-SCIP.txt`);
-  the values, the
-  solutions and the duals are compared with those of a Solver attached
-  afresh (`LPPar-rsv-cone.txt`, `LPPar-rsv-qcp.txt`). The certificate of
-  `get_dual_direction()` of `MOSEKMILPSolver` is checked on an infeasible
-  program with a cone and a quadratic Objective, where it must be one of
-  the Block.
+  itself: dynamic columns are added and removed in a program with a cone and
+  a quadratic Objective, which `MOSEKMILPSolver` has to solve without loading
+  it again, its epigraph being in a reserved column, and in one with
+  quadratic rows, whose auxiliary columns `CPXMILPSolver` reserves, with
+  dynamic quadratic rows added and removed among them, which the four
+  `:MILPSolver` that take quadratic rows have to change in place, the
+  auxiliary columns of `CPXMILPSolver` being reserved ones left free or fake
+  dynamic ones, and with a MIP start once a binary column is there, which
+  `SCIPMILPSolver` has to take after a solve (`MILPCfg-start-SCIP.txt`); the
+  values, the solutions and the duals are compared with those of a Solver
+  attached afresh (`LPPar-rsv-cone.txt`, `LPPar-rsv-qcp.txt`). The
+  certificate of `get_dual_direction()` of `MOSEKMILPSolver` is checked on an
+  infeasible program with a cone and a quadratic Objective, where it must be
+  one of the Block.
 
 - `test_objective_sum` verifies that the cost of a column of the base
   `MILPSolver` sums its coefficients in the Objective of two sub-Blocks,
@@ -201,19 +199,18 @@ Three testers for the `MILPSolver` module, each registered as a separate
 - `test_quad_row_modify` verifies that each `:MILPSolver` of the build that
   takes quadratic rows solves right a small problem with one of them after a
   change of its coefficients, of its right-hand side and of its Variable,
-  against the same problem loaded anew, and then with the row dynamic,
-  added to the LP of the load, removed and added again, which
-  `CPXMILPSolver`, `GRBMILPSolver` and `SCIPMILPSolver` have to do in
-  place; with the row in, a column becomes integer and continuous again,
-  and after each step the value is that of a fresh `:MILPSolver` (with
-  `CPXMILPSolver` and `GRBMILPSolver`, also the basis once the row is out);
-  last, a problem with a ranged quadratic row whose
-  left-hand side binds, with and without a linear part, at the load and
-  dynamic, which a back-end may refuse but not solve without that side,
-  and `GRBMILPSolver` and `SCIPMILPSolver` must solve; then
-  `MOSEKMILPSolver` must refuse a quadratic row added to a problem with a
-  cone, and the problem until the row is removed, and then solve it again
-  right.
+  against the same problem loaded anew, and then with the row dynamic, added
+  to the LP of the load, removed and added again, which the four
+  `:MILPSolver` that take quadratic rows have to do in place; with the row
+  in, a column becomes integer and continuous again, and after each step the
+  value is that of a fresh `:MILPSolver` (with `CPXMILPSolver` and
+  `GRBMILPSolver`, also the basis once the row is out); last, a problem with
+  a ranged quadratic row whose left-hand side binds, with and without a
+  linear part, at the load and dynamic, which a back-end may refuse but not
+  solve without that side, and `GRBMILPSolver` and `SCIPMILPSolver` must
+  solve; then `MOSEKMILPSolver` must refuse a quadratic row when it is added
+  to a problem with a cone, and the problem until the row is removed, and
+  then solve it again right.
 
 - `test_fail_feas` verifies that a `:MILPSolver` whose solver ends a MIP
   with a solution and no accuracy promise answers `kLowPrecision` with that

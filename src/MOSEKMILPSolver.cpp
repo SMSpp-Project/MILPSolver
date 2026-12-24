@@ -2330,20 +2330,39 @@ void MOSEKMILPSolver::add_dynamic_constraints(
                       return( index_of_variable( v ) );
                       };
 
+ // a quadratic row has its linear part in the matrix and its quadratic
+ // one in q, by its position in rows, as at the load
  std::vector< const FRowConstraint * > rows;
+ std::vector< std::pair< int , std::map< mat_indices , double > > > q;
+ std::vector< int > lind;
+ std::vector< double > lval;
  for( auto * c : cons ) {
   if( ! c )
    continue;
 
   auto lf = memo_cast< const LinearFunction * >( c->get_function() );
-  if( ! lf )
+  if( ( ! lf ) && ( ! is_quad_function( c->get_function() ) ) )
    throw( std::invalid_argument(
-             "MOSEKMILPSolver::add_dynamic_constraints: "
-             "the FRowConstraint is not linear" ) );
+             "MOSEKMILPSolver::add_dynamic_constraints: the FRowConstraint "
+             "is neither linear nor quadratic" ) );
+  // refused as at the load, which the next compute() does again
+  if( ( ! lf ) && ( ! v_cone.empty() ) ) {
+   f_reset = true;
+   throw( std::invalid_argument( "MOSEKMILPSolver::add_dynamic_constraints:"
+    " quadratic rows together with ConeConstraint are not supported by "
+    "MOSEK, use the cone form of the Block" ) );
+   }
 
-  rows.push_back( c );
   ptrb.push_back( index.size() );
-  scatter_lf_to_csr( lf , idx_of , index , value );
+  if( lf )
+   scatter_lf_to_csr( lf , idx_of , index , value );
+  else {
+   q.emplace_back( int( rows.size() ) , std::map< mat_indices , double >() );
+   read_quad_row( *c , lind , lval , q.back().second );
+   index.insert( index.end() , lind.begin() , lind.end() );
+   value.insert( value.end() , lval.begin() , lval.end() );
+   }
+  rows.push_back( c );
   ptre.push_back( index.size() );
   sd.push_back( row_sides( c ) );
   }
@@ -2367,6 +2386,21 @@ void MOSEKMILPSolver::add_dynamic_constraints(
  std::vector< int > idx( n );
  std::iota( idx.begin() , idx.end() , first );
  put_con_bounds( idx , sd );
+
+ // the quadratic parts, as at the load [see load_problem()]
+ for( const auto & [ k , qk ] : q ) {
+  if( qk.empty() )
+   continue;
+  std::vector< MSKint32t > qi , qj;
+  std::vector< double > qv;
+  for( const auto & [ ij , v ] : qk ) {
+   qi.push_back( std::max( ij.first , ij.second ) );
+   qj.push_back( std::min( ij.first , ij.second ) );
+   qv.push_back( ( ij.first == ij.second ) ? 2 * v : v );
+   }
+  check( MSK_putqconk( task , first + k , qv.size() , qi.data() ,
+		       qj.data() , qv.data() ) , "add_dynamic_constraints" );
+  }
 
  }  // end( MOSEKMILPSolver::add_dynamic_constraints )
 
