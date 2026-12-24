@@ -89,7 +89,8 @@ Three testers for the `MILPSolver` module, each registered as a separate
   one all give the optimal value, the back-ends that take the limit
   (`CPXMILPSolver`, `GRBMILPSolver`, `SCIPMILPSolver`, `HiGHSMILPSolver`
   when minimizing) take it in those solves only, and solve again without it
-  after the wrong one only.
+  after the wrong one only; a wrong end on the side of the bound, with the
+  other infinite, is not used.
 
 - `test_daqp_reuse` verifies that a `DAQPMILPSolver` that gives each new
   problem to its workspace already set up solves it as one that sets DAQP

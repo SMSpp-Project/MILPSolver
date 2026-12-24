@@ -1181,7 +1181,7 @@ class MILPSolver : public CDASolver
   * estimate was wrong and the problem is solved again without the limit,
   * so that the answer is that of a solve without the estimate [see
   * get_num_estimate_limits() and get_num_estimate_retries()]. The other
-  * end is not used.
+  * end is neither read nor kept [see set_value_estimate()].
   *
   * If the Block cannot be locked (or read_lock()-ed, when the solve does
   * not write in it), compute() returns kBlockLocked without solving, as
@@ -1192,6 +1192,22 @@ class MILPSolver : public CDASolver
   * override guts_of_compute(). */
 
  int compute( bool changedvars = true ) override;
+
+/*--------------------------------------------------------------------------*/
+ /// keeps the end of the estimate that the optimum is not worse than
+ /** Keeps, of the estimate [ \p lo , \p up ] of the optimal value for the
+  * next compute() [see ThinComputeInterface::set_value_estimate()], only
+  * the end that the optimum is not worse than in the sense that the problem
+  * has when it is given, \p up when minimizing and \p lo when maximizing,
+  * which replaces the one given before, if any; the other end is neither
+  * read nor kept. The next compute() uses it and forgets it [see
+  * compute()]; a sense changed in between makes it a wrong estimate, which
+  * compute() detects as any other. */
+
+ void set_value_estimate( double lo = - Inf< double >() ,
+			  double up = Inf< double >() ) override {
+  f_est_end = ( objsense == -1 ) ? lo : up;
+  }
 
 /*--------------------------------------------------------------------------*/
  /// does nothing as there is nothing to do
@@ -1925,14 +1941,14 @@ class MILPSolver : public CDASolver
  virtual void reset_objective_limit( void ) {}
 
 /*--------------------------------------------------------------------------*/
- /// gives set_objective_limit() the limit out of the estimate [ lo , up ]
- /** Calls set_objective_limit() with the end of the estimate [ \p lo ,
-  * \p up ] that the optimum is not worse than, made weaker by the accuracy
-  * [see compute()], and returns the limit if it has been given, NaN if not;
-  * NaN, without calling it, if that end is infinite or the problem has no
-  * objective sense. */
+ /// gives set_objective_limit() the limit out of the estimate \p v
+ /** Calls set_objective_limit() with \p v, the end of the estimate that the
+  * optimum is not worse than [see set_value_estimate()], made weaker by the
+  * accuracy [see compute()], and returns the limit if it has been given,
+  * NaN if not; NaN, without calling it, if \p v is not finite or the
+  * problem has no objective sense. */
 
- double set_objective_limit_of( OFValue lo , OFValue up );
+ double set_objective_limit_of( OFValue v );
 
 /*--------------------------------------------------------------------------*/
  /// answers compute() from the optimal basis of the last solve, if it can
@@ -2377,6 +2393,10 @@ class MILPSolver : public CDASolver
 
  /// compute() solved again without it [see get_num_estimate_retries()]
  long f_num_est_retries = 0;
+
+ /// the end of the estimate that the optimum is not worse than, for the
+ /// next compute(), NaN if none [see set_value_estimate()]
+ OFValue f_est_end = std::numeric_limits< OFValue >::quiet_NaN();
 
  /// whether the safe bound is computed (see intSafeBound)
  bool safe_bound = false;

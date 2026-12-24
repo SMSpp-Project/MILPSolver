@@ -14,19 +14,21 @@
  * and the constant with the opposite sign, whose optimum is -1201.
  *
  * Each Solver of MILPPar-estimate.txt that is in the factory is attached to
- * either problem and solves it five times: with no estimate; with a valid
+ * either problem and solves it six times: with no estimate; with a valid
  * one, whose end on the side of the solutions is 0.5 worse than the optimum;
  * with a valid one whose end is the optimum itself; with a wrong one, whose
- * end is 10 better than the optimum, so that no solution is within it; and
+ * end is 10 better than the optimum, so that no solution is within it; with
+ * one whose end on the side of the solutions is infinite and the other end
+ * wrong, 10 worse than the optimum, which is neither read nor kept; and
  * with none again. Each solve has to give kOK and the optimal value. The
  * Solver that give the estimate to their back-end (CPXMILPSolver,
  * GRBMILPSolver and SCIPMILPSolver in either sense, HiGHSMILPSolver when
- * minimizing) have to do so in the three solves with an estimate and in no
- * other [see MILPSolver::get_num_estimate_limits()], i.e., an estimate
- * serves one compute() only, and to solve again without it after the wrong
- * one and after no other [see MILPSolver::get_num_estimate_retries()]; the
- * others give it to nobody. The test is skipped (exit status 77) if no
- * Solver is in the factory.
+ * minimizing) have to do so in the three solves with an end on the side of
+ * the solutions and in no other [see MILPSolver::get_num_estimate_limits()],
+ * i.e., an estimate serves one compute() only, and to solve again without
+ * it after the wrong one and after no other [see
+ * MILPSolver::get_num_estimate_retries()]; the others give it to nobody.
+ * The test is skipped (exit status 77) if no Solver is in the factory.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -148,23 +150,33 @@ int main( void )
 
    // the end of the estimate on the side of the solutions, as a distance
    // better than the optimum, NaN for no estimate, and whether the solve
-   // with it has to be done again without it
-   struct Case { double d; bool retry; const char * what; };
+   // with it has to be done again without it; with other, it is the other
+   // end that is given that distance worse than the optimum, i.e., wrong,
+   // the end on the side of the solutions being infinite
+   struct Case { double d; bool retry; bool other; const char * what; };
    const std::vector< Case > cases = {
-    { NAN , false , "no estimate" } ,
-    { -0.5 , false , "valid estimate" } ,
-    { 0 , false , "estimate at the optimum" } ,
-    { 10 , true , "wrong estimate" } ,
-    { NAN , false , "no estimate again" } };
+    { NAN , false , false , "no estimate" } ,
+    { -0.5 , false , false , "valid estimate" } ,
+    { 0 , false , false , "estimate at the optimum" } ,
+    { 10 , true , false , "wrong estimate" } ,
+    { 10 , false , true , "wrong other end" } ,
+    { NAN , false , false , "no estimate again" } };
 
    for( const auto & cs : cases ) {
-    const bool est = ! std::isnan( cs.d );
+    const bool est = ( ! std::isnan( cs.d ) ) && ( ! cs.other );
     if( est ) {  // the other end is infinite
      const double end = better( cs.d );
      if( max )
       s->set_value_estimate( end , inf );
      else
       s->set_value_estimate( - inf , end );
+     }
+    if( cs.other ) {  // the end on the side of the solutions is infinite
+     const double end = better( - cs.d );
+     if( max )
+      s->set_value_estimate( - inf , end );
+     else
+      s->set_value_estimate( end , inf );
      }
 
     const auto limits = s->get_num_estimate_limits();

@@ -2618,15 +2618,11 @@ void MILPSolver::get_col_solution( std::vector< double > & x )
 
 /*--------------------------------------------------------------------------*/
 
-double MILPSolver::set_objective_limit_of( OFValue lo , OFValue up )
+double MILPSolver::set_objective_limit_of( OFValue v )
 {
  const double none = std::numeric_limits< double >::quiet_NaN();
 
- // the end of the estimate that the optimum is not worse than
- if( ( objsense != 1 ) && ( objsense != -1 ) )
-  return( none );
- const double v = ( objsense == 1 ) ? up : lo;
- if( ! std::isfinite( v ) )
+ if( ( ( objsense != 1 ) && ( objsense != -1 ) ) || ( ! std::isfinite( v ) ) )
   return( none );
 
  // made weaker by the accuracy of the Solver
@@ -2652,7 +2648,8 @@ int MILPSolver::compute( bool changedvars )
 
  // the estimate of the optimal value serves this call only, whatever way
  // out it takes [see set_value_estimate()]
- const auto [ est_lo , est_up ] = take_value_estimate();
+ const OFValue est_end = std::exchange( f_est_end ,
+		       std::numeric_limits< OFValue >::quiet_NaN() );
  PhaseTimer timer( *this , ePhaseCompute );
  PhaseTimer no_sol( *this , ePhaseSolution , false );  // in ePhaseCompute
  const auto times = f_phase_time;  // for the log at the end
@@ -2746,7 +2743,7 @@ int MILPSolver::compute( bool changedvars )
    // (a back-end may also end kOK with a solution worse than the limit,
    // which is then no answer either)
    const double limit = ( ( int_vars > 0 ) && ( relax_int_vars != 2 ) ) ?
-    set_objective_limit_of( est_lo , est_up ) :
+    set_objective_limit_of( est_end ) :
     std::numeric_limits< double >::quiet_NaN();
    sts = timed( ePhaseGuts , [ this ] { return( guts_of_compute() ); } );
    if( ! std::isnan( limit ) ) {
