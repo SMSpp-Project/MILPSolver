@@ -2649,11 +2649,15 @@ bool GRBMILPSolver::is_dual_feasible( void )
 void GRBMILPSolver::get_dual_solution( Configuration * solc )
 {
  PhaseTimer timer( *this , ePhaseSolution );
- // Number of quadratic constraints with linear part null.
- // They have been simply added like x^T Q x <= q_0 and so 
- // there is no dual value available with GRB_DBL_ATTR_PI 
- // (only for linear constraints).
- int nq_linnull = numquadrows - grb_idx_aux_qvar.size();
+ // the quadratic constraints of GUROBI, and those of the rows with no
+ // linear part, which have no linear row and so no GRB_DBL_ATTR_PI; a row
+ // of a (D)QuadFunction with no quadratic part, counted in numquadrows,
+ // is a linear row [see load_problem()]
+ int nqcon = 0;
+ for( auto q : grb_quad_con_aux )
+  if( q != -1 )
+   ++nqcon;
+ const int nq_linnull = nqcon - int( grb_idx_aux_qvar.size() );
 
  int n_ranged_con = map_rng_con_aux_var.size();
  std::vector< double > pi( numrows , 0 );
@@ -2709,14 +2713,14 @@ void GRBMILPSolver::get_dual_solution( Configuration * solc )
 
  /* Retrieve dual values for initial constraints (also quadratic) */
  int count_pi = 0;
- if( numquadrows == 0 ) {
+ if( nqcon == 0 ) {
   // Simple linear model
   pi = pi_grb;
  }
  else{
-  std::vector< double > pi_quad( numquadrows , 0 );
+  std::vector< double > pi_quad( nqcon , 0 );
   if( GRBgetdblattrarray( updated_model() , GRB_DBL_ATTR_QCPI , 0 ,
-                          numquadrows , pi_quad.data() ) )
+                          nqcon , pi_quad.data() ) )
     throw( std::runtime_error(
                "GRBMILPSolver::get_dual_solution: "
                "unable to get quadratic dual values querying GRB_QCPI" ) );

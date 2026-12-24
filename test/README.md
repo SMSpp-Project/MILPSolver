@@ -188,7 +188,8 @@ Three testers for the `MILPSolver` module, each registered as a separate
   last one ranged, on a small problem whose multipliers are known; the
   `:MILPSolver` are those that take quadratic rows (`LPPar-qcp.txt`), CPLEX
   and Gurobi have to solve it, SCIP is skipped if it gives no duals of
-  them.
+  them; the same is checked with the first row, linear, written as a
+  `DQuadFunction` with no quadratic part.
 
 - `test_quad_row_modify` verifies that each `:MILPSolver` of the build that
   takes quadratic rows solves right a small problem with one of them after a

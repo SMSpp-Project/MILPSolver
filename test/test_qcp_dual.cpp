@@ -25,6 +25,12 @@
  * and so is the range of r4 given to another row, which leaves r4 the
  * equality t = -1.
  *
+ * The same is checked with r0 written as v + 0 v^2 <= 4, i.e., with a
+ * DQuadFunction whose quadratic part is zero: the row is a linear one of the
+ * back-end, while MILPSolver counts it among the quadratic ones [see
+ * MILPSolver::get_numquadrows()], and its dual and those of the rows after
+ * it must be the same.
+ *
  * The problem being feasible, none of them may have a dual direction
  * either, and asking for it is no error: a back-end whose log is in a file
  * [see strLogFileName] must have written no error there, as CPLEX does when
@@ -89,7 +95,7 @@ static constexpr double ValStar = -26;
 
 /*--------------------------------------------------------------------------*/
 
-static Problem make_problem( void )
+static Problem make_problem( bool zeroq )
 {
  Problem pb;
  pb.block = new AbstractBlock;
@@ -112,7 +118,11 @@ static Problem make_problem( void )
  auto lin = []( ColVariable * v ) {
   return( new LinearFunction( LinearFunction::v_coeff_pair{ { v , 1.0 } } ) );
   };
- r[ 0 ].set_function( lin( & x[ 0 ] ) );
+ if( zeroq )
+  r[ 0 ].set_function( new DQuadFunction( DQuadFunction::v_coeff_triple{
+		      { & x[ 0 ] , 1.0 , 0.0 } } ) );
+ else
+  r[ 0 ].set_function( lin( & x[ 0 ] ) );
  r[ 1 ].set_function( new DQuadFunction( DQuadFunction::v_coeff_triple{
 		     { & x[ 1 ] , 0.0 , 1.0 } , { & x[ 2 ] , 0.0 , 1.0 } } ) );
  r[ 2 ].set_function( lin( & x[ 3 ] ) );
@@ -146,50 +156,23 @@ static bool close( double a , double b , double eps )
  }
 
 /*--------------------------------------------------------------------------*/
+/// solves with the :MILPSolver of \p bsc the problem, with r0 having a
+/// zero quadratic part if \p zeroq, and returns the failures
 
-int main( void )
+static int run( BlockSolverConfig * bsc ,
+		const std::vector< std::string > & names , bool zeroq )
 {
- auto bsc = dynamic_cast< BlockSolverConfig * >(
-		    Configuration::deserialize( "LPPar-qcp.txt" ) );
- Block::Index there = 0;
- if( bsc )
-  for( Block::Index i = 0 ; i < bsc->num_ComputeConfig() ; ++i )
-   if( Solver::has_Solver( bsc->get_SolverName( i ) ) )
-    ++there;
- // with none of the :MILPSolver of LPPar-qcp.txt the test has nothing to
- // do, and exits with 77, which ctest reads as "skipped"
- if( bsc && ( ! there ) ) {
-  std::cout << "no :MILPSolver in this build" << std::endl;
-  return( 77 );
-  }
- keep_available_Solvers( bsc , "LPPar-qcp.txt" , there );
-
- std::vector< std::string > names;
- for( Block::Index i = 0 ; i < bsc->num_ComputeConfig() ; ++i )
-  names.push_back( bsc->get_SolverName( i ) );
-
  const std::set< std::string > must = { "CPXMILPSolver" , "GRBMILPSolver" };
 
- // the logs of the back-ends that their ComputeConfig put in a file, which
- // they append to: what this run writes is what follows their current end,
- // read once the Solver are gone and the back-ends have written all of it
- std::vector< std::pair< std::string , std::streamoff > > logs;
- for( auto cc : bsc->get_SolverConfigs() )
-  if( cc )
-   for( const auto & [ par , log ] : cc->str_pars )
-    if( ( par == "strLogFileName" ) && ( ! log.empty() ) ) {
-     std::ifstream in( log , std::ios::ate );
-     logs.emplace_back( log , in ? std::streamoff( in.tellg() ) : 0 );
-     }
-
- auto pb = make_problem();
+ int failures = 0;
+ auto pb = make_problem( zeroq );
  bsc->apply( pb.block );
  bsc->clear();  // kept, clear()-ed, for the final cleanup
 
- int failures = 0;
  std::size_t i = 0;
  for( auto s : pb.block->get_registered_solvers() ) {
-  const auto & name = names[ i++ ];
+  const auto & base = names[ i++ ];
+  const auto name = base + ( zeroq ? " (r0 with Q = 0)" : "" );
   auto solver = static_cast< CDASolver * >( s );
 
   int status;
@@ -201,7 +184,7 @@ int main( void )
    }
 
   if( ( status != Solver::kOK ) || ( ! solver->has_dual_solution() ) ) {
-   if( must.count( name ) ) {
+   if( must.count( base ) ) {
     std::cout << name << ": no optimal solution with duals -> KO"
               << std::endl;
     ++failures;
@@ -212,7 +195,14 @@ int main( void )
    }
 
   solver->get_var_solution();
-  solver->get_dual_solution();
+  try {
+   solver->get_dual_solution();
+   }
+  catch( std::exception & e ) {
+   std::cout << name << ": " << e.what() << " -> KO" << std::endl;
+   ++failures;
+   continue;
+   }
 
   bool ok = close( solver->get_var_value() , ValStar , 1e-5 );
   for( int j = 0 ; j < 7 ; ++j )
@@ -240,8 +230,54 @@ int main( void )
   }
 
  bsc->apply( pb.block );
- delete bsc;
  delete pb.block;
+ return( failures );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+int main( void )
+{
+ auto bsc = dynamic_cast< BlockSolverConfig * >(
+		    Configuration::deserialize( "LPPar-qcp.txt" ) );
+ Block::Index there = 0;
+ if( bsc )
+  for( Block::Index i = 0 ; i < bsc->num_ComputeConfig() ; ++i )
+   if( Solver::has_Solver( bsc->get_SolverName( i ) ) )
+    ++there;
+ // with none of the :MILPSolver of LPPar-qcp.txt the test has nothing to
+ // do, and exits with 77, which ctest reads as "skipped"
+ if( bsc && ( ! there ) ) {
+  std::cout << "no :MILPSolver in this build" << std::endl;
+  return( 77 );
+  }
+ keep_available_Solvers( bsc , "LPPar-qcp.txt" , there );
+
+ std::vector< std::string > names;
+ for( Block::Index i = 0 ; i < bsc->num_ComputeConfig() ; ++i )
+  names.push_back( bsc->get_SolverName( i ) );
+
+ // the logs of the back-ends that their ComputeConfig put in a file, which
+ // they append to: what this run writes is what follows their current end,
+ // read once the Solver are gone and the back-ends have written all of it
+ std::vector< std::pair< std::string , std::streamoff > > logs;
+ for( auto cc : bsc->get_SolverConfigs() )
+  if( cc )
+   for( const auto & [ par , log ] : cc->str_pars )
+    if( ( par == "strLogFileName" ) && ( ! log.empty() ) ) {
+     std::ifstream in( log , std::ios::ate );
+     logs.emplace_back( log , in ? std::streamoff( in.tellg() ) : 0 );
+     }
+
+ int failures = run( bsc , names , false );
+ delete bsc;
+
+ // a fresh copy for the problem with r0 of zero quadratic part
+ bsc = dynamic_cast< BlockSolverConfig * >(
+		    Configuration::deserialize( "LPPar-qcp.txt" ) );
+ keep_available_Solvers( bsc , "LPPar-qcp.txt" , there );
+ failures += run( bsc , names , true );
+ delete bsc;
 
  // the errors of the back-ends, e.g., those of the queries made after the
  // solve, which the Solver answer without them

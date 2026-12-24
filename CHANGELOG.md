@@ -678,6 +678,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `write_dual_solution()` gives it a zero dual. The back-ends solved the
   problem with the relaxed bounds still there (`test_free_rows`)
 
+- `GRBMILPSolver` threw in `get_dual_solution()` on a problem with a row
+  whose Function is a `DQuadFunction` or a `QuadFunction` with no
+  quadratic part: such a row, counted among the quadratic ones by
+  `MILPSolver`, is a linear row of Gurobi, and the duals asked one linear
+  row too few and one quadratic constraint too many. `test_qcp_dual`
+  checks it with its first row written with a zero quadratic part
+
 - `MOSEKMILPSolver` returns `kLowPrecision`, with the primal solution and
   no dual one, when the interior point of a continuous problem stops on
   `MSK_RES_TRM_STALL`, `MSK_RES_TRM_NUMERICAL_PROBLEM` or
