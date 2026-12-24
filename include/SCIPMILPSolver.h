@@ -703,6 +703,9 @@ class SCIPMILPSolver : public MILPRelaxationSolver
  /// the mutex to ensure that SCIP threads do not overstep in the callback
  std::mutex f_callback_mutex;
 
+ /// true if set_f_cb_mutex() has lock()-ed the Block, for unset_f_cb_mutex()
+ bool f_cb_block_locked = false;
+
  /// SCIP environment
  SCIP * scip{};
 

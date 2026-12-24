@@ -476,10 +476,14 @@ Solution * MILPRelaxationSolver::get_true_solution( Configuration * solc )
  if( ! ( f_integral || f_rounded ) )
   return( nullptr );
 
- f_Block->lock( this );
+ // the Block is given back also if writing the solution throws
+ BlockLock lck( f_Block , this );
+ if( ! lck )
+  throw( std::runtime_error( "MILPRelaxationSolver::get_true_solution: "
+			     "unable to lock the Block" ) );
  get_true_var_solution( solc );
  auto solution = f_Block->get_Solution( solc , false );
- f_Block->unlock( this );
+ lck.unlock();
  return( solution );
  }
 

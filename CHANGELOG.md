@@ -648,6 +648,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The lock of the `Block` is given back on every way out (by the
+  `BlockLock` of SMS++): by `MILPSolver::compute()` also when the back-end
+  throws, by `check_status()` also when it refuses a `Constraint` or a
+  `Variable`, by the separation callbacks of `CPXMILPSolver`,
+  `GRBMILPSolver` and `HiGHSMILPSolver` also when the back-end refuses to
+  give the solution, together with their mutex, which also the failure to
+  lock the `Block` left locked, and by `get_true_solution()` of
+  `MILPRelaxationSolver` and `FASTQPARelaxationSolver` also when writing
+  the solution throws; `SCIPMILPSolver` records whether its callback has
+  locked the `Block`, which it never unlocked, gives the mutex back when the
+  `Block` cannot be locked and both when the separation throws
+
 - `GRBMILPSolver` and `CPXMILPSolver` build again with
   `MILPSolver_GUROBI_RUNTIME` and `MILPSolver_CPLEX_RUNTIME`: the lists of
   `GRBMILPSolverAPI.h` and `CPXMILPSolverAPI.h` have `GRBdelqconstrs()`,

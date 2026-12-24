@@ -2403,20 +2403,28 @@ void SCIPMILPSolver::set_f_cb_mutex( ) {
  f_callback_mutex.lock();
 
  // ensure no interference from other threads (except SCIP ones) by also
- // lock()-ing the Block
- bool owned = f_Block->is_owned_by( f_id );
- if( ( ! owned ) && ( ! f_Block->lock( f_id ) ) )
+ // lock()-ing the Block, unless it is owned already; whether it has been is
+ // recorded, since unset_f_cb_mutex() cannot tell it from the Block, and
+ // if it cannot be the mutex is given back before the exception leaves
+ f_cb_block_locked = false;
+ if( ! f_Block->is_owned_by( f_id ) ) {
+  if( ! f_Block->lock( f_id ) ) {
+   f_callback_mutex.unlock();
    throw( std::runtime_error(
               "SCIPMILPSolver: unable to lock the Block" ) );
+   }
+  f_cb_block_locked = true;
+  }
 }
 
 /*--------------------------------------------------------------------------*/
 
 void SCIPMILPSolver::unset_f_cb_mutex( ) {
  
- bool owned = f_Block->is_owned_by( f_id );
- if( ! owned )
-   f_Block->unlock( f_id );  // unlock the Block
+ if( f_cb_block_locked ) {  // unlock the Block, if set_f_cb_mutex() did
+  f_cb_block_locked = false;
+  f_Block->unlock( f_id );
+  }
 
  // critical section ends here, release the mutex
  f_callback_mutex.unlock();
@@ -3873,25 +3881,32 @@ SCIPMILPSolver_CBK::SCIPMILPSolver_CBK( SCIP* scip,
  // for access to the Block: ensure mutual exclusion
  scipmilpsolver->set_f_cb_mutex();
 
- // write it in the Variable of the Block
- scipmilpsolver->write_var_solution( x );
+ // the Block and the mutex are given back also if an exception comes first
+ try {
+  // write it in the Variable of the Block
+  scipmilpsolver->write_var_solution( x );
 
- // now perform the lazy constraint separation with the right Configuration
+  // now perform the lazy constraint separation with the right Configuration
 
- if( enforce == FALSE ) {
-  // Adding a user cut
-  int depth;
-  depth = SCIPgetSubscipDepth( scip ); // find the depth of the current node
+  if( enforce == FALSE ) {
+   // Adding a user cut
+   int depth;
+   depth = SCIPgetSubscipDepth( scip ); // find the depth of the current node
 
-  scipmilpsolver->perform_separation( 
-   scipmilpsolver->get_cfg( depth ? 1 : 0 ) ,
-   rmatbeg , rmatind , rmatval , rhs , lhs );
+   scipmilpsolver->perform_separation(
+    scipmilpsolver->get_cfg( depth ? 1 : 0 ) ,
+    rmatbeg , rmatind , rmatval , rhs , lhs );
+   }
+  else{
+   // Adding a lazy constraint
+   scipmilpsolver->perform_separation(
+    scipmilpsolver->get_cfg( 2 ) ,
+    rmatbeg , rmatind , rmatval , rhs , lhs );
+   }
   }
- else{
-  // Adding a lazy constraint
-  scipmilpsolver->perform_separation( 
-   scipmilpsolver->get_cfg( 2 ) ,
-   rmatbeg , rmatind , rmatval , rhs , lhs );
+ catch( ... ) {
+  scipmilpsolver->unset_f_cb_mutex();
+  throw;
   }
 
  // critical section ends here, release the mutex

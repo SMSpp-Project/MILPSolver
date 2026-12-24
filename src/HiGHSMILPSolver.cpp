@@ -4027,12 +4027,13 @@ int HiGHSMILPSolver::callback( const int callback_type,
 
    // this is a critical section where different GUROBI threads may compete
    // for access to the Block: ensure mutual exclusion
-   f_callback_mutex.lock();
+   std::unique_lock< std::mutex > cb_lock( f_callback_mutex );
 
    // ensure no interference from other threads (except GUROBI ones) by also
    // lock()-ing the Block
-   bool owned = f_Block->is_owned_by( f_id );
-   if( ( ! owned ) && ( ! f_Block->lock( f_id ) ) )
+   // (both are given back also if an exception comes first)
+   BlockLock lck( f_Block , f_id );
+   if( ! lck )
     throw( std::runtime_error(
                "HiGHSMILPSolver: unable to lock the Block" ) );
 
@@ -4051,11 +4052,10 @@ int HiGHSMILPSolver::callback( const int callback_type,
    std::vector< char > sense;
    perform_separation( get_cfg( 2 ) ,
      rmatbeg , rmatind , rmatval , rhs , sense );
-   if( ! owned )
-    f_Block->unlock( f_id );  // unlock the Block
+   lck.unlock();  // unlock the Block
 
    // critical section ends here, release the mutex
-   f_callback_mutex.unlock();
+   cb_lock.unlock();
 
    // if any lazy constraint was generated, add them
    if( ! rmatbeg.empty() ) {

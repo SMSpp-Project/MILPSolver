@@ -393,10 +393,14 @@ Solution * FASTQPARelaxationSolver::get_true_solution( Configuration * solc )
  if( ! f_has_sol )
   return( nullptr );
 
- f_Block->lock( this );
+ // the Block is given back also if writing the solution throws
+ BlockLock lck( f_Block , this );
+ if( ! lck )
+  throw( std::runtime_error( "FASTQPARelaxationSolver::get_true_solution: "
+			     "unable to lock the Block" ) );
  get_true_var_solution( solc );
  auto solution = f_Block->get_Solution( solc , false );
- f_Block->unlock( this );
+ lck.unlock();
  return( solution );
  }
 

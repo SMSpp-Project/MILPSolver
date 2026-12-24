@@ -181,25 +181,17 @@ void MILPSolver::set_Block( Block * block )
  f_col_bounds.clear();  // and so are the bounds in the solver only
 
  if( block ) {
-  bool owned = block->is_owned_by( f_id );
-  if( ( ! owned ) && ( ! block->lock( f_id ) ) )
+  // generate abstract representation, unlocking the Block if it throws
+  BlockLock lck( block , f_id );
+  if( ! lck )
    throw( std::runtime_error(
               "MILPSolver::set_Block: unable to lock the Block" ) );
 
-  // generate abstract representation, unlocking the Block if it throws
-  try {
-   block->generate_abstract_variables();
-   block->generate_abstract_constraints();
-   block->generate_objective();
-   }
-  catch( ... ) {
-   if( ! owned )
-    block->unlock( f_id );
-   throw;
-   }
+  block->generate_abstract_variables();
+  block->generate_abstract_constraints();
+  block->generate_objective();
 
-  if( ! owned )
-   block->unlock( f_id );
+  lck.unlock();
 
   PhaseTimer timer( *this , ePhaseModel );
   load_problem();
@@ -325,23 +317,12 @@ void MILPSolver::load_problem( void )
  numnnzq = 0;
  objsense = 0;
 
- // locking the Block
- bool owned = f_Block->is_owned_by( f_id );
- if( ( ! owned ) && ( ! f_Block->read_lock() ) )
+ // locking the Block: the read-lock is released however this method is
+ // left, also by an exception (say, std::bad_alloc on a large Block)
+ BlockLock rlock( f_Block , f_id , true );
+ if( ! rlock )
   throw( std::runtime_error(
              "MILPSolver::load_problem: unable to lock the Block" ) );
-
- // the read-lock is released however this method is left, also by an
- // exception (say, std::bad_alloc on a large Block)
- struct ReadLock {
-  Block * b;
-  void release( void ) {
-   if( b )
-    b->read_unlock();
-   b = nullptr;
-   }
-  ~ReadLock() { release(); }
-  } rlock{ owned ? nullptr : f_Block };
 
  // construct the set of involved Block in BFS order, skipping any
  // sub-Block marked as ignored. The exclusion list is owned by the
@@ -779,7 +760,7 @@ void MILPSolver::load_problem( void )
 
  // unlock the Block- - - - - - - - - - - - - - - - - - - - - - - - - - - - -
  // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
- rlock.release();
+ rlock.unlock();
 
  DEBUG_LOG( "objective   = " << log_vector( objective ) << std::endl );
  DEBUG_LOG( "q_objective = " << log_vector( q_objective ) << std::endl );
@@ -2823,10 +2804,11 @@ int MILPSolver::compute( bool changedvars )
                            ( kkt_tol > 0 ) || safe_bound;
 
  // a Block that cannot be locked is reported by the return value, as
- // Solver::compute() prescribes, and leaves no solution behind
- bool owned = f_Block->is_owned_by( f_id );
- if( ( ! owned ) &&
-     ( ! ( may_separate ? f_Block->lock( f_id ) : f_Block->read_lock() ) ) ) {
+ // Solver::compute() prescribes, and leaves no solution behind; a Block
+ // that is locked is given back however this method is left, also by an
+ // exception of the back-end
+ BlockLock lck( f_Block , f_id , ! may_separate );
+ if( ! lck ) {
   sol_status = kBlockLocked;
   unlock();
   return( kBlockLocked );
@@ -2854,12 +2836,7 @@ int MILPSolver::compute( bool changedvars )
    load_problem();
   }
  catch( ... ) {
-  if( ! owned ) {
-   if( may_separate )
-    f_Block->unlock( f_id );
-   else
-    f_Block->read_unlock();
-   }
+  lck.unlock();
   unlock();
   throw;
   }
@@ -2868,8 +2845,8 @@ int MILPSolver::compute( bool changedvars )
  if( ! cut_pool_enforced() )
   flush_cut_pool();
 
- if( ( ! owned ) && ( ! may_separate ) )
-  f_Block->read_unlock();  // no separation: release the read lock early
+ if( ! may_separate )
+  lck.unlock();  // no separation: release the read lock early
 
  // optional logging: gated by both a non-null log stream and the
  // SMS++-semantic intLogVerb >= 2 (captured at set_par() time as
@@ -3050,8 +3027,7 @@ int MILPSolver::compute( bool changedvars )
   f_log->precision( savprec );
   }
 
- if( ( ! owned ) && may_separate )
-  f_Block->unlock( f_id );       // release the write lock at the end
+ lck.unlock();  // release the write lock at the end
 
  unlock();  // unlock the Solver mutex
  return( sts );
@@ -5977,9 +5953,10 @@ void MILPSolver::check_status( void )
  // ------------------ Count everything -------------------
  std::queue< Block * > Q;
 
- // Locking the Block
- bool owned = f_Block->is_owned_by( f_id );
- if( ( ! owned ) && ( ! f_Block->read_lock() ) )
+ // Locking the Block, which is given back also if a Constraint or a
+ // Variable is refused below
+ BlockLock lck( f_Block , f_id , true );
+ if( ! lck )
   throw( std::runtime_error(
              "MILPSolver::check_status: unable to lock the Block" ) );
 
@@ -6081,8 +6058,7 @@ void MILPSolver::check_status( void )
        } );
 
  // Unlock the Block
- if( ! owned )
-  f_Block->read_unlock();
+ lck.unlock();
 
  if( numquadrows != nq )
   DEBUG_LOG( "numquadrows is " << numquadrows << ", it should be " << nq
