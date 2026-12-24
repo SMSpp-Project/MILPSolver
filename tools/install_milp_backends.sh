@@ -43,12 +43,15 @@
 #    PIPS-IPM++, bzip2 for MOSEK, cargo for Clarabel) by the manager of the   #
 #    toolchain, as their records of packages.tsv of the umbrella say: those   #
 #    of the system (apt) with --system (when run as root on Linux), which     #
-#    also registers the libraries with ldconfig, and those of Homebrew        #
-#    always. It accepts the arguments common to the installers of the modules #
-#    of SMS++, and exits with 0 when the backend is there, 1 on failure, 2 on #
-#    a wrong argument, and 3 where the backend is not installed (PIPS-IPM++   #
-#    out of Linux, MOSEK on macOS x86_64, any of them out of Linux and        #
-#    macOS). It writes into the --env-file the variable of the prefix, the    #
+#    also registers the libraries with ldconfig, and those of Homebrew and of #
+#    MSYS2 always. In a shell of MSYS2 it builds as on Linux, but for SCIP,   #
+#    MOSEK and Gurobi, whose builds of Windows install_milp_backends.ps1      #
+#    installs, which it runs in its place. It accepts the arguments common to #
+#    the installers of the modules of SMS++, and exits with 0 when the        #
+#    backend is there, 1 on failure, 2 on a wrong argument, and 3 where the   #
+#    backend is not installed (PIPS-IPM++ out of Linux, MOSEK on macOS        #
+#    x86_64, HPIPM and PERMON in MSYS2, any of them out of Linux, macOS and   #
+#    MSYS2). It writes into the --env-file the variable of the prefix, the    #
 #    directory of the libraries (LIBDIR, not for the headers-only ProxSuite   #
 #    and qpmad and for PIPS-IPM++, used from its build tree) and the one of   #
 #    the programs of HiGHS, SCIP, MOSEK and Gurobi (BINDIR).                  #
@@ -199,17 +202,57 @@ tc_init() {
 
 # Install by the manager of the toolchain the packages of the dependencies
 # $@ of packages.tsv [see pkg_install]: those of the system only with
-# --system, those of Homebrew always
+# --system, those of Homebrew and of MSYS2 always
 sys_install() {
   case "$manager" in
     "") ;;
-    brew) pkg_install brew "$@" ;;
+    brew | msys2) pkg_install "$manager" "$@" ;;
     *)
       if [ "$system" -eq 1 ]; then
         pkg_install "$manager" "$@"
       fi
       ;;
   esac
+}
+
+# In MSYS2, run the installer $1 in PowerShell of the module $2 (e.g.,
+# install_milp_backends.ps1 of MILPSolver) in place of this one, for what
+# has a build of Windows only and needs no compiler (e.g., an MSI), and exit
+# with its code: the one next to this installer, or that of
+# $SMSPP_INSTALLERS_REF (develop by default) of the repository of the
+# module, with the common arguments, the paths and the tables in the form of
+# Windows, and the paths it writes into the env-file in the mixed one
+run_ps1() {
+  local script=$1 module=$2 here ps1 ps url env="" rc=0 k v args=()
+  here=$(cd "$(dirname "${BASH_SOURCE[0]:-.}")" 2> /dev/null && pwd)
+  ps1="${here}/${script}"
+  if [ ! -f "$ps1" ]; then
+    url="https://gitlab.com/smspp/$(echo "$module" | tr '[:upper:]' \
+           '[:lower:]')/-/raw/${SMSPP_INSTALLERS_REF:-develop}/tools"
+    ps1="$(mktemp -d)/${script}"
+    curl -fsSL -o "$ps1" "${url}/${script}"
+  fi
+  ps=$(command -v pwsh.exe || command -v powershell.exe)
+  [ -z "$prefix" ] || args+=( -Prefix "$(cygpath -w "$prefix")" )
+  [ -z "$version" ] || args+=( -Version "$version" )
+  [ -z "$backend" ] || args+=( -Backend "$backend" )
+  if [ -n "$env_file" ]; then
+    env=$(mktemp)
+    args+=( -EnvFile "$(cygpath -w "$env")" )
+  fi
+  SMSPP_DEPS=$(cygpath -w "${SMSPP_DEPS:-/}") \
+  SMSPP_TOOLCHAINS=$(cygpath -w "${SMSPP_TOOLCHAINS:-/}") \
+  SMSPP_PACKAGES=$(cygpath -w "${SMSPP_PACKAGES:-/}") \
+    "$ps" -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$ps1")" \
+          -Toolchain "$toolchain" -Jobs "$jobs" "${args[@]}" || rc=$?
+  if [ -n "$env" ]; then
+    while IFS='=' read -r k v; do
+      v=${v%$'\r'}
+      env_out "$k" "$(cygpath -m "$v")"
+    done < "$env"
+    rm -f "$env"
+  fi
+  exit "$rc"
 }
 # ----- END smspp installer helpers ----------------------------------------- #
 
@@ -512,7 +555,8 @@ pkg_name() {
 # The packages that the manager $1 installs for the dependencies $2, $3,
 # ..., one per line: those that an installer installs, and those that the
 # manager does not have, are left out, and on msys2 each has the prefix of
-# the environment
+# the environment, but a package msys:<name> of the environment MSYS (e.g.,
+# make), which is <name>
 pkg_list() {
   local m=$1 d p
   shift
@@ -523,7 +567,10 @@ pkg_list() {
     esac
     for p in ${p//,/ }; do
       if [ "$m" = msys2 ]; then
-        p="${MINGW_PACKAGE_PREFIX:-}-${p}"
+        case "$p" in
+          msys:*) p=${p#msys:} ;;
+          *) p="${MINGW_PACKAGE_PREFIX:-}-${p}" ;;
+        esac
       fi
       echo "$p"
     done
@@ -574,6 +621,17 @@ pkg_install() {
   esac
 }
 
+# The path $1 as the programs of the toolchain take it: on MSYS2, whose
+# compilers and CMake are programs of Windows, in the mixed form of cygpath
+# (e.g., C:/msys64/opt), which its shell takes too, elsewhere as it is
+tc_path() {
+  if [ -n "$1" ] && command -v cygpath > /dev/null 2>&1; then
+    cygpath -m "$1"
+  else
+    echo "$1"
+  fi
+}
+
 # The arguments of CMake, one per line, that make it build with the
 # toolchain $1: its generator and its compilers [see toolchains.tsv]
 tc_cmake_args() {
@@ -598,6 +656,9 @@ if [ "${#rest[@]}" -gt 0 ]; then
   exit 2
 fi
 os=$(uname)
+case "$os" in
+  MINGW* | MSYS*) os=MSYS2 ;;
+esac
 
 # The directory of each backend, under $HOME unless --prefix
 case "$backend" in
@@ -619,12 +680,24 @@ case "$backend" in
   "") echo "no --backend given" >&2; exit 2 ;;
   *) echo "unknown backend: $backend" >&2; exit 2 ;;
 esac
-if [ "$os" != "Linux" ] && [ "$os" != "Darwin" ]; then
+if [ "$os" != "Linux" ] && [ "$os" != "Darwin" ] && [ "$os" != "MSYS2" ]; then
   echo "No backend of MILPSolver is installed on ${os}." >&2
   exit 3
 fi
 prefix=${prefix:-$HOME/$dir}
-prefix=${prefix%/}
+prefix=$(tc_path "${prefix%/}")
+# in MSYS2, SCIP, MOSEK and Gurobi are their builds of Windows, which the
+# installer in PowerShell installs, and PIPS-IPM++, HPIPM and PERMON are
+# not installed
+if [ "$os" = "MSYS2" ]; then
+  case "$backend" in
+    scip | mosek | gurobi) run_ps1 install_milp_backends.ps1 MILPSolver ;;
+    pips | hpipm | permon)
+      echo "${backend} is not installed in MSYS2." >&2
+      exit 3
+      ;;
+  esac
+fi
 mkdir -p "$(dirname "$prefix")"
 
 # the directory where an archive is unpacked, removed at the exit
@@ -673,7 +746,7 @@ install_highs() {
   local blas=()
   echo "Installing or updating HiGHS..."
   sys_install openblas
-  if [ "$os" = "Linux" ]; then
+  if [ "$os" != "Darwin" ]; then
     blas=( -DBLA_VENDOR=OpenBLAS )
   fi
   if follow https://github.com/ERGO-Code/HiGHS.git "$prefix" \
@@ -1091,6 +1164,10 @@ install_quadprog() {
       cc -O2 -fPIC -dynamiclib -Wl,-exported_symbol,_qpgen2_ \
          -install_name "${prefix}/lib/libquadprog.dylib" \
          -o lib/libquadprog.dylib "${sources[@]}"
+    elif [ "$os" = "MSYS2" ]; then
+      # a DLL, and the import library by which the linker takes it
+      "$(tc_field "$toolchain" cc)" -O2 -shared -o lib/quadprog.dll \
+         -Wl,--out-implib,lib/libquadprog.dll.a "${sources[@]}"
     else
       echo "{ global: qpgen2_; local: *; };" > lib/quadprog.map
       cc -O2 -fPIC -shared -Wl,--version-script=lib/quadprog.map \
@@ -1125,6 +1202,10 @@ install_clarabel() {
       cp target/release/libclarabel_c.dylib "${prefix}/lib/"
       install_name_tool -id "${prefix}/lib/libclarabel_c.dylib" \
                         "${prefix}/lib/libclarabel_c.dylib"
+    elif [ "$os" = "MSYS2" ]; then
+      # the DLL, and the import library by which the linker takes it
+      cp target/release/clarabel_c.dll target/release/libclarabel_c.dll.a \
+         "${prefix}/lib/"
     else
       cp target/release/libclarabel_c.so "${prefix}/lib/"
       ld_register "${prefix}/lib" clarabel
