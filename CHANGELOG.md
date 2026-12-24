@@ -375,6 +375,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that of the linear row it had; a change of a quadratic row loads the
   problem again as before
 
+- `GRBMILPSolver` adds and removes the dynamic quadratic rows, and the
+  rows and columns of a problem with quadratic rows, in place, rather than
+  loading the problem again: a new quadratic row is one quadratic
+  constraint of Gurobi, two if it is ranged, and a linear row if its
+  quadratic part is empty, and a removed one takes its quadratic
+  constraints with it (`GRBdelqconstrs()`). `test_reserved` and
+  `test_quad_row_modify` check it
+
 - `CPXMILPSolver` keeps the auxiliary column v of each quadratic row
   (q x + v <= q_0 with v >= x^T Q x) among the columns it reserves at the
   load, one per quadratic row, after the static ones: the indices of the

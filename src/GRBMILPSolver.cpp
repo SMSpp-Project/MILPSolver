@@ -1529,7 +1529,7 @@ int GRBMILPSolver::guts_of_compute( void )
  // and the barrier may stop on numerical troubles on the cones that it
  // does not meet on the rows, e.g., on the SOCP of the AC network of a
  // UCBlock at some Lagrangian multipliers: one more try without presolve
- if( ( m_status == GRB_NUMERIC ) && ( ! is_mip ) && ( numquadrows > 0 ) ) {
+ if( ( m_status == GRB_NUMERIC ) && ( ! is_mip ) && ( grb_nqcon > 0 ) ) {
   int presolve = 0;
   GRBgetintparam( GRBgetenv( model ) , GRB_INT_PAR_PRESOLVE , & presolve );
   if( presolve ) {
@@ -1613,7 +1613,7 @@ int GRBMILPSolver::guts_of_compute( void )
  // free_workspace()]
  if( free_ws &&
      ( ( m_status == GRB_OPTIMAL ) || ( m_status == GRB_CUTOFF ) ) &&
-     ( ! is_qp ) && ( numquadrows == 0 ) )
+     ( ! is_qp ) && ( grb_nqcon == 0 ) )
   free_workspace();
 
  return( sol_status );
@@ -2410,7 +2410,7 @@ bool GRBMILPSolver::has_dual_solution( void )
     return( false );
  }
 
- if( numquadrows > 0 ) {
+ if( grb_nqcon > 0 ) {
   int qcp_dual;
   GRBgetintparam( GRBgetenv( model ) , GRB_INT_PAR_QCPDUAL , & qcp_dual );
   if( ! qcp_dual ) {
@@ -2772,8 +2772,7 @@ int GRBMILPSolver::grb_index_of_dynamic_variable( const ColVariable * var )
              "GRBMILPSolver::grb_index_of_linear_constraint: "
              "the row is quadratic" ) );
 
- return( idx - int( std::lower_bound( grb_qrows.begin() , grb_qrows.end() ,
-                                      idx ) - grb_qrows.begin() ) );
+ return( grb_linear_row( idx ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -3923,11 +3922,24 @@ void GRBMILPSolver::add_dynamic_constraint( const FRowConstraint * con )
  // call the method of MILPSolver to update the dictionaries (only)
  MILPSolver::add_dynamic_constraint( con );
 
+ // a quadratic row is a quadratic constraint of GUROBI [see grb_add_qrow()],
+ // unless its quadratic part is empty, which makes it a linear row
  auto lf = memo_cast< const LinearFunction * >( con->get_function() );
- if( ! lf )
-  throw( std::invalid_argument(
-            "GRBMILPSolver::add_dynamic_constraint: "
-            "the FRowConstraint is not linear" ) );
+ std::vector< int > lind;
+ std::vector< double > lval;
+ if( ! lf ) {
+  if( ! is_quad_function( con->get_function() ) )
+   throw( std::invalid_argument(
+             "GRBMILPSolver::add_dynamic_constraint: the FRowConstraint is "
+             "neither linear nor quadratic" ) );
+  std::map< mat_indices , double > q;
+  read_quad_row( *con , lind , lval , q );
+  if( ! q.empty() ) {
+   const auto [ sense , rhs , rng ] = grb_quad_sides( *con );
+   grb_add_qrow( numrows - 1 , lind , lval , q , sense , rhs , rng );
+   return;
+   }
+  }
 
  // the auxiliary column of a ranged row is counted before the indices of
  // the row are taken, since new_col() may make the pending deletions
@@ -3938,18 +3950,19 @@ void GRBMILPSolver::add_dynamic_constraint( const FRowConstraint * con )
                      ( con->get_lhs() != con->get_rhs() );
  const int aux_idx = ranged ? new_col() : -1;
 
- const int nzcnt = lf->get_num_active_var();
  std::vector< int > rmatind;
- rmatind.reserve( nzcnt );
  std::vector< double > rmatval;
- rmatval.reserve( nzcnt );
-
- // gather the row in CSR form via the shared base-class helper
- scatter_lf_to_csr( lf ,
-                    [ this ]( const ColVariable * v ) {
-                     return( grb_col( grb_index_of_variable( v ) ) );
-                     } ,
-                    rmatind , rmatval );
+ if( lf )  // gather the row in CSR form via the shared base-class helper
+  scatter_lf_to_csr( lf ,
+                     [ this ]( const ColVariable * v ) {
+                      return( grb_col( grb_index_of_variable( v ) ) );
+                      } ,
+                     rmatind , rmatval );
+ else {
+  rmatval = std::move( lval );
+  for( auto j : lind )
+   rmatind.push_back( grb_col( grb_index_of_variable( j ) ) );
+  }
 
  // decode the (lhs, rhs) pair into Gurobi's sense-and-rhs format. The
  // four cases are: equality (lhs == rhs), one-sided "<=" (lhs == -Inf),
@@ -4045,14 +4058,16 @@ void GRBMILPSolver::add_dynamic_constraints(
   if( ( con_lhs != con_rhs &&
         con_lhs > -Inf< double >() && con_rhs < Inf< double >() ) ||
       c->is_relaxed() ||
-      ( con_lhs == -Inf< double >() && con_rhs == Inf< double >() ) )
+      ( con_lhs == -Inf< double >() && con_rhs == Inf< double >() ) ||
+      ( ! memo_cast< const LinearFunction * >( c->get_function() ) ) )
    ranged.push_back( c );
   else
    batch.push_back( c );
   }
 
  // ranged and free rows take the single-row path verbatim, including the
- // map_rng_con_aux_var bookkeeping that their slacks need
+ // map_rng_con_aux_var bookkeeping that their slacks need, and so do the
+ // quadratic ones
  for( auto * c : ranged )
   add_dynamic_constraint( c );
 
@@ -4242,12 +4257,9 @@ void GRBMILPSolver::remove_dynamic_constraints(
  // delete yet [see sync_additions()]
  sync_additions();
 
- // the rows to delete, with the indices of the model as it is now, and
- // the slacks of those that are ranged, with the indices of the model
- // after the update [see grb_col()]
+ // the rows to delete, in the indices of MILPSolver
  std::vector< int > rows;
  rows.reserve( cons.size() );
- std::vector< int > cols;
  for( auto * con : cons ) {
   int index = index_of_dynamic_constraint( con );
   if( index == Inf< int >() )
@@ -4257,12 +4269,29 @@ void GRBMILPSolver::remove_dynamic_constraints(
   rows.push_back( index );
   }
  std::sort( rows.begin() , rows.end() );
+ rows.erase( std::unique( rows.begin() , rows.end() ) , rows.end() );
+
+ // what GUROBI has of them, with the indices of the model as it is now:
+ // the linear rows and the quadratic constraints [see grb_add_qrow()]
+ std::vector< int > lin , qdel;
+ lin.reserve( rows.size() );
+ for( auto i : rows )
+  if( ! is_quad_row( i ) )
+   lin.push_back( grb_linear_row( i ) );
+  else {
+   qdel.push_back( grb_qcon[ i ] );
+   if( std::binary_search( grb_qranged.begin() , grb_qranged.end() , i ) )
+    qdel.push_back( grb_qcon[ i ] + 1 );
+   }
+ std::sort( qdel.begin() , qdel.end() );
 
  // the slacks of the ranged rows among them, in one pass over the map,
  // which is not sorted by .first: a row converted to ranged at runtime has
- // a low row index and its slack at the end of the columns
+ // a low row index and its slack at the end of the columns; these are the
+ // indices of the model after the update [see grb_col()]
+ std::vector< int > cols;
  for( const auto & e : map_rng_con_aux_var )
-  if( std::binary_search( rows.begin() , rows.end() , e.first ) )
+  if( std::binary_search( lin.begin() , lin.end() , e.first ) )
    cols.push_back( e.second );
  std::sort( cols.begin() , cols.end() );
 
@@ -4273,12 +4302,12 @@ void GRBMILPSolver::remove_dynamic_constraints(
   return( int( std::lower_bound( v.begin() , v.end() , i ) - v.begin() ) );
   };
  std::erase_if( map_rng_con_aux_var ,
-                [ & rows ]( const std::pair< int , int > & e ) {
-                 return( std::binary_search( rows.begin() , rows.end() ,
+                [ & lin ]( const std::pair< int , int > & e ) {
+                 return( std::binary_search( lin.begin() , lin.end() ,
                                              e.first ) );
                  } );
  for( auto & elem : map_rng_con_aux_var ) {
-  elem.first -= below( rows , elem.first );
+  elem.first -= below( lin , elem.first );
   elem.second -= below( cols , elem.second );
   }
  f_aux_valid = false;
@@ -4287,7 +4316,10 @@ void GRBMILPSolver::remove_dynamic_constraints(
   grb_cols( int( cols.size() ) , cols.data() );
   GRBdelvars( model , int( cols.size() ) , cols.data() );
   }
- GRBdelconstrs( model , int( rows.size() ) , rows.data() );
+ if( ! lin.empty() )
+  GRBdelconstrs( model , int( lin.size() ) , lin.data() );
+ if( ! qdel.empty() )
+  GRBdelqconstrs( model , int( qdel.size() ) , qdel.data() );
  f_vbasis.clear();  // the kept basis no longer fits the model
  f_cbasis.clear();
 
@@ -4301,10 +4333,29 @@ void GRBMILPSolver::remove_dynamic_constraints(
 
  update_now();
 
- // NOTE: at the moment there is no need of checking the quadratic structures,
- // as we only allow quadratic static constraints. Hence, all the modification
- // done to dynamic constraints do not impact the quadratic constraints
- // indices.
+ // the quadratic rows that are left, renumbered
+ if( ! grb_qcon.empty() ) {
+  std::size_t w = 0;
+  for( std::size_t i = 0 , d = 0 ; i < grb_qcon.size() ; ++i ) {
+   if( ( d < rows.size() ) && ( int( i ) == rows[ d ] ) ) {
+    ++d;
+    continue;
+    }
+   int q = grb_qcon[ i ];
+   if( q != -1 )
+    q -= below( qdel , q );
+   grb_qcon[ w++ ] = q;
+   }
+  grb_qcon.resize( w );
+  for( auto * v : { & grb_qrows , & grb_qranged } ) {
+   std::size_t k = 0;
+   for( auto i : *v )
+    if( const int j = shifted_index( i , rows ) ; j >= 0 )
+     ( *v )[ k++ ] = j;
+   v->resize( k );
+   }
+  grb_nqcon -= int( qdel.size() );
+  }
 
  // call the method of MILPSolver to update the dictionaries (only)
  forget_dynamic_constraints( cons );
@@ -4373,9 +4424,7 @@ void GRBMILPSolver::remove_dynamic_variables(
  f_del_shift = std::move( del );
  f_model_dirty = f_lin_changed = true;
 
- // NOTE: at the moment there is no need of checking the quadratic structures,
- // as we only allow quadratic static constraints. Hence, all the modification
- // done to dynamic variables do not impact the quadratic indices.
+ // the quadratic rows have no column of their own [see grb_add_qrow()]
 
  // call the method of MILPSolver to update the dictionaries (only)
  forget_dynamic_variables( vars );
@@ -6451,6 +6500,30 @@ void GRBMILPSolver::grb_add_qrow( int row , const std::vector< int > & lind ,
  f_model_dirty = true;
 
  }  // end( GRBMILPSolver::grb_add_qrow )
+
+/*--------------------------------------------------------------------------*/
+
+std::tuple< char , double , double > GRBMILPSolver::grb_quad_sides(
+                                        const FRowConstraint & con ) const
+{
+ // a row with lhs > rhs is a feasible equality at rhs, and compute()
+ // answers kInfeasible while it stays so [see
+ // MILPSolver::track_inverted_row()]; a relaxed one, or one with no finite
+ // side, binds nothing
+ const double l = con.get_lhs();
+ const double r = con.get_rhs();
+ if( con.is_relaxed() || ( ( l == -Inf< double >() ) &&
+                           ( r == Inf< double >() ) ) )
+  return( std::make_tuple( 'L' , double( GRB_INFINITY ) , 0.0 ) );
+ if( l >= r )
+  return( std::make_tuple( 'E' , r , 0.0 ) );
+ if( l == -Inf< double >() )
+  return( std::make_tuple( 'L' , r , 0.0 ) );
+ if( r == Inf< double >() )
+  return( std::make_tuple( 'G' , l , 0.0 ) );
+ return( std::make_tuple( 'R' , l , r - l ) );
+
+ }  // end( GRBMILPSolver::grb_quad_sides )
 
 /*--------------------------------------------------------------------------*/
 

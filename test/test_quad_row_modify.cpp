@@ -19,12 +19,14 @@
  * the load, which is then an LP of value -30: it is added, x_1 is made
  * integer and then continuous again, the row is removed and added again,
  * and after each change the value is compared with that of a fresh Solver
- * of the same problem. CPXMILPSolver, which adds and removes the row in
- * place [see MILPSolver::quad_rows_in_place()], with its auxiliary column
- * among the fake dynamic ones [see MILPSolver::add_fake_cols()], must not
- * have loaded the problem again, and must have a basis [see get_State()]
- * when the problem is an LP, at the load and once the row is removed, i.e.,
- * must have given CPLEX back an LP.
+ * of the same problem. CPXMILPSolver and GRBMILPSolver, which add and
+ * remove the row in place [see MILPSolver::quad_rows_in_place()], must not
+ * have loaded the problem again; CPXMILPSolver has the auxiliary column of
+ * the row among the fake dynamic ones [see MILPSolver::add_fake_cols()],
+ * GRBMILPSolver none, and
+ * CPXMILPSolver and GRBMILPSolver must have a basis [see get_State()] when
+ * the problem is an LP, at the load and once the row is removed, i.e., must
+ * have given their solver back an LP.
  *
  * Last, the problem
  *
@@ -35,7 +37,10 @@
  * the one with 1 <= x_1^2 + x_2^2 + x_2 <= 6, at x_2 = 1 / 2: the ranged
  * row is nonconvex, so a back-end may refuse it, throwing or failing, but
  * it must not solve another problem, and GRBMILPSolver and SCIPMILPSolver
- * must solve both.
+ * must solve both. The same is done with the ranged row dynamic, added to
+ * the problem with no row, whose value is 0, and then removed, which a
+ * :MILPSolver that adds and removes the quadratic rows in place must do
+ * without loading the problem again.
  *
  * Each :MILPSolver among CPXMILPSolver, GRBMILPSolver, MOSEKMILPSolver and
  * SCIPMILPSolver, the ones that take quadratic rows, that is not in the
@@ -173,6 +178,14 @@ static bool fresh_value( const std::string & name , const Data & d ,
  }
 
 /*--------------------------------------------------------------------------*/
+/// whether :MILPSolver \p name adds and removes the quadratic rows in place
+
+static bool in_place( const std::string & name )
+{
+ return( ( name == "CPXMILPSolver" ) || ( name == "GRBMILPSolver" ) );
+ }
+
+/*--------------------------------------------------------------------------*/
 /// the row of the file comment added, removed and added again, dynamic
 
 static int dynamic_row( const std::string & name )
@@ -209,10 +222,12 @@ static int dynamic_row( const std::string & name )
 	      1e-6 * std::max( 1.0 , std::abs( fresh ) ) );
   std::cout << name << ", dynamic row " << what << ": " << value
 	    << " against " << fresh;
-  if( ms && ( name == "CPXMILPSolver" ) ) {
-   if( basis ) {  // an LP again, solved by the simplex
+  if( ms && in_place( name ) ) {
+   if( basis && ( name != "SCIPMILPSolver" ) ) {
+    // an LP again, solved by the simplex
     auto st = ms->get_State();
-    if( ! st ) {
+    auto mst = dynamic_cast< MILPSolverState * >( st );
+    if( ( ! mst ) || mst->col_stat.empty() ) {
      std::cout << ", no basis";
      ok = false;
      }
@@ -226,7 +241,8 @@ static int dynamic_row( const std::string & name )
     std::cout << ", " << ms->get_numquadrows() << " quadratic rows";
     ok = false;
     }
-   if( ms->get_num_fake_cols() != quad ) {
+   if( ms->get_num_fake_cols() !=
+       ( ( name == "CPXMILPSolver" ) ? quad : 0 ) ) {
     std::cout << ", " << ms->get_num_fake_cols() << " fake columns";
     ok = false;
     }
@@ -273,9 +289,10 @@ static int dynamic_row( const std::string & name )
 
 /*--------------------------------------------------------------------------*/
 /// the ranged rows of the file comment, with ( \p lin ) or without a linear
-/// part, at the load
+/// part, at the load or, if \p dyn, dynamic, added to the problem with no
+/// row and then removed
 
-static int ranged_row( const std::string & name , bool lin )
+static int ranged_row( const std::string & name , bool lin , bool dyn )
 {
  auto block = new AbstractBlock;
  auto x = new std::vector< ColVariable >( 2 );
@@ -288,40 +305,80 @@ static int ranged_row( const std::string & name , bool lin )
   box[ i ].set_rhs( ub[ i ] );
   }
  block->add_static_constraint( box , "box" );
- auto row = new FRowConstraint;
- row->set_function( new DQuadFunction( DQuadFunction::v_coeff_triple{
+ // the row, given to the Block at once if static, else kept in rows
+ std::list< FRowConstraint > rows( 1 );
+ auto & row = dyn ? rows.front() : * new FRowConstraint;
+ row.set_function( new DQuadFunction( DQuadFunction::v_coeff_triple{
 	     { & ( * x )[ 0 ] , 0.0 , 1.0 } ,
 	     { & ( * x )[ 1 ] , lin ? 1.0 : 0.0 , 1.0 } } ) );
- row->set_lhs( 1 );
- row->set_rhs( lin ? 6 : 4 );
- block->add_static_constraint( * row , "row" );
+ row.set_lhs( 1 );
+ row.set_rhs( lin ? 6 : 4 );
+ auto dr = new std::list< FRowConstraint >();
+ if( dyn )
+  block->add_dynamic_constraint( * dr , "row" );
+ else
+  block->add_static_constraint( row , "row" );
  auto obj = new FRealObjective( block , new LinearFunction(
 			     { { & ( * x )[ 1 ] , 1.0 } } ) );
  obj->set_sense( Objective::eMin , eNoMod );
  block->set_objective( obj , eNoMod );
 
+ const double star = lin ? 0.5 : std::sqrt( 0.75 );
+ const bool must = ( name == "GRBMILPSolver" ) || ( name == "SCIPMILPSolver" );
+ const std::string what = std::string( "ranged row " ) +
+                          ( lin ? "with" : "without" ) + " a linear part" +
+                          ( dyn ? ", dynamic" : "" );
+ int failures = 0;
+
+ // the value, star if the row is \p in and 0 if not, or a refusal if
+ // the back-end needs not solve it
+ auto check = [ & ]( Solver * s , const std::string & step , bool in ) {
+  double value;
+  bool solved = false;
+  try {
+   solved = solve( s , value );
+   }
+  catch( std::exception & e ) {
+   std::cout << "  " << e.what() << std::endl;
+   }
+  const double v = in ? star : 0;
+  bool ok = solved ? ( std::abs( value - v ) <= 1e-5 ) : ( ! must );
+  std::cout << name << ", " << what << step << ": ";
+  if( solved )
+   std::cout << value << " against " << v;
+  else
+   std::cout << "refused";
+  auto ms = dynamic_cast< MILPSolver * >( s );
+  if( dyn && solved && ms && in_place( name ) &&
+      ( ms->previous_column_index( 0 ) != -1 ) ) {
+   std::cout << ", loaded again";
+   ok = false;
+   }
+  std::cout << ( ok ? " -> OK" : " -> KO" ) << std::endl;
+  if( ! ok )
+   ++failures;
+  return( solved );
+  };
+
  // a back-end that loads the problem when attached may refuse it there
  auto s = Solver::new_Solver( name );
  s->set_par( Solver::intLogVerb , 0 );
- double value;
- const double star = lin ? 0.5 : std::sqrt( 0.75 );
- bool solved = false;
  try {
   block->register_Solver( s );
-  solved = solve( s , value );
+  if( check( s , "" , ! dyn ) && dyn ) {
+   block->add_dynamic_constraints( * dr , rows );
+   if( check( s , " added" , true ) ) {
+    block->remove_dynamic_constraint( * dr , dr->begin() );
+    check( s , " removed" , false );
+    }
+   }
   }
  catch( std::exception & e ) {
-  std::cout << "  " << e.what() << std::endl;
+  std::cout << name << ", " << what << ": refused (" << e.what() << ")"
+	    << ( must ? " -> KO" : " -> OK" ) << std::endl;
+  if( must )
+   ++failures;
   }
- const bool must = ( name == "GRBMILPSolver" ) || ( name == "SCIPMILPSolver" );
- const bool ok = solved ? ( std::abs( value - star ) <= 1e-5 ) : ( ! must );
- std::cout << name << ", ranged row " << ( lin ? "with" : "without" )
-	   << " a linear part: ";
- if( solved )
-  std::cout << value << " against " << star;
- else
-  std::cout << "refused";
- std::cout << ( ok ? " -> OK" : " -> KO" ) << std::endl;
 
  try {
   block->unregister_Solver( s );
@@ -329,7 +386,7 @@ static int ranged_row( const std::string & name , bool lin )
  catch( std::exception & ) {}
  delete s;
  delete block;
- return( ok ? 0 : 1 );
+ return( failures );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -391,8 +448,10 @@ int main( void )
   delete s;
 
   failures += dynamic_row( name );
-  failures += ranged_row( name , false );
-  failures += ranged_row( name , true );
+  for( bool dyn : { false , true } ) {
+   failures += ranged_row( name , false , dyn );
+   failures += ranged_row( name , true , dyn );
+   }
   }
 
  return( failures ? 1 : 0 );

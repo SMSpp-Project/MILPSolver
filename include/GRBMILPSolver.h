@@ -36,6 +36,7 @@
 
 #include <map>
 #include <mutex>
+#include <tuple>
 #include <unordered_map>
 
 #include "MILPRelaxationSolver.h"
@@ -1306,6 +1307,24 @@ void add_mip_starts(
                     const std::vector< double > & lval ,
                     const std::map< mat_indices , double > & q , char sense ,
                     double rhs , double rng , const char * name = nullptr );
+
+ /// the sense, the right-hand side and the range of the quadratic row \p con
+ /** As MILPSolver::read_row_sides() gives them, for grb_add_qrow(). */
+ [[nodiscard]] std::tuple< char , double , double > grb_quad_sides(
+                                        const FRowConstraint & con ) const;
+
+ /// the index of the linear row of GUROBI of the linear row \p i
+ /** The quadratic rows have none [see grb_add_qrow()]. */
+ [[nodiscard]] int grb_linear_row( int i ) const {
+  return( i - int( std::lower_bound( grb_qrows.begin() , grb_qrows.end() ,
+                                     i ) - grb_qrows.begin() ) );
+  }
+
+ /// the quadratic rows are added and removed in place
+ /** A quadratic row is a quadratic constraint of GUROBI, with no column of
+  * its own [see grb_add_qrow()]: adding or removing one, or a row or a
+  * column while there are some, changes nothing else. */
+ bool quad_rows_in_place( void ) const override { return( true ); }
 
  /// \p x, of the columns of MILPSolver, out of \p xg, of those of GUROBI
  /** These are the columns of MILPSolver with the slacks of the ranged rows
