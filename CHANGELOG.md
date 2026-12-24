@@ -308,6 +308,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `MOSEKMILPSolver` keeps the epigraph tau of a quadratic Objective with
+  ConeConstraint in a column it reserves at the load, after the static
+  ones, so that adding and removing dynamic columns no longer loads the
+  problem again: a column that enters the quadratic part takes a free
+  position of the cone of tau, or makes the cone one row larger (with
+  `MSK_putacc()`), and a removed one leaves its position free; the problem
+  is still loaded again when a quadratic term comes where there is no tau
+  (no ConeConstraint or no quadratic Objective at the load)
+
 - `tools/install_milp_backends.sh` and `.ps1` take `--toolchain`
   (`-Toolchain`), the toolchain of `toolchains.tsv` of the umbrella that
   `INSTALL.sh` and `INSTALL.ps1` give them (by default the one of the

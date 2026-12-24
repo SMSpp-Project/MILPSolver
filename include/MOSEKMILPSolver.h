@@ -458,6 +458,12 @@ class MOSEKMILPSolver : public MILPRelaxationSolver {
 
  protected:
 
+ /// the column tau, with ConeConstraint and a quadratic Objective
+ /** One column [see f_tau] if the Block has a ConeConstraint and an
+  * Objective that is a QuadFunction or a DQuadFunction with some Variable,
+  * none otherwise. */
+ std::pair< int , int > reserved_slots( void ) override;
+
  /// the shifts of the diagonal of a refused Hessian [see guts_of_compute()]
  /** A convex quadratic objective whose Hessian is singular, e.g., the
   * Gram matrix X X^T of more samples than features, may be refused by the
@@ -739,24 +745,32 @@ class MOSEKMILPSolver : public MILPRelaxationSolver {
  std::map< MSKint64t , MSKint64t > m_free_domain;
 
  /* MOSEK takes no quadratic Objective together with ACC: with a
-  * ConeConstraint, the diagonal quadratic part sum_j q_j x_j^2 of the
-  * Objective is written as one more column tau, with cost s (1 for a
-  * minimization, -1 for a maximization) and the last of the task, and one
-  * rotated cone ( tau , 1/2 , sqrt( s q_1 ) x_1 , ... ), i.e., tau >=
-  * sum_j s q_j x_j^2, over the support of the quadratic part [see
-  * load_problem()]. q_hessian is kept as without tau, and pass_hessian()
-  * writes the entries of the cone instead of the Hessian. The cone is
-  * written balanced, as ( tau / r , r / 2 , ... ), which is the same set,
-  * with r = sqrt( 2 sum_j s q_j x_j^2 ) at the values of the ColVariable
-  * in the Block before each solve, i.e., at the previous solution in a
-  * sequence of solves, so that the first two entries have about the same
-  * size: with r = 1 and a large tau (say, 1e5) the interior point of MOSEK
-  * may stall [see scale_tau()]. */
+  * ConeConstraint, the diagonal quadratic part
+  * \f$ \sum_j q_j x_j^2 \f$ of the Objective is written as one more
+  * column \f$ \tau \f$, with cost s (1 for a minimization, -1 for a
+  * maximization), and one rotated cone
+  * \f$ ( \tau , 1/2 , \sqrt{ s q_1 } x_1 , \ldots ) \f$, i.e.,
+  * \f$ \tau \geq \sum_j s q_j x_j^2 \f$, over the support of the
+  * quadratic part [see load_problem()]. tau is the column reserved at
+  * load_problem() [see reserved_slots()], right after the static ones, so
+  * that dynamic columns are added and removed with no index to change. A
+  * removed column of the support leaves its row of F in the cone, empty,
+  * and its position free for a column that gets a quadratic term later;
+  * with no free position the cone grows by one row [see add_to_tau()].
+  * q_hessian is kept as without tau, and pass_hessian() writes the entries
+  * of the cone instead of the Hessian. The cone is written balanced, as
+  * \f$ ( \tau / r , r / 2 , \ldots ) \f$, which is the same set, with
+  * \f$ r = \sqrt{ 2 \sum_j s q_j x_j^2 } \f$ at the values of the
+  * ColVariable in the Block before each solve, i.e., at the previous
+  * solution in a sequence of solves, so that the first two entries have
+  * about the same size: with r = 1 and a large tau (say, 1e5) the interior
+  * point of MOSEK may stall [see scale_tau()]. */
 
  int f_tau = -1;                     ///< the column of tau, -1 if none
  MSKint64t f_tau_acc = -1;           ///< the ACC of tau
  std::vector< MSKint64t > f_tau_afe; ///< its rows: tau, 1/2, the support
- std::vector< int > f_tau_supp;      ///< the support, by column
+ std::vector< int > f_tau_supp;      ///< the support, by column, -1 free
+ std::vector< int > f_tau_free;      ///< the free positions of the support
  std::vector< int > f_tau_pos;       ///< position of a column in it, or -1
  int f_tau_neg = 0;                  ///< the j with s q_j < 0
  std::vector< double > f_tau_q;      ///< s q_j, by position in the support
@@ -797,6 +811,15 @@ class MOSEKMILPSolver : public MILPRelaxationSolver {
 
  /// writes the entries of the support in the cone of tau
  void pass_tau( void );
+
+ /// puts column \p j in the support of the cone of tau [see f_tau]
+ /** In a free position if there is one, in a new row of F otherwise, the
+  * ACC taking the domain one larger; false if there is no cone of tau. */
+ bool add_to_tau( int j );
+
+ /// the columns \p del (sorted) of the task are gone: so are they in the
+ /// support of the cone of tau, their positions becoming free
+ void remove_tau_columns( const std::vector< int > & del );
 
  /// balances the cone of tau at the values of the ColVariable [see f_tau]
  /** r changes only if it moves by more than a factor 4, so that a sequence
