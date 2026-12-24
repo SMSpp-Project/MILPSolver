@@ -648,6 +648,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `MILPSolver::separate_in_callback()` reads the queue of the `Modification`
+  under its active lock (a `FlagLock`), and counts it rather than keeping an
+  iterator: `add_Modification()` may come from any thread, also one that
+  holds no lock of the `Block`, and an `NBModification` clearing the queue
+  invalidated the iterator
+
 - `CPXMILPSolver` and `GRBMILPSolver` keep the context of the callback per
   thread, with the `:MILPSolver` whose callback it is, instead of in a member
   that the callbacks running at once in several threads of the back-end

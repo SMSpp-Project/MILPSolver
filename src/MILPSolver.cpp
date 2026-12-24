@@ -3989,30 +3989,35 @@ void MILPSolver::separate_in_callback( Configuration * cfg ,
                           std::vector< const FRowConstraint * > & rows )
 {
  // the Block is lock()-ed, hence all the Modification after the current
- // last one are those that it issues in generate_dynamic_constraints()
- auto nM = v_mod.size();
- auto it = v_mod.end();
- if( nM )
-  it = prev( it );
+ // last one are those that it issues in generate_dynamic_constraints(); the
+ // queue is read under its active lock, since add_Modification() may come
+ // from any thread, and not while the Modification are issued, which take
+ // it themselves; it is counted rather than kept by an iterator, which an
+ // NBModification clearing the queue would invalidate
+ Lst_sp_Mod::size_type nM;
+ {
+  FlagLock mod_lck( f_mod_lock );
+  nM = v_mod.size();
+  }
 
  f_Block->generate_dynamic_constraints( cfg );
 
- if( v_mod.size() > nM ) {
-  if( ! nM )
-   it = v_mod.begin();
-  else
-   ++it;
-
-  for( ; it != v_mod.end() ; ++it )
-   for_each_row_addition( it->get() ,
-    [ this , & rows ]( const BlockModAdd< FRowConstraint > * tmod ) {
-     // the rows of an excluded sub-Block are not rows of this model
-     if( is_excluded( const_cast< Block * >( tmod->get_Block() ) ) )
-      return;
-     for( auto con : tmod->added() )
-      rows.push_back( con );
-     } );
+ std::vector< sp_Mod > issued;
+ {
+  FlagLock mod_lck( f_mod_lock );
+  if( v_mod.size() > nM )
+   issued.assign( std::next( v_mod.begin() , nM ) , v_mod.end() );
   }
+
+ for( const auto & mod : issued )
+  for_each_row_addition( mod.get() ,
+   [ this , & rows ]( const BlockModAdd< FRowConstraint > * tmod ) {
+    // the rows of an excluded sub-Block are not rows of this model
+    if( is_excluded( const_cast< Block * >( tmod->get_Block() ) ) )
+     return;
+    for( auto con : tmod->added() )
+     rows.push_back( con );
+    } );
 
  // the set of Variable a row is written on, as an index
  auto support = [ this ]( const FRowConstraint * con ) -> Index {
