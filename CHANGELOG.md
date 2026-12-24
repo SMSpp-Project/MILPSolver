@@ -718,6 +718,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `write_dual_solution()` gives it a zero dual. The back-ends solved the
   problem with the relaxed bounds still there (`test_free_rows`)
 
+- `CPXMILPSolver` and `GRBMILPSolver` threw on a quadratic row that their
+  solver does not take, at the load or when it is added, without marking
+  the problem refused, so that the next `compute()` solved the problem
+  without the row: they refuse it now [see `refuse()`], with the same
+  `std::invalid_argument`. `test_quad_row_modify` checks it on a ranged
+  quadratic row with no linear part, which `CPXMILPSolver` refuses
+
 - `HiGHSMILPSolver` threw on a problem with quadratic rows at the load
   without marking it refused, so that the next `compute()` solved what had
   been loaded of it: it refuses it now [see `refuse()`], with the same

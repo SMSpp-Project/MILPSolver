@@ -207,13 +207,14 @@ Three testers for the `MILPSolver` module, each registered as a separate
   `GRBMILPSolver`, also the basis once the row is out); last, a problem with
   a ranged quadratic row whose left-hand side binds, with and without a
   linear part, at the load and dynamic, which a back-end may refuse but not
-  solve without that side, and `GRBMILPSolver` and `SCIPMILPSolver` must
-  solve; then `MOSEKMILPSolver` must refuse a quadratic row when it is added
-  to a problem with a cone, and the problem until the row is removed, and
-  then solve it again right; each other `:MILPSolver` of the build must
-  refuse the problem with a quadratic row, and refuse it again at the next
-  `compute()`, and refuse a quadratic row added to an LP when it is added,
-  with the same message, until the row is removed.
+  solve without that side, not even at the next `compute()`, and
+  `GRBMILPSolver` and `SCIPMILPSolver` must solve; then `MOSEKMILPSolver`
+  must refuse a quadratic row when it is added to a problem with a cone, and
+  the problem until the row is removed, and then solve it again right; each
+  other `:MILPSolver` of the build must refuse the problem with a quadratic
+  row, and refuse it again at the next `compute()`, and refuse a quadratic
+  row added to an LP when it is added, with the same message, until the row
+  is removed.
 
 - `test_fail_feas` verifies that a `:MILPSolver` whose solver ends a MIP
   with a solution and no accuracy promise answers `kLowPrecision` with that

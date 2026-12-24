@@ -1301,8 +1301,9 @@ void add_mip_starts(
   * MILPSolver::read_row_sides()]; it becomes the last quadratic constraint
   * of GUROBI, or the last two if it is ranged [see grb_qranged], GUROBI
   * taking the side \f$ \ell \leq q x + x^\top Q x \f$, nonconvex for a
-  * convex \f$ Q \f$, as it takes any nonconvex row. Throws
-  * std::invalid_argument if GUROBI refuses it. */
+  * convex \f$ Q \f$, as it takes any nonconvex row. Refuses the problem
+  * [see MILPSolver::refuse()], throwing std::invalid_argument, if GUROBI
+  * refuses the row. */
  void grb_add_qrow( int row , const std::vector< int > & lind ,
                     const std::vector< double > & lval ,
                     const std::map< mat_indices , double > & q , char sense ,

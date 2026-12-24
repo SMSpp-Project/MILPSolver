@@ -36,11 +36,11 @@
  * whose left-hand side binds, at x_2 = sqrt( 3 ) / 2, is solved, and then
  * the one with 1 <= x_1^2 + x_2^2 + x_2 <= 6, at x_2 = 1 / 2: the ranged
  * row is nonconvex, so a back-end may refuse it, throwing or failing, but
- * it must not solve another problem, and GRBMILPSolver and SCIPMILPSolver
- * must solve both. The same is done with the ranged row dynamic, added to
- * the problem with no row, whose value is 0, and then removed, which a
- * :MILPSolver that adds and removes the quadratic rows in place must do
- * without loading the problem again.
+ * it must not solve another problem, not even at the next compute(), and
+ * GRBMILPSolver and SCIPMILPSolver must solve both. The same is done with
+ * the ranged row dynamic, added to the problem with no row, whose value is
+ * 0, and then removed, which a :MILPSolver that adds and removes the
+ * quadratic rows in place must do without loading the problem again.
  *
  * Last, MOSEKMILPSolver, on min t with t >= || ( x_1 , x_2 ) || (a
  * SOConeConstraint) and x_1 = 3, x_2 = 4, must refuse the dynamic
@@ -386,12 +386,19 @@ static int ranged_row( const std::string & name , bool lin , bool dyn )
  s->set_par( Solver::intLogVerb , 0 );
  try {
   block->register_Solver( s );
-  if( check( s , "" , ! dyn ) && dyn ) {
+  // a refused problem is refused again, rather than solved without the
+  // row, by the next compute()
+  bool solved = check( s , "" , ! dyn );
+  if( ( ! solved ) && ( ! dyn ) )
+   check( s , ", again" , true );
+  if( solved && dyn ) {
    block->add_dynamic_constraints( * dr , rows );
    if( check( s , " added" , true ) ) {
     block->remove_dynamic_constraint( * dr , dr->begin() );
     check( s , " removed" , false );
     }
+   else
+    check( s , " added, again" , true );
    }
   }
  catch( std::exception & e ) {
@@ -399,6 +406,8 @@ static int ranged_row( const std::string & name , bool lin , bool dyn )
 	    << ( must ? " -> KO" : " -> OK" ) << std::endl;
   if( must )
    ++failures;
+  if( ! dyn )
+   check( s , ", again" , true );
   }
 
  try {

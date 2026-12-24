@@ -6481,11 +6481,9 @@ void GRBMILPSolver::grb_add_qrow( int row , const std::vector< int > & lind ,
                                 ranged ? sn[ k ] : grb_sense( sense ) ,
                                 ranged ? sd[ k ] : rhs , name );
   if( rc )
-   throw( std::invalid_argument( "GRBMILPSolver::grb_add_qrow: "
-                                 "GRBaddqconstr returned status " +
-                                 std::to_string( rc ) + " on row " +
-                                 std::to_string( row ) + " of sense " +
-                                 std::string( 1 , sense ) ) );
+   refuse( "GRBMILPSolver::grb_add_qrow: GRBaddqconstr returned status " +
+           std::to_string( rc ) + " on row " + std::to_string( row ) +
+           " of sense " + std::string( 1 , sense ) );
   }
 
  if( int( grb_qcon.size() ) <= row )

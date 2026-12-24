@@ -4024,10 +4024,9 @@ void CPXMILPSolver::cpx_add_qconstr( int row , int aux , char sense ,
  // CPLEX has no ranged quadratic constraint, and takes the sense 'R' of
  // one with no linear part as 'L', losing its left-hand side
  if( sense == 'R' )
-  throw( std::invalid_argument( "CPXMILPSolver::cpx_add_qconstr: row " +
-                                std::to_string( row ) + " is a ranged "
-                                "quadratic row with no linear part, which "
-                                "CPLEX does not take" ) );
+  refuse( "CPXMILPSolver::cpx_add_qconstr: row " + std::to_string( row ) +
+          " is a ranged quadratic row with no linear part, which CPLEX "
+          "does not take" );
 
  const int lnz = ( aux == -1 ) ? 0 : 1;
  const double one = 1;
@@ -4036,11 +4035,9 @@ void CPXMILPSolver::cpx_add_qconstr( int row , int aux , char sense ,
                                lnz ? & one : nullptr , qidx1.data() ,
                                qidx2.data() , qcoeff.data() , name );
  if( rc )
-  throw( std::invalid_argument( "CPXMILPSolver::cpx_add_qconstr: "
-                                "CPXaddqconstr returned status " +
-                                std::to_string( rc ) + " on row " +
-                                std::to_string( row ) + " of sense " +
-                                std::string( 1 , sense ) ) );
+  refuse( "CPXMILPSolver::cpx_add_qconstr: CPXaddqconstr returned status " +
+          std::to_string( rc ) + " on row " + std::to_string( row ) +
+          " of sense " + std::string( 1 , sense ) );
  }
 
 /*--------------------------------------------------------------------------*/
