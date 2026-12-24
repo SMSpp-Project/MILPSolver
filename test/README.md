@@ -170,16 +170,20 @@ Three testers for the `MILPSolver` module, each registered as a separate
 - `test_qcp_dual` verifies the duals that each `:MILPSolver` of the build
   solving a convex problem with quadratic rows writes in them, one with and
   one without a linear part, and in the linear rows that follow them, the
-  last one ranged, on a small problem whose multipliers are known; the `:MILPSolver` are those
-  that take quadratic rows (`LPPar-qcp.txt`), CPLEX and Gurobi have to solve
-  it, SCIP is skipped if it gives no duals of them.
+  last one ranged, on a small problem whose multipliers are known; the
+  `:MILPSolver` are those that take quadratic rows (`LPPar-qcp.txt`), CPLEX
+  and Gurobi have to solve it, SCIP is skipped if it gives no duals of
+  them.
 
 - `test_quad_row_modify` verifies that each `:MILPSolver` of the build that
   takes quadratic rows solves right a small problem with one of them after a
   change of its coefficients, of its right-hand side and of its Variable,
   against the same problem loaded anew, and then with the row dynamic,
   added to the LP of the load, removed and added again, which
-  `CPXMILPSolver` has to do in place.
+  `CPXMILPSolver` has to do in place; with the row in, a column becomes
+  integer and continuous again, and after each step the value is that of
+  a fresh `:MILPSolver` (with `CPXMILPSolver`, also the basis once the row
+  is out).
 
 - `test_fail_feas` verifies that a `:MILPSolver` whose solver ends a MIP
   with a solution and no accuracy promise answers `kLowPrecision` with that

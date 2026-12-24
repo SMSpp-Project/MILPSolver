@@ -386,6 +386,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   quadratic row in the indices of the problem. `test_reserved` and
   `test_quad_row_modify` check it
 
+- `CPXMILPSolver` sets the type of the problem of CPLEX when quadratic rows
+  come or go in place as the load would: back to LP or MILP (QP or MIQP
+  with a quadratic Objective) when the last one goes, so that the simplex,
+  the basis and the duals are those of a problem loaded anew, and between
+  QCP and MIQCP when a column changes integrality with quadratic rows. A
+  quadratic row that CPLEX refuses (nonconvex) throws the same
+  `std::invalid_argument` at the load and when it is added, where the load
+  went on without it. `test_quad_row_modify` checks both
+
 - `MOSEKMILPSolver` keeps the epigraph tau of a quadratic Objective with
   ConeConstraint in a column it reserves at the load, after the static
   ones, so that adding and removing dynamic columns no longer loads the

@@ -16,12 +16,15 @@
  * Solver of the same type loaded with the changed data.
  *
  * Then the row x_1^2 + x_2^2 + x_1 <= 4 is dynamic, out of the problem at
- * the load, which is then an LP of value -30: it is added, removed and
- * added again, and after each change the value is compared with that of a
- * fresh Solver as above, -30 with no row. CPXMILPSolver, which adds and
- * removes it in place [see MILPSolver::quad_rows_in_place()], with its
- * auxiliary column among the fake dynamic ones [see
- * MILPSolver::add_fake_cols()], must not have loaded the problem again.
+ * the load, which is then an LP of value -30: it is added, x_1 is made
+ * integer and then continuous again, the row is removed and added again,
+ * and after each change the value is compared with that of a fresh Solver
+ * of the same problem. CPXMILPSolver, which adds and removes the row in
+ * place [see MILPSolver::quad_rows_in_place()], with its auxiliary column
+ * among the fake dynamic ones [see MILPSolver::add_fake_cols()], must not
+ * have loaded the problem again, and must have a basis [see get_State()]
+ * when the problem is an LP, at the load and once the row is removed, i.e.,
+ * must have given CPLEX back an LP.
  *
  * Each :MILPSolver among CPXMILPSolver, GRBMILPSolver, MOSEKMILPSolver and
  * SCIPMILPSolver, the ones that take quadratic rows, that is not in the
@@ -64,7 +67,9 @@ using namespace SMSpp_di_unipi_it;
 
 struct Data {
  double q1 , q2 , l1 , r;
- bool both;  // whether x_2 is in the row
+ bool both;          // whether x_2 is in the row
+ bool row = true;    // whether the row is there
+ bool int0 = false;  // whether x_1 is integer
  };
 
 struct Problem {
@@ -101,19 +106,26 @@ static Problem make_problem( const Data & d )
   }
  block->add_static_constraint( box , "box" );
 
- auto & row = * new FRowConstraint;
- auto f = row_function( d , * x );
- row.set_function( f );
- row.set_lhs( - Inf< double >() );
- row.set_rhs( d.r );
- block->add_static_constraint( row , "row" );
+ if( d.int0 )
+  ( * x )[ 0 ].set_type( ColVariable::kInteger , eNoMod );
+
+ FRowConstraint * row = nullptr;
+ DQuadFunction * f = nullptr;
+ if( d.row ) {
+  row = new FRowConstraint;
+  f = row_function( d , * x );
+  row->set_function( f );
+  row->set_lhs( - Inf< double >() );
+  row->set_rhs( d.r );
+  block->add_static_constraint( * row , "row" );
+  }
 
  auto obj = new FRealObjective( block , new LinearFunction(
 		     { { & ( * x )[ 0 ] , -1.0 } , { & ( * x )[ 1 ] , -2.0 } } ) );
  obj->set_sense( Objective::eMin , eNoMod );
  block->set_objective( obj , eNoMod );
 
- return( Problem{ block , x , & row , f } );
+ return( Problem{ block , x , row , f } );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -154,7 +166,7 @@ static bool fresh_value( const std::string & name , const Data & d ,
 
 static int dynamic_row( const std::string & name )
 {
- const Data d{ 1 , 1 , 1 , 4 , true };
+ Data d{ 1 , 1 , 1 , 4 , true , false };
  auto block = new AbstractBlock;
  auto x = new std::vector< ColVariable >( 2 );
  block->add_static_variable( * x , "x" );
@@ -178,15 +190,23 @@ static int dynamic_row( const std::string & name )
  auto ms = dynamic_cast< MILPSolver * >( s );
 
  int failures = 0;
- auto check = [ & ]( const std::string & what , bool row , int quad ) {
-  double value , fresh = -30;
-  bool ok = solve( s , value ) &&
-	    ( ( ! row ) || fresh_value( name , d , fresh ) ) &&
+ auto check = [ & ]( const std::string & what , int quad ,
+		    bool basis = false ) {
+  double value , fresh = 0;
+  bool ok = solve( s , value ) && fresh_value( name , d , fresh ) &&
 	    ( std::abs( value - fresh ) <=
 	      1e-6 * std::max( 1.0 , std::abs( fresh ) ) );
   std::cout << name << ", dynamic row " << what << ": " << value
 	    << " against " << fresh;
   if( ms && ( name == "CPXMILPSolver" ) ) {
+   if( basis ) {  // an LP again, solved by the simplex
+    auto st = ms->get_State();
+    if( ! st ) {
+     std::cout << ", no basis";
+     ok = false;
+     }
+    delete st;
+    }
    if( ms->previous_column_index( 0 ) != -1 ) {
     std::cout << ", loaded again";
     ok = false;
@@ -213,13 +233,26 @@ static int dynamic_row( const std::string & name )
   block->add_dynamic_constraints( * rows , more );
   };
 
- check( "out" , false , 0 );
+ d.row = false;
+ check( "out" , 0 , true );
  add();
- check( "added" , true , 1 );
+ d.row = true;
+ check( "added" , 1 );
+
+ // the integrality of x_1 changed while the row is there
+ ( * x )[ 0 ].set_type( ColVariable::kInteger );
+ d.int0 = true;
+ check( "added, x_1 integer" , 1 );
+ ( * x )[ 0 ].set_type( ColVariable::kContinuous );
+ d.int0 = false;
+ check( "added, x_1 continuous again" , 1 );
+
  block->remove_dynamic_constraint( * rows , rows->begin() );
- check( "removed" , false , 0 );
+ d.row = false;
+ check( "removed" , 0 , true );
  add();
- check( "added again" , true , 1 );
+ d.row = true;
+ check( "added again" , 1 );
 
  block->unregister_Solver( s );
  delete s;

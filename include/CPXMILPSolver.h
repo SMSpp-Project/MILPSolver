@@ -1010,6 +1010,21 @@ class CPXMILPSolver : public MILPRelaxationSolver {
   * column [see MILPSolver::add_fake_cols()], appended in CPLEX too. */
  int cpx_take_aux( void );
 
+ /// CPXaddqconstr() for row \p row, with the linear part v if \p aux >= 0
+ /** Throws std::invalid_argument if CPLEX refuses it, e.g., for a row with
+  * no linear part and two finite sides. */
+ void cpx_add_qconstr( int row , int aux , char sense , double rhs ,
+                       const std::vector< int > & qidx1 ,
+                       const std::vector< int > & qidx2 ,
+                       const std::vector< double > & qcoeff ,
+                       const char * name );
+
+ /// gives CPLEX the type of the problem as it is now
+ /** The one of int_vars, of the quadratic constraints and of the quadratic
+  * Objective that CPLEX has, i.e., the one a load gives; a FIXED one is
+  * kept if it is that of the same problem. */
+ void cpx_retype( void );
+
  /// the columns v once the sorted columns \p del are deleted
  /** Throws std::logic_error if one of them is in \p del. */
  void cpx_shift_aux( const std::vector< int > & del );

@@ -394,10 +394,8 @@ void CPXMILPSolver::load_problem( void )
         generate_qcon_matrix( qidx1 , qidx2 , qcoeff , i , true);
 
         // we can directly add the quadratic constraint
-        CPXaddqconstr( env , lp , 0 , qidx1.size() , 
-          cpx_rhs[ i ] , sense[ i ] , NULL , NULL , 
-          qidx1.data() , qidx2.data() , qcoeff.data() , 
-          name );
+        cpx_add_qconstr( i , -1 , sense[ i ] , cpx_rhs[ i ] , qidx1 , qidx2 ,
+                         qcoeff , name );
 
         // a row that has no linear row in CPLEX
         cpx_qrows_nolin.push_back( i );
@@ -452,14 +450,10 @@ void CPXMILPSolver::load_problem( void )
                   rmatval.data() , nullptr , &name );
 
         // Now we have to create the auxiliary quadratic constraint
-        std::vector< int > lidx = { aux };
-        std::vector< double > lcoeff = { 1 };
-
         std::string tmp_con = "quad_aux_con_" + std::to_string( num_qauxvar );
 
-        CPXaddqconstr( env , lp , 1 , qidx1.size() , 0 ,
-          sense_q , lidx.data() , lcoeff.data() , qidx1.data() ,
-          qidx2.data() , qcoeff.data() , tmp_con.c_str() );
+        cpx_add_qconstr( i , aux , sense_q , 0 , qidx1 , qidx2 , qcoeff ,
+                         tmp_con.c_str() );
 
         cpx_quad_var_aux[ i ] = aux;  // index of the auxiliary variable
         num_qauxvar++; // Update counter of auxiliary variables
@@ -2409,6 +2403,7 @@ void CPXMILPSolver::var_modification( const VariableMod * mod )
     switch( CPXgetprobtype( env, lp ) ) {
      case( CPXPROB_LP ): CPXchgprobtype( env , lp , CPXPROB_MILP ); break;
      case( CPXPROB_QP ): CPXchgprobtype( env , lp , CPXPROB_MIQP ); break;
+     case( CPXPROB_QCP ): CPXchgprobtype( env , lp , CPXPROB_MIQCP ); break;
      default:
       throw( std::runtime_error(
                  "CPXMILPSolver::var_modification: "
@@ -2425,11 +2420,13 @@ void CPXMILPSolver::var_modification( const VariableMod * mod )
     // the last integer variable was removed, remove all ctype values
     switch( CPXgetprobtype( env , lp ) ) {
      case( CPXPROB_LP ):
-     case( CPXPROB_QP ):   break;
+     case( CPXPROB_QP ):
+     case( CPXPROB_QCP ):  break;
      case( CPXPROB_MILP ):
      case( CPXPROB_FIXEDMILP ): CPXchgprobtype( env , lp , CPXPROB_LP ); break;
      case( CPXPROB_MIQP ):
      case( CPXPROB_FIXEDMIQP ): CPXchgprobtype( env , lp , CPXPROB_QP ); break;
+     case( CPXPROB_MIQCP ): CPXchgprobtype( env , lp , CPXPROB_QCP ); break;
      default:
       throw( std::runtime_error(
                  "CPXMILPSolver::var_modification: "
@@ -3974,25 +3971,62 @@ void CPXMILPSolver::add_dynamic_constraints(
  cpx_quad_con_aux.resize( numrows , -1 );
  for( auto & qr : qrows ) {
   const int row = base + qr.pos;
-  const int lnz = ( qr.aux == -1 ) ? 0 : 1;
-  const double one = 1;
   cpx_quad_con_aux[ row ] = CPXgetnumqconstrs( env , lp );
-  const int rc = CPXaddqconstr( env , lp , lnz , int( qr.qidx1.size() ) ,
-                                qr.rhs , qr.sense , lnz ? & qr.aux : nullptr ,
-                                lnz ? & one : nullptr , qr.qidx1.data() ,
-                                qr.qidx2.data() , qr.qcoeff.data() ,
-                                nullptr );
-  if( rc )
-   throw( std::runtime_error(
-               std::string( "CPXMILPSolver::add_dynamic_constraints: "
-                            "CPXaddqconstr returned status " ) +
-               std::to_string( rc ) ) );
+  cpx_add_qconstr( row , qr.aux , qr.sense , qr.rhs , qr.qidx1 , qr.qidx2 ,
+                   qr.qcoeff , nullptr );
   cpx_quad_var_aux[ row ] = qr.aux;
-  if( ! lnz )
+  if( qr.aux == -1 )
    cpx_qrows_nolin.push_back( row );  // the rows come in order
   }
 
+ // the first quadratic constraint makes the problem a QCP
+ if( ! qrows.empty() )
+  cpx_retype();
+
  }  // end( CPXMILPSolver::add_dynamic_constraints )
+
+/*--------------------------------------------------------------------------*/
+
+void CPXMILPSolver::cpx_add_qconstr( int row , int aux , char sense ,
+                                     double rhs ,
+                                     const std::vector< int > & qidx1 ,
+                                     const std::vector< int > & qidx2 ,
+                                     const std::vector< double > & qcoeff ,
+                                     const char * name )
+{
+ const int lnz = ( aux == -1 ) ? 0 : 1;
+ const double one = 1;
+ const int rc = CPXaddqconstr( env , lp , lnz , int( qidx1.size() ) , rhs ,
+                               sense , lnz ? & aux : nullptr ,
+                               lnz ? & one : nullptr , qidx1.data() ,
+                               qidx2.data() , qcoeff.data() , name );
+ if( rc )
+  throw( std::invalid_argument( "CPXMILPSolver::cpx_add_qconstr: "
+                                "CPXaddqconstr returned status " +
+                                std::to_string( rc ) + " on row " +
+                                std::to_string( row ) + " of sense " +
+                                std::string( 1 , sense ) ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void CPXMILPSolver::cpx_retype( void )
+{
+ const bool mip = int_vars > 0;
+ const bool qcon = CPXgetnumqconstrs( env , lp ) > 0;
+ const bool qobj = CPXgetnumquad( env , lp ) > 0;
+ const int type = qcon ? ( mip ? CPXPROB_MIQCP : CPXPROB_QCP ) :
+                  qobj ? ( mip ? CPXPROB_MIQP : CPXPROB_QP ) :
+                         ( mip ? CPXPROB_MILP : CPXPROB_LP );
+ const int now = CPXgetprobtype( env , lp );
+ if( ( now == type ) ||
+     ( now == CPXPROB_FIXEDMILP && type == CPXPROB_MILP ) ||
+     ( now == CPXPROB_FIXEDMIQP && type == CPXPROB_MIQP ) )
+  return;
+ if( const int rc = CPXchgprobtype( env , lp , type ) )
+  throw( std::runtime_error( "CPXMILPSolver::cpx_retype: CPXchgprobtype "
+                             "returned status " + std::to_string( rc ) ) );
+ }
 
 /*--------------------------------------------------------------------------*/
 
@@ -4225,6 +4259,11 @@ void CPXMILPSolver::remove_dynamic_constraints(
  std::sort( qcon.begin() , qcon.end() );
  for( auto k = qcon.rbegin() ; k != qcon.rend() ; ++k )
   CPXdelqconstrs( env , lp , *k , *k );
+
+ // with no quadratic constraint left, the problem is what a load makes of
+ // it, an LP among them, with the simplex, its basis and its duals
+ if( ! qcon.empty() )
+  cpx_retype();
 
  // call the method of MILPSolver to update the dictionaries (only)
  forget_dynamic_constraints( cons );
@@ -5607,6 +5646,9 @@ void CPXMILPSolver::update_problem_type( bool quad )
                               break;
    case( CPXPROB_FIXEDMIQP ): CPXchgprobtype( env , lp , CPXPROB_FIXEDMILP );
                               break;
+   case( CPXPROB_QCP ):       // a QCP has a quadratic Objective or not, the
+   case( CPXPROB_MIQCP ):     // type being the same
+                              break;
    default: throw( std::runtime_error( "Wrong CPLEX problem type" ) );
    }
   return;
@@ -5619,7 +5661,9 @@ void CPXMILPSolver::update_problem_type( bool quad )
                              break;
   case( CPXPROB_QP ):
   case( CPXPROB_MIQP ):
-  case( CPXPROB_FIXEDMIQP ): break;
+  case( CPXPROB_FIXEDMIQP ):
+  case( CPXPROB_QCP ):
+  case( CPXPROB_MIQCP ): break;
   default: throw( std::runtime_error( "Wrong CPLEX problem type" ) );
   }
  }
