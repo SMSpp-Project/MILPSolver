@@ -16,7 +16,8 @@ NAMES = test_batch_fix test_cone test_cutoff_status test_cuts test_daqp_reuse \
 	test_free_workspace test_groups test_infeasible_lp test_ipm_fallback \
 	test_lock_params \
 	test_ipm_free_rows test_optimal_infeasible test_partial_solution \
-	test_qcp_dual test_qp test_quad_modify test_quad_row_modify \
+	test_objective_sum test_outside_vars test_qcp_dual test_qp \
+	test_quad_modify test_quad_row_modify \
 	test_reduced_costs test_reserved test_rounding \
 	test_safe_bound_rc test_stopped_bounds test_thread_limit \
 	test_value_estimate test_variable_op
@@ -190,6 +191,12 @@ $(DIR)/test_reserved: $(MOBJ) $(DIR)/test_reserved.o
 
 $(DIR)/test_rounding: $(MOBJ) $(DIR)/test_rounding.o
 	$(CC) -o $@ $(DIR)/test_rounding.o $(MOBJ) $(MLIB) $(SW)
+
+$(DIR)/test_objective_sum: $(MOBJ) $(DIR)/test_objective_sum.o
+	$(CC) -o $@ $(DIR)/test_objective_sum.o $(MOBJ) $(MLIB) $(SW)
+
+$(DIR)/test_outside_vars: $(MOBJ) $(DIR)/test_outside_vars.o
+	$(CC) -o $@ $(DIR)/test_outside_vars.o $(MOBJ) $(MLIB) $(SW)
 
 $(DIR)/test_safe_bound_rc: $(MOBJ) $(DIR)/test_safe_bound_rc.o
 	$(CC) -o $@ $(DIR)/test_safe_bound_rc.o $(MOBJ) $(MLIB) $(SW)

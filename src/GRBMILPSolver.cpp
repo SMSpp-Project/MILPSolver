@@ -2805,10 +2805,11 @@ void GRBMILPSolver::get_dual_direction( Configuration * dirc )
 
  double proof;
 
- // FARKASPROOF and FARKASDUAL gives a Farkas certificate y so that:
- // y' * A * x >= y' * b
- //   If it is a <= constraint then y[ i ] <= 0 holds;
- //   If it is a >= constraint then y[ i ] >= 0 holds.
+ // FARKASDUAL gives a Farkas certificate y such that y' * A * x <= y' * b
+ // holds for no x within the bounds, with y[ i ] >= 0 on a <= constraint
+ // and y[ i ] <= 0 on a >= one, FARKASPROOF being by how much it is
+ // violated; flipped below, it gives y' * A * x >= y' * b, with
+ // y[ i ] <= 0 on a <= constraint and y[ i ] >= 0 on a >= one
 
  int status_proof = GRBgetdblattr( updated_model() ,
                                    GRB_DBL_ATTR_FARKASPROOF , & proof );

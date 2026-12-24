@@ -239,6 +239,18 @@ class MILPSolverState : public State
  * 2. Then, the dynamic part, i.e., the part of the rows (Constraints) and
  *    columns (Variables) that can potentially change or stop existing.
  *
+ * A Variable in a row or in the Objective that is not a column of the
+ * problem, i.e., one of a Block out of the tree of the Solver or of a
+ * sub-Block given to Solver::set_excluded_blocks(), enters the problem as a
+ * constant at its current value [see Solver::compute()]: its terms go in
+ * the constant of the Objective and shift the sides of the rows, and
+ * compute( true ) loads the problem again if its value has changed since
+ * it was loaded. A Modification of such a row or Objective, or one bringing
+ * such a Variable into a row or into the Objective, has the problem loaded
+ * again too. Such a Variable in a quadratic row, in the off-diagonal part
+ * of a quadratic Objective or in a ConeConstraint is not supported, and the
+ * load throws std::invalid_argument.
+ *
  * After set_Block() has been called, the constraint matrix is assumed to
  * have all the information needed from the Block to solve the problem.
  * The information can be retrieved by a library of getters. The methods
@@ -485,11 +497,12 @@ class MILPSolver : public CDASolver
    * bound is computed also when they do not fit the OneVarConstraint of the
    * Block (one pointing to a bound in the solver only, say), for which
    * write_dual_solution() throws after it has written \f$ \pi \f$. A
-   * finite safe bound replaces the get_lb() of a minimization (the get_ub() of a maximization) of
-   * GRBMILPSolver, CPXMILPSolver, HiGHSMILPSolver, SCIPMILPSolver and
-   * DAQPMILPSolver, which is how a driver such as BranchAndXSolver bounds a
-   * node with it [see MILPRelaxationSolver]. The default is 0, i.e., no
-   * bound is computed and the Block is not written. */
+   * finite safe bound replaces the get_lb() of a minimization (the get_ub()
+   * of a maximization) of GRBMILPSolver, CPXMILPSolver, HiGHSMILPSolver,
+   * SCIPMILPSolver and DAQPMILPSolver, which is how a driver such as
+   * BranchAndXSolver bounds a node with it [see MILPRelaxationSolver].
+   * The default is 0, i.e., no bound is computed and the Block is not
+   * written. */
   intSafeBound ,
   intLastAlgParMILP  ///< 1st allowed new int parameter for derived classes
   };
@@ -525,7 +538,9 @@ class MILPSolver : public CDASolver
    * \f$ \sigma \f$ being 1 for a minimization and -1 for a maximization,
    * and
    * \f$ z = \nabla f(x) - A^\top \pi \f$ the ones of the bounds, three
-   * residuals are measured:
+   * residuals are measured (a relaxed row has both sides infinite, as it is
+   * free in the back-end, and a Variable that is not a column is a constant
+   * in \f$ f \f$ and in the sides):
    *
    * - primal: the largest violation of a row or of a bound (and of the
    *   integrality of an integer Variable in a MIP), each divided by
@@ -2320,6 +2335,19 @@ class MILPSolver : public CDASolver
  /// A double that specify the summation of the constant terms of all blocks.
  OFValue constant_value{};
 
+ /** The Variable of the rows and of the Objective that are not columns of
+  * the problem, each with the value it had when the problem was loaded
+  * [see outside_changed()], once per term. */
+ std::vector< std::pair< const ColVariable * , double > > f_out_vars;
+
+ /** The sum of the terms in Variable that are not columns of each row that
+  * has some, by which its sides are shifted [see read_row_sides()]. */
+ std::unordered_map< const FRowConstraint * , double > f_out_shift;
+
+ /** The Function of the rows and of the Objective that have terms in
+  * Variable that are not columns [see outside_terms_change()]. */
+ std::unordered_set< const Function * > f_out_fun;
+
  /** An array of length at least numcols containing the linear objective
   * function coefficients. */
  std::vector< double > objective;
@@ -2709,6 +2737,19 @@ class MILPSolver : public CDASolver
  /// processes all the pending modifications
  void process_modifications( void );
 
+ /// whether \p mod has the terms in Variable that are not columns changed
+ /** True if \p mod, or a Modification inside it if it is a
+  * GroupModification, is about a row or an Objective with terms in Variable
+  * that are not columns of the problem [see #f_out_fun], adds to a row or
+  * to the Objective a Variable of a Block out of #BFS_set, or adds or
+  * removes rows having one: the problem is then loaded again, since the
+  * back-ends write such changes from the Block, which knows nothing of the
+  * shifted sides. */
+ [[nodiscard]] bool outside_terms_change( const Modification * mod ) const;
+
+ /// whether a Variable that is not a column has changed value since loaded
+ [[nodiscard]] bool outside_changed( void ) const;
+
  /// whether \p mod changes nothing but sides of rows and bounds of columns
  /** True if what \p mod says it changes [see Modification::changes()], or
   * each Modification of it if it is a GroupModification, is at most the
@@ -3082,12 +3123,19 @@ class MILPSolver : public CDASolver
  void relaxed_bound_modification( OneVarConstraint * con );
 
  /// handles a function modification applied to the objective
+ /** A column sums the coefficients of all the Objective it is in, hence a
+  * C05FunctionModLin adds its differences and a change of the constant
+  * only adds its shift to the constant, while any other change, which
+  * gives no difference, has the problem loaded again (f_reset). */
  virtual void objective_function_modification( const FunctionMod * mod );
 
  /// handles a function modification applied to a constraint
  virtual void constraint_function_modification( const FunctionMod * mod );
 
  /// handles a function vars modification to the objective
+ /** The coefficients of the added Variable are added to their columns, as
+  * in objective_function_modification(); a removal, whose coefficients are
+  * no longer in the Function, has the problem loaded again (f_reset). */
  virtual void objective_fvars_modification( const FunctionModVars * mod );
 
  /// handles a function vars modification to a constraint
@@ -3606,6 +3654,8 @@ class MILPSolver : public CDASolver
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// writes the sides of the row \p row of \p con in sense, rhs, rngval
+ /** The sides are those of \p con less the terms of it in Variable that are
+  * not columns [see #f_out_shift]. */
 
  void read_row_sides( const FRowConstraint & con , int row );
 

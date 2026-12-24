@@ -1,0 +1,36 @@
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - LPPar-kkt.txt - - - - - - - - - - - - - - -
+#
+# A txt description of a BlockSolverConfig for the LPs of
+# test_outside_vars, attaching each :MILPSolver that gives a safe bound
+# with the ComputeConfig of LPCfg-kkt.txt, which checks the optimality
+# conditions as well
+#
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+BlockSolverConfig     # exact type of the Configuration object
+
+1  # the BlockSolverConfig is a "differential" one: values are being set
+
+5  # number of (the names of) Solver in this BlockSolverConfig
+
+# now all the names of the Solver - - - - - - - - - - - - - - - - - - - - - -
+CPXMILPSolver    # name of Solver, if it is in the build
+GRBMILPSolver    # name of Solver, if it is in the build
+HiGHSMILPSolver  # name of Solver, if it is in the build
+SCIPMILPSolver   # name of Solver, if it is in the build
+DAQPMILPSolver   # name of Solver, if it is in the build
+
+5  # number of ComputeConfig in this BlockSolverConfig
+
+# now all the ComputeConfig
+*LPCfg-kkt.txt
+*LPCfg-kkt.txt
+*LPCfg-kkt.txt
+*LPCfg-kkt-SCIP.txt
+*LPCfg-kkt.txt
+
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - END LPPar-kkt.txt - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

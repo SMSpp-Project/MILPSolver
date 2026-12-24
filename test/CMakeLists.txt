@@ -123,6 +123,20 @@ add_test(NAME test_safe_bound_rc
          COMMAND test_safe_bound_rc
          WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
+# ----- test_objective_sum -------------------------------------------------- #
+
+add_milp_test(test_objective_sum test_objective_sum.cpp)
+add_test(NAME test_objective_sum
+         COMMAND test_objective_sum
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
+# ----- test_outside_vars --------------------------------------------------- #
+
+add_milp_test(test_outside_vars test_outside_vars.cpp)
+add_test(NAME test_outside_vars
+         COMMAND test_outside_vars
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
 # ----- test_free_rows ------------------------------------------------------ #
 
 add_milp_test(test_free_rows test_free_rows.cpp)

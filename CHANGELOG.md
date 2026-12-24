@@ -619,6 +619,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in `batch-weight` (tests) on a loaded machine. `test_thread_limit`
   solves a QP with the limit on the processes of the user at 1
 
+- A Variable in a row or in the Objective that is not a column of a
+  `:MILPSolver`, of a sub-Block given to `Solver::set_excluded_blocks()`
+  or of a Block out of the tree of the Solver, is a constant at its current
+  value, as `Solver::compute()` says: its terms go in the constant of the
+  Objective and shift the sides of the rows (`read_row_sides()`),
+  `compute( true )` loads the problem again if its value has changed, and
+  so does a `Modification` of such a row or Objective or bringing such a
+  Variable in (`outside_terms_change()`); the KKT check and the safe bound
+  count it. `scan_objective()` wrote its coefficient out of the vector of
+  the Objective, and the rows of an LP left it out as if it were 0; in a
+  quadratic row, off the diagonal of a quadratic Objective or in a
+  `ConeConstraint` it is refused with `std::invalid_argument`
+  (`test_outside_vars`)
+
+- The base `MILPSolver` keeps the cost of a column the sum of its
+  coefficients in all the Objective it is in: a change of the Objective of
+  one Block that gives no difference to add (the constant, by its shift,
+  goes in the constant) and the removal of a Variable from it load the
+  problem again, where they wrote the coefficients of that Objective alone
+  in the columns, or left the removed one there (`test_objective_sum`)
+
+- The check of the optimality conditions of `MILPSolver` (`dblKKTTol`,
+  `intSafeBound`) leaves a relaxed row out of the primal residual and
+  takes its sides as infinite in the dual part, as the back-end has it
+  free: a solution violating a relaxed row failed the check, and
+  `compute()` returned `kError` (`test_outside_vars`)
+
 - A relaxed `OneVarConstraint` is no longer a bound of the problem in any
   `:MILPSolver`: the bounds of its column are those of the `ColVariable`
   intersected with the ones of the other `OneVarConstraint` on it that are

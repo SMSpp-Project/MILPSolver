@@ -60,6 +60,19 @@ Three testers for the `MILPSolver` module, each registered as a separate
   program with a cone and a quadratic Objective, where it must be one of
   the Block.
 
+- `test_objective_sum` verifies that the cost of a column of the base
+  `MILPSolver` sums its coefficients in the Objective of two sub-Blocks,
+  also after a change of the constant or of a coefficient of one of them
+  and after the column is removed from one and added back.
+
+- `test_outside_vars` verifies that a Variable in a row or in the
+  Objective that is not a column, of an excluded sub-Block or of the father
+  of the Block, enters the problem as a constant at its current value, in
+  the value, in the solution and in the safe bound, also after its value
+  changes with no Modification and after a change of the sides of the row,
+  with the optimality conditions checked (`LPPar-kkt.txt`), which a
+  relaxed row violated by the solution does not fail.
+
 - `test_reduced_costs` verifies that the reduced costs become the duals of
   the bounds of the right Variable when the model has dynamic Variable in a
   Block that comes before the static ones, every registered `:MILPSolver`
