@@ -687,6 +687,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `write_dual_solution()` gives it a zero dual. The back-ends solved the
   problem with the relaxed bounds still there (`test_free_rows`)
 
+- `GRBMILPSolver` gave Gurobi a ranged quadratic row with the sense 'R',
+  which Gurobi refuses, ignoring the error: the row was missing from the
+  model. It is now two quadratic constraints, one for each side, and its
+  dual is the sum of theirs; Gurobi takes the side that is nonconvex as it
+  takes any nonconvex row. `test_quad_row_modify` checks it on a problem
+  whose left-hand side binds
+
 - `CPXMILPSolver` gave CPLEX a ranged quadratic row with no linear part as
   a quadratic constraint of sense 'R', which CPLEX takes as one of sense
   'L', losing the left-hand side: it now throws `std::invalid_argument`, as

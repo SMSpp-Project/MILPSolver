@@ -434,6 +434,7 @@ GRBMILPSolver::~GRBMILPSolver()
  // QP
  grb_qcon.clear();
  grb_qrows.clear();
+ grb_qranged.clear();
  grb_nqcon = 0;
 
  // Ranged constraints
@@ -911,6 +912,7 @@ void GRBMILPSolver::load_problem( void )
 
  grb_qcon.clear();
  grb_qrows.clear();
+ grb_qranged.clear();
  grb_nqcon = 0;
 
  map_rng_con_aux_var.clear();
@@ -1192,7 +1194,7 @@ void GRBMILPSolver::load_problem( void )
 
    if( ! q_part[ i ].empty() ) {
     grb_add_qrow( i , lind , lval , q_part[ i ] , sense[ i ] , grb_rhs[ i ] ,
-                  name );
+                  rngval[ i ] , name );
     continue;
     }
 
@@ -2503,8 +2505,15 @@ void GRBMILPSolver::get_dual_solution( Configuration * solc )
              "GRBMILPSolver::get_dual_solution: "
              "unable to get quadratic dual values querying GRB_QCPI" ) );
 
+ // a ranged quadratic row has the sum of the duals of its two sides
  for( int i = 0 , l = 0 ; i < numrows ; ++i )
-  pi[ i ] = is_quad_row( i ) ? pi_quad[ grb_qcon[ i ] ] : pi_grb[ l++ ];
+  if( ! is_quad_row( i ) )
+   pi[ i ] = pi_grb[ l++ ];
+  else {
+   pi[ i ] = pi_quad[ grb_qcon[ i ] ];
+   if( std::binary_search( grb_qranged.begin() , grb_qranged.end() , i ) )
+    pi[ i ] += pi_quad[ grb_qcon[ i ] + 1 ];
+   }
 
  // Call the method of the base class
  MILPSolver::write_dual_solution( pi , dj , solc );
@@ -6386,7 +6395,7 @@ Configuration * GRBMILPSolver::get_cfg( Index ci ) const
 void GRBMILPSolver::grb_add_qrow( int row , const std::vector< int > & lind ,
                                   const std::vector< double > & lval ,
                                   const std::map< mat_indices , double > & q ,
-                                  char sense , double rhs ,
+                                  char sense , double rhs , double rng ,
                                   const char * name )
 {
  // the columns of GUROBI of those of the problem [see grb_col()]
@@ -6409,23 +6418,36 @@ void GRBMILPSolver::grb_add_qrow( int row , const std::vector< int > & lind ,
   qv.push_back( v );
   }
 
- const int rc = GRBaddqconstr( model , int( li.size() ) , li.data() ,
-                               const_cast< double * >( lval.data() ) ,
-                               int( qi.size() ) , qi.data() ,
-                               qj.data() , qv.data() , grb_sense( sense ) ,
-                               rhs , name );
- if( rc )
-  throw( std::invalid_argument( "GRBMILPSolver::grb_add_qrow: "
-                                "GRBaddqconstr returned status " +
-                                std::to_string( rc ) + " on row " +
-                                std::to_string( row ) + " of sense " +
-                                std::string( 1 , sense ) ) );
+ // a ranged row, lhs <= q x + x' Q x <= rhs, is one quadratic constraint
+ // for each side, the one of lhs first
+ const bool ranged = ( sense == 'R' );
+ const double lo = rhs + std::min( rng , 0.0 );
+ const double sd[ 2 ] = { lo , lo + std::abs( rng ) };
+ const char sn[ 2 ] = { GRB_GREATER_EQUAL , GRB_LESS_EQUAL };
+ for( int k = ranged ? 0 : 1 ; k < 2 ; ++k ) {
+  const int rc = GRBaddqconstr( model , int( li.size() ) , li.data() ,
+                                const_cast< double * >( lval.data() ) ,
+                                int( qi.size() ) , qi.data() , qj.data() ,
+                                qv.data() ,
+                                ranged ? sn[ k ] : grb_sense( sense ) ,
+                                ranged ? sd[ k ] : rhs , name );
+  if( rc )
+   throw( std::invalid_argument( "GRBMILPSolver::grb_add_qrow: "
+                                 "GRBaddqconstr returned status " +
+                                 std::to_string( rc ) + " on row " +
+                                 std::to_string( row ) + " of sense " +
+                                 std::string( 1 , sense ) ) );
+  }
 
  if( int( grb_qcon.size() ) <= row )
   grb_qcon.resize( row + 1 , -1 );
- grb_qcon[ row ] = grb_nqcon++;
+ grb_qcon[ row ] = grb_nqcon;
+ grb_nqcon += ranged ? 2 : 1;
  grb_qrows.insert( std::upper_bound( grb_qrows.begin() , grb_qrows.end() ,
                                      row ) , row );
+ if( ranged )
+  grb_qranged.insert( std::upper_bound( grb_qranged.begin() ,
+                                        grb_qranged.end() , row ) , row );
  f_model_dirty = true;
 
  }  // end( GRBMILPSolver::grb_add_qrow )

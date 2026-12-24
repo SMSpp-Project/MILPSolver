@@ -1278,6 +1278,11 @@ void add_mip_starts(
  /// the rows that are quadratic constraints of GUROBI, in increasing order
  std::vector< int > grb_qrows;
 
+ /// the quadratic rows that are ranged, in increasing order
+ /** Such a row has two quadratic constraints, that of the left-hand side
+  * first, and its dual is the sum of theirs [see grb_add_qrow()]. */
+ std::vector< int > grb_qranged;
+
  /// the number of quadratic constraints of GUROBI
  int grb_nqcon = 0;
 
@@ -1288,15 +1293,19 @@ void add_mip_starts(
   return( ( i < int( grb_qcon.size() ) ) && ( grb_qcon[ i ] != -1 ) );
   }
 
- /// the quadratic row \p row, of sides \p sense and \p rhs, given to GUROBI
+ /// the quadratic row \p row given to GUROBI
  /** Its linear part \p lind , \p lval and its \f$ Q \f$ \p q are in the
-  * columns of MILPSolver [see MILPSolver::read_quad_row()]; it becomes the
-  * last quadratic constraint of GUROBI. Throws std::invalid_argument if
-  * GUROBI refuses it. */
+  * columns of MILPSolver [see MILPSolver::read_quad_row()], its sides in
+  * \p sense, \p rhs and \p rng as MILPSolver has them [see
+  * MILPSolver::read_row_sides()]; it becomes the last quadratic constraint
+  * of GUROBI, or the last two if it is ranged [see grb_qranged], GUROBI
+  * taking the side \f$ \ell \leq q x + x^\top Q x \f$, nonconvex for a
+  * convex \f$ Q \f$, as it takes any nonconvex row. Throws
+  * std::invalid_argument if GUROBI refuses it. */
  void grb_add_qrow( int row , const std::vector< int > & lind ,
                     const std::vector< double > & lval ,
                     const std::map< mat_indices , double > & q , char sense ,
-                    double rhs , const char * name = nullptr );
+                    double rhs , double rng , const char * name = nullptr );
 
  /// \p x, of the columns of MILPSolver, out of \p xg, of those of GUROBI
  /** These are the columns of MILPSolver with the slacks of the ranged rows

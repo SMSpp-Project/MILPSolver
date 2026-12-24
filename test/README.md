@@ -203,7 +203,8 @@ Three testers for the `MILPSolver` module, each registered as a separate
   a fresh `:MILPSolver` (with `CPXMILPSolver`, also the basis once the row
   is out); last, a problem with a ranged quadratic row whose left-hand side
   binds, with and without a linear part, which a back-end may refuse but
-  not solve without that side, and `SCIPMILPSolver` must solve.
+  not solve without that side, and `GRBMILPSolver` and `SCIPMILPSolver`
+  must solve.
 
 - `test_fail_feas` verifies that a `:MILPSolver` whose solver ends a MIP
   with a solution and no accuracy promise answers `kLowPrecision` with that

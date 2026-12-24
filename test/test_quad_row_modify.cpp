@@ -34,7 +34,8 @@
  * whose left-hand side binds, at x_2 = sqrt( 3 ) / 2, is solved, and then
  * the one with 1 <= x_1^2 + x_2^2 + x_2 <= 6, at x_2 = 1 / 2: the ranged
  * row is nonconvex, so a back-end may refuse it, throwing or failing, but
- * it must not solve another problem, and SCIPMILPSolver must solve both.
+ * it must not solve another problem, and GRBMILPSolver and SCIPMILPSolver
+ * must solve both.
  *
  * Each :MILPSolver among CPXMILPSolver, GRBMILPSolver, MOSEKMILPSolver and
  * SCIPMILPSolver, the ones that take quadratic rows, that is not in the
@@ -312,7 +313,7 @@ static int ranged_row( const std::string & name , bool lin )
  catch( std::exception & e ) {
   std::cout << "  " << e.what() << std::endl;
   }
- const bool must = ( name == "SCIPMILPSolver" );
+ const bool must = ( name == "GRBMILPSolver" ) || ( name == "SCIPMILPSolver" );
  const bool ok = solved ? ( std::abs( value - star ) <= 1e-5 ) : ( ! must );
  std::cout << name << ", ranged row " << ( lin ? "with" : "without" )
 	   << " a linear part: ";
