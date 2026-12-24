@@ -854,13 +854,6 @@ void add_mip_starts(
 
  bool can_write_col_bounds( void ) override { return( true ); }
 
- /// changes the linear coefficients of a whole group in one operation
- /** The costs go out with one Highs_changeColsCostBySet(), with the old cost
-  * of each column read once for the whole group and the deltas of a column
-  * the group touches more than once summed; the entries of the rows go one by
-  * one, HiGHS having no set-based call for them [see
-  * MILPSolver::change_coefficients()]. */
-
  /// adds the whole column of each of the given Variable in one operation
  /** The columns, with their entries, costs and bounds, go in one
   * Highs_addCols(), and their integrality in one
@@ -891,12 +884,15 @@ void add_mip_starts(
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// changes the linear coefficients of a whole group in one operation
+ /** The costs go out with one Highs_changeColsCostBySet(), with the old cost
+  * of each column read once for the whole group and the deltas of a column
+  * the group touches more than once summed; the entries of the rows go one by
+  * one, HiGHS having no set-based call for them [see
+  * MILPSolver::change_coefficients()]. */
+
  bool change_coefficients(
                const std::vector< const FunctionMod * > & mods ) override;
-
- /// writes the bounds of a whole group of columns in one operation
- /** One Highs_changeColsBoundsBySet() for all of them [see
-  * MILPSolver::change_bounds()]. */
 
  /// One Highs_changeColsBoundsBySet() for the whole set of fixings
  /** Fixing a column is writing its two bounds; a batch carrying a
@@ -907,6 +903,10 @@ void add_mip_starts(
              const std::vector< const VariableMod * > & mods ) override;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// writes the bounds of a whole group of columns in one operation
+ /** One Highs_changeColsBoundsBySet() for all of them [see
+  * MILPSolver::change_bounds()]. */
+
  bool change_bounds(
         const std::vector< const OneVarConstraintMod * > & mods ) override;
 

@@ -738,9 +738,6 @@ class CPXMILPSolver : public MILPRelaxationSolver {
  bool change_coefficients(
                const std::vector< const FunctionMod * > & mods ) override;
 
- /// writes the bounds of a whole group of columns in one operation
- /** One CPXchgbds() for all of them [see MILPSolver::change_bounds()]. */
-
  /// One CPXchgbds() for the whole set of fixings
  /** Fixing a column is writing its two bounds, each column being named
    * once with the last state the batch gives it; a batch carrying a
@@ -751,6 +748,9 @@ class CPXMILPSolver : public MILPRelaxationSolver {
              const std::vector< const VariableMod * > & mods ) override;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// writes the bounds of a whole group of columns in one operation
+ /** One CPXchgbds() for all of them [see MILPSolver::change_bounds()]. */
+
  bool change_bounds(
         const std::vector< const OneVarConstraintMod * > & mods ) override;
 

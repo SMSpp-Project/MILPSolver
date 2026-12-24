@@ -1078,6 +1078,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `intThrowReducedCostException` has default 0 in `get_dflt_int_par()` and
   in the Doxygen, as in the constructor, whereas a `ComputeConfig` with
   `f_diff == 0` set it to 1 and a new Solver had it at 0
+- the Doxygen of `change_bounds()` of `CPXMILPSolver` and `HiGHSMILPSolver`,
+  of `change_sides()` of `MILPSolver` and `GRBMILPSolver` and of
+  `change_coefficients()` of `HiGHSMILPSolver` stands right above its
+  declaration, rather than going to the method declared before it (e.g.,
+  `add_columns()`); `scan_group()` has its own brief, and the note on the
+  dual information in `GRBMILPSolver` is no longer the Doxygen of
+  `has_dual_solution()`
 
 ## [0.12.0] - 2026-11-16
 

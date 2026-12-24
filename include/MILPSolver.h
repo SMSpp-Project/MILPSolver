@@ -704,11 +704,8 @@ class MILPSolver : public CDASolver
  virtual void load_problem( void );
 
 /*--------------------------------------------------------------------------*/
- /// methods to scan a single group of Constraints or Variables
-
- /** Scans a static group of FRowConstraint or ColVariable.
- *
- * This function is called from load_problem() for each group of static
+ /// scans a static group of FRowConstraint or ColVariable
+ /** This function is called from load_problem() for each group of static
  * FRowConstraint or ColVariable of a Block, whatever the shape of the group:
  * the elements are visited in storage order and each run of contiguous ones
  * is recorded, so that the index of an element can be found back from its
@@ -2974,18 +2971,6 @@ class MILPSolver : public CDASolver
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
- /// changes the sides of the rows of \p mods in one operation
- /** The counterpart of change_bounds() for the rows: a group of
-  * RowConstraintMod, which is what a :Block issues when one datum of it is
-  * the right-hand side of a whole vector of Constraint, one per time
-  * instant.
-  *
-  * The implementation here does nothing and answers false, which is how a
-  * back-end says that the sides have to be written one at a time as usual.
-  *
-  * @param mods the changes, in the order they were issued
-  * @return true if the sides have been written */
-
  /// changes the state of a whole set of Variable in one operation
  /** Executes a batch of VariableMod, i.e., of changes of the state of a
   * Variable, all of which the Solver has collected out of one
@@ -3011,6 +2996,18 @@ class MILPSolver : public CDASolver
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// changes the sides of the rows of \p mods in one operation
+ /** The counterpart of change_bounds() for the rows: a group of
+  * RowConstraintMod, which is what a :Block issues when one datum of it is
+  * the right-hand side of a whole vector of Constraint, one per time
+  * instant.
+  *
+  * The implementation here does nothing and answers false, which is how a
+  * back-end says that the sides have to be written one at a time as usual.
+  *
+  * @param mods the changes, in the order they were issued
+  * @return true if the sides have been written */
+
  virtual bool change_sides(
               const std::vector< const RowConstraintMod * > & mods ) {
   return( false );

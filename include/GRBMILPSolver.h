@@ -258,7 +258,7 @@ class GRBMILPSolver : public MILPRelaxationSolver {
  /// writes the current unbounded direction in the Block
  void get_var_direction( Configuration * dirc = nullptr ) override;
 
- /** The following methods provide access to dual information of the
+ /* The following methods provide access to dual information of the
  *  current solution. A certificate of infeasibility or of unboundedness
  *  is there whenever the model has one, the solve that finds the model
  *  infeasible or unbounded being followed by the one that computes it
@@ -766,14 +766,6 @@ void add_mip_starts(
  bool change_bounds(
         const std::vector< const OneVarConstraintMod * > & mods ) override;
 
- /// writes the sides of a whole group of rows in one operation
- /** One GRBsetcharattrlist() for the senses and one GRBsetdblattrlist() for
-  * the right-hand sides. A row that is ranged, or that the change would make
-  * ranged, is not written here: GUROBI has no range sense to set on an
-  * existing row and models it with an auxiliary column, so the whole group
-  * goes back to the one-by-one path, which knows how to do that [see
-  * const_modification()]. */
-
  /// one GRBsetdblattrlist() per bound for a whole set of fixings
  /** Fixing a column is writing its two bounds, hence a batch of them is two
    * calls, each naming a column once with the last state the batch gives
@@ -784,6 +776,14 @@ void add_mip_starts(
              const std::vector< const VariableMod * > & mods ) override;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// writes the sides of a whole group of rows in one operation
+ /** One GRBsetcharattrlist() for the senses and one GRBsetdblattrlist() for
+  * the right-hand sides. A row that is ranged, or that the change would make
+  * ranged, is not written here: GUROBI has no range sense to set on an
+  * existing row and models it with an auxiliary column, so the whole group
+  * goes back to the one-by-one path, which knows how to do that [see
+  * const_modification()]. */
+
  bool change_sides(
         const std::vector< const RowConstraintMod * > & mods ) override;
 
