@@ -16,8 +16,10 @@
  * (optimum 2) and then the bound x >= 1 in the solver only, as a branching
  * would write it [see MILPSolver::put_State()] (optimum 3). In both cases
  * get_safe_bound() has to be finite and equal to the optimum, up to 1e-6,
- * and not above it. Each :MILPSolver among CPXMILPSolver, GRBMILPSolver,
- * HiGHSMILPSolver, SCIPMILPSolver and DAQPMILPSolver that is not in the
+ * and not above it. The Solvers are those of LPPar-safe-bound.txt,
+ * CPXMILPSolver, GRBMILPSolver, HiGHSMILPSolver, SCIPMILPSolver and
+ * DAQPMILPSolver with intSafeBound (LPCfg-safe-bound.txt, and
+ * LPCfg-safe-bound-SCIP.txt with the duals of SCIP); one that is not in the
  * factory is skipped, and so is the second solve of one that does not
  * write the bound in the solver; the test is skipped (exit status 77) if
  * none of them is in the factory.
@@ -31,11 +33,14 @@
 /*------------------------------ INCLUDES ----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <memory>
 
 #include "AbstractBlock.h"
+
+#include "BlockSolverConfig.h"
 
 #include "FRealObjective.h"
 
@@ -46,6 +51,8 @@
 #include "MILPSolver.h"
 
 #include "OneVarConstraint.h"
+
+#include "test_common.h"
 
 /*--------------------------------------------------------------------------*/
 
@@ -105,22 +112,24 @@ static bool check( const std::string & what , MILPSolver * s ,
 
 int main( void )
 {
- int failures = 0 , tried = 0;
+ const std::string fn = "LPPar-safe-bound.txt";
+ auto bsc = dynamic_cast< BlockSolverConfig * >(
+					   Configuration::deserialize( fn ) );
+ Block::Index there = 0;
+ if( bsc )
+  for( Block::Index i = 0 ; i < bsc->num_ComputeConfig() ; ++i )
+   if( Solver::has_Solver( bsc->get_SolverName( i ) ) )
+    ++there;
+ keep_available_Solvers( bsc , fn , std::max( there , Block::Index( 1 ) ) );
 
- for( const std::string name :
-      { "CPXMILPSolver" , "GRBMILPSolver" , "HiGHSMILPSolver" ,
-	"SCIPMILPSolver" , "DAQPMILPSolver" } ) {
-  if( ! Solver::has_Solver( name ) ) {
-   std::cout << name << " is not in this build, skipped" << std::endl;
-   continue;
-   }
-  ++tried;
+ auto b = make_problem();
+ bsc->apply( b );
+ bsc->clear();  // the clear()-ed BlockSolverConfig is for the cleanup
 
-  auto s = static_cast< MILPSolver * >( Solver::new_Solver( name ) );
-  s->set_par( Solver::intLogVerb , 0 );
-  s->set_par( MILPSolver::intSafeBound , 1 );
-  auto b = make_problem();
-  b->register_Solver( s );
+ int failures = 0;
+ for( auto solver : b->get_registered_solvers() ) {
+  auto s = static_cast< MILPSolver * >( solver );
+  const std::string name = s->classname();
 
   // the lower bound of x is that of its sign
   if( ! check( name + " (sign of x)" , s , 2 ) )
@@ -128,7 +137,7 @@ int main( void )
 
   // the bound x >= 1 in the solver only, x being the column 0
   MILPSolverState state;
-  state.solver = s->classname();
+  state.solver = name;
   state.bnd_col = { 0 };
   state.bnd_lb = { 1 };
   state.bnd_ub = { 5 };
@@ -141,16 +150,11 @@ int main( void )
   else
    if( ! check( name + " (x >= 1 in the solver)" , s , 3 ) )
     ++failures;
-
-  b->unregister_Solver( s );
-  delete s;
-  delete b;
   }
 
- if( ! tried ) {
-  std::cout << "no :MILPSolver in this build: nothing to do" << std::endl;
-  return( 77 );
-  }
+ bsc->apply( b );
+ delete bsc;
+ delete b;
 
  return( failures ? 1 : 0 );
  }

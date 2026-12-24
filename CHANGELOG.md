@@ -509,7 +509,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   after it has written the duals of the rows: the bound, which only needs
   these, was NaN; with `dblKKTTol` such a solution is now checked too,
   instead of being taken for one whose duals do not fit the Block.
-  `test_safe_bound_rc` (CMake and makefile) checks it
+  `test_safe_bound_rc` (CMake and makefile, `LPPar-safe-bound.txt`) checks
+  it
 
 - `MILPSolver`, `MILPRelaxationSolver` and all the `:MILPSolver` of the
   backends keep in view all the `set_par()` and `get_*_par()` of their base,
