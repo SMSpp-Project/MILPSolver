@@ -10,6 +10,7 @@
 #        ./install_milp_backends.sh --backend=<name> [--prefix=<dir>]         #
 #                                   [--version=<ver>] [--jobs=<n>]            #
 #                                   [--system] [--env-file=<file>]            #
+#                                   [--toolchain=<t>]                         #
 #                                                                             #
 #    The backends, with their <dir> and the variable of their prefix, are:    #
 #                                                                             #
@@ -33,22 +34,24 @@
 #    within the major.minor version of their cap), and at the fallback when   #
 #    the latest cannot be read, both from the records of deps.tsv of the      #
 #    umbrella; --version asks for another one. A backend cloned from its      #
-#    repository is built again only when the clone has moved, and SCIP,       #
-#    MOSEK and Gurobi, unpacked from an archive, are                          #
-#    installed again when their version changes; the license of MOSEK and     #
-#    Gurobi is left to the user. With --system (when run as root on Linux) it #
-#    installs by apt the packages that a backend needs (OpenBLAS for HiGHS,   #
-#    gfortran and TBB for SCIP, MPI and MUMPS for PIPS-IPM++, bzip2 for       #
-#    MOSEK, cargo for Clarabel) and registers the libraries with ldconfig; on #
-#    macOS it takes them from Homebrew. It accepts the arguments common to    #
-#    the installers of the modules of SMS++, and exits with 0 when the        #
-#    backend is there, 1 on failure, 2 on a wrong argument, and 3 where the   #
-#    backend is not installed (PIPS-IPM++ out of Linux, MOSEK on macOS        #
-#    x86_64, any of them out of Linux and macOS). It writes into the          #
-#    --env-file the variable of the prefix, the directory of the libraries    #
-#    (LIBDIR, not for the headers-only ProxSuite and qpmad and for            #
-#    PIPS-IPM++, used from its build tree) and the one of the programs of     #
-#    HiGHS, SCIP, MOSEK and Gurobi (BINDIR).                                  #
+#    repository is built again only when the clone has moved, and SCIP, MOSEK #
+#    and Gurobi, unpacked from an archive, are installed again when their     #
+#    version changes; the license of MOSEK and Gurobi is left to the user. It #
+#    builds with the compilers of the toolchain of --toolchain (by default    #
+#    that of the system), and it installs the packages that a backend needs   #
+#    (OpenBLAS for HiGHS, gfortran and TBB for SCIP, MPI and MUMPS for        #
+#    PIPS-IPM++, bzip2 for MOSEK, cargo for Clarabel) by the manager of the   #
+#    toolchain, as their records of packages.tsv of the umbrella say: those   #
+#    of the system (apt) with --system (when run as root on Linux), which     #
+#    also registers the libraries with ldconfig, and those of Homebrew        #
+#    always. It accepts the arguments common to the installers of the modules #
+#    of SMS++, and exits with 0 when the backend is there, 1 on failure, 2 on #
+#    a wrong argument, and 3 where the backend is not installed (PIPS-IPM++   #
+#    out of Linux, MOSEK on macOS x86_64, any of them out of Linux and        #
+#    macOS). It writes into the --env-file the variable of the prefix, the    #
+#    directory of the libraries (LIBDIR, not for the headers-only ProxSuite   #
+#    and qpmad and for PIPS-IPM++, used from its build tree) and the one of   #
+#    the programs of HiGHS, SCIP, MOSEK and Gurobi (BINDIR).                  #
 #                                                                             #
 #                                Donato Meoli                                 #
 #                         Dipartimento di Informatica                         #
@@ -59,7 +62,8 @@ set -Eeuo pipefail
 # ----- BEGIN smspp installer helpers --------------------------------------- #
 # The same in every tools/install_*.sh of the modules of SMS++, as the CI of  #
 # the umbrella checks: the version marker, the set-aside of an installation   #
-# replaced, and the clone at a reference.                                     #
+# replaced, the clone at a reference, the common arguments, and the           #
+# toolchain [see the toolchain helpers].                                      #
 # --------------------------------------------------------------------------- #
 
 # the installation that an error puts back [see set_aside], and the one that
@@ -146,9 +150,9 @@ git_at() {
 }
 
 # The common arguments of every installer, in $prefix, $version, $jobs,
-# $system, $env_file and $backend, the others left in the array rest; an
-# unknown one is left to the installer, which exits with 2
-prefix="" version="" jobs="" system=0 env_file="" backend=""
+# $system, $env_file, $backend and $toolchain, the others left in the array
+# rest; an unknown one is left to the installer, which exits with 2
+prefix="" version="" jobs="" system=0 env_file="" backend="" toolchain=""
 rest=()
 for arg in "$@"; do
   case "$arg" in
@@ -158,6 +162,7 @@ for arg in "$@"; do
     --system) system=1 ;;
     --env-file=*) env_file="${arg#*=}" ;;
     --backend=*) backend="${arg#*=}" ;;
+    --toolchain=*) toolchain="${arg#*=}" ;;
     *) rest+=( "$arg" ) ;;
   esac
 done
@@ -171,6 +176,40 @@ env_out() {
   if [ -n "$env_file" ]; then
     echo "$1=$2" >> "$env_file"
   fi
+}
+
+# The toolchain of --toolchain, of SMSPP_TOOLCHAIN or the default of the
+# system [see tc_default], in $toolchain, the manager of its libraries in
+# $manager, and the arguments of CMake that build with it in the array
+# tc_args [see tc_cmake_args]: called once the helpers of the tables are
+# there, it exits with 2 on a toolchain of another system
+tc_init() {
+  local a
+  toolchain=$(tc_default "$toolchain")
+  if [ "$(tc_field "$toolchain" os)" != "$(dep_os)" ]; then
+    echo "${toolchain}: no toolchain of $(dep_os) [see toolchains.tsv]" >&2
+    exit 2
+  fi
+  manager=$(tc_manager "$toolchain")
+  tc_args=()
+  while IFS= read -r a; do
+    tc_args+=( "$a" )
+  done < <(tc_cmake_args "$toolchain")
+}
+
+# Install by the manager of the toolchain the packages of the dependencies
+# $@ of packages.tsv [see pkg_install]: those of the system only with
+# --system, those of Homebrew always
+sys_install() {
+  case "$manager" in
+    "") ;;
+    brew) pkg_install brew "$@" ;;
+    *)
+      if [ "$system" -eq 1 ]; then
+        pkg_install "$manager" "$@"
+      fi
+      ;;
+  esac
 }
 # ----- END smspp installer helpers ----------------------------------------- #
 
@@ -340,6 +379,220 @@ dep_version() {
 }
 # ----- END smspp deps helpers ---------------------------------------------- #
 
+# ----- BEGIN smspp toolchain helpers --------------------------------------- #
+# The same in INSTALL.sh and in every tools/install_*.sh of the modules of    #
+# SMS++, as the CI of the umbrella checks: the fields of a toolchain, and the #
+# packages that give a dependency with a package manager, read from           #
+# toolchains.tsv and packages.tsv of the umbrella [see their heads].          #
+# --------------------------------------------------------------------------- #
+
+# toolchains.tsv and packages.tsv: $SMSPP_TOOLCHAINS and $SMSPP_PACKAGES,
+# those of the checkout that this script is in, or those of the develop of
+# the umbrella, downloaded
+for smspp_t in TOOLCHAINS PACKAGES; do
+  smspp_v="SMSPP_${smspp_t}"
+  smspp_n="$(echo "$smspp_t" | tr '[:upper:]' '[:lower:]').tsv"
+  if [ -z "${!smspp_v:-}" ] || [ ! -f "${!smspp_v:-}" ]; then
+    printf -v "$smspp_v" '%s' ""
+    smspp_here=$(cd "$(dirname "${BASH_SOURCE[0]:-.}")" 2> /dev/null && pwd)
+    for smspp_f in "${smspp_here}/${smspp_n}" "${smspp_here}/../../${smspp_n}"
+    do
+      if [ -f "$smspp_f" ]; then
+        printf -v "$smspp_v" '%s' \
+               "$(cd "$(dirname "$smspp_f")" && pwd)/${smspp_n}"
+        break
+      fi
+    done
+    if [ -z "${!smspp_v}" ]; then
+      smspp_f=$(mktemp)
+      if curl -fsL -o "$smspp_f" \
+              "https://gitlab.com/smspp/smspp-project/-/raw/develop/${smspp_n}"
+      then
+        printf -v "$smspp_v" '%s' "$smspp_f"
+      else
+        rm -f "$smspp_f"
+      fi
+    fi
+    export "${smspp_v?}"
+  fi
+done
+
+# The field $3 (a number) of the record $2 of the table $1, nothing if it is
+# "-"; with $2 empty, the field $3 of every record whose field $4 is one of
+# the words $5 separated by "|"
+tc_record() {
+  [ -n "$1" ] && [ -f "$1" ] || return 0
+  awk -v d="$2" -v n="$3" -v k="${4:-0}" -v w="${5:-}" '
+    sub( /\\$/ , "" ) { line = line $0 " " ; next }
+    { $0 = line $0 ; line = "" }
+    /^[[:space:]]*(#|$)/ { next }
+    d == "" { if( $k ~ "^(" w ")$" ) print $n ; next }
+    $1 == d { if( $n != "-" ) print $n ; exit }' "$1"
+}
+
+# The field $2 (key, os, manager, cc, cxx, generator, modules, bootstrap or
+# tools) of the toolchain $1 of toolchains.tsv, nothing if it is "-"
+tc_field() {
+  local n
+  case "$2" in
+    key) n=1 ;; os) n=2 ;; manager) n=3 ;; cc) n=4 ;; cxx) n=5 ;;
+    generator) n=6 ;; modules) n=7 ;; bootstrap) n=8 ;; tools) n=9 ;;
+    *) return 1 ;;
+  esac
+  tc_record "${SMSPP_TOOLCHAINS:-}" "$1" "$n"
+}
+
+# The toolchains of the system $1 (linux, macos or windows), its default
+# first
+tc_keys() {
+  tc_record "${SMSPP_TOOLCHAINS:-}" "" 1 2 "$1"
+}
+
+# The toolchain $1, or else SMSPP_TOOLCHAIN in the environment, or else the
+# first toolchain of the system [see dep_os], its default
+tc_default() {
+  local t=${1:-${SMSPP_TOOLCHAIN:-}}
+  if [ -z "$t" ]; then
+    t=$(tc_keys "$(dep_os)")
+    t=${t%%$'\n'*}
+  fi
+  echo "$t"
+}
+
+# The package manager of the libraries of the toolchain $1: its field
+# manager, or on Linux that of the distribution, apt on Debian, Ubuntu and
+# their derivatives (as SMSPP_DISTRO, or else the ID and ID_LIKE of
+# /etc/os-release, say), and nothing on another one
+tc_manager() {
+  local m id="" like=""
+  m=$(tc_field "$1" manager)
+  if [ -z "$m" ] && [ "$(tc_field "$1" os)" = linux ]; then
+    if [ -n "${SMSPP_DISTRO:-}" ]; then
+      id=$SMSPP_DISTRO
+    elif [ -f /etc/os-release ]; then
+      id=$(. /etc/os-release && echo "${ID:-}")
+      like=$(. /etc/os-release && echo "${ID_LIKE:-}")
+    fi
+    case " ${id} ${like} " in
+      *" debian "* | *" ubuntu "*) m=apt ;;
+    esac
+  fi
+  echo "$m"
+}
+
+# The field $2 (name, role, modules, dir, windir, or a manager: apt, aur,
+# msys2, brew, choco, vcpkg) of the dependency $1 of packages.tsv, nothing
+# if it is "-"
+pkg_field() {
+  local n
+  case "$2" in
+    name) n=1 ;; role) n=2 ;; apt) n=3 ;; aur) n=4 ;; msys2) n=5 ;;
+    brew) n=6 ;; choco) n=7 ;; vcpkg) n=8 ;; modules) n=9 ;; dir) n=10 ;;
+    windir) n=11 ;;
+    *) return 1 ;;
+  esac
+  tc_record "${SMSPP_PACKAGES:-}" "$1" "$n"
+}
+
+# The dependencies of the role $1 (tool, core, dep, opt, build or package,
+# or some of them separated by "|") of packages.tsv, in the order of its
+# records
+pkg_names() {
+  tc_record "${SMSPP_PACKAGES:-}" "" 1 2 "$1"
+}
+
+# What the manager $2 gives of the dependency $1: the names of its packages
+# separated by ",", + if nothing is to be installed, @<Module>/<what>
+# [:<backend>] if an installer installs it, @cplex or @torch, and nothing if
+# it is not available [see packages.tsv]
+pkg_name() {
+  pkg_field "$1" "$2"
+}
+
+# The packages that the manager $1 installs for the dependencies $2, $3,
+# ..., one per line: those that an installer installs, and those that the
+# manager does not have, are left out, and on msys2 each has the prefix of
+# the environment
+pkg_list() {
+  local m=$1 d p
+  shift
+  for d in "$@"; do
+    p=$(pkg_name "$d" "$m")
+    case "$p" in
+      "" | + | @*) continue ;;
+    esac
+    for p in ${p//,/ }; do
+      if [ "$m" = msys2 ]; then
+        p="${MINGW_PACKAGE_PREFIX:-}-${p}"
+      fi
+      echo "$p"
+    done
+  done
+}
+
+# Installs by the manager $1 the packages of the dependencies $2, $3, ...
+# [see pkg_list], as root by sudo where the manager is that of the system
+# and this script does not run as root; a package cask:<name> of Homebrew
+# is the cask <name>
+pkg_install() {
+  local m=$1 p pkgs=() sudo="" formulae=() casks=()
+  shift
+  while IFS= read -r p; do
+    pkgs+=( "$p" )
+  done < <(pkg_list "$m" "$@")
+  [ "${#pkgs[@]}" -gt 0 ] || return 0
+  if [ "$m" = apt ] && [ "$(id -u)" -ne 0 ]; then
+    sudo="sudo"
+  fi
+  case "$m" in
+    apt)
+      if [ -z "${smspp_apt_updated:-}" ]; then
+        $sudo apt-get update -q
+        smspp_apt_updated=1
+      fi
+      $sudo apt-get install -y -q "${pkgs[@]}"
+      ;;
+    msys2) pacman -S --needed --noconfirm "${pkgs[@]}" ;;
+    brew)
+      for p in "${pkgs[@]}"; do
+        case "$p" in
+          cask:*) casks+=( "${p#cask:}" ) ;;
+          *) formulae+=( "$p" ) ;;
+        esac
+      done
+      if [ "${#formulae[@]}" -gt 0 ]; then
+        brew install "${formulae[@]}"
+      fi
+      if [ "${#casks[@]}" -gt 0 ]; then
+        brew install --cask "${casks[@]}"
+      fi
+      ;;
+    *)
+      echo "pkg_install: $m is not a manager that installs packages" >&2
+      return 1
+      ;;
+  esac
+}
+
+# The arguments of CMake, one per line, that make it build with the
+# toolchain $1: its generator and its compilers [see toolchains.tsv]
+tc_cmake_args() {
+  local g c
+  g=$(tc_field "$1" generator)
+  case "$g" in
+    "" | vs*) ;;
+    *) printf '%s\n' -G "$g" ;;
+  esac
+  c=$(tc_field "$1" cc)
+  [ -z "$c" ] || echo "-DCMAKE_C_COMPILER=$c"
+  c=$(tc_field "$1" cxx)
+  [ -z "$c" ] || echo "-DCMAKE_CXX_COMPILER=$c"
+}
+# ----- END smspp toolchain helpers ----------------------------------------- #
+
+# the toolchain [see tc_init]
+tc_init
+
 if [ "${#rest[@]}" -gt 0 ]; then
   echo "unknown argument: ${rest[0]}" >&2
   exit 2
@@ -378,13 +631,6 @@ mkdir -p "$(dirname "$prefix")"
 work=""
 trap '[ -z "$work" ] || rm -rf "$work"' EXIT
 
-# Install the packages $@ by apt, with --system
-apt_install() {
-  if [ "$system" -eq 1 ]; then
-    apt-get install -y -q "$@"
-  fi
-}
-
 # Register the libraries in the directory $1 with the dynamic linker under
 # the name $2, on Linux with --system
 ld_register() {
@@ -408,9 +654,10 @@ follow() {
   return "$rc"
 }
 
-# A repository built with its CMake into the prefix, from the clone in it
+# A repository built with its CMake, with the toolchain, into the prefix,
+# from the clone in it
 cmake_install() {
-  cmake -S . -B build "$@"
+  cmake -S . -B build "${tc_args[@]+"${tc_args[@]}"}" "$@"
   cmake --build build -j "$jobs"
   cmake --install build
 }
@@ -425,8 +672,8 @@ install_highs() {
   local ver=${version:-$(dep_version highs)}
   local blas=()
   echo "Installing or updating HiGHS..."
+  sys_install openblas
   if [ "$os" = "Linux" ]; then
-    apt_install libopenblas-dev
     blas=( -DBLA_VENDOR=OpenBLAS )
   fi
   if follow https://github.com/ERGO-Code/HiGHS.git "$prefix" \
@@ -444,8 +691,8 @@ install_highs() {
 }
 
 # SCIP from the archive of its sources, built with PaPILO (its release in
-# papilo, cloned into it), TBB and OpenMP; gfortran and TBB come from apt on
-# Linux, gcc and TBB from Homebrew on macOS
+# papilo, cloned into it), TBB and OpenMP; gfortran and TBB come from the
+# manager of the toolchain [see packages.tsv]
 install_scip() {
   local release papilo
   release="scip-${version:-$(dep_version scip)}"
@@ -453,11 +700,7 @@ install_scip() {
   echo "Installing or updating SCIP..."
   if version_differs "$prefix" "$release"; then
     set_aside "$prefix"
-    if [ "$os" = "Linux" ]; then
-      apt_install gfortran libtbb-dev
-    else
-      brew install gcc tbb
-    fi
+    sys_install gfortran tbb
     work=$(mktemp -d)
     curl -fL -o "${work}/${release}.tgz" \
          "https://www.scipopt.org/download/release/${release}.tgz"
@@ -500,9 +743,7 @@ install_mosek() {
   version=${version:-$(dep_version mosek plat="$platform")}
   if version_differs "$prefix" "$version"; then
     set_aside "$prefix"
-    if [ "$os" = "Linux" ]; then
-      apt_install bzip2
-    fi
+    sys_install bzip2
     archive="mosektools${platform}.tar.bz2"
     work=$(mktemp -d)
     curl -fL -o "${work}/${archive}" "${url}/${version}/${archive}"
@@ -591,11 +832,11 @@ install_pips() {
     exit 3
   fi
   echo "Installing or updating PIPS-IPM++..."
-  apt_install libopenmpi-dev gfortran liblapack-dev libmetis-dev \
-              libmumps-dev
+  sys_install mpi gfortran lapack metis mumps
   if follow https://gitlab.com/pips-ipmpp/pips-ipmpp.git "$prefix" \
             "v${ver}"; then
-    cmake -S "$prefix" -B "${prefix}/build" -DCMAKE_BUILD_TYPE=Release
+    cmake -S "$prefix" -B "${prefix}/build" -DCMAKE_BUILD_TYPE=Release \
+          "${tc_args[@]+"${tc_args[@]}"}"
     cmake --build "${prefix}/build" -j "$jobs"
   else
     echo "PIPS-IPM++ already at ${ver}."
@@ -658,6 +899,7 @@ install_proxsuite() {
             "v${ver}"; then
     cd "$prefix"
     cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+          "${tc_args[@]+"${tc_args[@]}"}" \
           -DCMAKE_INSTALL_PREFIX="$prefix" \
           -DBUILD_WITH_VECTORIZATION_SUPPORT=OFF -DBUILD_TESTING=OFF \
           -DBUILD_PYTHON_INTERFACE=OFF -DBUILD_DOCUMENTATION=OFF \
@@ -721,6 +963,7 @@ install_qpmad() {
             "${ver}"; then
     cd "$prefix"
     cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+          "${tc_args[@]+"${tc_args[@]}"}" \
           -DCMAKE_INSTALL_PREFIX="$prefix"
     cmake --install build
   else
@@ -863,7 +1106,7 @@ install_quadprog() {
 
 # The C interface of Clarabel (Clarabel.cpp) at its release, whose
 # library is built by cargo from the Rust solver it carries as a submodule,
-# with the cargo of apt on Linux and the Rust of Homebrew on macOS, where
+# with the cargo of the manager of the toolchain (Rust on macOS), where
 # none is there; its CMake installs nothing, hence the headers are taken
 # from its include directory and the library is copied into its lib
 # directory, on macOS with its own path as its install name
@@ -871,11 +1114,7 @@ install_clarabel() {
   local ver=${version:-$(dep_version clarabel)}
   echo "Installing or updating Clarabel..."
   if ! command -v cargo > /dev/null 2>&1; then
-    if [ "$os" = "Darwin" ]; then
-      brew install rust
-    else
-      apt_install cargo
-    fi
+    sys_install rust
   fi
   if follow https://github.com/oxfordcontrol/Clarabel.cpp.git "$prefix" \
             "v${ver}"; then

@@ -264,6 +264,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `tools/install_milp_backends.sh` and `.ps1` take `--toolchain`
+  (`-Toolchain`), the toolchain of `toolchains.tsv` of the umbrella that
+  `INSTALL.sh` and `INSTALL.ps1` give them (by default the one of the
+  system): the back-ends are built with its compilers, and the packages
+  that they need (OpenBLAS, gfortran, TBB, MPI, LAPACK, METIS, MUMPS,
+  bzip2, Rust) are installed by its package manager as the records of
+  `packages.tsv` of the umbrella say, in place of the calls to apt,
+  Homebrew and Chocolatey of the script; `.ps1` refuses an argument that
+  is none of its parameters, which it took by position
+
 - The package configuration file asks for Gurobi 11.0.0 or later, as the
   build does (it asked for 10.0.0), and for no Gurobi with
   `MILPSolver_GUROBI_RUNTIME`
