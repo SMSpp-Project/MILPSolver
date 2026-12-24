@@ -37,25 +37,25 @@
  *   rounding x = z = 1 is within the tolerance of the rows but better than
  *   the bound of the relaxation, hence no true solution;
  *
- * - "cone": min t + 3 x , 2 x >= 3.4 , t >= | x | (a SOConeConstraint),
- *   whose rounding x = 2 violates the cone, hence no true solution.
+ * - "cone": min t + 3 x , 2 x >= 3.4 , t >= || ( x , w ) || (a
+ *   SOConeConstraint) , w = 0, whose rounding x = 2 violates the cone,
+ *   hence no true solution.
  *
- * Each Solver of MILPPar-round.txt (of MILPPar-round-cone.txt for the cone)
- * that is in the factory solves the relaxation of each problem, which has
- * to end kOK, and has to give two children by branch(), since the
- * relaxation does not solve the node. With the rounding (LPCfg-round.txt)
- * a problem whose rounding is feasible has to have a true solution, which
- * get_true_var_solution() writes in the Block, at the point said above and
- * with the value of the objective there, never better than the bound of
- * the node; the other problems have none, and neither have any of them
- * with no rounding (LPCfg-round-off.txt), with intRelaxIntVars 2
- * (LPCfg-round-relax2.txt) and with intCutSepPar (LPCfg-round-sep.txt).
- * With the cutoffs 6.5 and -6.5 (LPCfg-round-cutoff.txt) only a rounding
- * that beats them is a true solution, and with no time
- * (LPCfg-round-stop.txt) a solve that does not end kOK has none; a solve
- * that ends kCutOff with the cutoffs, or not kOK with no time, has nothing
- * else to check. The test is skipped (exit status 77) if no Solver is in
- * the factory.
+ * Each Solver of MILPPar-round.txt (of MILPPar-round-cone.txt, i.e.,
+ * MOSEKMILPSolver, for the cone) that is in the factory solves the relaxation
+ * of each problem, which has to end kOK, and has to give two children by
+ * branch(), since the relaxation does not solve the node. With the rounding
+ * (LPCfg-round.txt) a problem whose rounding is feasible has to have a true
+ * solution, which get_true_var_solution() writes in the Block, at the point
+ * said above and with the value of the objective there, never better than the
+ * bound of the node; the other problems have none, and neither have any of
+ * them with no rounding (LPCfg-round-off.txt), with intRelaxIntVars 2
+ * (LPCfg-round-relax2.txt) and with intCutSepPar (LPCfg-round-sep.txt). With
+ * the cutoffs 6.5 and -6.5 (LPCfg-round-cutoff.txt) only a rounding that beats
+ * them is a true solution, and with no time (LPCfg-round-stop.txt) a solve
+ * that does not end kOK has none; a solve that ends kCutOff with the cutoffs,
+ * or not kOK with no time, has nothing else to check. The test is skipped
+ * (exit status 77) if no Solver is in the factory.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -299,12 +299,13 @@ static std::vector< Case > cases( void )
  c.push_back( { "cone" , "MILPPar-round-cone.txt" , false , false , 0 ,
 		[]( Vars & v ) {
 		 auto b = new AbstractBlock;
-		 add_vars( b , v , 2 , 1 );
+		 add_vars( b , v , 3 , 1 , {} , { 10 , 10 , 0 } );
 		 add_row( b , { { v[ 0 ] , 2 } } , 3.4 , Inf< double >() );
 		 auto & cone = * new std::vector< SOConeConstraint >( 1 );
-		 cone[ 0 ].set_affine_map( { v[ 1 ] , v[ 0 ] } ,
-					   { { 0 , 0 , 1 } , { 1 , 1 , 1 } } ,
-					   2 , {} , eNoMod );
+		 cone[ 0 ].set_affine_map( { v[ 1 ] , v[ 0 ] , v[ 2 ] } ,
+					   { { 0 , 0 , 1 } , { 1 , 1 , 1 } ,
+					     { 2 , 2 , 1 } } , 3 , {} ,
+					   eNoMod );
 		 b->add_static_constraint( cone , "cone" );
 		 set_obj( b , new LinearFunction( LinearFunction::v_coeff_pair{
 			    { v[ 0 ] , 3 } , { v[ 1 ] , 1 } } ) , false );
@@ -320,6 +321,7 @@ static std::vector< Case > cases( void )
 
 int main( void )
 {
+ std::cout.precision( 12 );
  int failures = 0;
  bool any = false;
  for( const auto & cs : cases() ) {

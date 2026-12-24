@@ -2,7 +2,7 @@
 # - - - - - - - - - - - -  MILPPar-round-cone.txt - - - - - - - - - - - - - -
 #
 # A txt description of a BlockSolverConfig for the MIP with a cone of
-# test_rounding, attaching each :MILPSolver that takes a
+# test_rounding, attaching MOSEKMILPSolver, the :MILPSolver that takes a
 # SOConeConstraint, rounding the solution of the relaxation [see
 # LPCfg-round.txt]
 #
@@ -13,18 +13,14 @@ BlockSolverConfig     # exact type of the Configuration object
 
 1  # the BlockSolverConfig is a "differential" one: values are being set
 
-3  # number of (the names of) Solver in this BlockSolverConfig
+1  # number of (the names of) Solver in this BlockSolverConfig
 
 # now all the names of the Solver - - - - - - - - - - - - - - - - - - - - - -
-CPXMILPSolver    # name of Solver, if it is in the build
-GRBMILPSolver    # name of Solver, if it is in the build
 MOSEKMILPSolver  # name of Solver, if it is in the build
 
-3  # number of ComputeConfig in this BlockSolverConfig
+1  # number of ComputeConfig in this BlockSolverConfig
 
 # now all the ComputeConfig - - - - - - - - - - - - - - - - - - - - - - - - -
-*LPCfg-round.txt
-*LPCfg-round.txt
 *LPCfg-round.txt
 
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

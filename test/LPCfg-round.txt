@@ -4,7 +4,7 @@
 # A txt description of a ComputeConfig of each :MILPSolver of
 # test_rounding, which solves the continuous relaxation of the MIP and
 # rounds its solution [see MILPRelaxationSolver::intRoundRelaxation], with
-# no log
+# no log and an absolute tolerance of 1e-6 on the rows
 #
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -19,10 +19,10 @@ ComputeConfig # exact type of the ComputeConfig object
 intLogVerb             0  # no log
 intRelaxIntVars        1  # the continuous relaxation
 
-0  # number of double parameters
+1  # number of double parameters
 
 # now all the double parameters
-# [none]
+dblFAccSol          1e-6  # the tolerance of the rows
 
 0  # number of string parameters
 
