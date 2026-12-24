@@ -282,6 +282,13 @@ if (UNIX)
              WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 endif ()
 
+# ----- test_lazy_dynamic --------------------------------------------------- #
+
+add_milp_test(test_lazy_dynamic test_lazy_dynamic.cpp)
+add_test(NAME test_lazy_dynamic
+         COMMAND test_lazy_dynamic
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
 # ----- test_cpx_api -------------------------------------------------------- #
 
 # The lists of CPXMILPSolverAPI.h against the header of CPLEX, where it is

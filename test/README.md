@@ -176,6 +176,13 @@ Three testers for the `MILPSolver` module, each registered as a separate
   PIPS, and that `CPXMILPSolver` gives the solutions of the pool of CPLEX
   through `new_var_solution()`, the better ones first.
 
+- `test_lazy_dynamic` verifies the lazy constraint separation of each
+  `:MILPSolver` of `MILPPar-lazy.txt` of the build on a column added after
+  the first solve, which follows the slack of a ranged row in a back-end
+  that gives one to each such row: the `Block` separates `y <= 2` on the
+  value the `Solver` writes in `y`, and the optimum must be the one with
+  the lazy constraint.
+
 - `test_partial_solution` verifies that each `:MILPSolver` of the build
   writes, with a `SimpleConfiguration< std::vector< int > >` given to
   `get_var_solution()` and `get_dual_solution()`, only the part of the

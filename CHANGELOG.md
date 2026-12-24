@@ -718,6 +718,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `write_dual_solution()` gives it a zero dual. The back-ends solved the
   problem with the relaxed bounds still there (`test_free_rows`)
 
+- `GRBMILPSolver` read in its callback the first columns of the model as
+  those of the `Block`, so that the separation saw in a column added after
+  a ranged row the value of the slack of that row: it takes the slacks out
+  now [see `grb_to_cols()`]. The new `test_lazy_dynamic` checks it
+
 - `CPXMILPSolver` and `GRBMILPSolver` threw on a quadratic row that their
   solver does not take, at the load or when it is added, without marking
   the problem refused, so that the next `compute()` solved the problem

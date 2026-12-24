@@ -14,7 +14,7 @@
 NAMES = test_batch_fix test_cone test_cutoff_status test_cuts test_daqp_reuse \
 	test_dual test_dynamic test_fail_feas test_farkas test_free_rows \
 	test_free_workspace test_groups test_infeasible_lp test_ipm_fallback \
-	test_lock_params \
+	test_lazy_dynamic test_lock_params \
 	test_ipm_free_rows test_optimal_infeasible test_partial_solution \
 	test_objective_sum test_outside_vars test_qcp_dual test_qp \
 	test_quad_modify test_quad_row_modify \
@@ -152,6 +152,9 @@ $(DIR)/test_value_estimate: $(MOBJ) $(DIR)/test_value_estimate.o
 
 $(DIR)/test_variable_op: $(MOBJ) $(DIR)/test_variable_op.o
 	$(CC) -o $@ $(DIR)/test_variable_op.o $(MOBJ) $(MLIB) $(SW)
+
+$(DIR)/test_lazy_dynamic: $(MOBJ) $(DIR)/test_lazy_dynamic.o
+	$(CC) -o $@ $(DIR)/test_lazy_dynamic.o $(MOBJ) $(MLIB) $(SW)
 
 $(DIR)/test_lock_params: $(MOBJ) $(DIR)/test_lock_params.o
 	$(CC) -o $@ $(DIR)/test_lock_params.o $(MOBJ) $(MLIB) $(SW)

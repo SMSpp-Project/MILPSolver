@@ -5065,14 +5065,15 @@ int GRBMILPSolver::callback( GRBmodel *model,
     // get the solution of the relaxation: on top of the columns of the
     // Block the model has the slacks of the ranged constraints, and GUROBI
     // writes all of them, so the buffer has to be as long as the model and
-    // not as the Block
+    // not as the Block, and the slacks, which a column added after them
+    // follows, are taken out [see grb_to_cols()]
     std::vector< double > x_grb( numcols + map_rng_con_aux_var.size() );
     if( GRBcbget( cbdata , where, GRB_CB_MIPNODE_REL , x_grb.data() ) )
      throw( std::runtime_error(
         "GRBMILPSolver: unable to get the solution with "
         "GRB_CB_MIPNODE_REL" ) );
-    std::vector< double > x( x_grb.begin() , x_grb.begin() + numcols );
-    // GRBcbsolution( cbdata, x.data() , nullptr);
+    std::vector< double > x;
+    grb_to_cols( x_grb , x );
 
     // write it in the Variable of the Block
     MILPSolver::write_var_solution( x );
@@ -5149,7 +5150,8 @@ int GRBMILPSolver::callback( GRBmodel *model,
     throw( std::runtime_error(
        "GRBMILPSolver: unable to get the solution with "
        "GRB_CB_MIPSOL_SOL" ) );
-   std::vector< double > x( x_grb.begin() , x_grb.begin() + numcols );
+   std::vector< double > x;
+   grb_to_cols( x_grb , x );
 
    // write it in the Variable of the Block
    MILPSolver::write_var_solution( x );
