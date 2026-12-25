@@ -1745,12 +1745,14 @@ class MILPSolver : public CDASolver
  /// refuses the problem being loaded, throwing E( what )
  /** To be called by load_problem() of a derived class on a problem that its
   * engine does not take (e.g., quadratic rows, or integer Variable that are
-  * not relaxed), or on a Modification that makes the problem one of these
-  * (e.g., a quadratic row added [see takes_quad_rows()]): the next
-  * compute() loads the problem again, rather than
-  * solving what had been loaded of it, so that it is refused again unless
-  * something (a Modification, or a parameter such as intRelaxIntVars) has
-  * made it acceptable since; that load reads the Block as it is, and the
+  * not relaxed), on one that no back-end takes (e.g., a Variable that is
+  * not a column in a quadratic row or in a ConeConstraint [see
+  * read_quad_row()]), or on a Modification that makes the problem one of
+  * these (e.g., a quadratic row added [see takes_quad_rows()]): the next
+  * compute() loads the problem again, rather than solving what had been
+  * loaded of it, so that it is refused again unless something (a
+  * Modification, or a parameter such as intRelaxIntVars) has made it
+  * acceptable since; that load reads the Block as it is, and the
   * Modification issued before it are ignored. */
 
  template< class E = std::invalid_argument >
@@ -2866,12 +2868,13 @@ class MILPSolver : public CDASolver
   * DQuadFunction or a QuadFunction: \p lind and \p lval get the nonzero
   * entries of \f$ q \f$, \p q the nonzero entries \f$ Q_{jk} \f$, keyed
   * by \f$ ( j , k ) \f$, both \f$ ( j , k ) \f$ and \f$ ( k , j ) \f$ of
-  * an off-diagonal one being there as the QuadFunction has them. All the
-  * Variable must have a column. */
+  * an off-diagonal one being there as the QuadFunction has them. A
+  * Variable that is not a column of the problem has no place in a
+  * quadratic row, which then is refused [see refuse()]. */
 
  void read_quad_row( const FRowConstraint & con , std::vector< int > & lind ,
                      std::vector< double > & lval ,
-                     std::map< mat_indices , double > & q ) const;
+                     std::map< mat_indices , double > & q );
 
  /// process all not-GroupModification (bulk of the work)
  void guts_of_process_modifications( const p_Mod mod );

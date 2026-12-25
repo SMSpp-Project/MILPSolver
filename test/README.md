@@ -221,7 +221,9 @@ Three testers for the `MILPSolver` module, each registered as a separate
   other `:MILPSolver` of the build must refuse the problem with a quadratic
   row, and refuse it again at the next `compute()`, and refuse a quadratic
   row added to an LP when it is added, with the same message, until the row
-  is removed.
+  is removed; last, a `Variable` that is not a column, in a quadratic row at
+  the load or added, or in a cone added, must make the problem refused at
+  each `compute()` until the row or the cone is removed.
 
 - `test_fail_feas` verifies that a `:MILPSolver` whose solver ends a MIP
   with a solution and no accuracy promise answers `kLowPrecision` with that

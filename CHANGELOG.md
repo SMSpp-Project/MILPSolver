@@ -648,6 +648,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `MILPSolver` refuses [see `refuse()`] a problem with a Variable that is
+  not a column in a quadratic row (`read_quad_row()`), off the diagonal of
+  a quadratic Objective (`scan_objective()`) or in a `ConeConstraint`
+  added by a `Modification`, as it does with the other problems that it
+  does not take: it threw `std::invalid_argument` with the problem half
+  loaded, which the next `compute()` solved without the row or the cone.
+  `test_quad_row_modify` checks it with the row at the load and added, and
+  with the cone added
+
 - `CPXMILPSolver` solves again on one thread a problem whose threads
   CPLEX cannot create (`CPXERR_THREAD_FAILED`, the process or its user at
   its limit of threads or of address space, as on a machine under heavy

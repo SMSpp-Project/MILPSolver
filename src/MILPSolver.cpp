@@ -1931,7 +1931,7 @@ bool MILPSolver::is_quad_function( const Function * f )
 void MILPSolver::read_quad_row( const FRowConstraint & con ,
                                 std::vector< int > & lind ,
                                 std::vector< double > & lval ,
-                                std::map< mat_indices , double > & q ) const
+                                std::map< mat_indices , double > & q )
 {
  lind.clear();
  lval.clear();
@@ -1944,9 +1944,8 @@ void MILPSolver::read_quad_row( const FRowConstraint & con ,
    const int j = index_of_variable(
                    memo_cast< const ColVariable * >( std::get< 0 >( el ) ) );
    if( j == Inf< int >() )
-    throw( std::invalid_argument( "MILPSolver::read_quad_row: a quadratic "
-                                  "row in a Variable that is not a column "
-                                  "of the problem is not supported" ) );
+    refuse( "MILPSolver::read_quad_row: a quadratic row in a Variable that "
+            "is not a column of the problem is not supported" );
    glob.push_back( j );
    if( std::get< 1 >( el ) != 0 ) {
     lind.push_back( j );
@@ -2665,10 +2664,9 @@ void MILPSolver::scan_objective( const FRealObjective * obj , double w )
    int global_idx1 = index_of_variable( memo_cast< ColVariable * >( v1 ) );
    int global_idx2 = index_of_variable( memo_cast< ColVariable * >( v2 ) );
    if( ( global_idx1 == Inf< int >() ) || ( global_idx2 == Inf< int >() ) )
-    throw( std::invalid_argument( "MILPSolver::scan_objective: an "
-                                  "off-diagonal quadratic term of the "
-                                  "Objective in a Variable that is not a "
-                                  "column of the problem is not supported" ) );
+    refuse( "MILPSolver::scan_objective: an off-diagonal quadratic term of "
+            "the Objective in a Variable that is not a column of the "
+            "problem is not supported" );
 
    ndq_rowind[ i ] = global_idx1;
    ndq_colind[ i ] = global_idx2;
@@ -4635,17 +4633,23 @@ void MILPSolver::dynamic_modification( const BlockModAD * mod )
   return;
   }
 
- // ConeConstraint added or removed: the added ones are refused here if the
- // back-end does not take them, and loaded at the end of the queue; the
- // removed ones leave the back-end and their slot now, so that an added one
- // can take it, and are kept in f_crmv until the end of the queue
+ // ConeConstraint added or removed: the added ones are refused here [see
+ // refuse()] if the back-end does not take them, and loaded at the end of
+ // the queue; the removed ones leave the back-end and their slot now, so
+ // that an added one can take it, and are kept in f_crmv until the end of
+ // the queue
  if( is_cone_mod( mod ) ) {
   std::vector< Constraint * > els;
   mod->get_elements( els );
   if( mod->is_added() ) {
-   for( auto c : els )
-    check_cone( *static_cast< ConeConstraint * >( c ) ,
-		"MILPSolver::dynamic_modification" );
+   try {
+    for( auto c : els )
+     check_cone( *static_cast< ConeConstraint * >( c ) ,
+		 "MILPSolver::dynamic_modification" );
+    }
+   catch( const std::invalid_argument & e ) {
+    refuse( e.what() );  // as at the load
+    }
    for( auto c : els )
     f_cadd.push_back( static_cast< ConeConstraint * >( c ) );
    return;

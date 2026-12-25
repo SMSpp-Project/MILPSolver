@@ -59,6 +59,16 @@
  * the problem at the next compute(), until the row is removed, after which
  * the value is - 20 again; one that does not solve the LP is skipped.
  *
+ * Last, min y with y >= 0 in a sub-Block, with x = 2 of the father, which
+ * is not a column [see Solver::compute()], has the row y + x^2 >= 5 at the
+ * load, or gets it added after a solve, or gets the cone y >= || x ||
+ * added: as x has no place in a quadratic row or in a cone, compute() must
+ * refuse the problem, and refuse it again at the next one, until the row or
+ * the cone is removed, after which the value is 0. CPXMILPSolver,
+ * GRBMILPSolver, MOSEKMILPSolver, SCIPMILPSolver, HiGHSMILPSolver,
+ * DAQPMILPSolver and ClarabelMILPSolver are checked, one that does not
+ * solve the LP being skipped.
+ *
  * Each :MILPSolver among CPXMILPSolver, GRBMILPSolver, MOSEKMILPSolver and
  * SCIPMILPSolver, the ones that take quadratic rows, that is not in the
  * factory is skipped.
@@ -497,6 +507,115 @@ static int cone_refusal( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// a Variable that is not a column, in a quadratic row or in a cone, for
+/// :MILPSolver \p name: \p step 0 has the row at the load, 1 adds it, 2
+/// adds the cone
+
+static int outside_refusal( const std::string & name , int step )
+{
+ // min y with y >= 0 in a sub-Block, with x = 2 of the father: y = 0
+ auto father = new AbstractBlock;
+ auto child = new AbstractBlock( father );
+ father->add_nested_Block( child );
+ auto x = new std::vector< ColVariable >( 1 );
+ father->add_static_variable( * x , "x" );
+ ( * x )[ 0 ].set_value( 2 );
+ auto y = new std::vector< ColVariable >( 1 );
+ ( * y )[ 0 ].set_type( ColVariable::kNonNegative , eNoMod );
+ child->add_static_variable( * y , "y" );
+ auto dr = new std::list< FRowConstraint >();
+ child->add_dynamic_constraint( * dr , "row" );
+ auto dc = new std::list< SOConeConstraint >();
+ child->add_dynamic_constraint( * dc , "cone" );
+ auto obj = new FRealObjective( child , new LinearFunction(
+			     { { & ( * y )[ 0 ] , 1.0 } } ) );
+ obj->set_sense( Objective::eMin , eNoMod );
+ child->set_objective( obj , eNoMod );
+
+ // y + x^2 >= 5, i.e., y >= 1, or y >= || x ||
+ std::list< FRowConstraint > row( 1 );
+ row.front().set_function( new DQuadFunction( DQuadFunction::v_coeff_triple{
+	     { & ( * y )[ 0 ] , 1.0 , 0.0 } , { & ( * x )[ 0 ] , 0.0 , 1.0 } } ) );
+ row.front().set_lhs( 5 );
+ row.front().set_rhs( Inf< double >() );
+ std::list< SOConeConstraint > cone( 1 );
+ cone.front().set_affine_map( { & ( * y )[ 0 ] , & ( * x )[ 0 ] } ,
+			      { { 0 , 0 , 1 } , { 1 , 1 , 1 } } , 2 , {} ,
+			      eNoMod );
+ if( step == 0 )
+  child->add_dynamic_constraints( * dr , row );
+
+ const std::string what = name + ( step == 0 ? ", outside quadratic row" :
+				   step == 1 ? ", outside quadratic row added" :
+					       ", outside cone added" );
+ int failures = 0;
+ auto check = [ & ]( const std::string & s , bool ok ) {
+  std::cout << what << ", " << s << ( ok ? " -> OK" : " -> KO" )
+	    << std::endl;
+  if( ! ok )
+   ++failures;
+  };
+ auto s = Solver::new_Solver( name );
+ s->set_par( Solver::intLogVerb , 0 );
+ double value = 0;
+ try {
+  child->register_Solver( s );
+  }
+ catch( std::exception & ) {}  // a refusal of the load when attached
+ if( step > 0 ) {
+  // a back-end that does not solve the LP is skipped
+  bool lp = false;
+  try {
+   lp = solve( s , value ) && ( std::abs( value ) <= 1e-6 );
+   }
+  catch( std::exception & ) {}
+  if( ! lp ) {
+   std::cout << what << ": does not solve the LP, skipped" << std::endl;
+   child->unregister_Solver( s );
+   delete s;
+   delete father;
+   return( 0 );
+   }
+  if( step == 1 )
+   child->add_dynamic_constraints( * dr , row );
+  else
+   child->add_dynamic_constraints( * dc , cone );
+  }
+
+ // refused, and so is the problem at the next compute(), until the row or
+ // the cone is removed
+ auto refused = [ & ]() {
+  try {
+   s->compute();
+   }
+  catch( std::invalid_argument & e ) {
+   return( std::string( e.what() ) );
+   }
+  catch( std::exception & ) {}
+  return( std::string() );
+  };
+ const auto first = refused();
+ check( "refused: \"" + first + "\"" , ! first.empty() );
+ const auto again = refused();
+ check( "refused again: \"" + again + "\"" , ! again.empty() );
+ if( step < 2 )
+  child->remove_dynamic_constraint( * dr , dr->begin() );
+ else
+  child->remove_dynamic_constraint( * dc , dc->begin() );
+ bool ok = false;
+ try {
+  ok = solve( s , value ) && ( std::abs( value ) <= 1e-6 );
+  }
+ catch( std::exception & ) {}
+ check( "removed: " + std::to_string( value ) , ok );
+
+ child->unregister_Solver( s );
+ delete s;
+ delete father;
+ return( failures );
+ }
+
+/*--------------------------------------------------------------------------*/
 /// the problem with a quadratic row of the file comment for :MILPSolver
 /// \p name, which does not take quadratic rows
 
@@ -726,6 +845,14 @@ int main( void )
 	"FASTQPAMILPSolver" } )
   if( Solver::has_Solver( name ) )
    failures += load_refusal( name ) + refusal( name );
+
+ for( const std::string name :
+      { "CPXMILPSolver" , "GRBMILPSolver" , "MOSEKMILPSolver" ,
+	"SCIPMILPSolver" , "HiGHSMILPSolver" , "DAQPMILPSolver" ,
+	"ClarabelMILPSolver" } )
+  if( Solver::has_Solver( name ) )
+   for( int step : { 0 , 1 , 2 } )
+    failures += outside_refusal( name , step );
 
  return( failures ? 1 : 0 );
  }
