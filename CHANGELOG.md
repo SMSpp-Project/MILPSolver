@@ -366,6 +366,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- the documentation of `GRBMILPSolver` says that with the default
+  `Method` and `Threads` Gurobi usually solves an LP by its
+  nondeterministic concurrent method, so that when the optimum is not
+  unique the solution returned may change from run to run, and that
+  `intMaxThread` 1 or `Method` 4 makes the solves reproducible
+
 - `GRBMILPSolver` gives Gurobi each quadratic row q x + x^T Q x as one
   quadratic constraint with its linear part, rather than as the linear row
   q x + v with the quadratic constraint v >= x^T Q x on an auxiliary

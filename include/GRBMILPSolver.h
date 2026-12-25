@@ -125,7 +125,15 @@ namespace SMSpp_di_unipi_it {
  * one of SMS++ nor one of the back-end makes set_ComputeConfig() throw
  * std::invalid_argument, unless the ComputeConfig is "relaxed". All the
  * defaults of the mapped parameters are those of the back-end, not those
- * of Solver. */
+ * of Solver.
+ *
+ * With the defaults of Method and Threads, GUROBI usually solves an LP by
+ * its nondeterministic concurrent method, whose result may change from run
+ * to run with the load of the machine: when the optimum is not unique, the
+ * optimal solution returned (hence, e.g., the subgradient that a
+ * Lagrangian dual gets from it) is not always the same. Setting
+ * intMaxThread to 1, or Method to 4 (the deterministic concurrent method),
+ * makes the solves reproducible. */
 
 class GRBMILPSolver : public MILPRelaxationSolver {
 
