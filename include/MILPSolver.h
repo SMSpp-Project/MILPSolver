@@ -1579,8 +1579,12 @@ class MILPSolver : public CDASolver
   * caller that only reads the values (say, to choose a variable to branch
   * upon) needs no lock on it, and their get_var_solution() is this method
   * followed by write_var_solution(); the base class writes the solution in
-  * the Block with get_var_solution() and reads it back. A column of the
-  * back-end [see is_backend_col()] has 0 [see zero_backend_cols()]. */
+  * the Block with get_var_solution() and reads it back, with the Block
+  * locked with the identity of the Solver [see Solver::id()] unless it owns
+  * it already, and throws std::runtime_error if it cannot be locked (say,
+  * if another entity of the same thread owns it, or read_lock()-s it). A
+  * column of the back-end [see is_backend_col()] has 0 [see
+  * zero_backend_cols()]. */
 
  virtual void get_col_solution( std::vector< double > & x );
 

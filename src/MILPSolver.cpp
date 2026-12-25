@@ -2752,6 +2752,13 @@ void MILPSolver::progress( double incumbent , double bound , long nodes )
 void MILPSolver::get_col_solution( std::vector< double > & x )
 {
  PhaseTimer timer( *this , ePhaseSolution );
+ // the solution goes through the Variable of the Block, which is therefore
+ // locked with the identity of the Solver unless it owns it already, and
+ // given back also if writing it throws
+ BlockLock lck( f_Block , f_id );
+ if( ! lck )
+  throw( std::runtime_error( "MILPSolver::get_col_solution: unable to lock "
+                             "the Block" ) );
  get_var_solution( nullptr );
  x.resize( numcols );
  for( int i = 0 ; i < numcols ; ++i ) {

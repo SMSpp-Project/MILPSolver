@@ -648,6 +648,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The base `MILPSolver::get_col_solution()`, which `MOSEKMILPSolver`,
+  `PIPSMILPSolver` and the QP back-ends that read no column of their own
+  use, locks the `Block` with the identity of the `Solver` (unless it owns
+  it already) while it writes the solution in its `Variable` and reads it
+  back, and throws `std::runtime_error` if it cannot: `branch()` of
+  `MILPRelaxationSolver` called it with no lock, and wrote the `Block`
+  while another thread could read it
+
 - `MILPSolver::can_create_threads()` keeps the fewest threads that have
   failed to live together, and answers false for as many or more with no
   thread created: `HiGHSMILPSolver` and `MOSEKMILPSolver` ask it at every
