@@ -273,12 +273,14 @@ class PIPSMILPSolver : public MILPRelaxationSolver
   * intMaxThread is stored locally as a total OpenMP thread budget across
   * MPI_COMM_WORLD. A positive value sets the number of threads of the
   * OpenMP runtime [see omp_set_num_threads()] to floor(intMaxThread /
-  * number_of_MPI_processes) before loading the PIPS model and before each
-  * solve, in the thread that calls them, from which PIPS-IPM++ takes it;
-  * the environment (OMP_NUM_THREADS) is not changed. The default, 0, and
-  * positive budgets smaller than the process count leave the current
-  * runtime settings unchanged (they do not undo an earlier positive
-  * setting). Negative values are rejected. All ranks must use the same
+  * number_of_MPI_processes) for the time of the load of the PIPS model
+  * and of each solve, in the thread that calls them, from which
+  * PIPS-IPM++ takes it, and then puts back the number that the thread had
+  * before, so that the OpenMP regions that the caller opens afterwards are
+  * not changed; the environment (OMP_NUM_THREADS) is not changed either.
+  * The default, 0, and positive budgets smaller than the process count
+  * leave the current runtime settings unchanged. Negative values are
+  * rejected. All ranks must use the same
   * budget. This sets the requested OpenMP team size; runtime limits can
   * reduce the actual size.
   * It does not change the number of MPI processes or control non-OpenMP
@@ -417,8 +419,9 @@ class PIPSMILPSolver : public MILPRelaxationSolver
           "quadratically constrained models" );
   }
 
- /// applies the total thread budget to this rank after MPI initialization
- void apply_thread_budget( void ) const;
+ /// the OpenMP threads of this rank by the total thread budget, 0 for
+ /// none, read after MPI initialization
+ [[nodiscard]] int thread_budget( void ) const;
 
  int max_threads = 0;  ///< total OpenMP thread budget across MPI_COMM_WORLD
 

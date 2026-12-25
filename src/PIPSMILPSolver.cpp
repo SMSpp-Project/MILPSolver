@@ -28,6 +28,7 @@
 #include <omp.h>
 
 #include <map>
+#include <mutex>
 #include <queue>
 
 #include <LinearFunction.h>
@@ -56,6 +57,40 @@ using pipsipmpp::DistributedInputTree;
 using pipsipmpp::PIPSIPMppInterface;
 using pipsipmpp::TerminationStatus;
 using pipsipmpp::MPIErrorHandler;
+
+/*--------------------------------------------------------------------------*/
+/*-------------------------------- CLASSES ---------------------------------*/
+/*--------------------------------------------------------------------------*/
+
+namespace {
+
+/// the number of OpenMP threads of the calling thread, for a scope
+/** Sets the number of threads of the OpenMP regions that the calling thread
+ * opens [see omp_set_num_threads()] to \p n, if positive, and puts back the
+ * number it had before when the scope is left, also by an exception; 0
+ * leaves it as it is. */
+
+class OMPThreadsScope {
+ public:
+  explicit OMPThreadsScope( int n ) : f_old( n > 0 ? omp_get_max_threads()
+                                                    : 0 ) {
+   if( n > 0 )
+    omp_set_num_threads( n );
+   }
+
+  OMPThreadsScope( const OMPThreadsScope & ) = delete;
+  OMPThreadsScope & operator=( const OMPThreadsScope & ) = delete;
+
+  ~OMPThreadsScope() {
+   if( f_old > 0 )
+    omp_set_num_threads( f_old );
+   }
+
+ private:
+  int f_old;  ///< the number to put back, 0 for none
+ };
+
+}  // end( anonymous namespace )
 
 /*--------------------------------------------------------------------------*/
 /*-------------------------- FACTORY MANAGEMENT ----------------------------*/
@@ -136,9 +171,17 @@ void PIPSMILPSolver::set_Block( Block * block )
   throw( std::runtime_error(
 		   "PIPSMILPSolver::set_Block: MPI has been finalized" ) );
 
- int initialized = 0;
- MPI_Initialized( & initialized );
- if( ! initialized ) {
+ // set_Block() of two PIPSMILPSolver may run in two threads, and MPI may
+ // be initialized only once: the check and the initialization are made
+ // once by all of them, the others waiting; an exception leaves the flag
+ // unset, so that the next set_Block() tries again
+ static std::once_flag mpi_once;
+ std::call_once( mpi_once , []( void ) {
+  int initialized = 0;
+  MPI_Initialized( & initialized );
+  if( initialized )
+   return;
+
   int provided = 0;
   if( MPI_Init_thread( nullptr , nullptr , MPI_THREAD_FUNNELED ,
 		       & provided ) != MPI_SUCCESS )
@@ -153,7 +196,7 @@ void PIPSMILPSolver::set_Block( Block * block )
 		if( ! f )
 		 MPI_Finalize();
 		} );
-  }
+  } );
 
  MILPRelaxationSolver::set_Block( block );
 }
@@ -162,7 +205,8 @@ void PIPSMILPSolver::set_Block( Block * block )
 
 void PIPSMILPSolver::load_problem( void )
 {
- apply_thread_budget();
+ // the OpenMP threads of the budget, for the load only
+ OMPThreadsScope omp_threads( thread_budget() );
 
  // clear the PIPS structures derived from any previously loaded Block; the
  // base class representation is kept alive by the PIPS callbacks, so it is
@@ -442,13 +486,13 @@ Solver::OFValue PIPSMILPSolver::get_ub( void )
 
 /*--------------------------------------------------------------------------*/
 
-void PIPSMILPSolver::apply_thread_budget( void ) const
+int PIPSMILPSolver::thread_budget( void ) const
 {
  // Zero leaves the current runtime settings unchanged. The parameter may
  // be set before MPI is initialized, so query the communicator here, after
  // set_Block() initialized MPI, rather than in set_par().
  if( max_threads == 0 )
-  return;
+  return( 0 );
 
  int n_proc = 0;
  if( MPI_Comm_size( MPI_COMM_WORLD , & n_proc ) != MPI_SUCCESS || n_proc < 1 )
@@ -457,19 +501,21 @@ void PIPSMILPSolver::apply_thread_budget( void ) const
  // A smaller budget would give zero threads per rank: leave the OpenMP
  // runtime unchanged instead.
  if( max_threads < n_proc )
-  return;
+  return( 0 );
 
  // PIPS-IPM++ and its linear solvers take the number of threads from
  // omp_get_max_threads(), which the OpenMP runtime reads from the
- // environment only at startup, hence the runtime is told directly
- omp_set_num_threads( max_threads / n_proc );
+ // environment only at startup, hence the runtime is told directly, by
+ // the caller [see OMPThreadsScope]
+ return( max_threads / n_proc );
 }
 
 /*--------------------------------------------------------------------------*/
 
 int PIPSMILPSolver::guts_of_compute( void )
 {
- apply_thread_budget();
+ // the OpenMP threads of the budget, for the solve only
+ OMPThreadsScope omp_threads( thread_budget() );
 
  // locking, process_modifications() and the LP cut separation loop (when
  // intRelaxIntVars == 2) are all handled by MILPSolver::compute(); this

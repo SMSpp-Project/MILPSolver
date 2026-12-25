@@ -355,6 +355,21 @@ add_test(NAME test_msk_license
 set_tests_properties(test_msk_license PROPERTIES ENVIRONMENT
         "MOSEKLM_LICENSE_FILE=${CMAKE_CURRENT_BINARY_DIR}/no-mosek.lic")
 
+# ----- test_pips_threads -------------------------------------------------- #
+
+# The OpenMP threads that PIPSMILPSolver gives back to the calling thread,
+# which the test reads by the runtime of OpenMP [see test_pips_threads.cpp].
+if (MILPSolver_USE_PIPS)
+    find_package(OpenMP QUIET COMPONENTS CXX)
+endif ()
+if (MILPSolver_USE_PIPS AND TARGET OpenMP::OpenMP_CXX)
+    add_milp_test(test_pips_threads test_pips_threads.cpp)
+    target_link_libraries(test_pips_threads PRIVATE OpenMP::OpenMP_CXX)
+    add_test(NAME test_pips_threads
+             COMMAND test_pips_threads
+             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+endif ()
+
 # ----- labels and the status of a test that has nothing to do -------------- #
 
 # The label lets the module CI select exactly the tests exercising this module

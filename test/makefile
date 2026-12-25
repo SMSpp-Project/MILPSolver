@@ -72,7 +72,7 @@ release: $(addprefix $(DIR)/,$(NAMES))
 
 clean::
 	rm -f $(DIR)/*.o $(DIR)/*~ $(addprefix $(DIR)/,$(NAMES)) \
-	$(DIR)/test_grb_api $(DIR)/test_cpx_api
+	$(DIR)/test_grb_api $(DIR)/test_cpx_api $(DIR)/test_pips_threads
 
 # define & include the necessary modules- - - - - - - - - - - - - - - - - - -
 # each module outputs some macros to be used here:
@@ -235,6 +235,12 @@ $(DIR)/test_grb_api: $(DIR)/test_grb_api.cpp \
 	$(MILPSSDR)/include/GRBMILPSolverAPI.h
 	$(CC) -o $@ $(DIR)/test_grb_api.cpp -I$(MILPSSDR)/include \
 	$(libGUROBIINC) $(SW)
+
+# the OpenMP threads that PIPSMILPSolver gives back, which needs OpenMP and
+# is not among $(NAMES): make test_pips_threads [see test_pips_threads.cpp]
+$(DIR)/test_pips_threads: $(MOBJ) $(DIR)/test_pips_threads.cpp $(MH)
+	$(CC) -o $@ $(DIR)/test_pips_threads.cpp $(MINC) $(MOBJ) $(MLIB) \
+	-fopenmp $(SW)
 
 # the same for CPLEX: make test_cpx_api [see test_cpx_api.cpp]
 $(DIR)/test_cpx_api: $(DIR)/test_cpx_api.cpp \

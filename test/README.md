@@ -184,6 +184,11 @@ Three testers for the `MILPSolver` module, each registered as a separate
   PIPS, and that `CPXMILPSolver` gives the solutions of the pool of CPLEX
   through `new_var_solution()`, the better ones first.
 
+- `test_pips_threads` verifies that `PIPSMILPSolver` sets the OpenMP
+  threads of its `intMaxThread` only for the load and the solve, the
+  calling thread having its own number back afterwards; it is built where
+  PIPS-IPM++ and OpenMP are, by CMake, and by `make test_pips_threads`.
+
 - `test_lazy_dynamic` verifies the lazy constraint separation of each
   `:MILPSolver` of `MILPPar-lazy.txt` of the build on a column added after
   the first solve, which follows the slack of a ranged row in a back-end

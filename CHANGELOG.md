@@ -648,6 +648,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The loop of the separation of `MILPSolver::compute()` (`intRelaxIntVars`
+  = 2) and `separate_in_callback()` take the new `Modification` as those
+  after a mark of the queue, read in one step under its active lock [see
+  `Solver::mods_after()` of SMS++], and no longer by its length read at
+  two moments: an `NBModification` from another thread followed by as
+  many `Modification` as were there before left the length as it was, and
+  the new rows went unseen; `Concurrency_test` of SMS++ checks
+  `mods_after()` on that sequence
+
+- `PIPSMILPSolver::set_Block()` initializes MPI once by a
+  `std::call_once`, so that two `PIPSMILPSolver` given a `Block` in two
+  threads no longer both call `MPI_Init_thread()`
+
+- `PIPSMILPSolver` sets the OpenMP threads of `intMaxThread` only for the
+  load and the solve, and then puts back the number that the calling
+  thread had, in place of leaving it changed for the OpenMP regions that
+  the caller opens afterwards; the new `test_pips_threads` checks it
+
 - `test_thread_limit` is built, by CMake and by `test/makefile`, only
   where the compiler finds `<sys/resource.h>`, whose `setrlimit()` it
   uses: the makefile built it everywhere, and the build by make failed on

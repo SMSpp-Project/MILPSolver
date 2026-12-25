@@ -2957,18 +2957,13 @@ int MILPSolver::compute( bool changedvars )
    get_var_solution( nullptr );
 
    // call the Block's separator; new dynamic Constraint reach this Solver
-   // as BlockModAdd< FRowConstraint > queued in v_mod, whose length is read
-   // under its active lock, since add_Modification() may come from any
-   // thread; a queue shorter than before has been cleared by an
-   // NBModification, and all it holds is new
-   auto queued = [ this ]() {
-    FlagLock mod_lck( f_mod_lock );
-    return( v_mod.size() );
-    };
-   const auto nM = queued();
+   // as BlockModAdd< FRowConstraint > queued in v_mod, those after the
+   // mark taken before [see Solver::mods_after()], read in one step under
+   // the active lock of the queue, since add_Modification() may come from
+   // any thread, an NBModification among them included
+   const auto mark = mod_back();
    f_Block->generate_dynamic_constraints();
-   const auto nN = queued();
-   const auto new_mods = ( nN >= nM ) ? nN - nM : nN;
+   const auto new_mods = mods_after( mark ).size();
 
    if( log_verb >= 2 ) {
     f_log->precision( 10 );
@@ -3997,25 +3992,17 @@ void MILPSolver::separate_in_callback( Configuration * cfg ,
                           std::vector< const FRowConstraint * > & rows )
 {
  // the Block is lock()-ed, hence all the Modification after the current
- // last one are those that it issues in generate_dynamic_constraints(); the
- // queue is read under its active lock, since add_Modification() may come
- // from any thread, and not while the Modification are issued, which take
- // it themselves; it is counted rather than kept by an iterator, which an
- // NBModification clearing the queue would invalidate
- Lst_sp_Mod::size_type nM;
- {
-  FlagLock mod_lck( f_mod_lock );
-  nM = v_mod.size();
-  }
+ // last one are those that it issues in generate_dynamic_constraints();
+ // they are those after the mark taken before [see Solver::mods_after()],
+ // read in one step under the active lock of the queue, since
+ // add_Modification() may come from any thread, an NBModification that
+ // clears the queue included, and not while the Modification are issued,
+ // which take the lock themselves
+ const auto mark = mod_back();
 
  f_Block->generate_dynamic_constraints( cfg );
 
- std::vector< sp_Mod > issued;
- {
-  FlagLock mod_lck( f_mod_lock );
-  if( v_mod.size() > nM )
-   issued.assign( std::next( v_mod.begin() , nM ) , v_mod.end() );
-  }
+ const auto issued = mods_after( mark );
 
  for( const auto & mod : issued )
   for_each_row_addition( mod.get() ,
