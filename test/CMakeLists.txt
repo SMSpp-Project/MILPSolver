@@ -341,6 +341,17 @@ if (MILPSolver_USE_GUROBI AND MILPSolver_GUROBI_RUNTIME)
              WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 endif ()
 
+# ----- test_msk_license ---------------------------------------------------- #
+
+# MOSEKMILPSolver with no license: MOSEKLM_LICENSE_FILE is given a file that
+# does not exist [see test_msk_license.cpp]
+add_milp_test(test_msk_license test_msk_license.cpp)
+add_test(NAME test_msk_license
+         COMMAND test_msk_license
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+set_tests_properties(test_msk_license PROPERTIES ENVIRONMENT
+        "MOSEKLM_LICENSE_FILE=${CMAKE_CURRENT_BINARY_DIR}/no-mosek.lic")
+
 # ----- labels and the status of a test that has nothing to do -------------- #
 
 # The label lets the module CI select exactly the tests exercising this module

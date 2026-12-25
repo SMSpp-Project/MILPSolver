@@ -97,6 +97,8 @@
 
 #include "QuadFunction.h"
 
+#include "Solution.h"
+
 #include "test_common.h"
 
 /*--------------------------------------------------------------------------*/

@@ -648,6 +648,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `Solver::has_Solver()` answers false for `MOSEKMILPSolver`,
+  `GRBMILPSolver` and `CPXMILPSolver` where the library of the back-end is
+  there and its license is not: `MOSEKMILPSolver::static_initialization()`
+  checks the license out on the shared environment, the function that
+  `GRBMILPSolver` gives the factory starts the shared environment, and
+  that of `CPXMILPSolver` opens an environment of CPLEX, the environment
+  of MOSEK and of Gurobi being kept for the Solver that come next. The
+  tests then pass over an unlicensed back-end as over a missing one,
+  rather than failing every solve of `MOSEKMILPSolver`; `test_dual` and
+  `test_quad_modify` ask `Solver::has_Solver()` rather than catching the
+  exception of `new_Solver()`, and the new `test_msk_license` checks
+  `MOSEKMILPSolver` with no license
+
+- `test_free_workspace` compares the values of a Solver with those of the
+  first one only if the first one has them, rather than reading past the
+  end of its empty solution (a segmentation fault) when its solve fails,
+  as that of an unlicensed `MOSEKMILPSolver` did; `test_rounding` includes
+  `Solution.h`, the `Solution` it deletes having been of incomplete type
+
 - `MILPSolver::compute()` with `intRelaxIntVars` = 2 reads the length
   of the queue of the `Modification` under its active lock in the loop of
   the separation, as `separate_in_callback()` does, and a queue that an

@@ -59,6 +59,31 @@ using namespace SMSpp_di_unipi_it;
 SMSpp_insert_in_factory_cpp_0( MOSEKMILPSolver );
 
 /*--------------------------------------------------------------------------*/
+
+void MOSEKMILPSolver::static_initialization( void )
+{
+ SMSpp_set_usable( "MOSEKMILPSolver" , [] {
+   std::lock_guard< std::mutex > lock( f_env_mutex );
+   const bool made = ! f_shared_env;
+   if( made && ( MSK_makeenv( & f_shared_env , nullptr ) != MSK_RES_OK ) ) {
+    f_shared_env = nullptr;
+    return( false );
+    }
+
+   // a license already checked out on the environment is not checked out
+   // again; one that cannot be leaves the environment as it was
+   if( MSK_checkoutlicense( f_shared_env , MSK_FEATURE_PTS ) == MSK_RES_OK )
+    return( true );
+
+   if( made ) {
+    MSK_deleteenv( & f_shared_env );
+    f_shared_env = nullptr;
+    }
+   return( false );
+   } );
+ }
+
+/*--------------------------------------------------------------------------*/
 /*----------------------------- FUNCTIONS ----------------------------------*/
 /*--------------------------------------------------------------------------*/
 

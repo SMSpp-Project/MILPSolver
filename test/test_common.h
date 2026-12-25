@@ -40,9 +40,11 @@
 /*----------------------------- FUNCTIONS ----------------------------------*/
 /*--------------------------------------------------------------------------*/
 /// keeps of \p bsc the first \p wanted Solver this build has
-/** Takes out of \p bsc the Solver whose name is not in the factory, keeps the
- * first \p wanted of those that are left, each with the ComputeConfig that
- * goes with it, and returns how many there are. Since the ComputeConfig are
+/** Takes out of \p bsc the Solver that Solver::has_Solver() says cannot be
+ * used, i.e., whose name is not in the factory or whose back-end has not
+ * its library or its license here, keeps the first \p wanted of those
+ * left, each with the ComputeConfig that goes with it, and returns how many
+ * there are. Since the ComputeConfig are
  * positional, the entry of a Solver that goes has to go with it, which is why
  * remove_ComputeConfig() is what takes a name out.
  *

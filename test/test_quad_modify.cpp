@@ -123,14 +123,11 @@ int main( void )
 	"ClarabelMILPSolver" , "ProxQPMILPSolver" , "PIQPMILPSolver" ,
 	"OSQPMILPSolver" , "QPMADMILPSolver" , "QuadProgMILPSolver" ,
 	"HPIPMMILPSolver" , "PERMONMILPSolver" } ) {
-  Solver * s;
-  try {
-   s = Solver::new_Solver( name );
-   }
-  catch( ... ) {
+  if( ! Solver::has_Solver( name ) ) {
    std::cout << name << ": not in the factory, skipped" << std::endl;
    continue;
    }
+  auto s = Solver::new_Solver( name );
 
   s->set_par( Solver::intLogVerb , 0 );
 

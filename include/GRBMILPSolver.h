@@ -1471,11 +1471,16 @@ void add_mip_starts(
 
 
 /*--------------------------------------------------------------------------*/
- /// tells the factory how to know whether the library of Gurobi is there
+ /// tells the factory how to know whether Gurobi and its license are there
  /** With MILPSolver_GUROBI_RUNTIME the library of Gurobi is opened when
-  * the first GRBMILPSolver is constructed [see GRBMILPSolverAPI.h], and
-  * Solver::has_Solver() says whether it can be [see SMSpp_set_usable()];
-  * otherwise it is linked, and always there. */
+  * the first GRBMILPSolver is constructed [see GRBMILPSolverAPI.h];
+  * otherwise it is linked, and always there. Solver::has_Solver() says
+  * whether the library can be opened and the shared environment started,
+  * the latter being where the license is checked out [see
+  * SMSpp_set_usable()]: the environment it starts is kept for the
+  * GRBMILPSolver that come next, and one that cannot be started is not
+  * asked again in the same process, the license service having been
+  * waited for as the constructor waits [see start_env()]. */
 
  static void static_initialization( void );
 

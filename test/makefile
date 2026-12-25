@@ -14,7 +14,7 @@
 NAMES = test_batch_fix test_cone test_cutoff_status test_cuts test_daqp_reuse \
 	test_dual test_dynamic test_fail_feas test_farkas test_free_rows \
 	test_free_workspace test_groups test_infeasible_lp test_ipm_fallback \
-	test_lazy_dynamic test_lock_params \
+	test_lazy_dynamic test_lock_params test_msk_license \
 	test_ipm_free_rows test_optimal_infeasible test_partial_solution \
 	test_objective_sum test_outside_vars test_qcp_dual test_qp \
 	test_quad_modify test_quad_row_modify \
@@ -209,6 +209,9 @@ $(DIR)/test_stopped_bounds: $(MOBJ) $(DIR)/test_stopped_bounds.o
 
 $(DIR)/test_thread_limit: $(MOBJ) $(DIR)/test_thread_limit.o
 	$(CC) -o $@ $(DIR)/test_thread_limit.o $(MOBJ) $(MLIB) $(SW)
+
+$(DIR)/test_msk_license: $(MOBJ) $(DIR)/test_msk_license.o
+	$(CC) -o $@ $(DIR)/test_msk_license.o $(MOBJ) $(MLIB) $(SW)
 
 $(DIR)/test_grb_runtime: $(MOBJ) $(DIR)/test_grb_runtime.o
 	$(CC) -o $@ $(DIR)/test_grb_runtime.o $(MOBJ) $(MLIB) $(SW)

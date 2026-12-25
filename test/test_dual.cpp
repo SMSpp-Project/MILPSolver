@@ -368,14 +368,11 @@ int test_dynamic_in_wrapper( void ) {
          "HiGHSMILPSolver" , "DAQPMILPSolver" , "QPOASESMILPSolver" ,
          "ClarabelMILPSolver" , "ProxQPMILPSolver" , "PIQPMILPSolver" ,
          "OSQPMILPSolver" , "HPIPMMILPSolver" } ) {
-  Solver * solver;
-  try {
-   solver = Solver::new_Solver( name );
-   }
-  catch( ... ) {
+  if( ! Solver::has_Solver( name ) ) {
    std::cout << name << ": not in the factory, skipped" << std::endl;
    continue;
    }
+  auto solver = Solver::new_Solver( name );
   solver->set_par( Solver::intLogVerb , 0 );
 
   auto wrapper = new AbstractBlock;

@@ -230,7 +230,9 @@ int main( void )
    std::cout << what << ", " << s->classname() << ": status " << o.status
              << ", value " << o.value << ( ok ? " -> OK" : " -> KO" )
              << std::endl;
-   if( ( ! ok ) && ( o.status == Solver::kOK ) ) {
+   // the values are compared only if the first Solver has them too
+   if( ( ! ok ) && ( o.status == Solver::kOK ) &&
+       ( ref.status == Solver::kOK ) ) {
     for( std::size_t i = 0 ; i < o.x.size() ; ++i )
      if( ! same( { o.x[ i ] } , { ref.x[ i ] } ) )
       std::cout << "  x[ " << i << " ] = " << o.x[ i ] << " instead of "

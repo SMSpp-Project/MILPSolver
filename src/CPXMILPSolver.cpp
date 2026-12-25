@@ -106,8 +106,19 @@ SMSpp_insert_in_factory_cpp_0( CPXMILPSolver );
 void CPXMILPSolver::static_initialization( void )
 {
  SMSpp_set_usable( "CPXMILPSolver" , [] {
-   std::string error;
-   return( CPXMILPSolverAPI::load( error ) );
+   // the library is there and an environment opens, the license being
+   // checked there, once for the process
+   static const bool usable = [] {
+     if( std::string error ; ! CPXMILPSolverAPI::load( error ) )
+      return( false );
+     int status = 0;
+     auto e = CPXopenCPLEX( & status );
+     if( ! e )
+      return( false );
+     CPXcloseCPLEX( & e );
+     return( true );
+     }();
+   return( usable );
    } );
  }
 

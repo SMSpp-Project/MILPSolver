@@ -163,7 +163,9 @@ namespace SMSpp_di_unipi_it {
  *
  * The environment of MOSEK, which holds the license once a solve has
  * checked it out, is one for the whole process, shared by all the
- * MOSEKMILPSolver, each of which has a task of its own. */
+ * MOSEKMILPSolver, each of which has a task of its own; where the license
+ * cannot be checked out, Solver::has_Solver() answers false for
+ * MOSEKMILPSolver [see static_initialization()]. */
 
 class MOSEKMILPSolver : public MILPRelaxationSolver {
 
@@ -950,6 +952,18 @@ class MOSEKMILPSolver : public MILPRelaxationSolver {
  void change_obj_costs( std::vector< int > & idx ,
                         std::vector< double > & val ,
                         bool add , bool removal = false );
+
+/*--------------------------------------------------------------------------*/
+ /// tells the factory how to know whether the license of MOSEK is there
+ /** MOSEK checks the license out at the first solve, not when a
+  * MOSEKMILPSolver is constructed, hence a build where MOSEK is there but
+  * its license is not would construct the Solver and then fail every
+  * solve. Solver::has_Solver() checks the license out on the shared
+  * environment, creating it if needed [see SMSpp_set_usable()], so that it
+  * answers false where it cannot be; the environment is kept for the
+  * MOSEKMILPSolver that come next, as their first solve would have done. */
+
+ static void static_initialization( void );
 
 /*--------------------------------------------------------------------------*/
 

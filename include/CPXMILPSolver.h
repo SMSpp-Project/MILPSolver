@@ -1301,11 +1301,13 @@ class CPXMILPSolver : public MILPRelaxationSolver {
 
 
 /*--------------------------------------------------------------------------*/
- /// tells the factory how to know whether the library of CPLEX is there
+ /// tells the factory how to know whether CPLEX and its license are there
  /** With MILPSolver_CPLEX_RUNTIME the library of CPLEX is opened when the
-  * first CPXMILPSolver is constructed [see CPXMILPSolverAPI.h], and
-  * Solver::has_Solver() says whether it can be [see SMSpp_set_usable()];
-  * otherwise it is linked, and always there. */
+  * first CPXMILPSolver is constructed [see CPXMILPSolverAPI.h]; otherwise
+  * it is linked, and always there. Solver::has_Solver() says whether the
+  * library can be opened and an environment of CPLEX, where the license
+  * is checked, opened [see SMSpp_set_usable()], which it asks once for
+  * the process. */
 
  static void static_initialization( void );
 

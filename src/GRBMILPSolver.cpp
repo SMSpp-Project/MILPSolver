@@ -173,9 +173,25 @@ SMSpp_insert_in_factory_cpp_0( GRBMILPSolver );
 void GRBMILPSolver::static_initialization( void )
 {
  SMSpp_set_usable( "GRBMILPSolver" , [] {
+   // whether the environment could not be started, once for the process:
+   // starting it waits for the license service as the constructor does,
+   // which is too long to be repeated at each question
+   static bool refused = false;
+
    std::lock_guard< std::mutex > lock( f_env_mutex );
-   std::string error;
-   return( GRBMILPSolverAPI::load( error ) );
+   if( std::string error ; ! GRBMILPSolverAPI::load( error ) )
+    return( false );
+   if( f_shared_env )
+    return( true );
+   if( refused )
+    return( false );
+
+   // the environment started here is the one that the next GRBMILPSolver
+   // takes, as it would have started it [see f_env_users]
+   int status = 0;
+   f_shared_env = start_env( status );
+   refused = ! f_shared_env;
+   return( ! refused );
    } );
  }
 

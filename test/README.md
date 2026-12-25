@@ -160,6 +160,14 @@ Three testers for the `MILPSolver` module, each registered as a separate
   across warm re-solves after changes of sides, bounds and costs, an
   infeasible solve and a solve with no change.
 
+- `test_msk_license` verifies that, where MOSEK is there and its license
+  is not (ctest gives `MOSEKLM_LICENSE_FILE` a file that does not exist),
+  `Solver::has_Solver()` says that `MOSEKMILPSolver` cannot be used, so
+  that the other tests pass over it, and that a solve of one returns
+  `kError` with no solution; the other tests pass over `GRBMILPSolver` and
+  `CPXMILPSolver` in the same way where the license of Gurobi or of CPLEX
+  is not there.
+
 - `test_certify_basis` verifies that each `:MILPSolver` of
   `LPPar-certify.txt` with `intCertifyBasis`, along 300 changes of the
   sides of the rows and of the bounds of the columns of a small LP, in a
