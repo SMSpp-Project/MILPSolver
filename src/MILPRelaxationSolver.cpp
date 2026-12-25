@@ -113,7 +113,9 @@ int MILPRelaxationSolver::compute( bool changedvars )
  f_read = false;
  if( ! f_Block )
   return( f_status );
- f_max = ( f_Block->get_objective_sense() == Objective::eMax );
+ // the sense of the problem just solved, as MILPSolver::compute() has read
+ // it from the Block under its lock, which is given back by now
+ f_max = ( objsense == -1 );
 
  // the bound of a child just after its father branched is an observation
  // of the pseudocost of the variable branched upon [see intBranchEstimate]

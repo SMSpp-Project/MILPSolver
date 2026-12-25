@@ -654,6 +654,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `MILPRelaxationSolver::compute()` takes the sense of the objective from
+  the problem that `MILPSolver::compute()` has just solved, read from the
+  `Block` under its lock, instead of reading it from the `Block` after the
+  lock is given back, when another thread may be changing it
+
 - `MILPSolver::compute()` keeps the `Block` `lock()`-ed for the whole
   solve also when the back-end may set `check_tol`, which the new
   protected virtual `may_check_solution()` says (`HiGHSMILPSolver` on a
