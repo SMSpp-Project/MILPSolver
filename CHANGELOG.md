@@ -648,6 +648,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `PERMONMILPSolver` can be used by several threads at once: PETSc (and
+  MPI under it) is initialized once in the process even when two of them
+  start their first solve together, and the calls to PETSc of all of them
+  (the initialization, the solve and the destruction of the objects of
+  PETSc), together with the message of the first error of PETSc, are
+  serialized by one lock, since PETSc is not thread-safe; before, two
+  concurrent `compute()` could both initialize PETSc and race on its
+  state
+
 - The state of the backends seen out of `MILPSolver` is the one built: an
   option `MILPSolver_USE_<X>` stays ON in the cache when its library is
   not found (so that a later run finds it once installed), and a module

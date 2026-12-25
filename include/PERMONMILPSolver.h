@@ -123,7 +123,11 @@ namespace SMSpp_di_unipi_it
  *
  * - PETSc is initialized (sequential, on PETSC_COMM_SELF) the first time a
  *   problem is solved, unless the program has already done it, and it is
- *   never finalized.
+ *   never finalized; PETSc is not thread-safe, hence the calls to it of all
+ *   the PERMONMILPSolver of the process (the initialization, the solve and
+ *   the destruction of its objects) are serialized by one lock: two of them
+ *   whose compute() runs at the same time in different threads solve one
+ *   after the other.
  *
  * PermonQP is described in V. Hapla, D. Horák, L. Pospíšil, M. Čermák,
  * A. Vašatová, R. Sojka, "Solving contact mechanics problems with PERMON",
