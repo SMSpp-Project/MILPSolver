@@ -315,8 +315,9 @@ bool MILPRelaxationSolver::apply_in_solver( Change * chg , bool doUndo ,
   return( false );
 
  // the variable, its bounds and its Constraint are read from the Block
- // under its read lock, given back before AbstractChange::apply() (which
- // locks it in turn) if the Change is left to the Block
+ // under its read lock, given back before the Change is left to the Block:
+ // AbstractChange::apply() takes no lock of its own, and writes the Block
+ // under the one that the caller of apply() holds, if any
  BlockLock lck( f_Block , f_id , true );
  if( ! lck )
   return( false );
