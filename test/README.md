@@ -285,9 +285,10 @@ Three testers for the `MILPSolver` module, each registered as a separate
   (`RLIMIT_AS`) 16 MB over what the process uses and with the limit on the
   processes of the user (`RLIMIT_NPROC`) at 1, where the back-end cannot
   create all its threads, with the value they give with no limit, and that
-  `intMaxThread` keeps its value; it is built where the limits exist
-  (`UNIX`), and where the second is not enforced (as for root) it says
-  so.
+  `intMaxThread` keeps its value; it is built, by CMake and by the
+  makefile, only where the compiler finds `<sys/resource.h>` (not on
+  Windows, MSYS2 included), and where the second is not enforced (as for
+  root) it says so.
 
 Run a tester directly (for instance `./test_dynamic seed [...]`, pass no
 argument to see its usage), or run a batch over a set of sizes and seeds.

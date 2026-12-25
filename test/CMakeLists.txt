@@ -273,9 +273,12 @@ add_test(NAME test_lock_params
 
 # ----- test_thread_limit --------------------------------------------------- #
 
-# The limit on the threads of a process is a POSIX one [see
-# test_thread_limit.cpp].
-if (UNIX)
+# The limits on the threads and on the address space of a process are set
+# by setrlimit() of <sys/resource.h> [see test_thread_limit.cpp], which
+# Windows does not have, MSYS2 included.
+include(CheckIncludeFileCXX)
+check_include_file_cxx(sys/resource.h MILPSolver_HAVE_SYS_RESOURCE_H)
+if (MILPSolver_HAVE_SYS_RESOURCE_H)
     add_milp_test(test_thread_limit test_thread_limit.cpp)
     add_test(NAME test_thread_limit
              COMMAND test_thread_limit

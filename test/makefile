@@ -19,7 +19,7 @@ NAMES = test_batch_fix test_cone test_cutoff_status test_cuts test_daqp_reuse \
 	test_objective_sum test_outside_vars test_qcp_dual test_qp \
 	test_quad_modify test_quad_row_modify \
 	test_reduced_costs test_reserved test_rounding \
-	test_safe_bound_rc test_stopped_bounds test_thread_limit \
+	test_safe_bound_rc test_stopped_bounds \
 	test_value_estimate test_variable_op
 
 # GRBMILPSolver opening Gurobi when it is used [see test_grb_runtime.cpp],
@@ -206,6 +206,16 @@ $(DIR)/test_safe_bound_rc: $(MOBJ) $(DIR)/test_safe_bound_rc.o
 
 $(DIR)/test_stopped_bounds: $(MOBJ) $(DIR)/test_stopped_bounds.o
 	$(CC) -o $@ $(DIR)/test_stopped_bounds.o $(MOBJ) $(MLIB) $(SW)
+
+# the limits on the threads and on the address space of a process, set by
+# setrlimit() of <sys/resource.h>, which Windows does not have, MSYS2
+# included [see test_thread_limit.cpp]
+RLIMIT_PRESENT := $(shell $(CC) -E -x c++ -include sys/resource.h \
+	/dev/null > /dev/null 2>&1 && echo yes)
+ifneq ($(RLIMIT_PRESENT),)
+    NAMES += test_thread_limit
+debug debug_asan release: $(DIR)/test_thread_limit
+endif
 
 $(DIR)/test_thread_limit: $(MOBJ) $(DIR)/test_thread_limit.o
 	$(CC) -o $@ $(DIR)/test_thread_limit.o $(MOBJ) $(MLIB) $(SW)

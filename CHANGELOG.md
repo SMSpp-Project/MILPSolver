@@ -648,6 +648,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `test_thread_limit` is built, by CMake and by `test/makefile`, only
+  where the compiler finds `<sys/resource.h>`, whose `setrlimit()` it
+  uses: the makefile built it everywhere, and the build by make failed on
+  Windows under MSYS2
+
 - `Solver::has_Solver()` answers false for `MOSEKMILPSolver`,
   `GRBMILPSolver` and `CPXMILPSolver` where the library of the back-end is
   there and its license is not: `MOSEKMILPSolver::static_initialization()`
