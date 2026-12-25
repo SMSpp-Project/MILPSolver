@@ -1245,7 +1245,9 @@ class MILPSolver : public CDASolver
   * reason on std::cerr, the locks given back. A failure of this kind in a
   * thread of the back-end other than the calling one (as when a worker of
   * the TBB that MOSEK uses cannot create another worker) cannot be caught
-  * here, and std::terminate() ends the process.
+  * here, and std::terminate() ends the process: a back-end whose threads
+  * may fail so checks them before it starts them [see
+  * can_create_threads()].
   *
   * Derived classes should *not* override compute(); they should instead
   * override guts_of_compute(). */
@@ -2698,6 +2700,21 @@ class MILPSolver : public CDASolver
  bool is_mine( Block * b ) const {
   return( b && ( BFS_set.count( b ) > 0 ) );
   }
+
+/*--------------------------------------------------------------------------*/
+ /// true if \p n threads, the calling one comprised, can live together
+ /** Creates the \p n - 1 threads other than the calling one, each taking
+  * the memory of its own that a thread takes when it first allocates (the
+  * arena of the allocator of the C library), holds them all until the last
+  * is created and joins them: it is false if one could not be created, the
+  * process or its user being at its limit of threads or of address space.
+  * A back-end whose pool of threads fails when it cannot create one, either
+  * with an exception from a thread of its own or by ending the process, is
+  * asked to run on one thread when this is false, before its pool is
+  * started [see HiGHSMILPSolver::run_highs() and
+  * MOSEKMILPSolver::guts_of_compute()]. */
+
+ static bool can_create_threads( int n );
 
 /*--------------------------------------------------------------------------*/
  /// gets the active constraints for the specified variable

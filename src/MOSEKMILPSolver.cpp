@@ -19,11 +19,13 @@
 /*--------------------------------------------------------------------------*/
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <iostream>
 #include <map>
 #include <numeric>
 #include <stdexcept>
+#include <thread>
 #include <vector>
 
 #include <LinearFunction.h>
@@ -547,6 +549,45 @@ int MOSEKMILPSolver::guts_of_compute( void )
    MSK_putintparam( task , MSK_IPAR_SIM_MAX_ITERATIONS , ipm_fallback );
    ipm_fallback_set = true;
    }
+  }
+
+ // the pool of threads of MOSEK (that of its TBB, one for the process)
+ // ends the process when it cannot create a thread or allocate its memory,
+ // either from a thread of its own or by exit(): unless it is known to have
+ // as many threads already, they are created and given back before MOSEK
+ // does [see can_create_threads()], and if they cannot be the solve is made
+ // on one thread, MSK_IPAR_NUM_THREADS being given back afterwards, also
+ // when this method throws
+ static std::atomic< int > pool_threads = 1;  // known to be created
+ MSKint32t threads = 0;
+ MSK_getintparam( task , MSK_IPAR_NUM_THREADS , & threads );
+ const int wanted = ( threads > 0 ) ? int( threads ) :
+  int( std::max( std::thread::hardware_concurrency() , 1u ) );
+ bool one = false;
+ if( wanted > pool_threads ) {
+  if( can_create_threads( wanted ) ) {
+   int known = pool_threads;
+   while( ( known < wanted ) &&
+	  ( ! pool_threads.compare_exchange_weak( known , wanted ) ) );
+   }
+  else
+   one = true;
+  }
+ struct ThreadsBack {
+  MSKtask_t task;
+  MSKint32t threads;
+  bool one;
+  ~ThreadsBack() {
+   if( one )
+    MSK_putintparam( task , MSK_IPAR_NUM_THREADS , threads );
+   }
+  } threads_back{ task , threads , one };
+ if( one ) {
+  if( f_log && ( log_verbosity >= 1 ) )
+   *f_log << "MOSEKMILPSolver::guts_of_compute: the " << wanted
+	  << " threads cannot be created, the solve is made on one"
+	  << std::endl;
+  MSK_putintparam( task , MSK_IPAR_NUM_THREADS , 1 );
   }
 
  MSKrescodee trm = MSK_RES_OK;

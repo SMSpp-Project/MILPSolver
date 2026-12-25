@@ -59,6 +59,14 @@
 
 #include <system_error>
 
+#include <cstdlib>
+
+#include <mutex>
+
+#include <thread>
+
+#include <vector>
+
 #include "MILPSolver.h"
 
 /*--------------------------------------------------------------------------*/
@@ -1260,6 +1268,36 @@ double MILPSolver::check_kkt( void )
  return( std::max( { kkt_residuals[ 0 ] , kkt_residuals[ 1 ] ,
 		     kkt_residuals[ 2 ] } ) );
  }
+
+/*--------------------------------------------------------------------------*/
+
+bool MILPSolver::can_create_threads( int n )
+{
+ std::vector< std::thread > made;
+ made.reserve( std::max( n , 1 ) );
+ std::mutex hold;  // all of them live together, as in a pool
+ bool ok = true;
+ {
+  std::lock_guard< std::mutex > held( hold );
+  try {
+   for( int i = 1 ; i < n ; ++i )
+    made.emplace_back( [ & hold ] {
+			 // the memory of its own that a thread takes when
+			 // it first allocates, as those of a pool do
+			 void * volatile p = std::malloc( 1 );
+			 std::free( p );
+			 std::lock_guard< std::mutex > h( hold ); } );
+   }
+  catch( const std::system_error & ) {
+   ok = false;
+   }
+  }
+ for( auto & t : made )
+  t.join();
+
+ return( ok );
+
+ }  // end( MILPSolver::can_create_threads )
 
 /*--------------------------------------------------------------------------*/
 

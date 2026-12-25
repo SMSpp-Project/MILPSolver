@@ -141,7 +141,10 @@ namespace SMSpp_di_unipi_it {
  *
  * - intMaxIter    = MSK_IPAR_MIO_MAX_NUM_BRANCHES
  * - intMaxSol     = MSK_IPAR_MIO_MAX_NUM_SOLUTIONS
- * - intMaxThread  = MSK_IPAR_NUM_THREADS
+ * - intMaxThread  = MSK_IPAR_NUM_THREADS; a solve whose threads cannot be
+ *                   created is made on one thread [see
+ *                   MILPSolver::can_create_threads()], the pool of threads
+ *                   of MOSEK ending the process when it cannot create one
  * - intLogVerb    = MSK_IPAR_LOG, the log being printed on std::cout only
  *                   if it is > 0, or on the file of strLogFileName
  * - dblMaxTime    = MSK_DPAR_OPTIMIZER_MAX_TIME

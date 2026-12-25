@@ -2,28 +2,36 @@
 /*----------------------- File test_thread_limit.cpp -----------------------*/
 /*--------------------------------------------------------------------------*/
 /** @file
- * Checks that the Solver of QPPar-threads.txt (CPXMILPSolver and
- * HiGHSMILPSolver) solve a problem also when no thread can be created, as
- * it happens to a process on a machine under heavy load whose user is at
- * its limit of the threads: CPLEX then fails with CPXERR_THREAD_FAILED, and
- * the scheduler of HiGHS throws std::system_error, and the solve has to be
- * run again on one thread [see CPXMILPSolver::solve_or_one_thread() and
- * HiGHSMILPSolver::run_highs()]. The QP is
+ * Checks that the Solver of QPPar-threads.txt (CPXMILPSolver,
+ * HiGHSMILPSolver and MOSEKMILPSolver) solve a problem also when their
+ * threads cannot be created, as it happens to a process on a machine under
+ * heavy load whose user is at its limit of the threads, or to a process at
+ * its limit of address space: CPLEX then fails with CPXERR_THREAD_FAILED,
+ * the scheduler of HiGHS throws std::system_error, and the pool of MOSEK
+ * ends the process, and the solve has to be run on one thread [see
+ * CPXMILPSolver::solve_or_one_thread(), HiGHSMILPSolver::run_highs() and
+ * MILPSolver::can_create_threads()]. The QP is
  *
  *     min   sum_i ( x_i^2 - 4 x_i )
  *     s.t.  x_0 + x_1 <= 3
  *           x_2 <= 10
+ *           x_{j-1} + x_j <= 3      j = 3, ..., N - 1
  *
- * and it goes through a few changes of the linear coefficients; after each
- * of them every Solver solves it twice, first with the limit on the
- * processes of the user (RLIMIT_NPROC, which counts the threads) lowered
- * to 1, so that no thread can be created, then with the limit given back.
- * The first solve of all comes under the limit, before the back-end has any
- * thread of its own. Both solves have to be kOK with the same value, and
+ * with N = 30, large enough for MOSEK to start its pool, and it goes
+ * through a few changes of the linear coefficients; after each of them
+ * every Solver solves it three times: first with the limit on the address
+ * space (RLIMIT_AS) lowered to what the process uses plus Room, which the
+ * first threads of a pool take, then with the limit on the processes of
+ * the user (RLIMIT_NPROC, which counts the threads) lowered to 1, so that
+ * no thread can be created, then with the limits given back. The first
+ * solve of all comes under a limit, before the back-end has any thread of
+ * its own. The three solves have to be kOK with the same value, and
  * intMaxThread has to keep the value of QPCfg-threads.txt. Where the limit
- * is not enforced (say, for root) the solves under it are ordinary ones,
- * and the test says so. The test is skipped (exit status 77) if the build
- * has none of the Solver.
+ * on the processes is not enforced (say, for root) the solves under it are
+ * ordinary ones, and where the address space of the process is not known
+ * (no /proc/self/statm) there is no solve under the limit on it; the test
+ * says so. The test is skipped (exit status 77) if the build has none of
+ * the Solver.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -39,6 +47,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <fstream>
 #include <functional>
 #include <iostream>
 #include <string>
@@ -48,6 +57,7 @@
 #include <vector>
 
 #include <sys/resource.h>
+#include <unistd.h>
 
 #include "AbstractBlock.h"
 
@@ -69,7 +79,7 @@ using namespace SMSpp_di_unipi_it;
 
 /*--------------------------------------------------------------------------*/
 
-static constexpr int N = 3;
+static constexpr int N = 30;
 
 /// the threads that QPCfg-threads.txt gives to the back-end
 
@@ -86,10 +96,15 @@ static AbstractBlock * make_problem( DQuadFunction * & f )
  auto x = new std::vector< ColVariable >( N );
  b->add_static_variable( * x , "x" );
 
- auto rows = new std::vector< FRowConstraint >( 2 );
- const std::vector< std::vector< int > > vars = { { 0 , 1 } , { 2 } };
- const double rhs[] = { 3 , 10 };
- for( int i = 0 ; i < 2 ; ++i ) {
+ // x_0 + x_1 <= 3, x_2 <= 10 and x_{j-1} + x_j <= 3 for j >= 3
+ std::vector< std::vector< int > > vars = { { 0 , 1 } , { 2 } };
+ std::vector< double > rhs = { 3 , 10 };
+ for( int j = 3 ; j < N ; ++j ) {
+  vars.push_back( { j - 1 , j } );
+  rhs.push_back( 3 );
+  }
+ auto rows = new std::vector< FRowConstraint >( vars.size() );
+ for( std::size_t i = 0 ; i < vars.size() ; ++i ) {
   LinearFunction::v_coeff_pair coeffs;
   for( int j : vars[ i ] )
    coeffs.emplace_back( & ( * x )[ j ] , 1 );
@@ -113,15 +128,35 @@ static AbstractBlock * make_problem( DQuadFunction * & f )
 
 /*--------------------------------------------------------------------------*/
 
-/// sets the soft limit on the processes of the user, threads comprised
+/// the room left in the address space of the process under its limit, for
+/// a few threads only
 
-static bool set_nproc( rlim_t soft )
+static constexpr rlim_t Room = rlim_t( 16 ) << 20;
+
+/*--------------------------------------------------------------------------*/
+
+/// sets the soft limit on the resource r
+
+static bool set_limit( int r , rlim_t soft )
 {
  rlimit lim;
- if( getrlimit( RLIMIT_NPROC , & lim ) )
+ if( getrlimit( r , & lim ) )
   return( false );
  lim.rlim_cur = soft;
- return( setrlimit( RLIMIT_NPROC , & lim ) == 0 );
+ return( setrlimit( r , & lim ) == 0 );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+/// the bytes of the address space of the process, 0 if they are not known
+
+static rlim_t address_space( void )
+{
+ std::ifstream statm( "/proc/self/statm" );
+ rlim_t pages = 0;
+ if( ! ( statm >> pages ) )
+  return( 0 );
+ return( pages * rlim_t( sysconf( _SC_PAGESIZE ) ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -175,8 +210,9 @@ int main( void )
  const std::vector< Solver * > solvers( b->get_registered_solvers().begin() ,
 				  b->get_registered_solvers().end() );
 
- rlimit saved;
- if( getrlimit( RLIMIT_NPROC , & saved ) ) {
+ rlimit saved_nproc , saved_as;
+ if( getrlimit( RLIMIT_NPROC , & saved_nproc ) ||
+     getrlimit( RLIMIT_AS , & saved_as ) ) {
   std::cerr << "test_thread_limit: getrlimit() failed" << std::endl;
   return( 1 );
   }
@@ -192,27 +228,49 @@ int main( void )
 
  bool ok = true;
  bool enforced = true;
+ bool measured = true;
  for( const auto & [ what , change ] : steps ) {
   change();
 
   for( std::size_t i = 0 ; i < solvers.size() ; ++i ) {
    auto s = solvers[ i ];
-   if( ! set_nproc( 1 ) ) {
+
+   // the address space has room for a few threads only, so that the first
+   // ones are created and the others are not
+   std::pair< int , double > no_room( Solver::kOK , std::nan( "" ) );
+   const auto used = address_space();
+   if( used ) {
+    if( ! set_limit( RLIMIT_AS , used + Room ) ) {
+     std::cerr << "test_thread_limit: setrlimit() failed" << std::endl;
+     return( 1 );
+     }
+    no_room = solve( s );
+    setrlimit( RLIMIT_AS , & saved_as );
+    }
+   else
+    measured = false;
+
+   // no thread can be created
+   if( ! set_limit( RLIMIT_NPROC , 1 ) ) {
     std::cerr << "test_thread_limit: setrlimit() failed" << std::endl;
     return( 1 );
     }
    if( can_create_thread() )
     enforced = false;
    const auto limited = solve( s );
-   setrlimit( RLIMIT_NPROC , & saved );
+   setrlimit( RLIMIT_NPROC , & saved_nproc );
 
    const auto unlimited = solve( s );
 
-   const bool good = ( limited.first == Solver::kOK ) &&
-    ( unlimited.first == Solver::kOK ) &&
-    ( std::abs( limited.second - unlimited.second ) <=
-      1e-6 * ( 1 + std::abs( unlimited.second ) ) );
-   std::cout << what << ", " << names[ i ] << ": with no thread "
+   const auto same = [ & ]( const std::pair< int , double > & r ) {
+    return( ( r.first == Solver::kOK ) &&
+	    ( std::abs( r.second - unlimited.second ) <=
+	      1e-6 * ( 1 + std::abs( unlimited.second ) ) ) );
+    };
+   const bool good = ( unlimited.first == Solver::kOK ) &&
+                     same( limited ) && ( ( ! used ) || same( no_room ) );
+   std::cout << what << ", " << names[ i ] << ": with no room "
+	     << no_room.first << " " << no_room.second << ", with no thread "
 	     << limited.first << " " << limited.second << ", with threads "
 	     << unlimited.first << " " << unlimited.second
 	     << ( good ? "" : "  <-- WRONG" ) << std::endl;
@@ -233,6 +291,9 @@ int main( void )
  if( ! enforced )
   std::cout << "the limit on the threads is not enforced here (say, for "
                "root): the solves under it were ordinary ones" << std::endl;
+ if( ! measured )
+  std::cout << "the address space of the process is not known here: no "
+               "solve was run with little room in it" << std::endl;
 
  bsc->apply( b );
  delete bsc;

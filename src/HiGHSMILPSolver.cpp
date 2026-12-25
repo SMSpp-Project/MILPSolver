@@ -24,7 +24,6 @@
 /*------------------------------ INCLUDES ----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
-#include <cstdlib>
 #include <cstring>
 #include <cmath>
 #include <utility>
@@ -590,37 +589,14 @@ std::array< double , 2 > HiGHSMILPSolver::get_problem_bounds(
 
 static thread_local HighsInt highs_scheduler_threads = -1;  // -1 = not started
 
-// true if the threads of a scheduler of HiGHS with the given value of
-// "threads" can be created, the calling thread being the first of them
+// the threads of a scheduler of HiGHS with the given value of "threads",
+// the calling thread being the first of them, as initialize_scheduler() of
+// HiGHS sizes it [see MILPSolver::can_create_threads()]
 
-static bool can_create_scheduler( HighsInt threads )
+static int scheduler_threads( HighsInt threads )
 {
- if( threads == 0 )  // as initialize_scheduler() of HiGHS sizes it
-  threads = HighsInt( ( std::thread::hardware_concurrency() + 1 ) / 2 );
-
- std::vector< std::thread > made;
- made.reserve( threads );
- std::mutex hold;  // all of them live together, as in the scheduler
- bool ok = true;
- {
-  std::lock_guard< std::mutex > held( hold );
-  try {
-   for( HighsInt i = 1 ; i < threads ; ++i )
-    made.emplace_back( [ & hold ] {
-			 // the memory of its own that a thread takes when
-			 // it first allocates, as those of the scheduler do
-			 void * volatile p = std::malloc( 1 );
-			 std::free( p );
-			 std::lock_guard< std::mutex > h( hold ); } );
-   }
-  catch( const std::system_error & ) {
-   ok = false;
-   }
-  }
- for( auto & t : made )
-  t.join();
-
- return( ok );
+ return( threads ? int( threads ) :
+	 int( ( std::thread::hardware_concurrency() + 1 ) / 2 ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -635,7 +611,7 @@ int HiGHSMILPSolver::run_highs( void )
  Highs_getIntOptionValue( highs , "threads" , & threads );
 
  bool one = ( threads != 1 ) && ( threads != highs_scheduler_threads ) &&
-            ( ! can_create_scheduler( threads ) );
+            ( ! can_create_threads( scheduler_threads( threads ) ) );
  HighsInt status;
  for( ; ; ) {
   if( one )

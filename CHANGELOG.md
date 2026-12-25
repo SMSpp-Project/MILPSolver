@@ -708,9 +708,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in `batch-weight` (tests) under `ulimit -v`. `test_thread_limit` solves
   its QP with `HiGHSMILPSolver` too. A failure of this kind in a thread of
   the back-end other than the calling one cannot be caught, and
-  `std::terminate()` ends the process: so it does with `MOSEKMILPSolver`,
-  whose interior point method runs on the TBB, when a worker of the TBB
-  cannot create another one (`pthread_create has failed`)
+  `std::terminate()` ends the process
+
+- `MOSEKMILPSolver` runs MOSEK on one thread when the threads of its pool
+  cannot be created, which it tries before MOSEK does unless the pool is
+  known to have as many already, giving `MSK_IPAR_NUM_THREADS` back
+  afterwards: the pool of the TBB of MOSEK threw `std::runtime_error`
+  (`pthread_create has failed`) or `std::bad_alloc` from a thread of its
+  own, and `std::terminate()` ended the process, as in `batch-weight`
+  (tests) with `ulimit -v 4000000`, or MOSEK ended it with status 255 when
+  no thread could be created. The check of `HiGHSMILPSolver`, which creates
+  the threads and holds them together, is the new protected
+  `MILPSolver::can_create_threads()`, used by both. `test_thread_limit`
+  solves its QP, now of 30 variables, with `MOSEKMILPSolver` too, and also
+  with the limit on the address space 16 MB over what the process uses
 
 - `SCIPMILPSolver` returns `kError` when `SCIPsolve()` fails (say, out of
   memory), whose return code went unread: the status and the solution of
