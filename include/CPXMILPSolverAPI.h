@@ -125,6 +125,7 @@
 			 int const * , int const * , double const * ) ) \
  X( CPXLPptr , CPXcreateprob , ( CPXCENVptr , int * , char const * ) ) \
  X( int , CPXdelcols , ( CPXCENVptr , CPXLPptr , int , int ) ) \
+ X( int , CPXdelqconstrs , ( CPXCENVptr , CPXLPptr , int , int ) ) \
  X( int , CPXdelrows , ( CPXCENVptr , CPXLPptr , int , int ) ) \
  X( int , CPXdelsetcols , ( CPXCENVptr , CPXLPptr , int * ) ) \
  X( int , CPXdelsetrows , ( CPXCENVptr , CPXLPptr , int * ) ) \
@@ -145,6 +146,7 @@
  X( int , CPXgetnumbin , ( CPXCENVptr , CPXCLPptr ) ) \
  X( int , CPXgetnumcols , ( CPXCENVptr , CPXCLPptr ) ) \
  X( int , CPXgetnumint , ( CPXCENVptr , CPXCLPptr ) ) \
+ X( int , CPXgetnumqconstrs , ( CPXCENVptr , CPXCLPptr ) ) \
  X( int , CPXgetnumqpnz , ( CPXCENVptr , CPXCLPptr ) ) \
  X( int , CPXgetnumquad , ( CPXCENVptr , CPXCLPptr ) ) \
  X( int , CPXgetnumrows , ( CPXCENVptr , CPXCLPptr ) ) \
@@ -249,6 +251,7 @@
  X( int , CPXMIP_DETTIME_LIM_INFEAS , 132 ) \
  X( int , CPXMIP_ABORT_RELAXATION_UNBOUNDED , 133 ) \
  X( int , CPXERR_INDEX_RANGE , 1200 ) \
+ X( int , CPXERR_THREAD_FAILED , 1234 ) \
  X( int , CPXERR_SUBPROB_SOLVE , 3019 ) \
  X( int , CPXERR_Q_NOT_POS_DEF , 5002 ) \
  X( int , CPXPROB_LP , 0 ) \
@@ -270,6 +273,8 @@
  X( int , CPXPARAM_LPMethod , 1062 ) \
  X( int , CPXPARAM_QPMethod , 1063 ) \
  X( int , CPXPARAM_Threads , 1067 ) \
+ X( int , CPXPARAM_MIP_Tolerances_LowerCutoff , 2006 ) \
+ X( int , CPXPARAM_MIP_Tolerances_UpperCutoff , 2007 ) \
  X( int , CPXPARAM_MIP_Tolerances_AbsMIPGap , 2008 ) \
  X( int , CPXPARAM_MIP_Tolerances_MIPGap , 2009 ) \
  X( int , CPXPARAM_MIP_Tolerances_Integrality , 2010 ) \

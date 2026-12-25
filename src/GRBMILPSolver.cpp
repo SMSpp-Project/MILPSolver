@@ -659,6 +659,15 @@ void GRBMILPSolver::grb_cols( int n , int * j ) const
 
 /*--------------------------------------------------------------------------*/
 
+char GRBMILPSolver::grb_sense( char s )
+{
+ return( ( s == 'L' ) ? GRB_LESS_EQUAL : ( s == 'G' ) ? GRB_GREATER_EQUAL :
+         ( s == 'E' ) ? GRB_EQUAL : s );
+
+ }  // end( GRBMILPSolver::grb_sense )
+
+/*--------------------------------------------------------------------------*/
+
 int GRBMILPSolver::sol_int_attr( const char * name , int * value ) const
 {
  auto m = updated_model();

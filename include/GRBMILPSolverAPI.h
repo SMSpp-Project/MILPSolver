@@ -74,6 +74,7 @@
  X( GRBmodel * , GRBcopymodel , ( GRBmodel * ) ) \
  X( int , GRBcopymodeltoenv , ( GRBmodel * , GRBenv * , GRBmodel ** ) ) \
  X( int , GRBdelconstrs , ( GRBmodel * , int , int * ) ) \
+ X( int , GRBdelqconstrs , ( GRBmodel * , int , int * ) ) \
  X( int , GRBdelvars , ( GRBmodel * , int , int * ) ) \
  X( void , GRBfreeenv , ( GRBenv * ) ) \
  X( int , GRBfreemodel , ( GRBmodel * ) ) \

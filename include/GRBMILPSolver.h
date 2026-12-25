@@ -1334,10 +1334,7 @@ void add_mip_starts(
                    std::vector< double > & x ) const;
 
  /// the sense of GUROBI of the sense \p s of MILPSolver
- static char grb_sense( char s ) {
-  return( ( s == 'L' ) ? GRB_LESS_EQUAL : ( s == 'G' ) ? GRB_GREATER_EQUAL :
-          ( s == 'E' ) ? GRB_EQUAL : s );
-  }
+ static char grb_sense( char s );
 
  // last static ranged constraint added
  int last_static_rng_con;

@@ -648,6 +648,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `GRBMILPSolver` and `CPXMILPSolver` build again with
+  `MILPSolver_GUROBI_RUNTIME` and `MILPSolver_CPLEX_RUNTIME`: the lists of
+  `GRBMILPSolverAPI.h` and `CPXMILPSolverAPI.h` have `GRBdelqconstrs()`,
+  `CPXdelqconstrs()`, `CPXgetnumqconstrs()`, `CPXERR_THREAD_FAILED` and
+  `CPXPARAM_MIP_Tolerances_LowerCutoff` / `UpperCutoff`, which the code
+  uses, and `GRBMILPSolver::grb_sense()` is defined in the source, where
+  the constants of Gurobi are
+
 - `MILPSolver::objective_function_modification()` adds the differences of
   a `C05FunctionModLin` on a `DQuadFunction` (or `QuadFunction`)
   Objective to the linear coefficients of the columns, as it does on a
