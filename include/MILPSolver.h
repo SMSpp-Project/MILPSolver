@@ -2708,7 +2708,11 @@ class MILPSolver : public CDASolver
   * arena of the allocator of the C library), holds them all until the last
   * is created and joins them: it is false if one could not be created, the
   * process or its user being at its limit of threads or of address space.
-  * A back-end whose pool of threads fails when it cannot create one, either
+  * Once \p n threads have failed so, \p n or more are false with no thread
+  * created for the rest of the process, since a back-end asks at every
+  * solve, and creating and joining them each time can take most of the
+  * time of the run. A back-end whose pool of threads fails when it cannot
+  * create one, either
   * with an exception from a thread of its own or by ending the process, is
   * asked to run on one thread when this is false, before its pool is
   * started [see HiGHSMILPSolver::run_highs() and

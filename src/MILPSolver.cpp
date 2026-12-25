@@ -1254,6 +1254,12 @@ double MILPSolver::check_kkt( void )
 
 bool MILPSolver::can_create_threads( int n )
 {
+ // the fewest threads that could not live together: as many or more are
+ // not tried again, which would create and join them at every solve
+ static std::atomic< int > failed = std::numeric_limits< int >::max();
+ if( n >= failed.load( std::memory_order_relaxed ) )
+  return( false );
+
  std::vector< std::thread > made;
  made.reserve( std::max( n , 1 ) );
  std::mutex hold;  // all of them live together, as in a pool
@@ -1275,6 +1281,10 @@ bool MILPSolver::can_create_threads( int n )
   }
  for( auto & t : made )
   t.join();
+
+ if( ! ok )
+  for( int f = failed.load() ; ( n < f ) &&
+	 ( ! failed.compare_exchange_weak( f , n ) ) ; );
 
  return( ok );
 

@@ -584,8 +584,9 @@ std::array< double , 2 > HiGHSMILPSolver::get_problem_bounds(
 // given back here, and if they cannot be the run is made on one thread,
 // which needs none, as it is made again if the scheduler throws all the
 // same (as when other threads of the process or of the user have taken in
-// between what was left); "threads" is then given back, so that the next
-// run tries again with as many.
+// between what was left); "threads" is then given back, and the next run
+// is made on one thread too without any thread created, as many having
+// failed once [see MILPSolver::can_create_threads()].
 
 static thread_local HighsInt highs_scheduler_threads = -1;  // -1 = not started
 

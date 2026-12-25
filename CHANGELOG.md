@@ -648,6 +648,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `MILPSolver::can_create_threads()` keeps the fewest threads that have
+  failed to live together, and answers false for as many or more with no
+  thread created: `HiGHSMILPSolver` and `MOSEKMILPSolver` ask it at every
+  solve, and once it had failed it created and joined the threads again
+  each time, as in `LagBFunction_test -e 9 -k 1023 -N 2 -f -2 -t 1 -d 3`
+  (tests) under `ulimit -v 8000000` on a machine of 384 cores, where the
+  `HiGHSMILPSolver` of each `LagBFunction` asks for 192: 1306 s, 1293 of
+  them of system time, against 21 s now and 28 s with no limit (one run
+  each, on a loaded machine)
+
 - The loop of the separation of `MILPSolver::compute()` (`intRelaxIntVars`
   = 2) and `separate_in_callback()` take the new `Modification` as those
   after a mark of the queue, read in one step under its active lock [see
