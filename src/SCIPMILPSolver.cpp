@@ -37,6 +37,7 @@
 #include <iostream>
 #include <map>
 #include <unordered_set>
+#include <utility>
 
 #include <Eigen/SparseCholesky>
 
@@ -126,9 +127,18 @@ class SMSpp_di_unipi_it::SCIPMILPSolver_CutOff : public scip::ObjEventhdlr
   const auto sol = ( SCIPeventGetType( event ) &
                      SCIP_EVENTTYPE_BESTSOLFOUND ) ?
                    SCIPeventGetSol( event ) : nullptr;
-  if( f_solver->follows_progress() )
-   f_solver->scip_progress( sol );
-  if( f_solver->cutoff_reached( sol ) )
+  // an exception (say, of a handler of eProgress) must not cross SCIP
+  bool stop = false;
+  try {
+   if( f_solver->follows_progress() )
+    f_solver->scip_progress( sol );
+   stop = f_solver->cutoff_reached( sol );
+   }
+  catch( ... ) {
+   f_solver->keep_cb_exception();
+   return( SCIP_OKAY );
+   }
+  if( stop )
    SCIP_CALL( SCIPinterruptSolve( scip ) );
   return( SCIP_OKAY );
   }
@@ -623,6 +633,13 @@ int SCIPMILPSolver::guts_of_compute( void )
  f_kept.valid = false;
 
  auto st = timed( ePhaseSolve , [ this ] { return( SCIPsolve( scip ) ); } );
+
+ // an exception of a callback, kept there, is thrown again here; the
+ // interrupted solve is not to be resumed by the next one
+ if( f_cb_failed.exchange( false ) ) {
+  SCIPfreeTransform( scip );
+  std::rethrow_exception( std::exchange( f_cb_exception , nullptr ) );
+  }
 
  // a solve that SCIP could not carry out (say, out of memory, which SCIP
  // has said already) leaves neither a status nor a problem to read
@@ -2419,6 +2436,15 @@ void SCIPMILPSolver::set_f_cb_mutex( ) {
 
 /*--------------------------------------------------------------------------*/
 
+void SCIPMILPSolver::keep_cb_exception( void ) noexcept
+{
+ if( ! f_cb_failed.exchange( true , std::memory_order_acq_rel ) )
+  f_cb_exception = std::current_exception();
+ SCIPinterruptSolve( scip );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 void SCIPMILPSolver::unset_f_cb_mutex( ) {
  
  if( f_cb_block_locked ) {  // unlock the Block, if set_f_cb_mutex() did
@@ -3881,7 +3907,8 @@ SCIPMILPSolver_CBK::SCIPMILPSolver_CBK( SCIP* scip,
  // for access to the Block: ensure mutual exclusion
  scipmilpsolver->set_f_cb_mutex();
 
- // the Block and the mutex are given back also if an exception comes first
+ // the Block and the mutex are given back also if an exception comes first,
+ // which goes up to guarded(), in the callback of SCIP, where it stops
  try {
   // write it in the Variable of the Block
   scipmilpsolver->write_var_solution( x );
@@ -4097,6 +4124,28 @@ SCIPMILPSolver_CBK::SCIPMILPSolver_CBK( SCIP* scip,
    return( SCIP_OKAY );
 }
 
+/** runs \p body, a callback of the constraint handler, so that no exception
+ * crosses SCIP: one is kept by keep_cb_exception(), which interrupts SCIP,
+ * and \p result is then \p failed, as it is with no call once one has been
+ * kept. */
+
+ template< class F >
+ static SCIP_RETCODE guarded( SMSpp_di_unipi_it::SCIPMILPSolver * solver ,
+                              SCIP_RESULT * result , SCIP_RESULT failed ,
+                              F && body ) noexcept
+ {
+ if( ! solver->cb_failed() )
+  try {
+   return( body() );
+   }
+  catch( ... ) {
+   solver->keep_cb_exception();
+   }
+
+ *result = failed;
+ return( SCIP_OKAY );
+ }
+
 /*--------------------------------------------------------------------------*/
 /*------------------- CALLBACK METHODS OF CONSTRAINT HANDLER ---------------*/
 /*--------------------------------------------------------------------------*/
@@ -4110,17 +4159,10 @@ SCIP_DECL_CONSENFOLP(SCIPMILPSolver_CBK::scip_enfolp)
 
    *result = SCIP_FEASIBLE;
 
-   SCIP_CALL( scipmilpsolver_separation(
-      scip,
-      conshdlr,
-      parent_scipmilpsolver,
-      conss,
-      nullptr,
-      TRUE,
-      result
-   ) );
-
-   return( SCIP_OKAY );
+   return( guarded( parent_scipmilpsolver , result , SCIP_INFEASIBLE ,
+                    [ & ] { return( scipmilpsolver_separation(
+                              scip , conshdlr , parent_scipmilpsolver ,
+                              conss , nullptr , TRUE , result ) ); } ) );
 }
 
 /*--------------------------------------------------------------------------*/
@@ -4140,10 +4182,10 @@ SCIP_DECL_CONSSEPALP(SCIPMILPSolver_CBK::scip_sepalp)
     return( SCIP_OKAY );
   }
 
- SCIP_CALL( scipmilpsolver_separation ( scip, conshdlr , parent_scipmilpsolver,
-                conss , NULL , FALSE, result) );
-
- return( SCIP_OKAY );
+ return( guarded( parent_scipmilpsolver , result , SCIP_DIDNOTRUN ,
+                  [ & ] { return( scipmilpsolver_separation(
+                            scip , conshdlr , parent_scipmilpsolver ,
+                            conss , nullptr , FALSE , result ) ); } ) );
 }
 
 /*--------------------------------------------------------------------------*/
@@ -4159,19 +4201,10 @@ SCIP_DECL_CONSENFOPS(SCIPMILPSolver_CBK::scip_enfops)
 SCIP_DECL_CONSCHECK(SCIPMILPSolver_CBK::scip_check)
 {  /*lint --e{715}*/
 
-   SCIP_CALL( verify_separation(
-      scip,
-      conshdlr,
-      parent_scipmilpsolver,
-      conss,
-      sol,
-      TRUE,
-      result
-   ) );
-
-   return( SCIP_OKAY );
-
-   return( SCIP_OKAY );
+   return( guarded( parent_scipmilpsolver , result , SCIP_INFEASIBLE ,
+                    [ & ] { return( verify_separation(
+                              scip , conshdlr , parent_scipmilpsolver ,
+                              conss , sol , TRUE , result ) ); } ) );
 }
 
 /** variable rounding lock method of constraint handler */

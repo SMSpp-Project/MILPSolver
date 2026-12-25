@@ -18,6 +18,11 @@
  * column. Each Solver has its own copy of the Block, so that none finds
  * the lazy constraint already there.
  *
+ * Before the solve with y, the separation throws once: the exception must
+ * not cross the code of the back-end, in which callback it is thrown, but
+ * come out of compute() as it was, with the Block given back, so that the
+ * next solve finds the optimum.
+ *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
  *         Universita' di Pisa \n
@@ -30,6 +35,7 @@
 #include <cmath>
 #include <iostream>
 #include <list>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -101,9 +107,11 @@ class LazyBlock : public AbstractBlock
   obj->add_variable( & y->back() , -1.0 );
   }
 
- /// adds y <= 2 if the value of y violates it
+ /// adds y <= 2 if the value of y violates it, or throws if fail is set
  void generate_dynamic_constraints( Configuration * dycc = nullptr )
   override {
+  if( fail )
+   throw( std::runtime_error( "LazyBlock: separation failed" ) );
   if( y->empty() || ( y->back().get_value() <= 2 + 1e-6 ) )
    return;
   std::list< FRowConstraint > cut( 1 );
@@ -119,6 +127,7 @@ class LazyBlock : public AbstractBlock
  std::list< FRowConstraint > * cuts = nullptr;
  std::vector< LinearFunction * > lin;
  LinearFunction * obj = nullptr;
+ bool fail = false;
  };
 
 /*--------------------------------------------------------------------------*/
@@ -141,6 +150,27 @@ static bool solve( Solver * s , const std::string & what , double star )
  std::cout << what << ": status " << status << ", value "
 	   << s->get_var_value() << " against " << star
 	   << ( ok ? " -> OK" : " -> KO" ) << std::endl;
+ return( ok );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// solves with \p s, whose separation throws: the exception must come out
+
+static bool solve_throwing( Solver * s , const std::string & what )
+{
+ bool ok = false;
+ try {
+  const auto status = s->compute();
+  std::cout << what << ": status " << status << " with no exception";
+  }
+ catch( std::runtime_error & e ) {
+  ok = ( std::string( e.what() ) == "LazyBlock: separation failed" );
+  std::cout << what << ": " << e.what();
+  }
+ catch( std::exception & e ) {
+  std::cout << what << ": another exception: " << e.what();
+  }
+ std::cout << ( ok ? " -> OK" : " -> KO" ) << std::endl;
  return( ok );
  }
 
@@ -176,6 +206,10 @@ int main( void )
   if( ! solve( s , name + ", without y" , 1 ) )
    ++failures;
   block->add_y();
+  block->fail = true;
+  if( ! solve_throwing( s , name + ", separation throwing" ) )
+   ++failures;
+  block->fail = false;
   if( ! solve( s , name + ", with y" , -1 ) )
    ++failures;
 

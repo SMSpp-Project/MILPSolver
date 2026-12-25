@@ -648,6 +648,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `SCIPMILPSolver` lets no exception cross SCIP: one of the separation in
+  the callbacks of its constraint handler (`scip_sepalp`, `scip_enfolp`,
+  `scip_check`), or of a handler of `eProgress` in its event handler, went
+  up through the C code of SCIP; the first one is kept, SCIP is
+  interrupted, and `compute()` throws it again once `SCIPsolve()` has
+  returned, the transformed problem freed so that the next solve starts
+  over; `test_lazy_dynamic` checks it, its separation throwing once on
+  every `:MILPSolver` of `MILPPar-lazy.txt`
+
 - The base `MILPSolver::get_col_solution()`, which `MOSEKMILPSolver`,
   `PIPSMILPSolver` and the QP back-ends that read no column of their own
   use, locks the `Block` with the identity of the `Solver` (unless it owns

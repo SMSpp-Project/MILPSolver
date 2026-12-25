@@ -194,7 +194,9 @@ Three testers for the `MILPSolver` module, each registered as a separate
   the first solve, which follows the slack of a ranged row in a back-end
   that gives one to each such row: the `Block` separates `y <= 2` on the
   value the `Solver` writes in `y`, and the optimum must be the one with
-  the lazy constraint.
+  the lazy constraint; before that solve the separation throws once, and
+  the exception must come out of `compute()` as it was, not through the
+  back-end, with the `Block` given back.
 
 - `test_partial_solution` verifies that each `:MILPSolver` of the build
   writes, with a `SimpleConfiguration< std::vector< int > >` given to

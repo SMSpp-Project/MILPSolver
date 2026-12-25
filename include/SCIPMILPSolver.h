@@ -37,6 +37,8 @@
 #include "MILPRelaxationSolver.h"
 
 #include <array>
+#include <atomic>
+#include <exception>
 #include <map>
 #include <tuple>
 #include <unordered_map>
@@ -370,6 +372,19 @@ class SCIPMILPSolver : public MILPRelaxationSolver
  void set_f_cb_mutex( void );
 
  void unset_f_cb_mutex( void );
+
+ /// keeps the exception being handled, which must not cross SCIP
+ /** Called inside the catch of a callback of SCIP (the constraint handler
+  * of the separation, the event handler of the cutoffs), whose exception
+  * would otherwise go through the C code of SCIP: the first one is kept,
+  * SCIP is interrupted, and compute() throws it again once SCIPsolve() has
+  * returned. */
+ void keep_cb_exception( void ) noexcept;
+
+ /// true if a callback has kept an exception [see keep_cb_exception()]
+ bool cb_failed( void ) const noexcept {
+  return( f_cb_failed.load( std::memory_order_acquire ) );
+  }
 
  /// the SCIP variables of the columns, in their order
  const std::vector< SCIP_VAR * > & get_SCIP_var( void ) const {
@@ -705,6 +720,12 @@ class SCIPMILPSolver : public MILPRelaxationSolver
 
  /// true if set_f_cb_mutex() has lock()-ed the Block, for unset_f_cb_mutex()
  bool f_cb_block_locked = false;
+
+ std::atomic< bool > f_cb_failed{ false };
+ ///< true if a callback has caught an exception, kept in f_cb_exception
+
+ std::exception_ptr f_cb_exception;
+ ///< the first exception caught by a callback, thrown again by compute()
 
  /// SCIP environment
  SCIP * scip{};
