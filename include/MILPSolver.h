@@ -3167,7 +3167,9 @@ class MILPSolver : public CDASolver
 
  /// handles a function modification applied to the objective
  /** A column sums the coefficients of all the Objective it is in, hence a
-  * C05FunctionModLin adds its differences and a change of the constant
+  * C05FunctionModLin adds its differences, on a LinearFunction and on a
+  * DQuadFunction alike, the quadratic coefficients of the latter being
+  * apart from the linear ones, and a change of the constant
   * only adds its shift to the constant, while any other change, which
   * gives no difference, has the problem loaded again (f_reset). */
  virtual void objective_function_modification( const FunctionMod * mod );

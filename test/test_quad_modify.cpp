@@ -15,7 +15,14 @@
  * away its off-diagonal terms as well, and given back as x_2^2 alone (so
  * that the Hessian stays positive definite, as some back-ends need): what
  * is left is x_1^2 - x_1 + x_2^2 + x_3^2 - 3 x_3, whose minimum is -2.5,
- * which the Solver finds only if the old off-diagonal terms are gone. Each :MILPSolver among CPXMILPSolver, GRBMILPSolver,
+ * which the Solver finds only if the old off-diagonal terms are gone.
+ * Last, the linear coefficients of x_1 and x_2 and both the coefficients
+ * of x_3 are changed (a C05FunctionModLinRngd, a C05FunctionModLinSbst and
+ * a DQuadFunctionModRngd), which gives
+ *
+ *     x_1^2 + 2 x_1 + x_2^2 - 2 x_2 + 2 x_3^2 - 4 x_3
+ *
+ * whose minimum is -4. Each :MILPSolver among CPXMILPSolver, GRBMILPSolver,
  * MOSEKMILPSolver, SCIPMILPSolver, HiGHSMILPSolver, DAQPMILPSolver,
  * QPOASESMILPSolver, ClarabelMILPSolver, ProxQPMILPSolver, PIQPMILPSolver,
  * OSQPMILPSolver, QPMADMILPSolver, QuadProgMILPSolver, HPIPMMILPSolver and
@@ -32,6 +39,7 @@
 
 #include <cmath>
 #include <iostream>
+#include <stdexcept>
 
 #include "AbstractBlock.h"
 
@@ -87,7 +95,14 @@ static Problem make_problem( double a , double b )
 
 static bool solve( Solver * s , double & value )
 {
- const auto status = s->compute();
+ int status;
+ try {
+  status = s->compute();
+  }
+ catch( const std::exception & e ) {
+  std::cout << "compute() threw: " << e.what() << std::endl;
+  return( false );
+  }
  if( ( status < Solver::kOK ) || ( status >= Solver::kError ) )
   return( false );
  value = s->get_var_value();
@@ -159,6 +174,24 @@ int main( void )
             << " (-2.5)" << ( ok_removed ? " -> OK" : " -> KO" )
             << std::endl;
   if( ! ok_removed )
+   ++failures;
+
+  // the linear coefficient of x_1 goes to 2 (a C05FunctionModLinRngd),
+  // that of x_2 to -2 (a C05FunctionModLinSbst), and x_3 has 2 x_3^2 -
+  // 4 x_3 (a DQuadFunctionModRngd): x_1^2 + 2 x_1 + x_2^2 - 2 x_2 +
+  // 2 x_3^2 - 4 x_3, whose minimum is -4
+  auto x1 = static_cast< ColVariable * >( p.f->get_active_var( 0 ) );
+  auto x3 = static_cast< ColVariable * >( p.f->get_active_var( 1 ) );
+  p.f->modify_linear_coefficient( p.f->is_active( x1 ) , 2.0 );
+  p.f->modify_linear_coefficients( { -2.0 } , { p.f->is_active( x2 ) } );
+  p.f->DQuadFunction::modify_term( p.f->is_active( x3 ) , -4.0 , 2.0 );
+  double changed = NAN;
+  const bool ok_changed = solve( s , changed ) &&
+                          ( std::abs( changed + 4 ) <= 1e-6 * 4 );
+  std::cout << name << ": after the change of the diagonal = " << changed
+            << " (-4)" << ( ok_changed ? " -> OK" : " -> KO" )
+            << std::endl;
+  if( ! ok_changed )
    ++failures;
 
   p.block->unregister_Solver( s );

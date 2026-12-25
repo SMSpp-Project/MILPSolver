@@ -4334,44 +4334,27 @@ void MILPSolver::objective_function_modification( const FunctionMod * mod )
  // between the new and the old value of the linear coefficient, to update
  // the objective[] values without having to recompute them: since they are
  // (potentially) a sum of terms, recomputing them would require fetching
- // back all the terms, while the delta() can just be applied to the sum
+ // back all the terms, while the delta() can just be applied to the sum; a
+ // DQuadFunction (a QuadFunction too) keeps its linear coefficients in
+ // objective[] as a LinearFunction does, its quadratic ones being apart
 
  if( auto * modl = memo_cast< const C05FunctionModLin * >( mod ) ) {
-  if( auto * lf = memo_cast< const LinearFunction * >( f ) ) {
-   for( Block::Index i = 0 ; i < modl->vars().size() ; ++i ) {
-    auto var = static_cast< const ColVariable * >( modl->vars()[ i ] );
-    const int j = index_of_variable( var );
-    if( j == Inf< int >() ) {  // not a column: the problem is loaded again
-     f_reset = true;           // [see outside_terms_change()]
-     return;
-     }
-    objective[ j ] += w * modl->delta()[ i ];
+  if( ( ! memo_cast< const LinearFunction * >( f ) ) &&
+      ( ! memo_cast< const DQuadFunction * >( f ) ) )
+   throw( std::invalid_argument(  // this should never happen
+              "MILPSolver::objective_function_modification: "
+              "unknown type of Objective Function" ) );
+
+  for( Block::Index i = 0 ; i < modl->vars().size() ; ++i ) {
+   auto var = static_cast< const ColVariable * >( modl->vars()[ i ] );
+   const int j = index_of_variable( var );
+   if( j == Inf< int >() ) {  // not a column: the problem is loaded again
+    f_reset = true;           // [see outside_terms_change()]
+    return;
     }
-   return;
+   objective[ j ] += w * modl->delta()[ i ];
    }
-
-  // if( const auto * qf = dynamic_cast< const DQuadFunction * > (f) ) {
-  //
-  //  // This may happen if we change from LP to QP
-  //  if( q_objective.empty() ) {
-  //   q_objective.resize( numcols );
-  //  }
-  //
-  //  for( auto i : sbst->subset() ) {
-  //   auto var = static_cast< const ColVariable * >(
-  //                                    qf->get_active_var( i ) );
-  //   auto idx = index_of_variable( var );
-  //   objective[ idx ] = qf->get_linear_coefficient( i );
-  //   q_objective[ idx ] = qf->get_quadratic_coefficient( i );
-  //  }
-  //
-  //  return;
-  // }
-
-  // this should never happen
-  throw( std::invalid_argument(
-             "MILPSolver::objective_function_modification: "
-             "unknown type of Objective Function" ) );
+  return;
   }
 
  // a change of the constant only, by its shift
