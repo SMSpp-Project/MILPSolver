@@ -258,6 +258,7 @@ void MILPSolver::load_problem( void )
 {
  load_refused = false;  // a new problem, which has not been refused yet
  f_bounds_only = false;  // no basis of this problem yet
+ f_obj_written = false;  // the costs of the Block
 
  // the vectors are filled anew, also when a load refused before has left
  // them filled [see refuse()]
@@ -1084,8 +1085,9 @@ double MILPSolver::check_kkt( void )
 
  kkt_residuals[ 0 ] = rp;
 
- // the dual part needs the duals and a differentiable Objective - - - - - - -
- if( mip || ( ! linear ) )
+ // the dual part needs the duals and a differentiable Objective, whose
+ // costs are those in the solver [see write_obj_coefs()] - - - - - - - - - -
+ if( mip || ( ! linear ) || f_obj_written )
   return( rp );
  try {  // a back-end may throw when it is not asked for duals
   if( ! has_dual_solution() )
@@ -1830,6 +1832,17 @@ bool MILPSolver::write_obj_coefs( const std::vector< double > & obj )
   return( false );
  set_linear_objective( obj );
  f_bounds_only = false;  // the last basis is no longer dual feasible
+ f_obj_written = true;
+ return( true );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+bool MILPSolver::give_back_obj_coefs( const std::vector< double > & obj )
+{
+ if( ! write_obj_coefs( obj ) )
+  return( false );
+ f_obj_written = false;
  return( true );
  }
 
@@ -2851,19 +2864,23 @@ int MILPSolver::compute( bool changedvars )
  // after any other load of process_modifications(); if the load, or a
  // Modification, throws, the locks are given back before the exception
  // leaves
+ // (while the costs in the solver are not those of the Block the queue
+ // waits for them to come back [see write_obj_coefs()])
  try {
   PhaseTimer model( *this , ePhaseModel );
-  if( load_refused ) {
-   f_reset = false;
-   load_problem();
-   mod_clear();
-   }
-  MILPSolver::process_modifications();
+  if( ! f_obj_written ) {
+   if( load_refused ) {
+    f_reset = false;
+    load_problem();
+    mod_clear();
+    }
+   MILPSolver::process_modifications();
 
-  // a Variable that is not a column is a constant at its value, which
-  // changedvars says may have changed [see outside_changed()]
-  if( changedvars && outside_changed() )
-   load_problem();
+   // a Variable that is not a column is a constant at its value, which
+   // changedvars says may have changed [see outside_changed()]
+   if( changedvars && outside_changed() )
+    load_problem();
+   }
   }
  catch( ... ) {
   lck.unlock();
@@ -2966,7 +2983,8 @@ int MILPSolver::compute( bool changedvars )
   sol_status = sts = kCutOff;
 
  // intRelaxIntVars == 2: explicit LP cut separation loop - - - - - - - - - -
- if( relax_int_vars == 2 ) {
+ // (not with costs that are not those of the Block [see write_obj_coefs()])
+ if( ( relax_int_vars == 2 ) && ( ! f_obj_written ) ) {
   if( log_verb >= 2 )
    *f_log << "MILPSolver::compute: starting LP cut separation loop "
 	  << "(intRelaxIntVars == 2, max " << max_cut_passes << " passes)"

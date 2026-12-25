@@ -1,5 +1,5 @@
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
-# - - - - - - - - - - - - -  LPCfg-round-pump.txt  - - - - - - - - - - - - -
+# - - - - - - - - - - - - - LPCfg-round-pump.txt  - - - - - - - - - - - - - -
 #
 # A txt description of a ComputeConfig of each :MILPSolver of
 # test_rounding: that of LPCfg-round.txt with the feasibility pump when the
@@ -46,5 +46,5 @@ intRoundRelaxation     2  # the rounding, then the feasibility pump
 *  # [none]
 
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
-# - - - - - - - - - - - -  END LPCfg-round-pump.txt  - - - - - - - - - - - -
+# - - - - - - - - - - - - END LPCfg-round-pump.txt  - - - - - - - - - - - - -
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

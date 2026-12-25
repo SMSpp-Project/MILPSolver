@@ -61,9 +61,17 @@
  * With the feasibility pump (LPCfg-round-pump.txt) the problems of the pump
  * have a true solution as well, at the point said above, and the bound of
  * the node after it is that of the relaxation, which has been solved again
- * after the pump; the others are as with the rounding. With the cutoffs
- * 6.5 and -6.5 (LPCfg-round-cutoff.txt) only a rounding that beats them is
- * a true solution, and with no time (LPCfg-round-stop.txt) a solve
+ * after the pump; the others are as with the rounding. So they are with
+ * the pump and the check of the optimality conditions
+ * (LPCfg-round-pump-kkt.txt), which the solves of the pump have to pass,
+ * and with the pump while a cost of the Block changes
+ * (LPCfg-round-pump-mod.txt): in a problem of the pump, the cost of z
+ * becomes - 0.8 (0.8 in the maximization) at the end of the first solve of
+ * the pump, and the bound of the node after the pump has to be that of the
+ * relaxation with the new cost, - 1.4 (1.4), the Modification being
+ * applied to the costs of the Block, not to those of the pump. With the
+ * cutoffs 6.5 and -6.5 (LPCfg-round-cutoff.txt) only a rounding that beats
+ * them is a true solution, and with no time (LPCfg-round-stop.txt) a solve
  * that does not end kOK has none; a solve that ends kCutOff with the cutoffs,
  * or not kOK with no time, has nothing else to check. A true solution is
  * also asked with get_true_solution() of a Block that the Solver owns, which
@@ -91,6 +99,7 @@
 #include <iostream>
 #include <limits>
 #include <set>
+#include <streambuf>
 #include <string>
 #include <thread>
 #include <vector>
@@ -140,6 +149,34 @@ struct Case {
  bool down;           ///< whether the "down" child of the root is solved
  bool pumped = false;  ///< whether the pump finds the true solution
  double relax = std::numeric_limits< double >::quiet_NaN();  ///< the bound
+ };
+
+/*--------------------------------------------------------------------------*/
+/// a log that calls f at the end of each MILPSolver::compute(), which it
+/// writes with intLogVerb 2, and discards the rest
+
+class SolveHook : public std::streambuf {
+ public:
+  std::function< void( void ) > f;  ///< called at the end of each solve
+  int solves = 0;                   ///< the solves ended so far
+
+ protected:
+  int overflow( int c ) override {
+   if( c == '\n' ) {
+    if( line.find( "MILPSolver::compute: seconds" ) != std::string::npos ) {
+     ++solves;
+     if( f )
+      f();
+     }
+    line.clear();
+    }
+   else
+    if( c != traits_type::eof() )
+     line += char( c );
+   return( traits_type::not_eof( c ) );
+   }
+
+  std::string line;
  };
 
 /*--------------------------------------------------------------------------*/
@@ -410,13 +447,44 @@ int main( void )
    const bool sep = s->get_int_par( MILPSolver::intCutSepPar );
    const bool cut = ( s->get_dbl_par( Solver::dblUpCutOff ) == 6.5 );
    const bool stop = ( s->get_dbl_par( Solver::dblMaxTime ) == 0 );
+   const bool kkt = ( s->get_dbl_par( MILPSolver::dblKKTTol ) > 0 );
+
+   // in a problem of the pump, the cost of z changes at the end of the
+   // first solve of the pump, i.e., of the second one of compute(), if the
+   // Solver logs its solves (LPCfg-round-pump-mod.txt), which is read out
+   // of its log, since a back-end may give back intLogVerb as the flag of
+   // its own log
+   const double sg = cs.max ? -1 : 1;
+   SolveHook hook;
+   std::ostream log( & hook );
+   LinearFunction * lf = nullptr;
+   Block::Index iz = Inf< Block::Index >();
+   if( cs.pumped && pump ) {
+    lf = dynamic_cast< LinearFunction * >( static_cast< FRealObjective * >(
+				    block->get_objective() )->get_function() );
+    iz = lf->is_active( v[ 1 ] );
+    hook.f = [ & ] {
+     if( hook.solves == 2 )
+      lf->modify_coefficient( iz , - sg * 0.8 );
+     };
+    s->set_log( & log );
+    }
+
+   int st = s->compute();
+   s->set_log( nullptr );
+   const bool change = ( hook.solves > 0 );
+   const double relax = change ? - sg * 1.4 : cs.relax;
+
    const std::string what = slv->classname() + " (" + cs.name + ", " +
     ( ! round ? "no rounding" : relax2 ? "intRelaxIntVars 2" :
       sep ? "intCutSepPar" : cut ? "cutoffs" : stop ? "no time" :
+      kkt ? "pump, dblKKTTol" : change ? "pump, cost change" :
       pump ? "pump" : "rounding" ) + ")";
    bool ok = true;
-
-   int st = s->compute();
+   if( change ) {
+    std::cout << what << ": " << hook.solves << " solves" << std::endl;
+    ok = ( hook.solves >= 3 );  // the cost has changed during the pump
+    }
    if( cs.down && ( st == Solver::kOK ) ) {  // the "down" child of the root
     auto ch = s->branch();
     for( auto c : ch ) {
@@ -445,8 +513,8 @@ int main( void )
     const bool expect = ( cs.feasible || ( cs.pumped && pump ) ) &&
                         round && ( ! relax2 ) && ( ! sep ) &&
                         ( beats || ( ! cut ) );
-    ok = ok && ( std::isnan( cs.relax ) ||
-		 ( std::abs( bound - cs.relax ) <= 1e-6 ) );
+    ok = ok && ( std::isnan( relax ) ||
+		 ( std::abs( bound - relax ) <= 1e-6 ) );
     if( has ) {
      if( ! block->lock( s ) )
       throw( std::runtime_error( "unable to lock the Block" ) );
@@ -521,6 +589,9 @@ int main( void )
     for( auto c : ch )
      delete c;
     }
+
+   if( change )  // the cost of z back, for the next Solver
+    lf->modify_coefficient( iz , - sg * 0.9 );
 
    std::cout << std::endl << what << ( ok ? " -> OK" : " -> KO" )
 	     << std::endl;

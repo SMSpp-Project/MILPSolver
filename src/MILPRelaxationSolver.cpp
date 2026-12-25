@@ -834,6 +834,10 @@ void MILPRelaxationSolver::pump( void )
    }
   if( round_solution( f_x , bound , xt ) || xt.empty() )
    return;
+  // a Modification come since the solve, which c may already have, is
+  // processed by the next compute(), not applied to c [see restore below]
+  if( mod_back() )
+   return;
   }
 
  double cn = 0;
@@ -861,7 +865,9 @@ void MILPRelaxationSolver::pump( void )
 
  // the solves of the pump have no cutoff, their Objective being another;
  // the costs, the cutoffs and the State of the relaxation are given back,
- // and the relaxation is solved again, also if the pump throws
+ // and the relaxation is solved again, also if the pump throws; the
+ // Modification that come meanwhile wait in the queue [see
+ // MILPSolver::write_obj_coefs()], and that solve applies them to c
  const double upc = get_dbl_par( dblUpCutOff );
  const double lwc = get_dbl_par( dblLwCutOff );
  std::unique_ptr< State > state( get_State() );
@@ -871,7 +877,7 @@ void MILPRelaxationSolver::pump( void )
   set_par( dblLwCutOff , lwc );
   if( ! written )
    return;
-  write_obj_coefs( c );
+  give_back_obj_coefs( c );
   if( state )
    put_State( *state );
   f_status = MILPSolver::compute( false );

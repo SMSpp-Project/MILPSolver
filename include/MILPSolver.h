@@ -2470,6 +2470,10 @@ class MILPSolver : public CDASolver
  /// no Modification but of bounds since the last compute()
  bool f_bounds_only = false;
 
+ /// the costs in the solver are not those of the Block [see
+ /// write_obj_coefs()]
+ bool f_obj_written = false;
+
  /// compute() answered by certify_bounds() [see get_num_certified()]
  long f_num_certified = 0;
 
@@ -3148,12 +3152,28 @@ class MILPSolver : public CDASolver
   * set_linear_objective() does, with no Modification; the next solve
   * starts from the last basis, if any, but certifies nothing with it [see
   * intCertifyBasis]. The vector objective is not changed, and the costs of
-  * the Block come back by writing them in the same way, or by loading the
-  * problem again. Returns false, with nothing done, if \p obj has not
+  * the Block come back by give_back_obj_coefs(). Until then compute()
+  * leaves the Modification in the queue, since one that gives a difference
+  * (say, a C05FunctionModLin of the Objective) would be added to the costs
+  * in the solver, which are not those of the Block; it does no separation
+  * [see intRelaxIntVars], and its check of the optimality conditions [see
+  * dblKKTTol] is that of the primal residual only, the duals being those
+  * of other costs. Returns false, with nothing done, if \p obj has not
   * numcols entries or the back-end cannot do it [see
   * can_write_obj_coefs()]. */
 
  virtual bool write_obj_coefs( const std::vector< double > & obj );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// writes in the solver the costs \p obj of the Block, after
+ /// write_obj_coefs()
+ /** Writes \p obj in the solver as write_obj_coefs() does, \p obj being
+  * the costs of the Block when the costs of write_obj_coefs() have been
+  * first written, and makes the next compute() process the Modification
+  * that came since, which are thus applied to the costs of the Block.
+  * Returns false, with nothing done, as write_obj_coefs() does. */
+
+ bool give_back_obj_coefs( const std::vector< double > & obj );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// Checks if the given function is an objective function

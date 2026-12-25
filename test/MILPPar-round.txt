@@ -2,11 +2,12 @@
 # - - - - - - - - - - - - - - MILPPar-round.txt - - - - - - - - - - - - - - -
 #
 # A txt description of a BlockSolverConfig for the MIPs of test_rounding,
-# attaching each :MILPSolver seven times: rounding the solution of the
+# attaching each :MILPSolver nine times: rounding the solution of the
 # relaxation [see LPCfg-round.txt], not rounding it, with cutoffs that
 # the rounding does not beat, with intRelaxIntVars 2, with intCutSepPar,
-# with no time and with the feasibility pump when the rounding fails [see
-# LPCfg-round-*.txt]
+# with no time, with the feasibility pump when the rounding fails, with the
+# pump and the check of the optimality conditions, and with the pump while
+# a cost of the Block changes [see LPCfg-round-*.txt]
 #
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -15,7 +16,7 @@ BlockSolverConfig     # exact type of the Configuration object
 
 1  # the BlockSolverConfig is a "differential" one: values are being set
 
-28  # number of (the names of) Solver in this BlockSolverConfig
+36  # number of (the names of) Solver in this BlockSolverConfig
 
 # now all the names of the Solver - - - - - - - - - - - - - - - - - - - - - -
 CPXMILPSolver    # name of Solver, if it is in the build
@@ -46,8 +47,16 @@ CPXMILPSolver    # name of Solver, if it is in the build
 GRBMILPSolver    # name of Solver, if it is in the build
 HiGHSMILPSolver  # name of Solver, if it is in the build
 SCIPMILPSolver   # name of Solver, if it is in the build
+CPXMILPSolver    # name of Solver, if it is in the build
+GRBMILPSolver    # name of Solver, if it is in the build
+HiGHSMILPSolver  # name of Solver, if it is in the build
+SCIPMILPSolver   # name of Solver, if it is in the build
+CPXMILPSolver    # name of Solver, if it is in the build
+GRBMILPSolver    # name of Solver, if it is in the build
+HiGHSMILPSolver  # name of Solver, if it is in the build
+SCIPMILPSolver   # name of Solver, if it is in the build
 
-28  # number of ComputeConfig in this BlockSolverConfig
+36  # number of ComputeConfig in this BlockSolverConfig
 
 # now all the ComputeConfig - - - - - - - - - - - - - - - - - - - - - - - - -
 *LPCfg-round.txt
@@ -78,6 +87,14 @@ SCIPMILPSolver   # name of Solver, if it is in the build
 *LPCfg-round-pump.txt
 *LPCfg-round-pump.txt
 *LPCfg-round-pump.txt
+*LPCfg-round-pump-kkt.txt
+*LPCfg-round-pump-kkt.txt
+*LPCfg-round-pump-kkt.txt
+*LPCfg-round-pump-kkt.txt
+*LPCfg-round-pump-mod.txt
+*LPCfg-round-pump-mod.txt
+*LPCfg-round-pump-mod.txt
+*LPCfg-round-pump-mod.txt
 
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # - - - - - - - - - - - - - END MILPPar-round.txt - - - - - - - - - - - - - -

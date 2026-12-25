@@ -108,10 +108,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`CPXMILPSolver`, `GRBMILPSolver`, `HiGHSMILPSolver` and
   `SCIPMILPSolver`, through their `set_linear_objective()`), and if the
   `Objective` is linear; otherwise 2 is taken as 1, which the log says
-  once. `test_rounding` checks it on a minimization and a maximization
-  whose rounding is infeasible and which the pump solves, the bound of the
-  node after the pump being that of the relaxation
-  (`LPCfg-round-pump.txt`, four new rows of `MILPPar-round.txt`)
+  once. Until the new `MILPSolver::give_back_obj_coefs()` writes back the
+  costs of the Block, `compute()` leaves the `Modification` in the queue,
+  so that one that gives a difference (a `C05FunctionModLin` of the
+  `Objective`, which every back-end adds to the coefficients in the
+  solver) is applied to the costs of the Block by the solve after the
+  pump and not to those of the pump, which would lose it; it does no
+  separation, and its check of `dblKKTTol` is that of the primal residual
+  only, the duals being those of other costs (with the full check every
+  solve of the pump failed it, and the pump stopped at its first
+  iteration); the pump does not start if a `Modification` has come since
+  the solve. `test_rounding` checks it on a minimization and a
+  maximization whose rounding is infeasible and which the pump solves,
+  the bound of the node after the pump being that of the relaxation, also
+  with `dblKKTTol` and with a cost of the `Block` changed during the pump,
+  the bound being then that of the new cost (`LPCfg-round-pump.txt`,
+  `LPCfg-round-pump-kkt.txt` and `LPCfg-round-pump-mod.txt`, twelve new
+  rows of `MILPPar-round.txt`)
 
 - `MILPSolver::compute()` uses the estimate of `set_value_estimate()`, of
   which `MILPSolver::set_value_estimate()` keeps only the end that the
