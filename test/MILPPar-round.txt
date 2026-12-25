@@ -2,10 +2,11 @@
 # - - - - - - - - - - - - - - MILPPar-round.txt - - - - - - - - - - - - - - -
 #
 # A txt description of a BlockSolverConfig for the MIPs of test_rounding,
-# attaching each :MILPSolver six times: rounding the solution of the
+# attaching each :MILPSolver seven times: rounding the solution of the
 # relaxation [see LPCfg-round.txt], not rounding it, with cutoffs that
-# the rounding does not beat, with intRelaxIntVars 2, with intCutSepPar
-# and with no time [see LPCfg-round-*.txt]
+# the rounding does not beat, with intRelaxIntVars 2, with intCutSepPar,
+# with no time and with the feasibility pump when the rounding fails [see
+# LPCfg-round-*.txt]
 #
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -14,7 +15,7 @@ BlockSolverConfig     # exact type of the Configuration object
 
 1  # the BlockSolverConfig is a "differential" one: values are being set
 
-24  # number of (the names of) Solver in this BlockSolverConfig
+28  # number of (the names of) Solver in this BlockSolverConfig
 
 # now all the names of the Solver - - - - - - - - - - - - - - - - - - - - - -
 CPXMILPSolver    # name of Solver, if it is in the build
@@ -41,8 +42,12 @@ CPXMILPSolver    # name of Solver, if it is in the build
 GRBMILPSolver    # name of Solver, if it is in the build
 HiGHSMILPSolver  # name of Solver, if it is in the build
 SCIPMILPSolver   # name of Solver, if it is in the build
+CPXMILPSolver    # name of Solver, if it is in the build
+GRBMILPSolver    # name of Solver, if it is in the build
+HiGHSMILPSolver  # name of Solver, if it is in the build
+SCIPMILPSolver   # name of Solver, if it is in the build
 
-24  # number of ComputeConfig in this BlockSolverConfig
+28  # number of ComputeConfig in this BlockSolverConfig
 
 # now all the ComputeConfig - - - - - - - - - - - - - - - - - - - - - - - - -
 *LPCfg-round.txt
@@ -69,6 +74,10 @@ SCIPMILPSolver   # name of Solver, if it is in the build
 *LPCfg-round-stop.txt
 *LPCfg-round-stop.txt
 *LPCfg-round-stop.txt
+*LPCfg-round-pump.txt
+*LPCfg-round-pump.txt
+*LPCfg-round-pump.txt
+*LPCfg-round-pump.txt
 
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # - - - - - - - - - - - - - END MILPPar-round.txt - - - - - - - - - - - - - -

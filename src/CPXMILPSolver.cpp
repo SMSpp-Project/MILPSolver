@@ -2266,7 +2266,8 @@ void CPXMILPSolver::get_dual_solution( Configuration * solc )
  }
  else{
   // We need to evaluate dual values for quadratic constraint as explained in
-  //https://www.ibm.com/docs/en/icos/20.1.0?topic=qcp-accessing-dual-values-reduced-costs-solutions
+  // "Accessing dual values and reduced costs of QCP solutions" of the
+  // manual of CPLEX
   std::vector< double > x_q( numcols , 0 );
   if( ( numcols > 0 ) && sol_x( x_q.data() , 0 , numcols - 1 ) )
     throw( std::runtime_error(
@@ -5163,8 +5164,8 @@ Solver::idx_type CPXMILPSolver::get_num_int_par( void ) const {
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
 
 Solver::idx_type CPXMILPSolver::get_num_dbl_par( void ) const {
- return( MILPSolver::get_num_dbl_par()
-	 + dblLastAlgParCPXS - dblLastAlgParMILP );
+ return( MILPRelaxationSolver::get_num_dbl_par()
+	 + dblLastAlgParCPXS - dblLastAlgParMRS );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -5225,7 +5226,7 @@ double CPXMILPSolver::get_dflt_dbl_par( idx_type par ) const
   return( value );
   }
 
- return( MILPSolver::get_dflt_dbl_par( par ) );
+ return( MILPRelaxationSolver::get_dflt_dbl_par( par ) );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -5314,7 +5315,7 @@ double CPXMILPSolver::get_dbl_par( idx_type par ) const
   return( value );
   }
 
- return( MILPSolver::get_dbl_par( par ) );
+ return( MILPRelaxationSolver::get_dbl_par( par ) );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -5418,7 +5419,7 @@ Solver::idx_type CPXMILPSolver::dbl_par_str2idx( const std::string & name )
   * to hide the ugly warning that CPXgetparamnum() shows when a parameter name
   * is not found. */
 
- idx_type idx = MILPSolver::dbl_par_str2idx( name );
+ idx_type idx = MILPRelaxationSolver::dbl_par_str2idx( name );
  if( idx < Inf< idx_type >() )
   return( idx );
 
@@ -5455,7 +5456,7 @@ const std::string & CPXMILPSolver::dbl_par_idx2str( idx_type idx ) const
   return( par_name );
   }
 
- return( MILPSolver::dbl_par_idx2str( idx ) );
+ return( MILPRelaxationSolver::dbl_par_idx2str( idx ) );
  }
 
 /*--------------------------------------------------------------------------*/

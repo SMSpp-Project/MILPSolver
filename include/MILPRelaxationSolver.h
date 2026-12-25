@@ -35,6 +35,7 @@
 #include <array>
 #include <memory>
 #include <optional>
+#include <random>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -64,8 +65,11 @@ namespace SMSpp_di_unipi_it
  * branched upon, the direction (0 "down", 1 "up"), how far its value moves
  * and the bound of the father, so that the bound of the child is an
  * observation of the pseudocosts [see
- * MILPRelaxationSolver::intBranchEstimate]; the record is not serialized,
- * and its undo is a plain AbstractChange. */
+ * MILPRelaxationSolver::intBranchEstimate], and the depth of the node it
+ * leads to [see MILPRelaxationSolver::intPumpFreq]. The undo that
+ * MILPRelaxationSolver::apply() gives of a Change with a depth is a
+ * MILPRelaxationChange with the depth of the father and no branching, that
+ * of any other one a plain AbstractChange; neither record is serialized. */
 
 class MILPRelaxationChange : public AbstractChange
 {
@@ -89,13 +93,27 @@ class MILPRelaxationChange : public AbstractChange
   : AbstractChange( type , std::move( data ) , std::move( paths ) ) ,
     f_branching( b ) {}
 
+ /// constructor: an AbstractChange, the branching it comes from, if any,
+ /// and the depth of the node it leads to
+ MILPRelaxationChange( int type , std::vector< double > && data ,
+		       std::vector< AbstractPath > && paths ,
+		       const std::optional< Branching > & b , int depth )
+  : AbstractChange( type , std::move( data ) , std::move( paths ) ) ,
+    f_branching( b ) , f_depth( depth ) {}
+
  /// the branching the Change comes from, if recorded
  [[nodiscard]] const std::optional< Branching > & get_branching( void )
   const { return( f_branching ); }
 
+ /// the depth of the node the Change leads to, if recorded
+ [[nodiscard]] const std::optional< int > & get_depth( void ) const {
+  return( f_depth );
+  }
+
  private:
 
  std::optional< Branching > f_branching;  ///< the branching, if any
+ std::optional< int > f_depth;            ///< the depth, if any
 
  SMSpp_insert_in_factory_h;
 
@@ -169,6 +187,16 @@ class MILPRelaxationChange : public AbstractChange
  * intBranchEstimate the estimates of the two children are given by
  * branch_estimates(), in the same order.
  *
+ * With intRoundRelaxation == 2, if the rounding of the solution of a kOK
+ * solve is not a true solution, compute() runs the feasibility pump on the
+ * relaxation of the node [see pump()], whose costs are written in the
+ * solver only [see MILPSolver::write_obj_coefs()], with no Modification:
+ * the Block, its Objective and the other Solver see nothing. A point that
+ * the pump finds is a true solution as the rounding is; after the pump the
+ * costs and the State of the back-end are given back and the relaxation is
+ * solved again, so that the bound, the solution, the duals and the State of
+ * the node are those of the relaxation.
+ *
  * The State of a node is that of the back-end [see MILPSolver::get_State()
  * and MILPSolverState], e.g., the basis of the last solve of GRBMILPSolver
  * or CPXMILPSolver, or the working set of DAQPMILPSolver: the driver gives
@@ -228,16 +256,51 @@ class MILPRelaxationSolver : public MILPSolver , public RelaxationSolver ,
   *   of the children;
   *
   * - intRoundRelaxation [1]: whether a solution of the relaxation with a
-  *   fractional integer variable is rounded into a true solution [see
-  *   round_solution()]: 0 does not, and 1 does. FASTQPARelaxationSolver,
-  *   whose nodes have true solutions of their own, ignores it. */
+  *   fractional integer variable is turned into a true solution: 0 does
+  *   not, 1 rounds it [see round_solution()], and 2 rounds it and, if the
+  *   rounding is not a true solution, runs the feasibility pump [see
+  *   pump()]. A back-end that cannot write the costs in the solver only
+  *   [see MILPSolver::can_write_obj_coefs()], or an Objective that is not
+  *   linear, takes 2 as 1, and says so once in the log.
+  *   FASTQPARelaxationSolver, whose nodes have true solutions of their own,
+  *   ignores it;
+  *
+  * - intPumpIter [50]: the iterations of one feasibility pump;
+  *
+  * - intPumpFreq [0]: the nodes where the feasibility pump runs: 0 the
+  *   root only, k > 0 those whose depth is a multiple of k, the depth being
+  *   that of the last MILPRelaxationChange with a depth applied [see
+  *   MILPRelaxationChange::get_depth()], 0 if none;
+  *
+  * - intPumpPerturb [10]: how many components of the rounding the
+  *   feasibility pump moves when the rounding repeats the previous one. */
 
  enum int_par_type_MRS {
   intBranchStrategy = intLastAlgParMILP ,  ///< how the variable is chosen
   intStrongCands ,                         ///< candidates of strong branching
   intBranchEstimate ,                      ///< the estimates of the children
   intRoundRelaxation ,                     ///< whether the solution is rounded
+  intPumpIter ,                            ///< iterations of the pump
+  intPumpFreq ,                            ///< depth frequency of the pump
+  intPumpPerturb ,                         ///< components moved by the pump
   intLastAlgParMRS  ///< first allowed new int parameter for derived classes
+  };
+
+ /// public enum for the double algorithmic parameters
+ /** Public enum describing the algorithmic parameters of double type that
+  * MILPRelaxationSolver has in addition to these of MILPSolver:
+  *
+  * - dblPumpAlpha [1]: the initial weight \f$ \alpha \f$ of the Objective
+  *   in the costs of the feasibility pump [see pump()], 0 for the pump
+  *   with no Objective;
+  *
+  * - dblPumpAlphaDecay [0.9]: the factor by which the feasibility pump
+  *   multiplies \f$ \alpha \f$ at each iteration. */
+
+ enum dbl_par_type_MRS {
+  dblPumpAlpha = dblLastAlgParMILP ,  ///< initial weight of the Objective
+  dblPumpAlphaDecay ,                 ///< its factor at each iteration
+  dblLastAlgParMRS  ///< first allowed new double parameter for derived classes
   };
 
  /// public enum for the string algorithmic parameters
@@ -290,7 +353,10 @@ class MILPRelaxationSolver : public MILPSolver , public RelaxationSolver ,
  /** Besides MILPSolver::compute(), the bound of a child just after its
   * father branched is recorded as an observation of the pseudocosts [see
   * intBranchEstimate]; the solution is read when first needed [see
-  * has_true_var_solution() and branch()]. */
+  * has_true_var_solution() and branch()], unless the feasibility pump runs
+  * [see intRoundRelaxation and intPumpFreq], which reads it at once. The
+  * status is that of the relaxation, solved again after the pump if it has
+  * run. */
 
  int compute( bool changedvars = true ) override;
 
@@ -302,15 +368,23 @@ class MILPRelaxationSolver : public MILPSolver , public RelaxationSolver ,
 
  using MILPSolver::set_par;  // keep the other set_par() visible
  using MILPSolver::get_int_par;
+ using MILPSolver::get_dbl_par;
  using MILPSolver::get_str_par;
 
  void set_par( idx_type par , int value ) override;
+
+ void set_par( idx_type par , double value ) override;
 
  void set_par( idx_type par , std::string && value ) override;
 
  [[nodiscard]] idx_type get_num_int_par( void ) const override {
   return( MILPSolver::get_num_int_par() + intLastAlgParMRS -
 	  intLastAlgParMILP );
+  }
+
+ [[nodiscard]] idx_type get_num_dbl_par( void ) const override {
+  return( MILPSolver::get_num_dbl_par() + dblLastAlgParMRS -
+	  dblLastAlgParMILP );
   }
 
  [[nodiscard]] idx_type get_num_str_par( void ) const override {
@@ -322,6 +396,10 @@ class MILPRelaxationSolver : public MILPSolver , public RelaxationSolver ,
 
  [[nodiscard]] int get_int_par( idx_type par ) const override;
 
+ [[nodiscard]] double get_dflt_dbl_par( idx_type par ) const override;
+
+ [[nodiscard]] double get_dbl_par( idx_type par ) const override;
+
  [[nodiscard]] const std::string & get_dflt_str_par( idx_type par )
   const override;
 
@@ -332,6 +410,12 @@ class MILPRelaxationSolver : public MILPSolver , public RelaxationSolver ,
   const override;
 
  [[nodiscard]] const std::string & int_par_idx2str( idx_type par )
+  const override;
+
+ [[nodiscard]] idx_type dbl_par_str2idx( const std::string & name )
+  const override;
+
+ [[nodiscard]] const std::string & dbl_par_idx2str( idx_type par )
   const override;
 
  [[nodiscard]] idx_type str_par_str2idx( const std::string & name )
@@ -347,7 +431,8 @@ class MILPRelaxationSolver : public MILPSolver , public RelaxationSolver ,
  * @{ */
 
  /// applies the Change in the solver or to the Block, and records a
- /// branching, if any [see the class comment]
+ /// branching and a depth, if any [see the class comment and
+ /// MILPRelaxationChange]
  Change * apply( Change * chg , bool doUndo = false ) override;
 
  /// the two children of the variable chosen [see the class comment]
@@ -413,20 +498,23 @@ class MILPRelaxationSolver : public MILPSolver , public RelaxationSolver ,
   * while apply() leaves to the Block a Change it cannot read it for. */
  void read_solution( void );
 
- /// rounds the solution f_x of the relaxation into a true one, if it can
- /** Called only after a kOK solve, since a solve stopped early (kStopTime,
-  * kStopIter, kLowPrecision, ...) leaves rows that are not those of the
-  * relaxation unchecked. Each integer variable that is not integer in f_x
-  * (within dblIntFeasTol or not) takes the integer nearest to its value
-  * within its bounds in the node [see node_bounds()], the others keep
-  * theirs. The point is a true solution, in f_round_x with its value in
-  * f_round_value and f_rounded true, if each such variable has an integer
-  * within its bounds, the value of the point is better than the cutoff
-  * (dblUpCutOff for a minimization, dblLwCutOff for a maximization) and
-  * not better than the bound of the node [see node_bound()], and each row
-  * of the problem with a variable whose value changes, which has to be one
-  * of a LinearFunction or of a DQuadFunction (a QuadFunction included),
-  * has its activity \f$ a \f$ within its sides \f$ [ l , u ] \f$ up to
+ /// rounds \p from, a solution of the relaxation, into \p x, and tells
+ /// whether \p x is a true solution
+ /** Called only on the solution of a kOK solve, since a solve stopped early
+  * (kStopTime, kStopIter, kLowPrecision, ...) leaves rows that are not
+  * those of the relaxation unchecked, with the Block read_lock()-ed. Each
+  * integer variable that is not integer in \p from (within dblIntFeasTol or
+  * not) takes the integer nearest to its value within its bounds in the
+  * node [see node_bounds()], the others keep theirs; \p x is left empty if
+  * a variable has no integer within its bounds, or if the rows are not
+  * checked (see below). The point is a true solution, in f_round_x with its
+  * value in f_round_value and f_rounded true, if the value of the point is
+  * better than the cutoff (dblUpCutOff for a minimization, dblLwCutOff for
+  * a maximization) and not better than \p bound, the bound of the node
+  * [see node_bound()], and each row of the problem with a variable whose
+  * value changes, which has to be one of a LinearFunction or of a
+  * DQuadFunction (a QuadFunction included), has its activity \f$ a \f$
+  * within its sides \f$ [ l , u ] \f$ up to
   * \f[
   *  \max \{ l - a , a - u \} \leq \varepsilon
   * \f]
@@ -447,7 +535,64 @@ class MILPRelaxationSolver : public MILPSolver , public RelaxationSolver ,
   * variables whose value changes and over those of the Objective, with no
   * call to the back-end. */
 
- void round_solution( void );
+ bool round_solution( const std::vector< double > & from , double bound ,
+		     std::vector< double > & x );
+
+ /// the feasibility pump, run by compute() if the rounding of a kOK solve
+ /// is not a true solution [see intRoundRelaxation]
+ /** Starting from \f$ \tilde{x} \f$, the rounding of the solution of the
+  * relaxation [see round_solution()], each iteration solves the relaxation
+  * of the node as
+  * \f[
+  *  \min \; ( 1 - \alpha ) \Delta( x ) + \alpha
+  *  \frac{ \sqrt{ | L | + | U | } }{ \| c \| } c^\top x
+  * \f]
+  * with the costs written in the solver only [see
+  * MILPSolver::write_obj_coefs()], where \f$ c \f$ are the costs of the
+  * Objective as minimized, \f$ \alpha \f$ starts at dblPumpAlpha and is
+  * multiplied by dblPumpAlphaDecay at each iteration, and
+  * \f[
+  *  \Delta( x ) = \sum_{ j \in L } ( x_j - l_j ) +
+  *                \sum_{ j \in U } ( u_j - x_j )
+  * \f]
+  * is the distance from \f$ \tilde{x} \f$ of the integer variables at
+  * their lower bound \f$ l_j \f$ (L) or at their upper one \f$ u_j \f$
+  * (U) in \f$ \tilde{x} \f$, within the node, the binary ones among
+  * them; an integer variable rounded strictly within its bounds is not in
+  * the distance, and is rounded anew at each iteration. The solution of
+  * each iteration is rounded and checked as by round_solution(), with the
+  * bound of the node before the pump; the pump ends at the first true
+  * solution, after intPumpIter iterations, at a solve that does not end
+  * kOK, or when no variable is in the distance. If the rounding repeats the
+  * previous one, the intPumpPerturb components with the largest
+  * \f$ | x_j - \tilde{x}_j | > 0 \f$ move by one towards \f$ x_j \f$; if
+  * it repeats an older one, with an \f$ \alpha \f$ within 0.005 of that of
+  * then, each component moves if
+  * \f$ | x_j - \tilde{x}_j | + \max \{ \rho_j , 0 \} > 0.5 \f$, with
+  * \f$ \rho_j \f$ uniform in \f$ [ -0.3 , 0.7 ] \f$ from a generator of
+  * fixed seed. The solves of the pump have no cutoff, their Objective not
+  * being that of the problem. The pump runs if the Objective is linear [see
+  * objective_costs()], and assumes that the Block does not change
+  * meanwhile. */
+
+ void pump( void );
+
+ /// the costs \p c of the Objective by column, the weights comprised [see
+ /// MILPSolver::objective_weight()], 0 on the columns of the back-end
+ /** False if the Function of an FRealObjective is not a LinearFunction or a
+  * DQuadFunction with no quadratic term, or has a Variable that is not a
+  * column; called with the Block read_lock()-ed. */
+
+ bool objective_costs( std::vector< double > & c ) const;
+
+ /// whether the feasibility pump runs at the node [see intPumpFreq]
+ [[nodiscard]] bool pump_here( void ) const {
+  return( ( f_round == 2 ) && ( f_pump_iter > 0 ) &&
+	  ( f_pump_freq ? f_depth % f_pump_freq == 0 : f_depth == 0 ) );
+  }
+
+ /// says once in the log why intRoundRelaxation 2 is taken as 1
+ void pump_warn( const std::string & why );
 
  /// the bound of the node: get_lb() for a minimization, get_ub() for a
  /// maximization
@@ -517,12 +662,24 @@ class MILPRelaxationSolver : public MILPSolver , public RelaxationSolver ,
  std::vector< double > f_x;  ///< the solution, by column, if any
  bool f_integral = false;    ///< whether it is a true one
 
- // its rounding [see round_solution()]
+ // its rounding [see round_solution()], or the point of the pump [see
+ // pump()]
 
- bool f_round = true;               ///< the value of intRoundRelaxation
+ int f_round = 1;                   ///< the value of intRoundRelaxation
  bool f_rounded = false;            ///< whether it is a true solution
  OFValue f_round_value = 0;         ///< its value
  std::vector< double > f_round_x;   ///< the point, by column
+
+ // the feasibility pump [see pump()]
+
+ int f_pump_iter = 50;              ///< the value of intPumpIter
+ int f_pump_freq = 0;               ///< the value of intPumpFreq
+ int f_pump_perturb = 10;           ///< the value of intPumpPerturb
+ double f_pump_alpha = 1;           ///< the value of dblPumpAlpha
+ double f_pump_decay = 0.9;         ///< the value of dblPumpAlphaDecay
+ int f_depth = 0;                   ///< the depth of the node
+ bool f_pump_warned = false;        ///< whether pump_warn() has said it
+ std::mt19937 f_pump_rng;           ///< the generator of the restarts
 
  /// the branching of the Change applied last, whose child the next
  /// compute() solves [see MILPRelaxationChange]

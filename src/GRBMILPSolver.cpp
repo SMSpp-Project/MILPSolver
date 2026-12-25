@@ -5885,8 +5885,8 @@ Solver::idx_type GRBMILPSolver::get_num_int_par( void ) const {
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
 
 Solver::idx_type GRBMILPSolver::get_num_dbl_par( void ) const {
- return( MILPSolver::get_num_dbl_par()
-	 + dblLastAlgParGRBS - dblLastAlgParMILP );
+ return( MILPRelaxationSolver::get_num_dbl_par()
+	 + dblLastAlgParGRBS - dblLastAlgParMRS );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -5945,7 +5945,7 @@ double GRBMILPSolver::get_dflt_dbl_par( idx_type par ) const
    return( value );
   }
 
- return( MILPSolver::get_dflt_dbl_par( par ) );
+ return( MILPRelaxationSolver::get_dflt_dbl_par( par ) );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -6048,7 +6048,7 @@ double GRBMILPSolver::get_dbl_par( idx_type par ) const
    return( value );
   }
 
- return( MILPSolver::get_dbl_par( par ) );
+ return( MILPRelaxationSolver::get_dbl_par( par ) );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -6155,7 +6155,7 @@ Solver::idx_type GRBMILPSolver::dbl_par_str2idx( const std::string & name )
 {
  /* In GRBMILPSolver::*_par_str2idx() methods we check with MILPSolver first */
 
- idx_type idx = MILPSolver::dbl_par_str2idx( name );
+ idx_type idx = MILPRelaxationSolver::dbl_par_str2idx( name );
  if( idx < Inf< idx_type >() )
   return( idx );
 
@@ -6189,7 +6189,7 @@ const std::string & GRBMILPSolver::dbl_par_idx2str( idx_type idx ) const
   return( par_name );
   }
 
- return( MILPSolver::dbl_par_idx2str( idx ) );
+ return( MILPRelaxationSolver::dbl_par_idx2str( idx ) );
  }
 
 /*--------------------------------------------------------------------------*/

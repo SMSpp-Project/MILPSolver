@@ -188,8 +188,12 @@ father [see `MILPSolverState`] with `GRBMILPSolver`, `CPXMILPSolver`,
 `DAQPMILPSolver` and, for an LP, `HiGHSMILPSolver`. With
 `intRoundRelaxation` (on by default) a fractional solution of a node,
 rounded, is a true solution when it is feasible within the `dblFAccSol` of
-the back-end. A back-end that is not driven as a `RelaxationSolver` solves
-as a plain `:MILPSolver`.
+the back-end; with `intRoundRelaxation` 2, when the rounding fails, the
+feasibility pump runs on the relaxation of the root (of every k-th level
+with `intPumpFreq`), its costs written in the solver only, with
+`CPXMILPSolver`, `GRBMILPSolver`, `HiGHSMILPSolver` and `SCIPMILPSolver`
+and a linear `Objective`. A back-end that is not driven as a
+`RelaxationSolver` solves as a plain `:MILPSolver`.
 
 Recent versions of every underlying solver are supported via a mechanism
 that auto-generates the `*_defs.h` and `*_maps.h` files for the version

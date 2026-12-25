@@ -39,7 +39,14 @@
  *
  * - "cone": min t + 3 x , 2 x >= 3.4 , t >= || ( x , w ) || (a
  *   SOConeConstraint) , w = 0, whose rounding x = 2 violates the cone,
- *   hence no true solution.
+ *   hence no true solution;
+ *
+ * - "pump": min - x - 0.9 z , x + z <= 1.5 , x , z in [ 0 , 1 ], whose
+ *   relaxation has z = 0.5 and value - 1.45, and whose rounding z = 1 is
+ *   infeasible, while the feasibility pump finds x = 1 , z = 0, of value
+ *   - 1;
+ *
+ * - "pump, maximization": the same as the maximization of the opposite.
  *
  * Each Solver of MILPPar-round.txt (of MILPPar-round-cone.txt, i.e.,
  * MOSEKMILPSolver, for the cone) that is in the factory solves the relaxation
@@ -50,9 +57,13 @@
  * said above and with the value of the objective there, never better than the
  * bound of the node; the other problems have none, and neither have any of
  * them with no rounding (LPCfg-round-off.txt), with intRelaxIntVars 2
- * (LPCfg-round-relax2.txt) and with intCutSepPar (LPCfg-round-sep.txt). With
- * the cutoffs 6.5 and -6.5 (LPCfg-round-cutoff.txt) only a rounding that beats
- * them is a true solution, and with no time (LPCfg-round-stop.txt) a solve
+ * (LPCfg-round-relax2.txt) and with intCutSepPar (LPCfg-round-sep.txt).
+ * With the feasibility pump (LPCfg-round-pump.txt) the problems of the pump
+ * have a true solution as well, at the point said above, and the bound of
+ * the node after it is that of the relaxation, which has been solved again
+ * after the pump; the others are as with the rounding. With the cutoffs
+ * 6.5 and -6.5 (LPCfg-round-cutoff.txt) only a rounding that beats them is
+ * a true solution, and with no time (LPCfg-round-stop.txt) a solve
  * that does not end kOK has none; a solve that ends kCutOff with the cutoffs,
  * or not kOK with no time, has nothing else to check. A true solution is
  * also asked with get_true_solution() of a Block that the Solver owns, which
@@ -78,6 +89,7 @@
 #include <cmath>
 #include <functional>
 #include <iostream>
+#include <limits>
 #include <set>
 #include <string>
 #include <thread>
@@ -126,6 +138,8 @@ struct Case {
  std::function< double( const Vars & ) > value;     ///< the objective
  std::vector< double > point;  ///< the integer variables of the rounding
  bool down;           ///< whether the "down" child of the root is solved
+ bool pumped = false;  ///< whether the pump finds the true solution
+ double relax = std::numeric_limits< double >::quiet_NaN();  ///< the bound
  };
 
 /*--------------------------------------------------------------------------*/
@@ -326,6 +340,27 @@ static std::vector< Case > cases( void )
 		 return( 3 * v[ 0 ]->get_value() + v[ 1 ]->get_value() ); } ,
 		{} , false } );
 
+  // the rounding z = 1 violates the row, the pump finds x = 1 , z = 0
+ for( const bool max : { false , true } ) {
+  const double s = max ? -1 : 1;
+  c.push_back( { max ? "pump, maximization" : "pump" , cfg , max , false ,
+		 - s ,
+		 [ max , s ]( Vars & v ) {
+		  auto b = new AbstractBlock;
+		  add_vars( b , v , 2 , 2 , {} , { 1 , 1 } );
+		  add_row( b , { { v[ 0 ] , 1 } , { v[ 1 ] , 1 } } ,
+			   - Inf< double >() , 1.5 );
+		  set_obj( b , new LinearFunction(
+			    LinearFunction::v_coeff_pair{ { v[ 0 ] , - s } ,
+							  { v[ 1 ] , - s * 0.9 } } ) ,
+			   max );
+		  return( b ); } ,
+		 [ s ]( const Vars & v ) {
+		  return( - s * ( v[ 0 ]->get_value() +
+				  0.9 * v[ 1 ]->get_value() ) ); } ,
+		 { 1 , 0 } , false , true , - s * 1.45 } );
+  }
+
  return( c );
  }
 
@@ -367,8 +402,9 @@ int main( void )
               << "MILPRelaxationSolver" << std::endl;
     return( 1 );
     }
-   const bool round = s->get_int_par(
+   const int round = s->get_int_par(
 			    MILPRelaxationSolver::intRoundRelaxation );
+   const bool pump = ( round == 2 );
    const bool relax2 = ( s->get_int_par( MILPSolver::intRelaxIntVars ) ==
 			 2 );
    const bool sep = s->get_int_par( MILPSolver::intCutSepPar );
@@ -377,7 +413,7 @@ int main( void )
    const std::string what = slv->classname() + " (" + cs.name + ", " +
     ( ! round ? "no rounding" : relax2 ? "intRelaxIntVars 2" :
       sep ? "intCutSepPar" : cut ? "cutoffs" : stop ? "no time" :
-      "rounding" ) + ")";
+      pump ? "pump" : "rounding" ) + ")";
    bool ok = true;
 
    int st = s->compute();
@@ -406,8 +442,11 @@ int main( void )
     std::cout << ", relaxation " << bound << ", true solution "
               << ( has ? "" : "none " ) << tv;
     const bool beats = cs.max ? cs.rounded > -6.5 : cs.rounded < 6.5;
-    const bool expect = cs.feasible && round && ( ! relax2 ) &&
-                        ( ! sep ) && ( beats || ( ! cut ) );
+    const bool expect = ( cs.feasible || ( cs.pumped && pump ) ) &&
+                        round && ( ! relax2 ) && ( ! sep ) &&
+                        ( beats || ( ! cut ) );
+    ok = ok && ( std::isnan( cs.relax ) ||
+		 ( std::abs( bound - cs.relax ) <= 1e-6 ) );
     if( has ) {
      if( ! block->lock( s ) )
       throw( std::runtime_error( "unable to lock the Block" ) );

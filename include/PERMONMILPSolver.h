@@ -177,7 +177,7 @@ class PERMONMILPSolver : public MILPRelaxationSolver
   /**< PermonQP stops when the norm of the projected gradient (and, with
    * SMALXE, that of the residual of the equalities) is below the larger of
    * dblFAccSol and this tolerance times the norm of the linear term. */
-  dblPERMONRelTol = dblLastAlgParMILP ,
+  dblPERMONRelTol = dblLastAlgParMRS ,
   /// first allowed new double parameter for derived classes
   dblLastAlgParPERMON
   };
@@ -274,8 +274,8 @@ class PERMONMILPSolver : public MILPRelaxationSolver
   }
 
  [[nodiscard]] idx_type get_num_dbl_par( void ) const override {
-  return( MILPSolver::get_num_dbl_par() + dblLastAlgParPERMON -
-	   dblLastAlgParMILP );
+  return( MILPRelaxationSolver::get_num_dbl_par() + dblLastAlgParPERMON -
+	   dblLastAlgParMRS );
   }
 
  [[nodiscard]] int get_dflt_int_par( idx_type par ) const override;

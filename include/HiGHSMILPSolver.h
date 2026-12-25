@@ -262,7 +262,7 @@ class HiGHSMILPSolver : public MILPRelaxationSolver {
  /// enum for double parameters (options in HiGHS)
  enum dbl_par_type_HiGHS {
   /// first HiGHS double parameter
-  dblFirstHiGHSPar = dblLastAlgParMILP,
+  dblFirstHiGHSPar = dblLastAlgParMRS,
   /// first allowed new double parameter for derived classes
   dblLastAlgParHiGHS = dblFirstHiGHSPar + HiGHS_NUM_DBL_PARS
   };
@@ -866,6 +866,10 @@ void add_mip_starts(
  bool write_col_bounds( const ColVariable & var ) override;
 
  bool can_write_col_bounds( void ) override { return( true ); }
+
+ /// the costs are written in the solver by
+ /// Highs_changeColsCostByRange() [see set_linear_objective()]
+ bool can_write_obj_coefs( void ) override { return( true ); }
 
  /// adds the whole column of each of the given Variable in one operation
  /** The columns, with their entries, costs and bounds, go in one

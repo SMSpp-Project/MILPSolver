@@ -852,7 +852,7 @@ double ClarabelMILPSolver::get_dflt_dbl_par( idx_type par ) const
   case( dblClarabelInfeasRelTol ): return( dflt.tol_infeas_rel );
   }
 
- return( MILPSolver::get_dflt_dbl_par( par ) );
+ return( MILPRelaxationSolver::get_dflt_dbl_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -880,7 +880,7 @@ double ClarabelMILPSolver::get_dbl_par( idx_type par ) const
   case( dblClarabelInfeasRelTol ): return( d_tol_infeas_rel );
   }
 
- return( MILPSolver::get_dbl_par( par ) );
+ return( MILPRelaxationSolver::get_dbl_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -891,9 +891,9 @@ Solver::idx_type ClarabelMILPSolver::dbl_par_str2idx(
  auto it = std::find( Clarabel_dbl_pars_str.begin() ,
 		      Clarabel_dbl_pars_str.end() , name );
  if( it != Clarabel_dbl_pars_str.end() )
-  return( dblLastAlgParMILP + ( it - Clarabel_dbl_pars_str.begin() ) );
+  return( dblLastAlgParMRS + ( it - Clarabel_dbl_pars_str.begin() ) );
 
- return( MILPSolver::dbl_par_str2idx( name ) );
+ return( MILPRelaxationSolver::dbl_par_str2idx( name ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -901,10 +901,10 @@ Solver::idx_type ClarabelMILPSolver::dbl_par_str2idx(
 const std::string & ClarabelMILPSolver::dbl_par_idx2str( idx_type idx )
  const
 {
- if( ( idx >= dblLastAlgParMILP ) && ( idx < dblLastAlgParClarabel ) )
-  return( Clarabel_dbl_pars_str[ idx - dblLastAlgParMILP ] );
+ if( ( idx >= dblLastAlgParMRS ) && ( idx < dblLastAlgParClarabel ) )
+  return( Clarabel_dbl_pars_str[ idx - dblLastAlgParMRS ] );
 
- return( MILPSolver::dbl_par_idx2str( idx ) );
+ return( MILPRelaxationSolver::dbl_par_idx2str( idx ) );
  }
 
 /*--------------------------------------------------------------------------*/

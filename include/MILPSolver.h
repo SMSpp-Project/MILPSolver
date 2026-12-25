@@ -3133,6 +3133,29 @@ class MILPSolver : public CDASolver
  virtual bool write_col_bounds( const ColVariable & var );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// whether write_obj_coefs() writes the costs of the columns in the solver
+ /** The base class answers false; GRBMILPSolver, CPXMILPSolver,
+  * HiGHSMILPSolver and SCIPMILPSolver answer true, since they change the
+  * linear coefficients of their Objective in place [see
+  * set_linear_objective()]. */
+
+ virtual bool can_write_obj_coefs( void ) { return( false ); }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// writes in the solver the costs \p obj of the columns
+ /** Writes in the solver, and only there, the linear coefficients \p obj of
+  * the Objective, one per column in the order of the columns, as
+  * set_linear_objective() does, with no Modification; the next solve
+  * starts from the last basis, if any, but certifies nothing with it [see
+  * intCertifyBasis]. The vector objective is not changed, and the costs of
+  * the Block come back by writing them in the same way, or by loading the
+  * problem again. Returns false, with nothing done, if \p obj has not
+  * numcols entries or the back-end cannot do it [see
+  * can_write_obj_coefs()]. */
+
+ virtual bool write_obj_coefs( const std::vector< double > & obj );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// Checks if the given function is an objective function
  /** This method is meant to be used by process_modifications() when a
   * FunctionMod is catched, in order to discriminate between a modification

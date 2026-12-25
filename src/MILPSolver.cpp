@@ -1824,6 +1824,17 @@ bool MILPSolver::write_col_bounds( const ColVariable & var )
 
 /*--------------------------------------------------------------------------*/
 
+bool MILPSolver::write_obj_coefs( const std::vector< double > & obj )
+{
+ if( ( int( obj.size() ) != numcols ) || ( ! can_write_obj_coefs() ) )
+  return( false );
+ set_linear_objective( obj );
+ f_bounds_only = false;  // the last basis is no longer dual feasible
+ return( true );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 void MILPSolver::get_col_bounds( MILPSolverState & st ) const
 {
  st.bnd_col.clear();

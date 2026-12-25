@@ -100,6 +100,8 @@ void MILPRelaxationSolver::set_Block( Block * block )
   f_pending.reset();
   f_estimates.clear();
   f_unfix.clear();
+  f_depth = 0;
+  f_pump_rng.seed( std::mt19937::default_seed );
   }
  MILPSolver::set_Block( block );
  }
@@ -130,6 +132,14 @@ int MILPRelaxationSolver::compute( bool changedvars )
    }
   }
 
+ // the feasibility pump, if the rounding is not a true solution [see
+ // intRoundRelaxation and intPumpFreq]
+ if( ( f_status == kOK ) && pump_here() ) {
+  read_solution();
+  if( ( ! f_x.empty() ) && ( ! f_integral ) && ( ! f_rounded ) )
+   pump();
+  }
+
  return( f_status );
 
  }  // end( MILPRelaxationSolver::compute )
@@ -151,8 +161,42 @@ void MILPRelaxationSolver::set_par( idx_type par , int value )
    break;
   case( intStrongCands ):    f_rule.set_strong_cands( value ); break;
   case( intBranchEstimate ): f_rule.set_estimate( value ); break;
-  case( intRoundRelaxation ): f_round = ( value != 0 ); break;
+  case( intRoundRelaxation ):
+   if( ( value < 0 ) || ( value > 2 ) )
+    throw( std::invalid_argument( "MILPRelaxationSolver::set_par: "
+				  "invalid intRoundRelaxation " +
+				  std::to_string( value ) ) );
+   f_round = value;
+   break;
+  case( intPumpIter ):
+  case( intPumpFreq ):
+  case( intPumpPerturb ):
+   if( value < 0 )
+    throw( std::invalid_argument( "MILPRelaxationSolver::set_par: "
+				  "negative " + int_par_idx2str( par ) ) );
+   ( par == intPumpIter ? f_pump_iter : par == intPumpFreq ? f_pump_freq
+                                                         : f_pump_perturb )
+    = value;
+   break;
   default:                   MILPSolver::set_par( par , value );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MILPRelaxationSolver::set_par( idx_type par , double value )
+{
+ switch( par ) {
+  case( dblPumpAlpha ):
+  case( dblPumpAlphaDecay ):
+   if( ! ( ( value >= 0 ) && ( value <= 1 ) ) )
+    throw( std::invalid_argument( "MILPRelaxationSolver::set_par: " +
+				  dbl_par_idx2str( par ) + " " +
+				  std::to_string( value ) +
+				  " not in [ 0 , 1 ]" ) );
+   ( par == dblPumpAlpha ? f_pump_alpha : f_pump_decay ) = value;
+   break;
+  default: MILPSolver::set_par( par , value );
   }
  }
 
@@ -179,6 +223,9 @@ int MILPRelaxationSolver::get_dflt_int_par( idx_type par ) const
   case( intStrongCands ):    return( 10 );
   case( intBranchEstimate ): return( 0 );
   case( intRoundRelaxation ): return( 1 );
+  case( intPumpIter ):       return( 50 );
+  case( intPumpFreq ):       return( 0 );
+  case( intPumpPerturb ):    return( 10 );
   default:                   return( MILPSolver::get_dflt_int_par( par ) );
   }
  }
@@ -192,7 +239,32 @@ int MILPRelaxationSolver::get_int_par( idx_type par ) const
   case( intStrongCands ):    return( f_rule.get_strong_cands() );
   case( intBranchEstimate ): return( f_rule.get_estimate() );
   case( intRoundRelaxation ): return( f_round );
+  case( intPumpIter ):       return( f_pump_iter );
+  case( intPumpFreq ):       return( f_pump_freq );
+  case( intPumpPerturb ):    return( f_pump_perturb );
   default:                   return( MILPSolver::get_int_par( par ) );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+
+double MILPRelaxationSolver::get_dflt_dbl_par( idx_type par ) const
+{
+ switch( par ) {
+  case( dblPumpAlpha ):      return( 1 );
+  case( dblPumpAlphaDecay ): return( 0.9 );
+  default:                   return( MILPSolver::get_dflt_dbl_par( par ) );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+
+double MILPRelaxationSolver::get_dbl_par( idx_type par ) const
+{
+ switch( par ) {
+  case( dblPumpAlpha ):      return( f_pump_alpha );
+  case( dblPumpAlphaDecay ): return( f_pump_decay );
+  default:                   return( MILPSolver::get_dbl_par( par ) );
   }
  }
 
@@ -228,6 +300,9 @@ Solver::idx_type MILPRelaxationSolver::int_par_str2idx(
  if( name == "intStrongCands" )    return( intStrongCands );
  if( name == "intBranchEstimate" ) return( intBranchEstimate );
  if( name == "intRoundRelaxation" ) return( intRoundRelaxation );
+ if( name == "intPumpIter" )       return( intPumpIter );
+ if( name == "intPumpFreq" )       return( intPumpFreq );
+ if( name == "intPumpPerturb" )    return( intPumpPerturb );
  return( MILPSolver::int_par_str2idx( name ) );
  }
 
@@ -236,12 +311,35 @@ Solver::idx_type MILPRelaxationSolver::int_par_str2idx(
 const std::string & MILPRelaxationSolver::int_par_idx2str( idx_type par )
  const
 {
- static const std::array< std::string , 4 > names = {
+ static const std::array< std::string , 7 > names = {
   "intBranchStrategy" , "intStrongCands" , "intBranchEstimate" ,
-  "intRoundRelaxation" };
+  "intRoundRelaxation" , "intPumpIter" , "intPumpFreq" ,
+  "intPumpPerturb" };
  if( ( par >= intBranchStrategy ) && ( par < intLastAlgParMRS ) )
   return( names[ par - intBranchStrategy ] );
  return( MILPSolver::int_par_idx2str( par ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+Solver::idx_type MILPRelaxationSolver::dbl_par_str2idx(
+					     const std::string & name ) const
+{
+ if( name == "dblPumpAlpha" )      return( dblPumpAlpha );
+ if( name == "dblPumpAlphaDecay" ) return( dblPumpAlphaDecay );
+ return( MILPSolver::dbl_par_str2idx( name ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+const std::string & MILPRelaxationSolver::dbl_par_idx2str( idx_type par )
+ const
+{
+ static const std::array< std::string , 2 > names = {
+  "dblPumpAlpha" , "dblPumpAlphaDecay" };
+ if( ( par >= dblPumpAlpha ) && ( par < dblLastAlgParMRS ) )
+  return( names[ par - dblPumpAlpha ] );
+ return( MILPSolver::dbl_par_idx2str( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -278,13 +376,28 @@ Change * MILPRelaxationSolver::apply( Change * chg , bool doUndo )
 
  // the next compute() solves the child of this branching, if any, as the
  // Changes of the path to a node are applied from the root down; an undo
- // Change is a plain AbstractChange, which records none
+ // Change records none
  f_pending.reset();
- if( f_rule.get_estimate() )
-  if( auto mc = dynamic_cast< MILPRelaxationChange * >( chg ) )
-   f_pending = mc->get_branching();
+ const auto mc = dynamic_cast< MILPRelaxationChange * >( chg );
+ if( mc && f_rule.get_estimate() )
+  f_pending = mc->get_branching();
 
- return( apply_change( chg , doUndo ) );
+ // the depth of the node the Change leads to, if any, and the undo leads
+ // back to that of the node the Change is applied in
+ const int from = f_depth;
+ Change * undo = apply_change( chg , doUndo );
+ if( ( ! mc ) || ( ! mc->get_depth() ) )
+  return( undo );
+ f_depth = *mc->get_depth();
+ if( auto ac = dynamic_cast< AbstractChange * >( undo ) ) {
+  auto back = new MILPRelaxationChange( ac->get_type() ,
+		 std::vector< double >( ac->get_data() ) ,
+		 std::vector< AbstractPath >( ac->get_paths() ) ,
+		 std::nullopt , from );
+  delete undo;
+  undo = back;
+  }
+ return( undo );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -553,21 +666,26 @@ void MILPRelaxationSolver::read_solution( void )
    break;
    }
 
- if( fractional && f_round && ( f_status == kOK ) )
-  round_solution();
+ if( fractional && f_round && ( f_status == kOK ) ) {
+  std::vector< double > x;
+  round_solution( f_x , node_bound() , x );
+  }
  }
 
 /*--------------------------------------------------------------------------*/
 
-void MILPRelaxationSolver::round_solution( void )
+bool MILPRelaxationSolver::round_solution( const std::vector< double > & from ,
+					   double bound ,
+					   std::vector< double > & x )
 {
  // the rows that the Block separates are not all in the problem
+ x.clear();
  if( ( relax_int_vars == 2 ) || CutSepPar )
-  return;
+  return( false );
 
  // each integer variable that is not integer at the integer nearest to it
  // within its bounds, those that are integer being within them already
- auto x = f_x;
+ x = from;
  std::vector< const ColVariable * > moved;
  std::array< bool , 2 > con;
  for( std::size_t k = 0 ; k < v_int_col.size() ; ++k ) {
@@ -575,13 +693,13 @@ void MILPRelaxationSolver::round_solution( void )
   const double r = std::round( xj );
   if( r == xj )
    continue;
-  if( ! std::isfinite( r ) )
-   return;
   const auto bd = node_bounds( *v_int_var[ k ] , con );
   const double lo = std::ceil( bd[ 0 ] );
   const double up = std::floor( bd[ 1 ] );
-  if( lo > up )
-   return;
+  if( ( ! std::isfinite( r ) ) || ( lo > up ) ) {
+   x.clear();
+   return( false );
+   }
   if( const double c = std::clamp( r , lo , up ) ; c != xj ) {
    xj = c;
    moved.push_back( v_int_var[ k ] );
@@ -635,16 +753,16 @@ void MILPRelaxationSolver::round_solution( void )
         value( obj->get_function() , nullptr );
   }
  if( ! std::isfinite( fv ) )
-  return;
+  return( false );
  if( f_max ? fv <= get_dbl_par( dblLwCutOff )
            : fv >= get_dbl_par( dblUpCutOff ) )
-  return;
+  return( false );
 
  // a value better than the bound of the node, which the tolerances of the
  // rows and of the integrality allow, is not taken: a driver may read it as
  // a contradictory certificate
- if( const double bound = node_bound() ; f_max ? fv > bound : fv < bound )
-  return;
+ if( f_max ? fv > bound : fv < bound )
+  return( false );
 
  // the rows of the problem with a variable that has moved, up to an
  // absolute tolerance, as that of the back-end
@@ -659,23 +777,271 @@ void MILPRelaxationSolver::round_solution( void )
      continue;
     const double a = value( row->get_function() , row );
     if( std::isnan( a ) )
-     return;
+     return( false );
     const double l = row->get_lhs();
     const double u = row->get_rhs();
     if( ( l - a > eps ) || ( a - u > eps ) )
-     return;
+     return( false );
     }
    else
     if( auto cone = memo_cast< const ConeConstraint * >( dep ) )
      if( ( ! cone->is_relaxed() ) && is_mine( cone->get_Block() ) )
-      return;
+      return( false );
    }
 
- f_round_x = std::move( x );
+ f_round_x = x;
  f_round_value = fv;
  f_rounded = true;
+ return( true );
 
  }  // end( MILPRelaxationSolver::round_solution )
+
+/*--------------------------------------------------------------------------*/
+
+void MILPRelaxationSolver::pump( void )
+{
+ static const std::string _prfx = "MILPRelaxationSolver::pump: ";
+
+ if( ! can_write_obj_coefs() ) {
+  pump_warn( "the back-end cannot write the costs in the solver only" );
+  return;
+  }
+ if( ( relax_int_vars == 2 ) || CutSepPar )
+  return;
+
+ // what the pump needs of the Block, read under its read lock: the costs
+ // of the Objective, the bounds of the integer variables in the node and
+ // the rounding of the solution of the relaxation; the bound of the node is
+ // that of the relaxation, before the pump solves anything
+ const double bound = node_bound();
+ const auto nint = v_int_col.size();
+ std::vector< double > c;
+ std::vector< double > lo( nint ) , up( nint );
+ std::vector< double > xt;
+ {
+  BlockLock lck( f_Block , f_id , true );
+  if( ! lck )
+   throw( std::runtime_error( _prfx + "unable to read_lock the Block" ) );
+  if( ! objective_costs( c ) ) {
+   pump_warn( "the Objective is not linear" );
+   return;
+   }
+  std::array< bool , 2 > con;
+  for( std::size_t k = 0 ; k < nint ; ++k ) {
+   const auto bd = node_bounds( *v_int_var[ k ] , con );
+   lo[ k ] = std::ceil( bd[ 0 ] );
+   up[ k ] = std::floor( bd[ 1 ] );
+   }
+  if( round_solution( f_x , bound , xt ) || xt.empty() )
+   return;
+  }
+
+ double cn = 0;
+ for( auto cj : c )
+  cn += cj * cj;
+ cn = std::sqrt( cn );
+
+ // the integer part of a rounding, for the cycles
+ const auto key = [ & ]( const std::vector< double > & x ) {
+  std::size_t h = nint;
+  for( auto col : v_int_col )
+   h ^= std::hash< double >()( x[ col ] ) + 0x9e3779b97f4a7c15ULL +
+        ( h << 6 ) + ( h >> 2 );
+  return( h );
+  };
+
+ // the component k of the rounding one step towards xj, or away from the
+ // bound it is at if xj is the same
+ const auto step = [ & ]( std::vector< double > & r , std::size_t k ,
+			  double xj ) {
+  double & rj = r[ v_int_col[ k ] ];
+  const double d = xj > rj ? 1 : xj < rj ? -1 : rj > lo[ k ] ? -1 : 1;
+  rj = std::clamp( rj + d , lo[ k ] , up[ k ] );
+  };
+
+ // the solves of the pump have no cutoff, their Objective being another;
+ // the costs, the cutoffs and the State of the relaxation are given back,
+ // and the relaxation is solved again, also if the pump throws
+ const double upc = get_dbl_par( dblUpCutOff );
+ const double lwc = get_dbl_par( dblLwCutOff );
+ std::unique_ptr< State > state( get_State() );
+ bool written = false;
+ const auto restore = [ & ] {
+  set_par( dblUpCutOff , upc );
+  set_par( dblLwCutOff , lwc );
+  if( ! written )
+   return;
+  write_obj_coefs( c );
+  if( state )
+   put_State( *state );
+  f_status = MILPSolver::compute( false );
+  };
+
+ try {
+  const double s = f_max ? -1 : 1;
+  std::vector< double > cost( c.size() );
+  std::vector< double > x , xn;
+  std::vector< std::pair< std::size_t , double > > seen;
+  std::uniform_real_distribution< double > rho( -0.3 , 0.7 );
+  double alpha = f_pump_alpha;
+
+  for( int it = 0 ; it < f_pump_iter ; ++it , alpha *= f_pump_decay ) {
+   // the costs of the distance from xt, and those of the Objective
+   std::fill( cost.begin() , cost.end() , 0 );
+   std::size_t nd = 0;
+   for( std::size_t k = 0 ; k < nint ; ++k ) {
+    if( lo[ k ] >= up[ k ] )
+     continue;
+    const double xj = xt[ v_int_col[ k ] ];
+    if( ( xj != lo[ k ] ) && ( xj != up[ k ] ) )
+     continue;
+    cost[ v_int_col[ k ] ] = s * ( 1 - alpha ) * ( xj == lo[ k ] ? 1 : -1 );
+    ++nd;
+    }
+   if( ! nd )
+    break;
+   if( cn > 0 ) {
+    const double w = alpha * std::sqrt( double( nd ) ) / cn;
+    for( std::size_t j = 0 ; j < c.size() ; ++j )
+     cost[ j ] += w * c[ j ];
+    }
+   if( ! write_obj_coefs( cost ) )
+    break;
+   written = true;
+
+   set_par( dblUpCutOff , Inf< double >() );
+   set_par( dblLwCutOff , - Inf< double >() );
+   const int st = MILPSolver::compute( false );
+   set_par( dblUpCutOff , upc );
+   set_par( dblLwCutOff , lwc );
+   if( st != kOK )
+    break;
+   get_col_solution( x );
+   if( x.size() < f_x.size() )
+    break;
+
+   {
+    BlockLock lck( f_Block , f_id , true );
+    if( ! lck )
+     throw( std::runtime_error( _prfx + "unable to read_lock the Block" ) );
+    if( round_solution( x , bound , xn ) )
+     break;
+    }
+   if( xn.empty() )
+    break;
+
+   // a rounding that repeats the previous one moves the components
+   // farthest from x by one towards it, one that repeats an older one with
+   // about the same alpha restarts from a random perturbation
+   bool same = true;
+   for( auto col : v_int_col )
+    if( xn[ col ] != xt[ col ] ) {
+     same = false;
+     break;
+     }
+   std::swap( xt , xn );
+   const auto h = key( xt );
+   bool restart = false;
+   if( same ) {
+    std::vector< std::pair< double , std::size_t > > far;
+    for( std::size_t k = 0 ; k < nint ; ++k )
+     if( lo[ k ] < up[ k ] )
+      if( const double d = std::abs( x[ v_int_col[ k ] ] -
+				     xt[ v_int_col[ k ] ] ) ; d > 0 )
+       far.emplace_back( d , k );
+    const auto t = std::min( far.size() , std::size_t( f_pump_perturb ) );
+    std::partial_sort( far.begin() , far.begin() + t , far.end() ,
+		       []( const auto & a , const auto & b ) {
+			return( ( a.first > b.first ) ||
+				( ( a.first == b.first ) &&
+				  ( a.second < b.second ) ) ); } );
+    for( std::size_t i = 0 ; i < t ; ++i )
+     step( xt , far[ i ].second , x[ v_int_col[ far[ i ].second ] ] );
+    restart = ( t == 0 );
+    }
+   else
+    for( std::size_t i = 0 ; ( i + 1 < seen.size() ) && ( ! restart ) ; ++i )
+     restart = ( seen[ i ].first == h ) &&
+               ( std::abs( seen[ i ].second - alpha ) < 0.005 );
+   if( restart )
+    for( std::size_t k = 0 ; k < nint ; ++k ) {
+     if( lo[ k ] >= up[ k ] )
+      continue;
+     const double xj = x[ v_int_col[ k ] ];
+     if( std::abs( xj - xt[ v_int_col[ k ] ] ) +
+	 std::max( rho( f_pump_rng ) , 0.0 ) > 0.5 )
+      step( xt , k , xj );
+     }
+   seen.emplace_back( h , alpha );
+   }
+  }
+ catch( ... ) {
+  restore();
+  throw;
+  }
+ restore();
+
+ }  // end( MILPRelaxationSolver::pump )
+
+/*--------------------------------------------------------------------------*/
+
+bool MILPRelaxationSolver::objective_costs( std::vector< double > & c ) const
+{
+ c.assign( numcols , 0 );
+ const auto add = [ & ]( const Variable * v , double a ) {
+  const auto cv = memo_cast< const ColVariable * >( v );
+  const int j = cv ? index_of_variable( cv ) : -1;
+  if( ( j < 0 ) || ( j >= numcols ) )
+   return( false );
+  c[ j ] += a;
+  return( true );
+  };
+
+ for( auto qb : v_BFS ) {
+  if( is_objective_excluded( qb ) )
+   continue;
+  auto obj = memo_cast< const FRealObjective * >( qb->get_objective() );
+  if( ( ! obj ) || ( ! obj->get_function() ) )
+   continue;
+  const auto it = f_obj_weight.find( qb );
+  const double w = ( it == f_obj_weight.end() ? 1 : it->second );
+  auto f = obj->get_function();
+  if( auto lf = memo_cast< const LinearFunction * >( f ) ) {
+   for( const auto & [ var , coeff ] : lf->get_v_var() )
+    if( ! add( var , w * coeff ) )
+     return( false );
+   continue;
+   }
+  auto df = memo_cast< const DQuadFunction * >( f );
+  if( ! df )
+   return( false );
+  if( auto qf = memo_cast< const QuadFunction * >( f ) ) {
+   QuadFunction::v_off_diag_term nd;
+   qf->get_v_nd_var( nd );
+   for( const auto & el : nd )
+    if( std::get< 2 >( el ) != 0 )
+     return( false );
+   }
+  for( const auto & el : df->get_v_var() )
+   if( ( std::get< 2 >( el ) != 0 ) ||
+       ( ! add( std::get< 0 >( el ) , w * std::get< 1 >( el ) ) ) )
+    return( false );
+  }
+ return( true );
+
+ }  // end( MILPRelaxationSolver::objective_costs )
+
+/*--------------------------------------------------------------------------*/
+
+void MILPRelaxationSolver::pump_warn( const std::string & why )
+{
+ if( f_pump_warned )
+  return;
+ f_pump_warned = true;
+ if( f_log )
+  *f_log << "MILPRelaxationSolver: intRoundRelaxation 2 taken as 1, "
+	 << why << std::endl;
+ }
 
 /*--------------------------------------------------------------------------*/
 
@@ -796,7 +1162,7 @@ std::array< Change * , 2 > MILPRelaxationSolver::children(
 				   ( dir ? "LB" : "UB" ) + " to change" ) );
   return( new MILPRelaxationChange( type , { value } ,
 				    { AbstractPath( &var , f_Block ) } ,
-				    b ) );
+				    b , f_depth + 1 ) );
   };
 
  std::array< Change * , 2 > ch = { child( 0 ) , nullptr };

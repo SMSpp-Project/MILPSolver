@@ -142,7 +142,7 @@ class QPMADMILPSolver : public MILPRelaxationSolver
    * definite; note that the regularized problem of an unbounded one has a
    * finite solution, far from the origin. 0 [default] means no
    * regularization. */
-  dblQPMADReg = dblLastAlgParMILP ,
+  dblQPMADReg = dblLastAlgParMRS ,
   /// first allowed new double parameter for derived classes
   dblLastAlgParQPMAD
   };
@@ -239,8 +239,8 @@ class QPMADMILPSolver : public MILPRelaxationSolver
   }
 
  [[nodiscard]] idx_type get_num_dbl_par( void ) const override {
-  return( MILPSolver::get_num_dbl_par()
-	  + dblLastAlgParQPMAD - dblLastAlgParMILP );
+  return( MILPRelaxationSolver::get_num_dbl_par()
+	  + dblLastAlgParQPMAD - dblLastAlgParMRS );
   }
 
  [[nodiscard]] int get_dflt_int_par( idx_type par ) const override;

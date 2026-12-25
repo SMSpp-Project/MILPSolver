@@ -144,8 +144,11 @@ Three testers for the `MILPSolver` module, each registered as a separate
   in the solver only; there is none when it violates a row or a cone, when
   it is better than the bound of the node, with the rounding off, with a
   cutoff that it does not beat, with `intRelaxIntVars` 2, with
-  `intCutSepPar` and after a solve that does not end `kOK`; the node is
-  branched upon in all cases.
+  `intCutSepPar` and after a solve that does not end `kOK`; with
+  `intRoundRelaxation` 2 (`LPCfg-round-pump.txt`) the feasibility pump
+  finds a true solution where the rounding violates a row, minimizing and
+  maximizing, and the bound of the node afterwards is that of the
+  relaxation; the node is branched upon in all cases.
 
 - `test_daqp_reuse` verifies that a `DAQPMILPSolver` that gives each new
   problem to its workspace already set up solves it as one that sets DAQP
@@ -156,9 +159,10 @@ Three testers for the `MILPSolver` module, each registered as a separate
 - `test_free_workspace` verifies that every `:MILPSolver` of
   `LPPar-ws.txt` that the build has, those that may free after a solve the
   memory that their back-end keeps and the next solve does not need being
-  there twice, without and with `intFreeWorkspace`, gives the same status, value, primal values and duals as the others,
-  across warm re-solves after changes of sides, bounds and costs, an
-  infeasible solve and a solve with no change.
+  there twice, without and with `intFreeWorkspace`, gives the same status,
+  value, primal values and duals as the others, across warm re-solves
+  after changes of sides, bounds and costs, an infeasible solve and a solve
+  with no change.
 
 - `test_msk_license` verifies that, where MOSEK is there and its license
   is not (ctest gives `MOSEKLM_LICENSE_FILE` a file that does not exist),

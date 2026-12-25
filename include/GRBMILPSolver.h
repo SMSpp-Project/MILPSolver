@@ -160,7 +160,7 @@ class GRBMILPSolver : public MILPRelaxationSolver {
  /// enum for double parameters
  enum dbl_par_type_GRBS {
   /// first Gurobi double parameter
-  dblFirstGUROBIPar = dblLastAlgParMILP,
+  dblFirstGUROBIPar = dblLastAlgParMRS,
   /// first allowed new double parameter for derived classes
   dblLastAlgParGRBS = dblFirstGUROBIPar + GRB_NUM_DBL_PARS
   };
@@ -703,6 +703,10 @@ void add_mip_starts(
  bool write_col_bounds( const ColVariable & var ) override;
 
  bool can_write_col_bounds( void ) override { return( true ); }
+
+ /// the costs are written in the solver by the Obj attribute [see
+ /// set_linear_objective()]
+ bool can_write_obj_coefs( void ) override { return( true ); }
 
  /// handles a Function Modification applied to the Objective
  void objective_function_modification( const FunctionMod * mod ) override;

@@ -189,7 +189,7 @@ class ProxQPMILPSolver : public MILPRelaxationSolver
   * dblFAccSol. */
  enum dbl_par_type_ProxQP {
   /// relative tolerance on the primal and dual residuals (eps_rel)
-  dblProxQPEpsRel = dblLastAlgParMILP ,
+  dblProxQPEpsRel = dblLastAlgParMRS ,
   /// threshold under which the problem is declared primal infeasible
   /**< The default 1e-8 is tighter than the 1e-4 of ProxQP, with which
    * feasible problems whose costs are large (e.g., 1000) are declared
@@ -308,8 +308,8 @@ class ProxQPMILPSolver : public MILPRelaxationSolver
   }
 
  [[nodiscard]] idx_type get_num_dbl_par( void ) const override {
-  return( MILPSolver::get_num_dbl_par()
-	  + dblLastAlgParProxQP - dblLastAlgParMILP );
+  return( MILPRelaxationSolver::get_num_dbl_par()
+	  + dblLastAlgParProxQP - dblLastAlgParMRS );
   }
 
  [[nodiscard]] int get_dflt_int_par( idx_type par ) const override;

@@ -1114,7 +1114,7 @@ double DAQPMILPSolver::get_dflt_dbl_par( idx_type par ) const
   case( dblDAQPEtaProx ):  return( DAQP_DEFAULT_ETA );
   }
 
- return( MILPSolver::get_dflt_dbl_par( par ) );
+ return( MILPRelaxationSolver::get_dflt_dbl_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -1151,7 +1151,7 @@ double DAQPMILPSolver::get_dbl_par( idx_type par ) const
   case( dblDAQPEtaProx ):  return( d_settings.eta_prox );
   }
 
- return( MILPSolver::get_dbl_par( par ) );
+ return( MILPRelaxationSolver::get_dbl_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -1185,19 +1185,19 @@ Solver::idx_type DAQPMILPSolver::dbl_par_str2idx( const std::string & name )
  auto it = std::find( DAQP_dbl_pars_str.begin() , DAQP_dbl_pars_str.end() ,
 		      name );
  if( it != DAQP_dbl_pars_str.end() )
-  return( dblLastAlgParMILP + ( it - DAQP_dbl_pars_str.begin() ) );
+  return( dblLastAlgParMRS + ( it - DAQP_dbl_pars_str.begin() ) );
 
- return( MILPSolver::dbl_par_str2idx( name ) );
+ return( MILPRelaxationSolver::dbl_par_str2idx( name ) );
  }
 
 /*--------------------------------------------------------------------------*/
 
 const std::string & DAQPMILPSolver::dbl_par_idx2str( idx_type idx ) const
 {
- if( ( idx >= dblLastAlgParMILP ) && ( idx < dblLastAlgParDAQP ) )
-  return( DAQP_dbl_pars_str[ idx - dblLastAlgParMILP ] );
+ if( ( idx >= dblLastAlgParMRS ) && ( idx < dblLastAlgParDAQP ) )
+  return( DAQP_dbl_pars_str[ idx - dblLastAlgParMRS ] );
 
- return( MILPSolver::dbl_par_idx2str( idx ) );
+ return( MILPRelaxationSolver::dbl_par_idx2str( idx ) );
  }
 
 /*--------------------------------------------------------------------------*/

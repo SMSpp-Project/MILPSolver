@@ -143,7 +143,7 @@ class PIPSMILPSolver : public MILPRelaxationSolver
   * value dblLastAlgParPIPS is provided so that the list can be easily
   * further extended by derived classes. */
  enum dbl_par_type_PIPS {
-  dblFirstPIPSPar = dblLastAlgParMILP ,  ///< first PIPS double parameter
+  dblFirstPIPSPar = dblLastAlgParMRS ,  ///< first PIPS double parameter
   /// first allowed new double parameter for derived classes
   dblLastAlgParPIPS = dblFirstPIPSPar + PIPS_NUM_DBL_PARS
   };

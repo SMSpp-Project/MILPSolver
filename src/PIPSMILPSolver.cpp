@@ -880,8 +880,8 @@ Solver::idx_type PIPSMILPSolver::get_num_int_par( void ) const {
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
 
 Solver::idx_type PIPSMILPSolver::get_num_dbl_par( void ) const {
- return( MILPSolver::get_num_dbl_par()
-	 + dblLastAlgParPIPS - dblLastAlgParMILP );
+ return( MILPRelaxationSolver::get_num_dbl_par()
+	 + dblLastAlgParPIPS - dblLastAlgParMRS );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -920,7 +920,7 @@ double PIPSMILPSolver::get_dflt_dbl_par( idx_type par ) const
 			     SMSpp_to_PIPS_dbl_pars[ par - dblFirstPIPSPar ]
 			     ) );
 
- return( MILPSolver::get_dflt_dbl_par( par ) );
+ return( MILPRelaxationSolver::get_dflt_dbl_par( par ) );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -966,7 +966,7 @@ double PIPSMILPSolver::get_dbl_par( idx_type par ) const
  if( Pp.size() > 0 )
   return( pipsipmpp::options::get_double_parameter( Pp ) );
 
- return( MILPSolver::get_dbl_par( par ) );
+ return( MILPRelaxationSolver::get_dbl_par( par ) );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -1030,7 +1030,7 @@ Solver::idx_type PIPSMILPSolver::dbl_par_str2idx( const std::string & name )
  const
 {
  // check with MILPSolver first
- idx_type idx = MILPSolver::dbl_par_str2idx( name );
+ idx_type idx = MILPRelaxationSolver::dbl_par_str2idx( name );
  if( idx < Inf< idx_type >() )
   return( idx );
 
@@ -1060,7 +1060,7 @@ const std::string & PIPSMILPSolver::dbl_par_idx2str( idx_type idx ) const
   return( par_name );
   }
 
- return( MILPSolver::dbl_par_idx2str( idx ) );
+ return( MILPRelaxationSolver::dbl_par_idx2str( idx ) );
  }
 
 /*--------------------------------------------------------------------------*/

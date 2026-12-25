@@ -2413,7 +2413,7 @@ double FASTQPAMILPSolver::get_dflt_dbl_par( idx_type par ) const
    return( 0.1 );
   }
 
- return( MILPSolver::get_dflt_dbl_par( par ) );
+ return( MILPRelaxationSolver::get_dflt_dbl_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2483,7 +2483,7 @@ double FASTQPAMILPSolver::get_dbl_par( idx_type par ) const
    return( f_int_shift );
   }
 
- return( MILPSolver::get_dbl_par( par ) );
+ return( MILPRelaxationSolver::get_dbl_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2515,19 +2515,19 @@ FASTQPAMILPSolver::dbl_par_str2idx( const std::string & name ) const
 {
  auto it = std::find( FQ_dbl_pars_str.begin() , FQ_dbl_pars_str.end() , name );
  if( it != FQ_dbl_pars_str.end() )
-  return( dblLastAlgParMILP + ( it - FQ_dbl_pars_str.begin() ) );
+  return( dblLastAlgParMRS + ( it - FQ_dbl_pars_str.begin() ) );
 
- return( MILPSolver::dbl_par_str2idx( name ) );
+ return( MILPRelaxationSolver::dbl_par_str2idx( name ) );
  }
 
 /*--------------------------------------------------------------------------*/
 
 const std::string & FASTQPAMILPSolver::dbl_par_idx2str( idx_type idx ) const
 {
- if( ( idx >= dblLastAlgParMILP ) && ( idx < dblLastAlgParFQ ) )
-  return( FQ_dbl_pars_str[ idx - dblLastAlgParMILP ] );
+ if( ( idx >= dblLastAlgParMRS ) && ( idx < dblLastAlgParFQ ) )
+  return( FQ_dbl_pars_str[ idx - dblLastAlgParMRS ] );
 
- return( MILPSolver::dbl_par_idx2str( idx ) );
+ return( MILPRelaxationSolver::dbl_par_idx2str( idx ) );
  }
 
 /*--------------------------------------------------------------------------*/

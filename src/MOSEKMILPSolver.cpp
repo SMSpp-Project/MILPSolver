@@ -3329,8 +3329,8 @@ Solver::idx_type MOSEKMILPSolver::get_num_int_par( void ) const {
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
 
 Solver::idx_type MOSEKMILPSolver::get_num_dbl_par( void ) const {
- return( MILPSolver::get_num_dbl_par()
-	 + dblLastAlgParMOSEKS - dblLastAlgParMILP );
+ return( MILPRelaxationSolver::get_num_dbl_par()
+	 + dblLastAlgParMOSEKS - dblLastAlgParMRS );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
@@ -3415,7 +3415,7 @@ double MOSEKMILPSolver::get_dflt_dbl_par( idx_type par ) const
     return( value );
    }
 
- return( MILPSolver::get_dflt_dbl_par( par ) );
+ return( MILPRelaxationSolver::get_dflt_dbl_par( par ) );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
@@ -3483,7 +3483,7 @@ double MOSEKMILPSolver::get_dbl_par( idx_type par ) const
    }
   }
 
- return( MILPSolver::get_dbl_par( par ) );
+ return( MILPRelaxationSolver::get_dbl_par( par ) );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
@@ -3548,7 +3548,7 @@ const std::string & MOSEKMILPSolver::int_par_idx2str( idx_type idx ) const
 Solver::idx_type MOSEKMILPSolver::dbl_par_str2idx(
 					     const std::string & name ) const
 {
- idx_type idx = MILPSolver::dbl_par_str2idx( name );
+ idx_type idx = MILPRelaxationSolver::dbl_par_str2idx( name );
  if( idx < Inf< idx_type >() )
   return( idx );
 
@@ -3568,7 +3568,7 @@ const std::string & MOSEKMILPSolver::dbl_par_idx2str( idx_type idx ) const
  if( ( idx >= dblFirstMOSEKPar ) && ( idx < dblLastAlgParMOSEKS ) )
   return( SMSpp_to_MOSEK_dbl_pars[ idx - dblFirstMOSEKPar ] );
 
- return( MILPSolver::dbl_par_idx2str( idx ) );
+ return( MILPRelaxationSolver::dbl_par_idx2str( idx ) );
  }
 
 /*--------------------------------------------------------------------------*/

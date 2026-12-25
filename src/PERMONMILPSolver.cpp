@@ -854,7 +854,7 @@ double PERMONMILPSolver::get_dflt_dbl_par( idx_type par ) const
    return( PERMON_dflt_kkt_tol );
   }
 
- return( MILPSolver::get_dflt_dbl_par( par ) );
+ return( MILPRelaxationSolver::get_dflt_dbl_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -882,7 +882,7 @@ double PERMONMILPSolver::get_dbl_par( idx_type par ) const
    return( d_rtol );
   }
 
- return( MILPSolver::get_dbl_par( par ) );
+ return( MILPRelaxationSolver::get_dbl_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -916,19 +916,19 @@ PERMONMILPSolver::dbl_par_str2idx( const std::string & name ) const
  auto it =
    std::find( PERMON_dbl_pars_str.begin() , PERMON_dbl_pars_str.end() , name );
  if( it != PERMON_dbl_pars_str.end() )
-  return( dblLastAlgParMILP + ( it - PERMON_dbl_pars_str.begin() ) );
+  return( dblLastAlgParMRS + ( it - PERMON_dbl_pars_str.begin() ) );
 
- return( MILPSolver::dbl_par_str2idx( name ) );
+ return( MILPRelaxationSolver::dbl_par_str2idx( name ) );
  }
 
 /*--------------------------------------------------------------------------*/
 
 const std::string & PERMONMILPSolver::dbl_par_idx2str( idx_type idx ) const
 {
- if( ( idx >= dblLastAlgParMILP ) && ( idx < dblLastAlgParPERMON ) )
-  return( PERMON_dbl_pars_str[ idx - dblLastAlgParMILP ] );
+ if( ( idx >= dblLastAlgParMRS ) && ( idx < dblLastAlgParPERMON ) )
+  return( PERMON_dbl_pars_str[ idx - dblLastAlgParMRS ] );
 
- return( MILPSolver::dbl_par_idx2str( idx ) );
+ return( MILPRelaxationSolver::dbl_par_idx2str( idx ) );
  }
 
 /*--------------------------------------------------------------------------*/

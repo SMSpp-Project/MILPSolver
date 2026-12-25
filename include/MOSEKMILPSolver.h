@@ -191,7 +191,7 @@ class MOSEKMILPSolver : public MILPRelaxationSolver {
  /// enum for double parameters
  enum dbl_par_type_MOSEKS {
   /// first MOSEK double parameter
-  dblFirstMOSEKPar = dblLastAlgParMILP ,
+  dblFirstMOSEKPar = dblLastAlgParMRS ,
   /// first allowed new double parameter for derived classes
   dblLastAlgParMOSEKS = dblFirstMOSEKPar + MOSEK_NUM_DBL_PARS
   };

@@ -81,6 +81,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stopped solve, `intRelaxIntVars` 2, `intCutSepPar` and a rounding better
   than the bound of the node
 
+- `MILPRelaxationSolver::intRoundRelaxation` 2: if the rounding of a kOK
+  solve is not a true solution, `compute()` runs the feasibility pump of
+  Fischetti, Glover and Lodi with the objective of Achterberg and
+  Berthold on the relaxation of the node, the costs written in the solver
+  only, with no `Modification`; the distance is that of the integer
+  variables at a bound of the node in the rounding (an integer variable
+  rounded strictly within its bounds is rounded anew at each iteration),
+  the costs are `(1 - alpha)` times those of the distance plus `alpha`
+  times those of the `Objective` scaled to them, `alpha` starting at the
+  new `dblPumpAlpha` (default 1) and multiplied by `dblPumpAlphaDecay`
+  (default 0.9) at each iteration, a rounding that repeats the previous
+  one moves its `intPumpPerturb` (default 10) components farthest from
+  the solution, one that repeats an older one restarts from a random
+  perturbation of fixed seed, and the pump ends at the first rounding that
+  is a true solution, checked as by the rounding, or after `intPumpIter`
+  (default 50) iterations. It runs at the root, or with `intPumpFreq` k at
+  the nodes whose depth is a multiple of k, the depth being carried by the
+  `MILPRelaxationChange` of `branch()` and by the undo that `apply()`
+  gives of it (`MILPRelaxationChange::get_depth()`); afterwards the costs,
+  the cutoffs and the `State` of the back-end are given back and the
+  relaxation is solved again, so that the bound, the solution, the duals
+  and the `State` of the node are those of the relaxation. The pump runs
+  if the back-end can write the costs in the solver only, by the new
+  virtual `MILPSolver::can_write_obj_coefs()` / `write_obj_coefs()`
+  (`CPXMILPSolver`, `GRBMILPSolver`, `HiGHSMILPSolver` and
+  `SCIPMILPSolver`, through their `set_linear_objective()`), and if the
+  `Objective` is linear; otherwise 2 is taken as 1, which the log says
+  once. `test_rounding` checks it on a minimization and a maximization
+  whose rounding is infeasible and which the pump solves, the bound of the
+  node after the pump being that of the relaxation
+  (`LPCfg-round-pump.txt`, four new rows of `MILPPar-round.txt`)
+
 - `MILPSolver::compute()` uses the estimate of `set_value_estimate()`, of
   which `MILPSolver::set_value_estimate()` keeps only the end that the
   optimum is not worse than (the upper one when minimizing, the lower one
@@ -365,6 +397,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Block::variable_ops_taken_whole()`], which `test_variable_op` checks
 
 ### Changed
+
+- the double parameters of each back-end of `MILPSolver` come after those
+  of `MILPRelaxationSolver` (`dblLastAlgParMRS`), which has
+  `dblPumpAlpha` and `dblPumpAlphaDecay`, as the int ones already did
+  (`intLastAlgParMRS`): their names are the same, their indices grow by
+  2; `intRoundRelaxation` rejects a value other than 0, 1 and 2 with
+  `std::invalid_argument`
 
 - the documentation of `GRBMILPSolver` says that with the default
   `Method` and `Threads` Gurobi usually solves an LP by its
@@ -1215,9 +1254,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   continuous relaxation, with status `kOK` in `ClarabelMILPSolver`,
   `DAQPMILPSolver`, `OSQPMILPSolver`, `PIQPMILPSolver`, `ProxQPMILPSolver`
   and `QPOASESMILPSolver`, and `HPIPMMILPSolver`, `QPMADMILPSolver`,
-  `QuadProgMILPSolver` and `PIPSMILPSolver` crashed in the engine; also, the locks of the Solver
-  and of the Block are given back when the load throws; `test_qp` checks
-  both the second refusal and the relaxed problem taken afterwards
+  `QuadProgMILPSolver` and `PIPSMILPSolver` crashed in the engine; also,
+  the locks of the Solver and of the Block are given back when the load
+  throws; `test_qp` checks both the second refusal and the relaxed problem
+  taken afterwards
+
 - the makefiles build `FASTQPAMILPSolver`: a second definition of
   `MILPSOBJ` and `MILPSH`, left by a merge, left it out of the makefile
   build

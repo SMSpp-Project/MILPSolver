@@ -201,7 +201,7 @@ class QPOASESMILPSolver : public MILPRelaxationSolver
   * dblFAccSol. */
  enum dbl_par_type_QPOASES {
   /// two sides closer than this are an equality (boundTolerance)
-  dblQPOASESBoundTol = dblLastAlgParMILP ,
+  dblQPOASESBoundTol = dblLastAlgParMRS ,
   /// relative regularization of H (epsRegularisation)
   dblQPOASESEpsReg ,
   /// initial value of the far bounds of the homotopy (initialFarBounds)
@@ -308,8 +308,8 @@ class QPOASESMILPSolver : public MILPRelaxationSolver
   }
 
  [[nodiscard]] idx_type get_num_dbl_par( void ) const override {
-  return( MILPSolver::get_num_dbl_par()
-	  + dblLastAlgParQPOASES - dblLastAlgParMILP );
+  return( MILPRelaxationSolver::get_num_dbl_par()
+	  + dblLastAlgParQPOASES - dblLastAlgParMRS );
   }
 
  [[nodiscard]] int get_dflt_int_par( idx_type par ) const override;

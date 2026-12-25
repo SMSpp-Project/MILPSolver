@@ -419,7 +419,7 @@ class FASTQPAMILPSolver : public MILPRelaxationSolver
    * gradient is at most this; the default 1e-5 is the one of section 3.2 of
    * the paper. At a leaf the tolerance is also at most dblFAccSol, the
    * gradient of the dual being the slack of the rows. */
-  dblFQOptTol = dblLastAlgParMILP ,
+  dblFQOptTol = dblLastAlgParMRS ,
   /// tolerance of the dual of the leaf solved again at the end
   /**< The default is 1e-9 [see intFQPostSolve]. */
   dblFQPostOptTol ,
@@ -631,8 +631,8 @@ class FASTQPAMILPSolver : public MILPRelaxationSolver
   }
 
  [[nodiscard]] idx_type get_num_dbl_par( void ) const override {
-  return( MILPSolver::get_num_dbl_par() + dblLastAlgParFQ -
-	   dblLastAlgParMILP );
+  return( MILPRelaxationSolver::get_num_dbl_par() + dblLastAlgParFQ -
+	   dblLastAlgParMRS );
   }
 
  [[nodiscard]] int get_dflt_int_par( idx_type par ) const override;

@@ -187,7 +187,7 @@ class DAQPMILPSolver : public MILPRelaxationSolver
   * primal feasibility is the standard dblFAccSol. */
  enum dbl_par_type_DAQP {
   /// tolerance on the dual feasibility, i.e., on the sign of multipliers
-  dblDAQPDualTol = dblLastAlgParMILP ,
+  dblDAQPDualTol = dblLastAlgParMRS ,
   /// value below which a number is taken as zero
   dblDAQPZeroTol ,
   /// tolerance on the pivots of the updates of the factorization
@@ -343,8 +343,8 @@ class DAQPMILPSolver : public MILPRelaxationSolver
   }
 
  [[nodiscard]] idx_type get_num_dbl_par( void ) const override {
-  return( MILPSolver::get_num_dbl_par()
-	  + dblLastAlgParDAQP - dblLastAlgParMILP );
+  return( MILPRelaxationSolver::get_num_dbl_par()
+	  + dblLastAlgParDAQP - dblLastAlgParMRS );
   }
 
  [[nodiscard]] int get_dflt_int_par( idx_type par ) const override;

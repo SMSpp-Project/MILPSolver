@@ -156,7 +156,7 @@ class CPXMILPSolver : public MILPRelaxationSolver {
  /// enum for double parameters
  enum dbl_par_type_CPXS {
   /// first CPLEX double parameter
-  dblFirstCPLEXPar = dblLastAlgParMILP,
+  dblFirstCPLEXPar = dblLastAlgParMRS,
   /// first allowed new double parameter for derived classes
   dblLastAlgParCPXS = dblFirstCPLEXPar + CPX_NUM_DBL_PARS
   };
@@ -710,6 +710,10 @@ class CPXMILPSolver : public MILPRelaxationSolver {
  bool write_col_bounds( const ColVariable & var ) override;
 
  bool can_write_col_bounds( void ) override { return( true ); }
+
+ /// the costs are written in the solver by CPXchgobj() [see
+ /// set_linear_objective()]
+ bool can_write_obj_coefs( void ) override { return( true ); }
 
  /// adds the whole column of each of the given Variable in one operation
  /** The columns are added by one CPXnewcols() with their costs [see
