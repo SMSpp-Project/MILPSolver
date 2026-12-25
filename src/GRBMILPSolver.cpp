@@ -364,14 +364,27 @@ bool GRBMILPSolver::move_to_new_env( double limit )
 
 int GRBMILPSolver::optimize_model( long & iter )
 {
- double limit = GRB_INFINITY;
+ // the TimeLimit of the model is dblMaxTime, the limit of the whole
+ // compute(): each solve is given what is left of it [see
+ // MILPSolver::time_left()], and the model gets its own back after (in the
+ // environment where the solve has left it)
+ double own = GRB_INFINITY;
  GRBgetdblparam( GRBgetenv( updated_model() ) , GRB_DBL_PAR_TIMELIMIT ,
-                 & limit );
+                 & own );
+ const double limit = ( own < GRB_INFINITY ) ? time_left( own ) : own;
+ if( limit < own )
+  GRBsetdblparam( GRBgetenv( model ) , GRB_DBL_PAR_TIMELIMIT , limit );
+ const auto done = [ & ]( int status ) {
+  if( limit < own )
+   GRBsetdblparam( GRBgetenv( model ) , GRB_DBL_PAR_TIMELIMIT , own );
+  return( status );
+  };
+
  const auto start = std::chrono::steady_clock::now();
  int status = timed( ePhaseSolve , [ & ] {
   return( optimize( model , iter ) ); } );
  if( ! is_license_refusal( status ) )
-  return( status );
+  return( done( status ) );
 
  // the time the first solve has left, within which the new environment is
  // started and the model optimized once more (under a TimeLimit lowered to
@@ -380,7 +393,7 @@ int GRBMILPSolver::optimize_model( long & iter )
   std::chrono::steady_clock::now() - start;
  const double left = limit - elapsed.count();
  if( ( left <= 0 ) || ( ! move_to_new_env( left ) ) )
-  return( status );
+  return( done( status ) );
 
  std::cerr << "GRBMILPSolver::compute: warning: the license service "
               "kept refusing the session [GUROBI error " << status
@@ -389,13 +402,13 @@ int GRBMILPSolver::optimize_model( long & iter )
   std::chrono::steady_clock::now() - start;
  const double rest = limit - moved.count();
  if( rest <= 0 )
-  return( status );
- const bool lowered = rest < limit;
+  return( done( status ) );
+ const bool lowered = rest < own;
  if( lowered )
   GRBsetdblparam( GRBgetenv( model ) , GRB_DBL_PAR_TIMELIMIT , rest );
  status = timed( ePhaseSolve , [ & ] { return( optimize( model , iter ) ); } );
  if( lowered )
-  GRBsetdblparam( GRBgetenv( model ) , GRB_DBL_PAR_TIMELIMIT , limit );
+  GRBsetdblparam( GRBgetenv( model ) , GRB_DBL_PAR_TIMELIMIT , own );
 
  return( status );
 

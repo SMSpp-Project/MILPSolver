@@ -322,7 +322,9 @@ int QPOASESMILPSolver::solve_from_scratch( bool guess )
 				    std::max( 10 , ( d_n + d_nc ) / 2 ) )
                         : max_nwsr();
  qpOASES::int_t done = nwsr;
- qpOASES::real_t time = d_max_time;
+ // what is left of dblMaxTime, the limit of the whole compute() [see
+ // MILPSolver::time_left()]
+ qpOASES::real_t time = time_left( d_max_time );
  const bool timed = d_max_time < Inf< double >();
 
  // qpOASES solves the problem within init()
@@ -355,7 +357,9 @@ int QPOASESMILPSolver::hot_start( void )
 
  const int nwsr = max_nwsr();
  qpOASES::int_t done = nwsr;
- qpOASES::real_t time = d_max_time;
+ // what is left of dblMaxTime, the limit of the whole compute() [see
+ // MILPSolver::time_left()]
+ qpOASES::real_t time = time_left( d_max_time );
  const bool timed = d_max_time < Inf< double >();
  qpOASES::returnValue ret;
 

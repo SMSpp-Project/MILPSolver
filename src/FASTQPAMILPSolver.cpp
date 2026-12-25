@@ -1512,7 +1512,9 @@ int FASTQPAMILPSolver::prepare_search(
 
  f_has_sol = false;
  f_timed_out = false;
- f_t_end = steady_seconds() + f_max_time;
+ // what is left of dblMaxTime, the limit of the whole compute() [see
+ // MILPSolver::time_left()]
+ f_t_end = steady_seconds() + time_left( f_max_time );
  f_UB = Inf< double >();
  f_LB = -Inf< double >();
  f_nodes = f_qp_it = f_root_it = f_prox_it = 0;

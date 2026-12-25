@@ -1234,6 +1234,14 @@ class MILPSolver : public CDASolver
   * get_num_estimate_limits() and get_num_estimate_retries()]. The other
   * end is neither read nor kept [see set_value_estimate()].
   *
+  * dblMaxTime is the limit of the whole compute(), not of each solve of the
+  * back-end in it: the load of the problem, the Modification, the solve
+  * again without the estimate, the passes of the cut separation and every
+  * solve that a derived class runs within one guts_of_compute() (a solve
+  * from scratch after numerical troubles, the one of a certificate, the
+  * barrier after the simplex, ...) are counted in it, each solve being
+  * given what is left of it [see time_left()].
+  *
   * If the Block cannot be locked (or read_lock()-ed, when the solve does
   * not write in it), compute() returns kBlockLocked without solving, as
   * Solver::compute() prescribes, and no solution is available until the
@@ -2086,6 +2094,22 @@ class MILPSolver : public CDASolver
   }
 
 /*--------------------------------------------------------------------------*/
+ /// what is left of the time limit \p limit to the current compute()
+ /** Returns \p limit minus the seconds elapsed since the start of the
+  * current compute(), not below 0, and \p limit itself if it is not
+  * finite: a derived class gives it as the time limit of each solve of its
+  * back-end, so that dblMaxTime bounds the whole compute() [see compute()]
+  * however many solves it runs. */
+
+ double time_left( double limit ) const {
+  if( ! ( limit < Inf< double >() ) )
+   return( limit );
+  const std::chrono::duration< double > el =
+   std::chrono::steady_clock::now() - f_compute_start;
+  return( std::max( limit - el.count() , 0.0 ) );
+  }
+
+/*--------------------------------------------------------------------------*/
  /// scatter a LinearFunction into a CSR row of (index, value) buffers
  /** Iterate over the (variable, coefficient) pairs of \p lf and push,
   * into the back of \p out_ind / \p out_val, the (back-end column
@@ -2606,6 +2630,9 @@ class MILPSolver : public CDASolver
 
  /// the start of the current compute(), for Progress::time
  std::chrono::steady_clock::time_point f_progress_start;
+
+ /// the start of the current compute(), for dblMaxTime [see time_left()]
+ std::chrono::steady_clock::time_point f_compute_start;
 
  /// serializes the calls of progress() from the threads of the back-end
  std::mutex f_progress_mutex;

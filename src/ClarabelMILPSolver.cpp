@@ -476,8 +476,11 @@ int ClarabelMILPSolver::guts_of_compute( void )
  // a time limit of 0 is the smallest positive one
  ClarabelDefaultSettings_f64 settings = clarabel_defaults();
  settings.max_iter = d_max_iter;
+ // (what is left of dblMaxTime, the limit of the whole compute() [see
+ // MILPSolver::time_left()])
  settings.time_limit = ( d_max_time < Inf< double >() ) ?
-  std::max( d_max_time , std::numeric_limits< double >::min() ) :
+  std::max( time_left( d_max_time ) ,
+            std::numeric_limits< double >::min() ) :
   Inf< double >();
  settings.verbose = ( log_verbosity > 0 );
  settings.tol_gap_abs = d_tol_gap_abs;

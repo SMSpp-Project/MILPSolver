@@ -412,8 +412,11 @@ int OSQPMILPSolver::guts_of_compute( void )
  // is the largest one that OSQP can count to
  d_settings.max_iter = ( d_max_iter < Inf< int >() ) ? d_max_iter
                        : std::numeric_limits< int >::max() - 1;
+ // (what is left of dblMaxTime, the limit of the whole compute() [see
+ // MILPSolver::time_left()])
  d_settings.time_limit = ( d_max_time < Inf< double >() ) ?
-  std::max( d_max_time , std::numeric_limits< double >::min() ) :
+  std::max( time_left( d_max_time ) ,
+            std::numeric_limits< double >::min() ) :
   OSQP_dflt.time_limit;
  d_settings.verbose = ( log_verbosity > 0 );
 

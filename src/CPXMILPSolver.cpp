@@ -797,7 +797,8 @@ int CPXMILPSolver::optimize_ipm_fallback( bool is_qp )
  int method = CPX_ALG_AUTOMATIC;
  CPXgetintparam( env , mpar , & method );
  if( ( ipm_fallback <= 0 ) || ( method == CPX_ALG_BARRIER ) )
-  return( is_qp ? CPXqpopt( env , lp ) : CPXlpopt( env , lp ) );
+  return( within_time( [ & ] {
+   return( is_qp ? CPXqpopt( env , lp ) : CPXlpopt( env , lp ) ); } ) );
 
  // the simplex stops at the smaller of the two limits, and only if it is
  // that of intIPMFallback the barrier takes over
@@ -807,7 +808,8 @@ int CPXMILPSolver::optimize_ipm_fallback( bool is_qp )
  if( own )
   CPXsetlongparam( env , CPXPARAM_Simplex_Limits_Iterations , ipm_fallback );
 
- int status = is_qp ? CPXqpopt( env , lp ) : CPXlpopt( env , lp );
+ int status = within_time( [ & ] {
+  return( is_qp ? CPXqpopt( env , lp ) : CPXlpopt( env , lp ) ); } );
 
  if( own )
   CPXsetlongparam( env , CPXPARAM_Simplex_Limits_Iterations , limit );
@@ -816,7 +818,8 @@ int CPXMILPSolver::optimize_ipm_fallback( bool is_qp )
      ( CPXgetstat( env , lp ) != CPX_STAT_ABORT_IT_LIM ) )
   return( status );
 
- return( CPXbaropt( env , lp ) );
+ // the barrier gets what the simplex has left
+ return( within_time( [ this ] { return( CPXbaropt( env , lp ) ); } ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -824,7 +827,7 @@ int CPXMILPSolver::optimize_ipm_fallback( bool is_qp )
 int CPXMILPSolver::solve_or_one_thread(
                                const std::function< int( void ) > & solve )
 {
- const int status = solve();
+ const int status = within_time( solve );
  if( status != CPXERR_THREAD_FAILED )
   return( status );
 
@@ -834,11 +837,29 @@ int CPXMILPSolver::solve_or_one_thread(
      CPXsetintparam( env , CPXPARAM_Threads , 1 ) )
   return( status );
 
- const int status1 = solve();
+ const int status1 = within_time( solve );
  CPXsetintparam( env , CPXPARAM_Threads , threads );
  return( status1 );
 
  }  // end( CPXMILPSolver::solve_or_one_thread )
+
+/*--------------------------------------------------------------------------*/
+
+int CPXMILPSolver::within_time( const std::function< int( void ) > & solve )
+{
+ double own = CPX_INFBOUND;
+ CPXgetdblparam( env , CPXPARAM_TimeLimit , & own );
+ const double limit = ( own < CPX_INFBOUND ) ? time_left( own ) : own;
+ if( limit < own )
+  CPXsetdblparam( env , CPXPARAM_TimeLimit , limit );
+
+ const int status = solve();
+
+ if( limit < own )
+  CPXsetdblparam( env , CPXPARAM_TimeLimit , own );
+ return( status );
+
+ }  // end( CPXMILPSolver::within_time )
 
 /*--------------------------------------------------------------------------*/
 

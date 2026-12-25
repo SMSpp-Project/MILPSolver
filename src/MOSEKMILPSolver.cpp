@@ -615,10 +615,22 @@ int MOSEKMILPSolver::guts_of_compute( void )
   MSK_putintparam( task , MSK_IPAR_NUM_THREADS , 1 );
   }
 
+ // MSK_DPAR_OPTIMIZER_MAX_TIME is dblMaxTime (none if negative), the limit
+ // of the whole compute(): each optimization is given what is left of it
+ // [see MILPSolver::time_left()], the parameter getting its value back
+ // after
  MSKrescodee trm = MSK_RES_OK;
  const auto optimize = [ & ] {
+  double own = -1;
+  MSK_getdouparam( task , MSK_DPAR_OPTIMIZER_MAX_TIME , & own );
+  const bool lower = ( own >= 0 ) && ( time_left( own ) < own );
+  if( lower )
+   MSK_putdouparam( task , MSK_DPAR_OPTIMIZER_MAX_TIME , time_left( own ) );
   PhaseTimer timer( *this , ePhaseSolve );
-  return( MSK_optimizetrm( task , & trm ) );
+  const auto res = MSK_optimizetrm( task , & trm );
+  if( lower )
+   MSK_putdouparam( task , MSK_DPAR_OPTIMIZER_MAX_TIME , own );
+  return( res );
   };
  MSKrescodee r = optimize();
 

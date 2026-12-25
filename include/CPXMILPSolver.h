@@ -1204,6 +1204,14 @@ class CPXMILPSolver : public MILPRelaxationSolver {
 
  int solve_or_one_thread( const std::function< int( void ) > & solve );
 
+ /// runs an optimizer of CPLEX within what is left of dblMaxTime
+ /** Calls \p solve, which runs an optimizer of CPLEX and returns its error
+  * code, with CPXPARAM_TimeLimit (dblMaxTime, the limit of the whole
+  * compute()) lowered to what is left of it [see MILPSolver::time_left()],
+  * and gives the parameter back afterwards; returns what \p solve does. */
+
+ int within_time( const std::function< int( void ) > & solve );
+
  /// appends to the kept basis, if any, k rows and the given columns
  /** A row is basic, a column is at its lower bound, or at its upper one if
   * it has none, or free and nonbasic if it has neither; \p lb and \p ub

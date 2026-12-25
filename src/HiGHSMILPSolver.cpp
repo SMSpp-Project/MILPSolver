@@ -604,8 +604,27 @@ static int scheduler_threads( HighsInt threads )
 
 int HiGHSMILPSolver::run_highs( void )
 {
+ // time_limit is dblMaxTime, the limit of the whole compute(): each run is
+ // given what is left of it [see MILPSolver::time_left()], and the option
+ // gets its value back after, also if the run throws
  const auto run = [ this ] {
-  return( timed( ePhaseSolve , [ this ] { return( Highs_run( highs ) ); } ) );
+  double own = Inf< double >();
+  Highs_getDoubleOptionValue( highs , "time_limit" , & own );
+  const double limit = time_left( own );
+  if( limit < own )
+   Highs_setDoubleOptionValue( highs , "time_limit" , limit );
+  HighsInt st;
+  try {
+   st = timed( ePhaseSolve , [ this ] { return( Highs_run( highs ) ); } );
+   }
+  catch( ... ) {
+   if( limit < own )
+    Highs_setDoubleOptionValue( highs , "time_limit" , own );
+   throw;
+   }
+  if( limit < own )
+   Highs_setDoubleOptionValue( highs , "time_limit" , own );
+  return( st );
   };
 
  HighsInt threads;

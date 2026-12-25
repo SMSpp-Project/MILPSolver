@@ -621,11 +621,13 @@ int DAQPMILPSolver::guts_of_compute( void )
 
   // DAQP keeps its own iteration limit if none is set, and has no time
   // limit if its own is 0, so that a time limit of 0 is the smallest
-  // positive one
+  // positive one; the solve has what is left of dblMaxTime, the limit of
+  // the whole compute() [see MILPSolver::time_left()]
   d_settings.iter_limit = ( d_max_iter < Inf< int >() ) ?
    d_max_iter : DAQP_DEFAULT_ITER_LIMIT;
   d_settings.time_limit = ( d_max_time < Inf< double >() ) ?
-   std::max( d_max_time , std::numeric_limits< double >::min() ) : 0;
+   std::max( time_left( d_max_time ) ,
+             std::numeric_limits< double >::min() ) : 0;
 
   d_res = DAQPResult{};
   d_res.x = d_x.data();

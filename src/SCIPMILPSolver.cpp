@@ -632,7 +632,20 @@ int SCIPMILPSolver::guts_of_compute( void )
  // what free_workspace() kept is the solution of the previous solve
  f_kept.valid = false;
 
+ // limits/time is dblMaxTime, the limit of the whole compute(): the solve
+ // is given what is left of it [see MILPSolver::time_left()], the parameter
+ // getting its value back after
+ SCIP_Real own = 0;
+ SCIP_CALL_ABORT( SCIPgetRealParam( scip , "limits/time" , & own ) );
+ const bool lower = ( own < SCIPparamGetRealMax(
+                              SCIPgetParam( scip , "limits/time" ) ) ) &&
+                    ( time_left( own ) < own );
+ if( lower )
+  SCIP_CALL_ABORT( SCIPsetRealParam( scip , "limits/time" ,
+                                     time_left( own ) ) );
  auto st = timed( ePhaseSolve , [ this ] { return( SCIPsolve( scip ) ); } );
+ if( lower )
+  SCIP_CALL_ABORT( SCIPsetRealParam( scip , "limits/time" , own ) );
 
  // an exception of a callback, kept there, is thrown again here; the
  // interrupted solve is not to be resumed by the next one

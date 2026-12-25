@@ -706,6 +706,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `dblMaxTime` is the limit of the whole `compute()`, and no longer of each
+  solve of the back-end in it: `GRBMILPSolver` gave the whole `TimeLimit`
+  to every solve of one `guts_of_compute()` (the one that tells infeasible
+  from unbounded with `DualReductions` 0, the one from scratch, the one of
+  the certificate, the barrier after the simplex, ...), so that the master
+  problem of a `BundleSolver`, 4 solves of which ran in one call, took
+  1382 s with 927 s left. The time counts from the start of `compute()`,
+  and the new protected `MILPSolver::time_left()` gives each solve what is
+  left of it: so do `GRBMILPSolver::optimize_model()`, the new
+  `CPXMILPSolver::within_time()` around every optimizer of CPLEX, the runs
+  of HiGHS, the solve of SCIP, the optimizations of MOSEK and the solves
+  of DAQP, OSQP, Clarabel, qpOASES and FASTQPA, which also count the load
+  of the problem and the solves of `compute()` itself (again without the
+  estimate, the passes of the cut separation)
+
 - `MILPRelaxationSolver` reads the `Block` under its read lock wherever it
   does after `MILPSolver::compute()` has given back its own: the
   integrality of the variables and, for `intRoundRelaxation`, their bounds,
