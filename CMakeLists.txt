@@ -521,6 +521,37 @@ if (MILPSolver_USE_PERMON)
     target_link_libraries(${_bk} PUBLIC PERMON::PERMON)
 endif ()
 
+# ----- Backends built ------------------------------------------------------ #
+# An option MILPSolver_USE_<X> stays ON in the cache when its library is not
+# found, so that a later run finds the library once it is installed, and
+# only here it is turned OFF. What is built is in the property
+# MILPSolver_BACKENDS of the library, which the package exports: a module
+# or a test reads it with
+#   $<IN_LIST:GUROBI,$<TARGET_PROPERTY:SMS++::MILPSolver,MILPSolver_BACKENDS>>
+# which is evaluated at generation, hence also from a module that the
+# umbrella configures before this one; the directories that the umbrella
+# adds after this one also see the options as they are here.
+set(_backends CPLEX SCIP GUROBI HiGHS PIPS DAQP qpOASES Clarabel MOSEK
+        ProxQP PIQP OSQP qpmad quadprog HPIPM PERMON)
+set(_built "")
+foreach (backend IN LISTS _backends)
+    if (MILPSolver_USE_${backend})
+        list(APPEND _built ${backend})
+    elseif ($CACHE{MILPSolver_USE_${backend}})
+        message(STATUS "MILPSolver: ${backend} not found, "
+                "MILPSolver_USE_${backend} is OFF in this build")
+    endif ()
+    if (hasParent)
+        set(MILPSolver_USE_${backend} ${MILPSolver_USE_${backend}}
+                PARENT_SCOPE)
+    endif ()
+endforeach ()
+set_target_properties(${modName} PROPERTIES
+        MILPSolver_BACKENDS "${_built}"
+        EXPORT_PROPERTIES MILPSolver_BACKENDS)
+message(STATUS "MILPSolver: backends built: ${_built}")
+unset(_built)
+
 # This alias is defined so that executables in this same project can use
 # the library with this notation.
 add_library(${modNamespace}::${modName} ALIAS ${modName})
@@ -573,8 +604,7 @@ if (SMSpp_BUILD_MODULE)
     # the interface takes the header and the names of a backend only if it
     # is there [see the #if in src/MILPSolver.cppm], and in the library: a
     # plugin is reached by the factory, or by its header and its target
-    foreach (backend CPLEX SCIP GUROBI HiGHS PIPS DAQP qpOASES Clarabel MOSEK
-             ProxQP PIQP OSQP qpmad quadprog HPIPM PERMON)
+    foreach (backend IN LISTS _backends)
         if (MILPSolver_USE_${backend} AND NOT BUILD_SHARED_LIBS)
             target_compile_definitions(${modName}_module PRIVATE
                     MILPSolver_MODULE_${backend})

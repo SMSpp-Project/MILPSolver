@@ -648,6 +648,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The state of the backends seen out of `MILPSolver` is the one built: an
+  option `MILPSolver_USE_<X>` stays ON in the cache when its library is
+  not found (so that a later run finds it once installed), and a module
+  of the umbrella reading it took the backend for built. The property
+  `MILPSolver_BACKENDS` of the target, exported with the package, lists
+  the backends built, for a generator expression that holds also in a
+  module configured before `MILPSolver`; the directories added after it
+  see the options turned OFF, and the configuration prints the backends
+  built
+
 - `MILPSolver` refuses [see `refuse()`] a problem with a Variable that is
   not a column in a quadratic row (`read_quad_row()`), off the diagonal of
   a quadratic Objective (`scan_objective()`) or in a `ConeConstraint`

@@ -405,6 +405,13 @@ Moreover, you can use the following configuration options:
 At least one of the backends must be enabled at build time for the
 library to be able to actually solve problems.
 
+An option `MILPSolver_USE_<X>` stays ON in the cache when the library of
+the backend is not found, so that a later run builds the backend once the
+library is installed; what is built is listed by the property
+`MILPSolver_BACKENDS` of the target `SMS++::MILPSolver` (e.g., `GUROBI`,
+`HiGHS`), which a module reads with the generator expression
+`$<IN_LIST:GUROBI,$<TARGET_PROPERTY:SMS++::MILPSolver,MILPSolver_BACKENDS>>`.
+
 Optionally, install the library in the system with:
 
 ```sh
