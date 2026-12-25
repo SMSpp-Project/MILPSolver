@@ -58,8 +58,10 @@
  * also asked with get_true_solution() of a Block that the Solver owns, which
  * it has to leave owned, and of one that another entity of the same thread
  * owns, which has to make it throw std::runtime_error and be left to that
- * entity. The test is skipped
- * (exit status 77) if no Solver is in the factory.
+ * entity. Once per Solver, branch() is asked while another thread has
+ * lock()-ed the Block: it has to wait for the Block to be given back, since
+ * it reads the bounds of the variables in the Block under its read lock.
+ * The test is skipped (exit status 77) if no Solver is in the factory.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -71,10 +73,14 @@
 /*--------------------------------------------------------------------------*/
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <functional>
 #include <iostream>
+#include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "AbstractBlock.h"
@@ -330,6 +336,7 @@ int main( void )
  std::cout.precision( 12 );
  int failures = 0;
  bool any = false;
+ std::set< std::string > waited;  // the Solver that have waited for a lock
  for( const auto & cs : cases() ) {
   auto bsc = dynamic_cast< BlockSolverConfig * >(
 				  Configuration::deserialize( cs.config ) );
@@ -442,8 +449,34 @@ int main( void )
      ok = ok && ( ! std::isfinite( tv ) );
     ok = ok && ( has == expect );
 
-    // the rounding does not solve the node
+    // the rounding does not solve the node; once per Solver, branch() is
+    // asked while another thread holds the Block, and has to wait for it
+    const bool wait = waited.insert( slv->classname() ).second;
+    std::atomic< bool > locked{ false } , released{ false };
+    std::thread owner;
+    if( wait ) {
+     owner = std::thread( [ & ] {
+      int mine = 0;
+      if( block->lock( & mine ) ) {
+       locked = true;
+       std::this_thread::sleep_for( std::chrono::milliseconds( 200 ) );
+       released = true;
+       block->unlock( & mine );
+       }
+      else
+       locked = released = true;
+      } );
+     while( ! locked )
+      std::this_thread::yield();
+     }
     auto ch = s->branch();
+    if( wait ) {
+     const bool after = released;
+     owner.join();
+     std::cout << ( after ? ", waited for the Block" :
+		    ", did not wait for the Block" );
+     ok = ok && after;
+     }
     std::cout << ", " << ch.size() << " children";
     ok = ok && ( ch.size() == 2 );
     for( auto c : ch )

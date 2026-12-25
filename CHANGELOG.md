@@ -654,6 +654,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `MILPRelaxationSolver` reads the `Block` under its read lock wherever it
+  does after `MILPSolver::compute()` has given back its own: the
+  integrality of the variables and, for `intRoundRelaxation`, their bounds,
+  the `Objective` and the rows when the solution is first read
+  (`has_true_var_solution()`, `get_true_lb()`, `get_true_ub()`,
+  `get_true_var_solution()`, `get_true_solution()`, `branch()`), the bounds
+  and the paths of the variables in `branch()` (strong branching included),
+  and the variable, its bounds and its `Constraint` when `apply()` writes a
+  bound in the solver; before, another thread could change the `Block`
+  meanwhile. `test_rounding` checks that `branch()` waits for a `Block`
+  that another thread has `lock()`-ed
+
 - `MILPRelaxationSolver::compute()` takes the sense of the objective from
   the problem that `MILPSolver::compute()` has just solved, read from the
   `Block` under its lock, instead of reading it from the `Block` after the

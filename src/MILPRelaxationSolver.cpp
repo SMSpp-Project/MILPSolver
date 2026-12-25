@@ -314,6 +314,13 @@ bool MILPRelaxationSolver::apply_in_solver( Change * chg , bool doUndo ,
  if( ( type != AbstractChange::eUnfixX ) && ac->get_data().empty() )
   return( false );
 
+ // the variable, its bounds and its Constraint are read from the Block
+ // under its read lock, given back before AbstractChange::apply() (which
+ // locks it in turn) if the Change is left to the Block
+ BlockLock lck( f_Block , f_id , true );
+ if( ! lck )
+  return( false );
+
  // a variable fixed in the Block is left to the Block
  const AbstractPath & path = ac->get_paths()[ 0 ];
  const auto var = path.get_element< ColVariable >( f_Block );
@@ -516,6 +523,14 @@ void MILPRelaxationSolver::read_solution( void )
   return;
  f_value = get_var_value();
 
+ // the integrality of the variables, and for the rounding their bounds,
+ // the Objective and the rows, are read from the Block under its read lock,
+ // as MILPSolver::compute() has given back its own
+ BlockLock lck( f_Block , f_id , true );
+ if( ! lck )
+  throw( std::runtime_error( "MILPRelaxationSolver::read_solution: unable "
+			     "to read_lock the Block" ) );
+
  v_int_col.clear();
  v_int_var.clear();
  const int n = std::min( get_numcols() , int( f_x.size() ) );
@@ -701,6 +716,10 @@ double MILPRelaxationSolver::fixed_fraction( void ) const
 {
  if( v_int_var.empty() )
   return( 0 );
+ BlockLock lck( f_Block , f_id , true );  // the bounds are in the Block
+ if( ! lck )
+  throw( std::runtime_error( "MILPRelaxationSolver::fixed_fraction: "
+			     "unable to read_lock the Block" ) );
  std::size_t k = 0;
  std::array< bool , 2 > con;
  for( auto var : v_int_var ) {
@@ -742,6 +761,12 @@ std::array< Change * , 2 > MILPRelaxationSolver::children(
   throw( std::logic_error( _prfx + "column " + std::to_string( bc.id ) +
 			   " is not an integer one" ) );
  const auto & var = *v_int_var[ it - v_int_col.begin() ];
+
+ // the bounds of the variable, its Constraint and its path are read from
+ // the Block under its read lock
+ BlockLock lck( f_Block , f_id , true );
+ if( ! lck )
+  throw( std::runtime_error( _prfx + "unable to read_lock the Block" ) );
 
  std::array< bool , 2 > con;
  const auto bd = node_bounds( var , con );

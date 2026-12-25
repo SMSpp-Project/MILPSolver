@@ -404,6 +404,13 @@ class MILPRelaxationSolver : public MILPSolver , public RelaxationSolver ,
  /// reads the solution of the last compute(), if not read yet: f_x,
  /// f_value, v_int_col, v_int_var and f_integral, and with
  /// intRoundRelaxation its rounding [see round_solution()]
+ /** What it reads of the Block (the integrality of the variables, and for
+  * the rounding their bounds, the Objective and the rows) it reads under
+  * the read lock of the Block, unless the Solver owns it already; if the
+  * Block is lock()-ed by another entity of the same thread,
+  * std::runtime_error is thrown, as by get_true_solution(). The same holds
+  * for branch(), which reads the bounds and the paths of the variables,
+  * while apply() leaves to the Block a Change it cannot read it for. */
  void read_solution( void );
 
  /// rounds the solution f_x of the relaxation into a true one, if it can
