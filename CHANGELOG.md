@@ -646,6 +646,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   free: a solution violating a relaxed row failed the check, and
   `compute()` returned `kError` (`test_outside_vars`)
 
+- `MILPSolver::compute()` returns `kError`, with the reason on
+  `std::cerr`, when `guts_of_compute()` throws `std::system_error`, as
+  `std::thread` does when the back-end cannot create its threads: the
+  exception left `compute()` with the Solver and the Block still locked.
+  `HiGHSMILPSolver` runs HiGHS on one thread when the scheduler of HiGHS
+  cannot create its threads, which it tries before HiGHS does, or when
+  the scheduler throws all the same, giving `threads` back afterwards
+  (`run_highs()`): the first solve of a process at its limit of threads
+  threw `std::system_error` if no thread of the scheduler could be
+  created, and ended the process with `std::terminate()` if some could, as
+  in `batch-weight` (tests) under `ulimit -v`. `test_thread_limit` solves
+  its QP with `HiGHSMILPSolver` too. A failure of this kind in a thread of
+  the back-end other than the calling one cannot be caught, and
+  `std::terminate()` ends the process: so it does with `MOSEKMILPSolver`,
+  whose interior point method runs on the TBB, when a worker of the TBB
+  cannot create another one (`pthread_create has failed`)
+
+- `SCIPMILPSolver` returns `kError` when `SCIPsolve()` fails (say, out of
+  memory), whose return code went unread: the status and the solution of
+  the failed solve were read as those of a finished one
+
 - A relaxed `OneVarConstraint` is no longer a bound of the problem in any
   `:MILPSolver`: the bounds of its column are those of the `ColVariable`
   intersected with the ones of the other `OneVarConstraint` on it that are

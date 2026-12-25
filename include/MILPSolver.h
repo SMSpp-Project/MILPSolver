@@ -1239,6 +1239,14 @@ class MILPSolver : public CDASolver
   * Solver::compute() prescribes, and no solution is available until the
   * next compute().
   *
+  * A guts_of_compute() that throws std::system_error (say, the back-end
+  * could not create its threads, the process or its user being at its limit
+  * of threads or of address space) makes compute() return kError, with the
+  * reason on std::cerr, the locks given back. A failure of this kind in a
+  * thread of the back-end other than the calling one (as when a worker of
+  * the TBB that MOSEK uses cannot create another worker) cannot be caught
+  * here, and std::terminate() ends the process.
+  *
   * Derived classes should *not* override compute(); they should instead
   * override guts_of_compute(). */
 

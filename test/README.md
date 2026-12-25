@@ -246,12 +246,13 @@ Three testers for the `MILPSolver` module, each registered as a separate
   Solver that is not meant to handle a model has to refuse it with an
   exception or an error status rather than answer.
 
-- `test_thread_limit` verifies that `CPXMILPSolver` solves a small convex
-  QP, after each of a few changes of its objective, also with the limit on
-  the processes of the user (`RLIMIT_NPROC`) at 1, where CPLEX cannot
-  create its threads, with the value it gives with no limit, and that
-  `intMaxThread` keeps its value; it is built where the limit exists
-  (`UNIX`), and where it is not enforced (as for root) it says so.
+- `test_thread_limit` verifies that `CPXMILPSolver` and `HiGHSMILPSolver`
+  solve a small convex QP, after each of a few changes of its objective,
+  also with the limit on the processes of the user (`RLIMIT_NPROC`) at 1,
+  where the back-end cannot create its threads, with the value they give
+  with no limit, and that `intMaxThread` keeps its value; it is built where
+  the limit exists (`UNIX`), and where it is not enforced (as for root) it
+  says so.
 
 Run a tester directly (for instance `./test_dynamic seed [...]`, pass no
 argument to see its usage), or run a batch over a set of sizes and seeds.

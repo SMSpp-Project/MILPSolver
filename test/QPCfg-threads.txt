@@ -1,9 +1,9 @@
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
-# - - - - - - - - - - - - - QPCfg-threads-CPX.txt - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - QPCfg-threads.txt - - - - - - - - - - - - - - -
 #
-# ComputeConfig of the CPXMILPSolver of QPPar-threads.txt, with more than
-# one thread, which test_thread_limit.cpp checks are not lost when the
-# solve has to be run on one
+# ComputeConfig of the Solver of QPPar-threads.txt, with more than one
+# thread, which test_thread_limit.cpp checks are not lost when the solve has
+# to be run on one
 #
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -15,7 +15,7 @@ ComputeConfig # exact type of the ComputeConfig object
 1  # number of integer parameters
 
 # now all the integer parameters
-intMaxThread      4   # CPXPARAM_Threads
+intMaxThread      4   # the threads of the back-end
 
 0  # number of double parameters
 
@@ -46,5 +46,5 @@ intMaxThread      4   # CPXPARAM_Threads
 *  # [none]
 
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
-# - - - - - - - - - - - - END QPCfg-threads-CPX.txt - - - - - - - - - - - - -
+# - - - - - - - - - - - - - END QPCfg-threads.txt - - - - - - - - - - - - - -
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

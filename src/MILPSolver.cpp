@@ -57,6 +57,8 @@
 
 #include <functional>
 
+#include <system_error>
+
 #include "MILPSolver.h"
 
 /*--------------------------------------------------------------------------*/
@@ -2839,6 +2841,24 @@ int MILPSolver::compute( bool changedvars )
   f_progress_start = std::chrono::steady_clock::now();
   }
 
+ // a back-end that cannot get from the system the threads it asks for
+ // (std::system_error, as std::thread throws when pthread_create() fails
+ // with EAGAIN, the process or its user being at its limit of threads or of
+ // address space) has not solved the model: that is kError, as any other
+ // failure of the back-end, and not an exception that would leave this
+ // Solver and the Block locked
+ const auto guts = [ this ]() -> int {
+  try {
+   return( guts_of_compute() );
+   }
+  catch( const std::system_error & e ) {
+   std::cerr << "MILPSolver::compute: warning: the back-end failed with \""
+	     << e.what() << "\" [" << e.code() << "], the model was not "
+	     << "solved" << std::endl;
+   return( sol_status = kError );
+   }
+  };
+
  // a row with its lhs above its rhs needs no back-end to be infeasible
  // [see track_inverted_row()]; otherwise, the optimal basis of the last
  // solve answers first, if only bounds have changed since [see
@@ -2864,7 +2884,7 @@ int MILPSolver::compute( bool changedvars )
    const double limit = ( ( int_vars > 0 ) && ( relax_int_vars != 2 ) ) ?
     set_objective_limit_of( est_end ) :
     std::numeric_limits< double >::quiet_NaN();
-   sts = timed( ePhaseGuts , [ this ] { return( guts_of_compute() ); } );
+   sts = timed( ePhaseGuts , guts );
    if( ! std::isnan( limit ) ) {
     reset_objective_limit();
     ++f_num_est_limits;
@@ -2877,7 +2897,7 @@ int MILPSolver::compute( bool changedvars )
           ( ( sts == kOK ) && ( ( ! has_var_solution() ) ||
                                 worse( get_var_value() ) ) ) ) ) {
      ++f_num_est_retries;
-     sts = timed( ePhaseGuts , [ this ] { return( guts_of_compute() ); } );
+     sts = timed( ePhaseGuts , guts );
      }
     }
    ++f_num_solved;
@@ -2936,7 +2956,7 @@ int MILPSolver::compute( bool changedvars )
    timed( ePhaseModel , [ this ] { MILPSolver::process_modifications(); } );
 
    // re-solve with the augmented model
-   sts = timed( ePhaseGuts , [ this ] { return( guts_of_compute() ); } );
+   sts = timed( ePhaseGuts , guts );
    }
 
   if( log_verb >= 2 ) {

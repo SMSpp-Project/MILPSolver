@@ -24,6 +24,7 @@
 /*------------------------------ INCLUDES ----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
+#include <cstdlib>
 #include <cstring>
 #include <cmath>
 #include <utility>
@@ -33,6 +34,8 @@
 #include <numeric>
 #include <algorithm>
 #include <queue>
+#include <system_error>
+#include <thread>
 
 #include <LinearFunction.h>
 
@@ -571,22 +574,95 @@ std::array< double , 2 > HiGHSMILPSolver::get_problem_bounds(
 // different values of it, its scheduler is sized again whenever this happens.
 // Nobody else can be running on the scheduler of this thread, as its runs are
 // the ones of this thread.
+//
+// The scheduler creates its threads with std::thread at the first run, and
+// one that cannot be created (the process or its user at its limit of
+// threads or of address space, as on a machine under heavy load) throws
+// std::system_error: if it is the first, the exception leaves Highs_run()
+// with no scheduler left behind, but if some have been created before it
+// HiGHS cannot give them back and std::terminate() ends the process. So,
+// before a scheduler is created, as many threads as it needs are created and
+// given back here, and if they cannot be the run is made on one thread,
+// which needs none, as it is made again if the scheduler throws all the
+// same (as when other threads of the process or of the user have taken in
+// between what was left); "threads" is then given back, so that the next
+// run tries again with as many.
 
 static thread_local HighsInt highs_scheduler_threads = -1;  // -1 = not started
 
+// true if the threads of a scheduler of HiGHS with the given value of
+// "threads" can be created, the calling thread being the first of them
+
+static bool can_create_scheduler( HighsInt threads )
+{
+ if( threads == 0 )  // as initialize_scheduler() of HiGHS sizes it
+  threads = HighsInt( ( std::thread::hardware_concurrency() + 1 ) / 2 );
+
+ std::vector< std::thread > made;
+ made.reserve( threads );
+ std::mutex hold;  // all of them live together, as in the scheduler
+ bool ok = true;
+ {
+  std::lock_guard< std::mutex > held( hold );
+  try {
+   for( HighsInt i = 1 ; i < threads ; ++i )
+    made.emplace_back( [ & hold ] {
+			 // the memory of its own that a thread takes when
+			 // it first allocates, as those of the scheduler do
+			 void * volatile p = std::malloc( 1 );
+			 std::free( p );
+			 std::lock_guard< std::mutex > h( hold ); } );
+   }
+  catch( const std::system_error & ) {
+   ok = false;
+   }
+  }
+ for( auto & t : made )
+  t.join();
+
+ return( ok );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 int HiGHSMILPSolver::run_highs( void )
 {
+ const auto run = [ this ] {
+  return( timed( ePhaseSolve , [ this ] { return( Highs_run( highs ) ); } ) );
+  };
+
  HighsInt threads;
  Highs_getIntOptionValue( highs , "threads" , & threads );
 
- if( threads != highs_scheduler_threads ) {
-  if( highs_scheduler_threads >= 0 )
-   Highs_resetGlobalScheduler( 1 );
-  highs_scheduler_threads = threads;
+ bool one = ( threads != 1 ) && ( threads != highs_scheduler_threads ) &&
+            ( ! can_create_scheduler( threads ) );
+ HighsInt status;
+ for( ; ; ) {
+  if( one )
+   Highs_setIntOptionValue( highs , "threads" , 1 );
+  const HighsInt size = one ? 1 : threads;
+  if( size != highs_scheduler_threads ) {
+   if( highs_scheduler_threads >= 0 )
+    Highs_resetGlobalScheduler( 1 );
+   highs_scheduler_threads = size;
+   }
+
+  try {
+   status = run();
+   }
+  catch( const std::system_error & ) {
+   if( ( ! one ) && ( threads != 1 ) ) {
+    one = true;
+    continue;
+    }
+   Highs_setIntOptionValue( highs , "threads" , threads );
+   throw;  // no fewer threads to ask for [see MILPSolver::compute()]
+   }
+  break;
   }
 
- const HighsInt status = timed( ePhaseSolve , [ this ] {
-					  return( Highs_run( highs ) ); } );
+ if( one )
+  Highs_setIntOptionValue( highs , "threads" , threads );
 
  // the iterations of the run, of every algorithm it has used
  for( const char * info : { "simplex_iteration_count" ,

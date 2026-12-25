@@ -89,7 +89,8 @@ namespace SMSpp_di_unipi_it {
  *                   of no effect on an LP
  * - intMaxSol     = mip_max_improving_sols, which stops the search once that
  *                   many improving solutions have been found
- * - intMaxThread  = threads
+ * - intMaxThread  = threads; a run whose threads HiGHS cannot create is
+ *                   made on one thread [see run_highs()]
  * - intLogVerb    = output_flag
  * - dblMaxTime    = time_limit
  * - dblRelAcc     = mip_rel_gap
@@ -1233,6 +1234,11 @@ void add_mip_starts(
                       const std::vector< double > & value );
 
  /// calls Highs_run(), sizing again the scheduler of HiGHS if needed
+ /** A run whose scheduler cannot create its threads, which is tried before
+  * HiGHS creates them, is made on one thread, as one whose scheduler throws
+  * std::system_error all the same is made again, "threads" being given back
+  * afterwards. */
+
  int run_highs( void );
 
  /// keeps the solution and the basis of an optimal LP [see BasisCert]

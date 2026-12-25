@@ -2,26 +2,28 @@
 /*----------------------- File test_thread_limit.cpp -----------------------*/
 /*--------------------------------------------------------------------------*/
 /** @file
- * Checks that CPXMILPSolver solves a problem also when no thread can be
- * created, as it happens to a process on a machine under heavy load whose
- * user is at its limit of the threads: CPLEX then fails with
- * CPXERR_THREAD_FAILED, and the solve has to be run again on one thread
- * [see CPXMILPSolver::solve_or_one_thread()]. The QP is
+ * Checks that the Solver of QPPar-threads.txt (CPXMILPSolver and
+ * HiGHSMILPSolver) solve a problem also when no thread can be created, as
+ * it happens to a process on a machine under heavy load whose user is at
+ * its limit of the threads: CPLEX then fails with CPXERR_THREAD_FAILED, and
+ * the scheduler of HiGHS throws std::system_error, and the solve has to be
+ * run again on one thread [see CPXMILPSolver::solve_or_one_thread() and
+ * HiGHSMILPSolver::run_highs()]. The QP is
  *
  *     min   sum_i ( x_i^2 - 4 x_i )
  *     s.t.  x_0 + x_1 <= 3
  *           x_2 <= 10
  *
  * and it goes through a few changes of the linear coefficients; after each
- * of them it is solved twice, first with the limit on the processes of the
- * user (RLIMIT_NPROC, which counts the threads) lowered to 1, so that no
- * thread can be created, then with the limit given back. The first solve
- * of all comes under the limit, before CPLEX has any thread of its own.
- * Both solves have to be kOK with the same value, and intMaxThread has to
- * keep the value of QPCfg-threads-CPX.txt. Where the limit is not enforced
- * (say, for root) the solves under it are ordinary ones, and the test says
- * so. The test is skipped (exit status 77) if the build has no
- * CPXMILPSolver.
+ * of them every Solver solves it twice, first with the limit on the
+ * processes of the user (RLIMIT_NPROC, which counts the threads) lowered
+ * to 1, so that no thread can be created, then with the limit given back.
+ * The first solve of all comes under the limit, before the back-end has any
+ * thread of its own. Both solves have to be kOK with the same value, and
+ * intMaxThread has to keep the value of QPCfg-threads.txt. Where the limit
+ * is not enforced (say, for root) the solves under it are ordinary ones,
+ * and the test says so. The test is skipped (exit status 77) if the build
+ * has none of the Solver.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -34,7 +36,9 @@
 /*------------------------------ INCLUDES ----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
+#include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <functional>
 #include <iostream>
 #include <string>
@@ -67,7 +71,7 @@ using namespace SMSpp_di_unipi_it;
 
 static constexpr int N = 3;
 
-/// the threads that QPCfg-threads-CPX.txt gives to CPLEX
+/// the threads that QPCfg-threads.txt gives to the back-end
 
 static constexpr int Threads = 4;
 
@@ -154,13 +158,22 @@ int main( void )
  const std::string fn = "QPPar-threads.txt";
  auto bsc = dynamic_cast< BlockSolverConfig * >(
                                           Configuration::deserialize( fn ) );
- keep_available_Solvers( bsc , fn );
+ Block::Index there = 0;  // all those in the build are run, at least one
+ if( bsc )
+  for( Block::Index i = 0 ; i < bsc->num_ComputeConfig() ; ++i )
+   if( Solver::has_Solver( bsc->get_SolverName( i ) ) )
+    ++there;
+ keep_available_Solvers( bsc , fn , std::max( there , Block::Index( 1 ) ) );
+ std::vector< std::string > names;  // of the Solver, in their order
+ for( Block::Index i = 0 ; i < bsc->num_ComputeConfig() ; ++i )
+  names.push_back( bsc->get_SolverName( i ) );
 
  DQuadFunction * f;
  auto b = make_problem( f );
  bsc->apply( b );
  bsc->clear();  // kept, clear()-ed, for the final cleanup
- auto s = b->get_registered_solvers().front();
+ const std::vector< Solver * > solvers( b->get_registered_solvers().begin() ,
+				  b->get_registered_solvers().end() );
 
  rlimit saved;
  if( getrlimit( RLIMIT_NPROC , & saved ) ) {
@@ -182,33 +195,39 @@ int main( void )
  for( const auto & [ what , change ] : steps ) {
   change();
 
-  if( ! set_nproc( 1 ) ) {
-   std::cerr << "test_thread_limit: setrlimit() failed" << std::endl;
-   return( 1 );
+  for( std::size_t i = 0 ; i < solvers.size() ; ++i ) {
+   auto s = solvers[ i ];
+   if( ! set_nproc( 1 ) ) {
+    std::cerr << "test_thread_limit: setrlimit() failed" << std::endl;
+    return( 1 );
+    }
+   if( can_create_thread() )
+    enforced = false;
+   const auto limited = solve( s );
+   setrlimit( RLIMIT_NPROC , & saved );
+
+   const auto unlimited = solve( s );
+
+   const bool good = ( limited.first == Solver::kOK ) &&
+    ( unlimited.first == Solver::kOK ) &&
+    ( std::abs( limited.second - unlimited.second ) <=
+      1e-6 * ( 1 + std::abs( unlimited.second ) ) );
+   std::cout << what << ", " << names[ i ] << ": with no thread "
+	     << limited.first << " " << limited.second << ", with threads "
+	     << unlimited.first << " " << unlimited.second
+	     << ( good ? "" : "  <-- WRONG" ) << std::endl;
+   ok &= good;
    }
-  if( can_create_thread() )
-   enforced = false;
-  const auto limited = solve( s );
-  setrlimit( RLIMIT_NPROC , & saved );
-
-  const auto unlimited = solve( s );
-
-  const bool good = ( limited.first == Solver::kOK ) &&
-   ( unlimited.first == Solver::kOK ) &&
-   ( std::abs( limited.second - unlimited.second ) <=
-     1e-6 * ( 1 + std::abs( unlimited.second ) ) );
-  std::cout << what << ": with no thread " << limited.first << " "
-            << limited.second << ", with threads " << unlimited.first
-            << " " << unlimited.second << ( good ? "" : "  <-- WRONG" )
-            << std::endl;
-  ok &= good;
   }
 
- const int threads = s->get_int_par( Solver::intMaxThread );
- if( threads != Threads ) {
-  std::cout << "intMaxThread is " << threads << " after the solves, not "
-            << Threads << "  <-- WRONG" << std::endl;
-  ok = false;
+ for( std::size_t i = 0 ; i < solvers.size() ; ++i ) {
+  const int threads = solvers[ i ]->get_int_par( Solver::intMaxThread );
+  if( threads != Threads ) {
+   std::cout << names[ i ] << ": intMaxThread is " << threads
+	     << " after the solves, not " << Threads << "  <-- WRONG"
+	     << std::endl;
+   ok = false;
+   }
   }
 
  if( ! enforced )

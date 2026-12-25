@@ -33,6 +33,7 @@
 #include <functional>
 #include <cstdio>
 #include <cmath>
+#include <iostream>
 #include <map>
 #include <unordered_set>
 
@@ -621,6 +622,15 @@ int SCIPMILPSolver::guts_of_compute( void )
  f_kept.valid = false;
 
  auto st = timed( ePhaseSolve , [ this ] { return( SCIPsolve( scip ) ); } );
+
+ // a solve that SCIP could not carry out (say, out of memory, which SCIP
+ // has said already) leaves neither a status nor a problem to read
+ if( st != SCIP_OKAY ) {
+  std::cerr << "SCIPMILPSolver::guts_of_compute: warning: SCIPsolve() "
+	    << "failed with SCIP error " << int( st ) << ", the model was "
+	    << "not solved" << std::endl;
+  return( sol_status = kError );
+  }
 
  // the LP iterations of the solve, if it got as far as solving LPs
  if( ( SCIPgetStage( scip ) >= SCIP_STAGE_PRESOLVED ) &&
