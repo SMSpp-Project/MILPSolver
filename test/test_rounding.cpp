@@ -54,7 +54,11 @@
  * the cutoffs 6.5 and -6.5 (LPCfg-round-cutoff.txt) only a rounding that beats
  * them is a true solution, and with no time (LPCfg-round-stop.txt) a solve
  * that does not end kOK has none; a solve that ends kCutOff with the cutoffs,
- * or not kOK with no time, has nothing else to check. The test is skipped
+ * or not kOK with no time, has nothing else to check. A true solution is
+ * also asked with get_true_solution() of a Block that the Solver owns, which
+ * it has to leave owned, and of one that another entity of the same thread
+ * owns, which has to make it throw std::runtime_error and be left to that
+ * entity. The test is skipped
  * (exit status 77) if no Solver is in the factory.
  *
  * \author Donato Meoli \n
@@ -396,9 +400,30 @@ int main( void )
     const bool expect = cs.feasible && round && ( ! relax2 ) &&
                         ( ! sep ) && ( beats || ( ! cut ) );
     if( has ) {
-     block->lock( s );
+     if( ! block->lock( s ) )
+      throw( std::runtime_error( "unable to lock the Block" ) );
      s->get_true_var_solution();
+
+     // get_true_solution() leaves the Block to whoever owns it: to the
+     // Solver itself, and to another entity of this thread, which it
+     // cannot lock() and which makes it throw std::runtime_error
+     delete s->get_true_solution();
+     ok = ok && block->is_owned_by( s );
      block->unlock( s );
+     int other = 0;
+     if( ! block->lock( & other ) )
+      throw( std::runtime_error( "unable to lock the Block" ) );
+     bool refused = false;
+     try {
+      delete s->get_true_solution();
+      }
+     catch( std::runtime_error & ) {
+      refused = true;
+      }
+     catch( std::logic_error & ) { }
+     ok = ok && refused && block->is_owned_by( & other );
+     if( block->is_owned_by( & other ) )
+      block->unlock( & other );
      std::cout << " at (";
      for( auto x : v )
       std::cout << " " << x->get_value();

@@ -477,7 +477,7 @@ Solution * MILPRelaxationSolver::get_true_solution( Configuration * solc )
   return( nullptr );
 
  // the Block is given back also if writing the solution throws
- BlockLock lck( f_Block , this );
+ BlockLock lck( f_Block , f_id );
  if( ! lck )
   throw( std::runtime_error( "MILPRelaxationSolver::get_true_solution: "
 			     "unable to lock the Block" ) );

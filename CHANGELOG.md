@@ -694,7 +694,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `MILPRelaxationSolver` and `FASTQPARelaxationSolver` also when writing
   the solution throws; `SCIPMILPSolver` records whether its callback has
   locked the `Block`, which it never unlocked, gives the mutex back when the
-  `Block` cannot be locked and both when the separation throws
+  `Block` cannot be locked and both when the separation throws; the
+  `get_true_solution()` lock the `Block` with the identity of the `Solver`
+  [see `Solver::id()`], and `test_rounding` checks a `Block` that the
+  `Solver` owns and one that another entity of the same thread owns
 
 - `GRBMILPSolver` and `CPXMILPSolver` build again with
   `MILPSolver_GUROBI_RUNTIME` and `MILPSolver_CPLEX_RUNTIME`: the lists of
