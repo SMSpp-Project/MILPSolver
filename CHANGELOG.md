@@ -648,6 +648,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `MILPSolver::compute()` keeps the `Block` `lock()`-ed for the whole
+  solve also when the back-end may set `check_tol`, which the new
+  protected virtual `may_check_solution()` says (`HiGHSMILPSolver` on a
+  continuous QP, while `QPWorkaround` is true), and takes the lock for the
+  check if a `Modification` of the call has made the model one that it did
+  not foresee, a solution that cannot be checked being `kError`: with
+  `dblKKTTol = 0` and `intSafeBound = 0` the `Block` was only
+  `read_lock()`-ed for the load, and the check that `check_tol` asks for
+  wrote the solution and the duals in it with no lock; `test_check_lock`
+  (where HiGHS is) checks the lock in the solve of a QP and of an LP, and
+  the check of both with `check_tol` set after the solve
+
 - `SCIPMILPSolver` lets no exception cross SCIP: one of the separation in
   the callbacks of its constraint handler (`scip_sepalp`, `scip_enfolp`,
   `scip_check`), or of a handler of `eProgress` in its event handler, went

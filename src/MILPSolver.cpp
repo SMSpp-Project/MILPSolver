@@ -2816,11 +2816,12 @@ int MILPSolver::compute( bool changedvars )
  // we need write access to the Block (the cut callback can write the LP
  // solution into the Variable; the explicit loop does the same via
  // get_var_solution()), so a full lock() is acquired, and so it is when
- // the solution is checked [see dblKKTTol], which writes it in the Block.
- // Otherwise the Block is only read_lock()-ed for the duration of
- // process_modifications
+ // the solution is checked [see dblKKTTol and may_check_solution()], which
+ // writes it in the Block. Otherwise the Block is only read_lock()-ed for
+ // the duration of process_modifications
  const bool may_separate = ( CutSepPar > 0 ) || ( relax_int_vars == 2 ) ||
-                           ( kkt_tol > 0 ) || safe_bound;
+                           ( kkt_tol > 0 ) || safe_bound ||
+                           may_check_solution();
 
  // a Block that cannot be locked is reported by the return value, as
  // Solver::compute() prescribes, and leaves no solution behind; a Block
@@ -3015,8 +3016,15 @@ int MILPSolver::compute( bool changedvars )
  kkt_residuals.fill( std::numeric_limits< double >::quiet_NaN() );
  f_safe_bound = std::numeric_limits< double >::quiet_NaN();
  const double ktol = std::max( kkt_tol , check_tol );
- const double kres = ( ( ( ktol > 0 ) || safe_bound ) && ( sts == kOK ) ) ?
-                     check_kkt() : 0;
+ double kres = 0;
+ if( ( ( ktol > 0 ) || safe_bound ) && ( sts == kOK ) ) {
+  // the check writes the solution in the Block, which is lock()-ed still
+  // unless a Modification of this call has made the model one that
+  // may_check_solution() did not foresee: it is lock()-ed now, and a
+  // solution that cannot be checked is not trusted
+  BlockLock chk( f_Block , f_id );
+  kres = chk ? check_kkt() : std::numeric_limits< double >::infinity();
+  }
  if( ( ktol > 0 ) && ( kres > ktol ) ) {
   if( f_log && ( log_verbosity >= 1 ) ) {
    static const char * what[] = { "primal residual" , "dual residual" ,

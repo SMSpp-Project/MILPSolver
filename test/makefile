@@ -132,6 +132,17 @@ $(DIR)/test_dynamic_rsv: $(MOBJ) $(DIR)/test_dynamic_rsv.o
 	$(CC) -o $@ $(DIR)/test_dynamic_rsv.o $(MILPSPLG_HiGHSMILPSolver) \
 	$(MOBJ) $(MLIB) $(SW)
 
+# the lock of the Block while HiGHSMILPSolver solves a continuous QP [see
+# test_check_lock.cpp]: it derives from the class, as test_dynamic_rsv
+ifneq ($(HiGHS_PRESENT),)
+    NAMES += test_check_lock
+debug debug_asan release: $(DIR)/test_check_lock
+endif
+
+$(DIR)/test_check_lock: $(MOBJ) $(DIR)/test_check_lock.o
+	$(CC) -o $@ $(DIR)/test_check_lock.o $(MILPSPLG_HiGHSMILPSolver) \
+	$(MOBJ) $(MLIB) $(SW)
+
 $(DIR)/test_fail_feas: $(MOBJ) $(DIR)/test_fail_feas.o
 	$(CC) -o $@ $(DIR)/test_fail_feas.o $(MOBJ) $(MLIB) $(SW)
 

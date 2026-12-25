@@ -250,6 +250,22 @@ if (MILPSolver_USE_HiGHS)
     add_batch_test(test_dynamic_rsv batch-dynamic)
 endif ()
 
+# ----- test_check_lock ----------------------------------------------------- #
+
+# The lock of the Block while HiGHSMILPSolver solves a continuous QP, whose
+# solution compute() may check: it derives from the class, whose plugin it
+# links with the shared libraries.
+if (MILPSolver_USE_HiGHS)
+    add_milp_test(test_check_lock test_check_lock.cpp)
+    if (TARGET SMS++::HiGHSMILPSolver)
+        target_link_libraries(test_check_lock PRIVATE
+                              SMS++::HiGHSMILPSolver)
+    endif ()
+    add_test(NAME test_check_lock
+             COMMAND test_check_lock
+             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+endif ()
+
 # ----- test_reserved ------------------------------------------------------- #
 
 add_milp_test(test_reserved test_reserved.cpp)

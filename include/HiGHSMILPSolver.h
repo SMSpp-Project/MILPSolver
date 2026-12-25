@@ -1028,6 +1028,11 @@ void add_mip_starts(
 
  bool cut_pool_enforced( void ) const override { return( false ); }
 
+ /// the solution of a continuous QP may be checked [see QPWorkaround]
+ bool may_check_solution( void ) const override {
+  return( QPWorkaround && ( q_hessian_nnz > 0 ) && ( int_vars == 0 ) );
+  }
+
 /** @} ---------------------------------------------------------------------*/
  /// maps a Solver integer parameter into a HiGHS one
  /** Maps the Solver integer parameter \p par into a HiGHS one (or bool);

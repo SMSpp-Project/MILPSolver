@@ -2514,7 +2514,8 @@ class MILPSolver : public CDASolver
  /** Cleared by compute() before guts_of_compute(), and set by a derived
   * class whose back-end has returned a solution that it does not trust:
   * compute() then checks the optimality conditions as with dblKKTTol, with
-  * the larger of the two tolerances, and gives kError if they fail. */
+  * the larger of the two tolerances, and gives kError if they fail; a
+  * back-end that may set it says so [see may_check_solution()]. */
  double check_tol = 0;
 
  /// integrality tolerance, when the back-end has none (see dblIntFeasTol)
@@ -3376,6 +3377,17 @@ class MILPSolver : public CDASolver
  virtual bool cut_pool_enforced( void ) const {
   return( ( CutSepPar & 4 ) && ( int_vars > 0 ) && ( ! relax_int_vars ) );
   }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// whether the next solve may set check_tol
+ /** True if guts_of_compute() may give a solution that it does not trust
+  * and set check_tol for compute() to check it [see check_tol]: the check
+  * writes the solution in the Block, which compute() then keeps lock()-ed
+  * for the whole solve instead of read_lock()-ing it only for
+  * process_modifications(). The default says false; a back-end that sets
+  * check_tol answers for the model it has loaded. */
+
+ virtual bool may_check_solution( void ) const { return( false ); }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// adds all the rows of the pool to the model, and empties it

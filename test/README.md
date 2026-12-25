@@ -189,6 +189,13 @@ Three testers for the `MILPSolver` module, each registered as a separate
   calling thread having its own number back afterwards; it is built where
   PIPS-IPM++ and OpenMP are, by CMake, and by `make test_pips_threads`.
 
+- `test_check_lock` verifies that `compute()` keeps the `Block`
+  `lock()`-ed for the whole solve of a continuous QP by `HiGHSMILPSolver`,
+  whose solution it may check and write in the `Block`, and only
+  `read_lock()`-s it for the load of an LP, and that with `check_tol` set
+  after the solve the solution is checked in both, the `Block` being
+  unlocked afterwards; it is built where HiGHS is.
+
 - `test_lazy_dynamic` verifies the lazy constraint separation of each
   `:MILPSolver` of `MILPPar-lazy.txt` of the build on a column added after
   the first solve, which follows the slack of a ranged row in a back-end
