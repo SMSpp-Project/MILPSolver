@@ -25,8 +25,6 @@
 #include <algorithm>
 #include <cstdlib>
 
-#include <omp.h>
-
 #include <map>
 #include <mutex>
 #include <queue>
@@ -34,6 +32,8 @@
 #include <LinearFunction.h>
 
 #include <QuadFunction.h>
+
+#include <SMSOpenMP.h>
 
 #include <mpi_debug.h>
 
@@ -57,40 +57,6 @@ using pipsipmpp::DistributedInputTree;
 using pipsipmpp::PIPSIPMppInterface;
 using pipsipmpp::TerminationStatus;
 using pipsipmpp::MPIErrorHandler;
-
-/*--------------------------------------------------------------------------*/
-/*-------------------------------- CLASSES ---------------------------------*/
-/*--------------------------------------------------------------------------*/
-
-namespace {
-
-/// the number of OpenMP threads of the calling thread, for a scope
-/** Sets the number of threads of the OpenMP regions that the calling thread
- * opens [see omp_set_num_threads()] to \p n, if positive, and puts back the
- * number it had before when the scope is left, also by an exception; 0
- * leaves it as it is. */
-
-class OMPThreadsScope {
- public:
-  explicit OMPThreadsScope( int n ) : f_old( n > 0 ? omp_get_max_threads()
-                                                    : 0 ) {
-   if( n > 0 )
-    omp_set_num_threads( n );
-   }
-
-  OMPThreadsScope( const OMPThreadsScope & ) = delete;
-  OMPThreadsScope & operator=( const OMPThreadsScope & ) = delete;
-
-  ~OMPThreadsScope() {
-   if( f_old > 0 )
-    omp_set_num_threads( f_old );
-   }
-
- private:
-  int f_old;  ///< the number to put back, 0 for none
- };
-
-}  // end( anonymous namespace )
 
 /*--------------------------------------------------------------------------*/
 /*-------------------------- FACTORY MANAGEMENT ----------------------------*/

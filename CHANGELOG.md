@@ -411,6 +411,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `PIPSMILPSolver` sets the threads of OpenMP of the load and of the solve
+  by the `OMPThreadsScope` of `SMSOpenMP.h` of SMS++, which is also that of
+  `SDDPSolver`, in place of its own copy
+
 - the double parameters of each back-end of `MILPSolver` come after those
   of `MILPRelaxationSolver` (`dblLastAlgParMRS`), which has
   `dblPumpAlpha` and `dblPumpAlphaDecay`, as the int ones already did
