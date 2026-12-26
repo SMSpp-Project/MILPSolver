@@ -750,8 +750,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Before, it entered the bounds of the column at the load and stayed
   there, its `Modification`s being dropped, and with them the check of the
   optimality conditions and the safe bound; it counted for
-  `intSingleBound`, and `get_dual_solution()` wrote its dual. `block_bounds()` is no longer
-  static (`test_foreign_bounds`)
+  `intSingleBound`, and `get_dual_solution()` wrote its dual.
+  `block_bounds()` is no longer static (`test_foreign_bounds`)
 
 - The branching of `MILPRelaxationSolver` reads the bounds of the problem
   only, as `get_problem_bounds()` does: a `OneVarConstraint` of a `Block`
