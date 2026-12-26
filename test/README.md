@@ -78,6 +78,12 @@ Three testers for the `MILPSolver` module, each registered as a separate
   in the optimality conditions (`LPPar-kkt.txt`), also after a change of
   its side, and that its dual is not written.
 
+- `test_foreign_branching` verifies that the branching of a
+  `MILPRelaxationSolver` reads the bounds of the problem only: a
+  `OneVarConstraint` of the father, of an excluded sub-Block or relaxed
+  neither enters the column by the undo of a child nor turns the change of
+  a bound into a fixing (`LPPar-branch.txt`).
+
 - `test_outside_vars` verifies that a Variable in a row or in the
   Objective that is not a column, of an excluded sub-Block or of the father
   of the Block, enters the problem as a constant at its current value, in

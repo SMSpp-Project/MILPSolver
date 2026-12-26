@@ -507,20 +507,30 @@ bool MILPRelaxationSolver::apply_in_solver( Change * chg , bool doUndo ,
 
 /*--------------------------------------------------------------------------*/
 
-double MILPRelaxationSolver::change_side( const ColVariable & var , bool ub )
+OneVarConstraint * MILPRelaxationSolver::side_bound( const ColVariable & var ,
+						 bool ub ) const
 {
- for( Block::Index i = 0 ; i < var.get_num_active() ; ++i ) {
-  auto dep = var.get_active( i );
-  if( auto c = dynamic_cast< const BoxConstraint * >( dep ) )
-   return( ub ? c->get_rhs() : c->get_lhs() );
-  if( ! ub )
-   if( auto c = dynamic_cast< const LBConstraint * >( dep ) )
-    return( c->get_lhs() );
-  if( ub )
-   if( auto c = dynamic_cast< const UBConstraint * >( dep ) )
-    return( c->get_rhs() );
+ for( auto * i : var.active_stuff() ) {
+  auto box = cast_bound( i );
+  if( ( ! box ) || box->is_relaxed() )
+   continue;
+  if( memo_cast< BoxConstraint * >( box ) ||
+      ( ub ? bool( memo_cast< UBConstraint * >( box ) )
+           : bool( memo_cast< LBConstraint * >( box ) ) ) )
+   return( box );
   }
- return( ub ? Inf< double >() : - Inf< double >() );
+ return( nullptr );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+double MILPRelaxationSolver::change_side( const ColVariable & var ,
+					  bool ub ) const
+{
+ const auto box = side_bound( var , ub );
+ if( ! box )
+  return( ub ? Inf< double >() : - Inf< double >() );
+ return( ub ? box->get_rhs() : box->get_lhs() );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -1077,30 +1087,9 @@ void MILPRelaxationSolver::pump_warn( const std::string & why )
 std::array< double , 2 > MILPRelaxationSolver::node_bounds(
 		    const ColVariable & var , std::array< bool , 2 > & con ) const
 {
- std::array< double , 2 > bd = { var.get_lb() , var.get_ub() };
- con = { false , false };
- for( Block::Index i = 0 ; i < var.get_num_active() ; ++i ) {
-  auto dep = var.get_active( i );
-  if( auto c = memo_cast< const BoxConstraint * >( dep ) ) {
-   bd[ 0 ] = std::max( bd[ 0 ] , double( c->get_lhs() ) );
-   bd[ 1 ] = std::min( bd[ 1 ] , double( c->get_rhs() ) );
-   con = { true , true };
-   }
-  else
-   if( auto c = memo_cast< const LBConstraint * >( dep ) ) {
-    bd[ 0 ] = std::max( bd[ 0 ] , double( c->get_lhs() ) );
-    con[ 0 ] = true;
-    }
-   else
-    if( auto c = memo_cast< const UBConstraint * >( dep ) ) {
-     bd[ 1 ] = std::min( bd[ 1 ] , double( c->get_rhs() ) );
-     con[ 1 ] = true;
-     }
-  }
- if( const auto it = f_col_bounds.find( & var ) ; it != f_col_bounds.end() ) {
-  bd[ 0 ] = std::max( bd[ 0 ] , it->second[ 0 ] );
-  bd[ 1 ] = std::min( bd[ 1 ] , it->second[ 1 ] );
-  }
+ auto bd = MILPSolver::get_problem_bounds( var );
+ con = { side_bound( var , false ) != nullptr ,
+	 side_bound( var , true ) != nullptr };
  if( var.is_fixed() )
   bd[ 0 ] = bd[ 1 ] = var.get_value();
  return( bd );

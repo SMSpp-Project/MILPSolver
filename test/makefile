@@ -13,7 +13,8 @@
 # the executables built here
 NAMES = test_batch_fix test_certificate test_cone test_cutoff_status \
 	test_cuts test_daqp_reuse test_dual test_dynamic test_fail_feas \
-	test_farkas test_foreign_bounds test_free_rows test_free_workspace \
+	test_farkas test_foreign_bounds test_foreign_branching test_free_rows \
+	test_free_workspace \
 	test_groups test_infeasible_lp test_ipm_fallback test_lazy_dynamic \
 	test_lock_params test_msk_license \
 	test_ipm_free_rows test_optimal_infeasible test_partial_solution \
@@ -221,6 +222,9 @@ $(DIR)/test_outside_vars: $(MOBJ) $(DIR)/test_outside_vars.o
 
 $(DIR)/test_foreign_bounds: $(MOBJ) $(DIR)/test_foreign_bounds.o
 	$(CC) -o $@ $(DIR)/test_foreign_bounds.o $(MOBJ) $(MLIB) $(SW)
+
+$(DIR)/test_foreign_branching: $(MOBJ) $(DIR)/test_foreign_branching.o
+	$(CC) -o $@ $(DIR)/test_foreign_branching.o $(MOBJ) $(MLIB) $(SW)
 
 $(DIR)/test_safe_bound_rc: $(MOBJ) $(DIR)/test_safe_bound_rc.o
 	$(CC) -o $@ $(DIR)/test_safe_bound_rc.o $(MOBJ) $(MLIB) $(SW)

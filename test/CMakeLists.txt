@@ -144,6 +144,13 @@ add_test(NAME test_foreign_bounds
          COMMAND test_foreign_bounds
          WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
+# ----- test_foreign_branching ---------------------------------------------- #
+
+add_milp_test(test_foreign_branching test_foreign_branching.cpp)
+add_test(NAME test_foreign_branching
+         COMMAND test_foreign_branching
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
 # ----- test_free_rows ------------------------------------------------------ #
 
 add_milp_test(test_free_rows test_free_rows.cpp)

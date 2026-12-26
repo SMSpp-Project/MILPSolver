@@ -2,9 +2,10 @@
 # - - - - - - - - - - - - - -  LPCfg-round.txt  - - - - - - - - - - - - - - -
 #
 # A txt description of a ComputeConfig of each :MILPSolver of
-# test_rounding, which solves the continuous relaxation of the MIP and
-# rounds its solution [see MILPRelaxationSolver::intRoundRelaxation], with
-# no log and an absolute tolerance of 1e-6 on the rows
+# test_rounding and test_foreign_branching, which solves the continuous
+# relaxation of the MIP and rounds its solution [see
+# MILPRelaxationSolver::intRoundRelaxation], with no log and an absolute
+# tolerance of 1e-6 on the rows
 #
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

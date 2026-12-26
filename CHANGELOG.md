@@ -753,6 +753,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `intSingleBound`, and `get_dual_solution()` wrote its dual. `block_bounds()` is no longer
   static (`test_foreign_bounds`)
 
+- The branching of `MILPRelaxationSolver` reads the bounds of the problem
+  only, as `get_problem_bounds()` does: a `OneVarConstraint` of a `Block`
+  out of the problem, or relaxed, is not a bound of the column. Before,
+  the undo of a change of a bound written in the solver only took the side
+  of the first `BoxConstraint`, `LBConstraint` or `UBConstraint` of the
+  variable, whatever its `Block` and even if relaxed, and wrote it in the
+  column if tighter, where it stayed after the backtrack, cutting off
+  solutions of the rest of the tree; and `node_bounds()` intersected all of
+  them, so that the "down" child of a variable whose lower bound came from
+  such a Constraint was its fixing, and the rounding, the feasibility pump
+  and `fixed_fraction()` read wrong bounds. The new private `side_bound()`
+  finds the Constraint by `cast_bound()`, and `node_bounds()` starts from
+  `get_problem_bounds()` (`test_foreign_branching`)
+
 - `dblMaxTime` is the limit of the whole `compute()`, and no longer of each
   solve of the back-end in it: `GRBMILPSolver` gave the whole `TimeLimit`
   to every solve of one `guts_of_compute()` (the one that tells infeasible

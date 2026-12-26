@@ -145,7 +145,12 @@ class MILPRelaxationChange : public AbstractChange
  * integer variable: a change of its lower or upper bound
  * (AbstractChange::eChgLB and eChgUB), or its fixing (AbstractChange::eFixX)
  * when its type alone bounds it within the two integers around its value, a
- * binary one, say. If the back-end can write the bounds of a column in the
+ * binary one, say. The bounds that a branching reads are those of the
+ * problem: a OneVarConstraint of a Block out of it, or relaxed, is not a
+ * bound of the column [see MILPSolver::cast_bound()], hence it does not
+ * turn a branching into a fixing or the other way round, and the undo of a
+ * branching never brings it into the column [see node_bounds() and
+ * side_bound()]. If the back-end can write the bounds of a column in the
  * solver only [see MILPSolver::write_col_bounds()], as GRBMILPSolver,
  * CPXMILPSolver, HiGHSMILPSolver, SCIPMILPSolver and the back-ends that
  * change their data in place do, apply() applies these Changes, as well as
@@ -609,10 +614,11 @@ class MILPRelaxationSolver : public MILPSolver , public RelaxationSolver ,
   return( f_max ? get_ub() : get_lb() );
   }
 
- /// the bounds of \p var in the node: those of its type, restricted by its
- /// BoxConstraint, LBConstraint, UBConstraint, the bounds in the solver
- /// only and its fixing; \p con tells whether it has a Constraint of the
- /// lower and of the upper bound
+ /// the bounds of \p var in the node: those of the problem [see
+ /// MILPSolver::get_problem_bounds()], i.e., of its type, restricted by its
+ /// OneVarConstraint of a Block of the problem that are not relaxed and by
+ /// the bounds in the solver only, and its fixing; \p con tells whether it
+ /// has a Constraint of the lower and of the upper bound [see side_bound()]
  [[nodiscard]] std::array< double , 2 > node_bounds(
 		   const ColVariable & var , std::array< bool , 2 > & con ) const;
 
@@ -624,10 +630,15 @@ class MILPRelaxationSolver : public MILPSolver , public RelaxationSolver ,
  /// undo in \p undo if \p doUndo; false, with nothing done, otherwise
  bool apply_in_solver( Change * chg , bool doUndo , Change * & undo );
 
- /// the side of \p var that AbstractChange::apply() changes, the upper one
- /// if \p ub, i.e., that of its first BoxConstraint, or LBConstraint
- /// (UBConstraint); infinite if there is none
- static double change_side( const ColVariable & var , bool ub );
+ /// the first BoxConstraint, or LBConstraint (UBConstraint if \p ub), of
+ /// \p var that is a bound of the problem [see MILPSolver::cast_bound()]
+ /// and is not relaxed; nullptr if there is none
+ [[nodiscard]] OneVarConstraint * side_bound( const ColVariable & var ,
+					      bool ub ) const;
+
+ /// the side of \p var that a branching changes, the upper one if \p ub,
+ /// i.e., that of side_bound(); infinite if there is none
+ [[nodiscard]] double change_side( const ColVariable & var , bool ub ) const;
 
  /// the fraction of the integer variables fixed in the node
  [[nodiscard]] double fixed_fraction( void ) const;
