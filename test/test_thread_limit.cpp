@@ -29,9 +29,11 @@
  * intMaxThread has to keep the value of QPCfg-threads.txt. Where the limit
  * on the processes is not enforced (say, for root) the solves under it are
  * ordinary ones, and where the address space of the process is not known
- * (no /proc/self/statm) there is no solve under the limit on it; the test
- * says so. The test is skipped (exit status 77) if the build has none of
- * the Solver.
+ * (no /proc/self/statm), or is not the one that the limit counts (the
+ * limit leaves no room for half of Room, or a back-end runs out of memory
+ * under it before it creates its threads), there is no solve under the
+ * limit on it; the test says so. The test is skipped (exit status 77) if
+ * the build has none of the Solver.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -50,6 +52,8 @@
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <memory>
+#include <new>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -161,6 +165,19 @@ static rlim_t address_space( void )
 
 /*--------------------------------------------------------------------------*/
 
+/// true if half of Room can be allocated, i.e., if the limit on the address
+/// space leaves the room it is meant to, which it does not where the
+/// address space that /proc/self/statm gives is not the one that the limit
+/// counts (e.g., in WSL 1)
+
+static bool has_room( void )
+{
+ std::unique_ptr< char[] > p( new( std::nothrow ) char[ Room / 2 ] );
+ return( p != nullptr );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 /// true if a thread can be created
 
 static bool can_create_thread( void )
@@ -238,13 +255,22 @@ int main( void )
    // the address space has room for a few threads only, so that the first
    // ones are created and the others are not
    std::pair< int , double > no_room( Solver::kOK , std::nan( "" ) );
+   bool room = false;  // whether the solve with little room is run
    const auto used = address_space();
    if( used ) {
     if( ! set_limit( RLIMIT_AS , used + Room ) ) {
      std::cerr << "test_thread_limit: setrlimit() failed" << std::endl;
      return( 1 );
      }
-    no_room = solve( s );
+    if( ( room = has_room() ) )
+     try {
+      no_room = solve( s );
+      }
+     catch( const std::bad_alloc & ) {
+      room = false;
+      }
+    if( ! room )
+     measured = false;
     setrlimit( RLIMIT_AS , & saved_as );
     }
    else
@@ -268,7 +294,8 @@ int main( void )
 	      1e-6 * ( 1 + std::abs( unlimited.second ) ) ) );
     };
    const bool good = ( unlimited.first == Solver::kOK ) &&
-                     same( limited ) && ( ( ! used ) || same( no_room ) );
+                     same( limited ) &&
+                     ( ( ! room ) || same( no_room ) );
    std::cout << what << ", " << names[ i ] << ": with no room "
 	     << no_room.first << " " << no_room.second << ", with no thread "
 	     << limited.first << " " << limited.second << ", with threads "
@@ -292,8 +319,9 @@ int main( void )
   std::cout << "the limit on the threads is not enforced here (say, for "
                "root): the solves under it were ordinary ones" << std::endl;
  if( ! measured )
-  std::cout << "the address space of the process is not known here: no "
-               "solve was run with little room in it" << std::endl;
+  std::cout << "the address space of the process is not known here, or "
+               "is not the one that its limit counts: some solves with "
+               "little room in it were not run" << std::endl;
 
  bsc->apply( b );
  delete bsc;

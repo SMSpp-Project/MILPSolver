@@ -908,6 +908,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   thread had, in place of leaving it changed for the OpenMP regions that
   the caller opens afterwards; the new `test_pips_threads` checks it
 
+- `test_thread_limit` runs no solve with little room in the address space
+  where the limit leaves less than it is meant to, as it does where the
+  address space of `/proc/self/statm` is not the one that the limit counts
+  (WSL 1), or where a back-end runs out of memory under it before it
+  creates its threads: HiGHS threw `std::bad_alloc` in WSL
+
 - `test_thread_limit` is built, by CMake and by `test/makefile`, only
   where the compiler finds `<sys/resource.h>`, whose `setrlimit()` it
   uses: the makefile built it everywhere, and the build by make failed on
