@@ -837,9 +837,13 @@ int CPXMILPSolver::solve_or_one_thread(
      CPXsetintparam( env , CPXPARAM_Threads , 1 ) )
   return( status );
 
- const int status1 = within_time( solve );
- CPXsetintparam( env , CPXPARAM_Threads , threads );
- return( status1 );
+ // CPXPARAM_Threads is given back also when solve() throws
+ struct ThreadsBack {
+  CPXENVptr env;
+  int threads;
+  ~ThreadsBack() { CPXsetintparam( env , CPXPARAM_Threads , threads ); }
+  } threads_back{ env , threads };
+ return( within_time( solve ) );
 
  }  // end( CPXMILPSolver::solve_or_one_thread )
 

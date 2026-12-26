@@ -908,6 +908,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   thread had, in place of leaving it changed for the OpenMP regions that
   the caller opens afterwards; the new `test_pips_threads` checks it
 
+- `HiGHSMILPSolver` gives back the option "threads" of HiGHS also when its
+  run on one thread throws something else than `std::system_error` (say,
+  `std::bad_alloc` under a limit on the address space), and so does
+  `CPXMILPSolver` with `CPXPARAM_Threads` when its solve on one thread
+  throws, as `MOSEKMILPSolver` did: before, the exception left it at 1,
+  and `intMaxThread` read 1 afterwards
+
 - `test_thread_limit` runs no solve with little room in the address space
   where the limit leaves less than it is meant to, as it does where the
   address space of `/proc/self/statm` is not the one that the limit counts
