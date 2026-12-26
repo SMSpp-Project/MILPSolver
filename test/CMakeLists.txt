@@ -186,6 +186,20 @@ add_test(NAME test_rounding
          COMMAND test_rounding
          WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
+# ----- test_certificate ---------------------------------------------------- #
+
+add_milp_test(test_certificate test_certificate.cpp)
+add_test(NAME test_certificate
+         COMMAND test_certificate
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
+# ----- test_pump_time ------------------------------------------------------ #
+
+add_milp_test(test_pump_time test_pump_time.cpp)
+add_test(NAME test_pump_time
+         COMMAND test_pump_time
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
 # ----- test_free_workspace ------------------------------------------------- #
 
 add_milp_test(test_free_workspace test_free_workspace.cpp)

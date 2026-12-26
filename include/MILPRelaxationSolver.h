@@ -573,7 +573,16 @@ class MILPRelaxationSolver : public MILPSolver , public RelaxationSolver ,
   * fixed seed. The solves of the pump have no cutoff, their Objective not
   * being that of the problem. The pump runs if the Objective is linear [see
   * objective_costs()], and assumes that the Block does not change
-  * meanwhile. */
+  * meanwhile.
+  *
+  * The pump and the solve of the relaxation after it are within the
+  * dblMaxTime of compute(), which counts from its start for all of them
+  * [see MILPSolver::time_left()]: with \f$ s \f$ the seconds compute()
+  * has taken when the pump starts and \f$ r = \max \{ s , T / 10 \} \f$,
+  * T being dblMaxTime, the solves of the pump are given what is left of T
+  * minus \f$ r \f$, which is kept for the solve of the relaxation, started
+  * from its State; the pump does not start if no more than \f$ r \f$
+  * seconds are left, and stops when the time it is given is over. */
 
  void pump( void );
 

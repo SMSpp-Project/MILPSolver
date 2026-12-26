@@ -11,14 +11,15 @@
 ##############################################################################
 
 # the executables built here
-NAMES = test_batch_fix test_cone test_cutoff_status test_cuts test_daqp_reuse \
-	test_dual test_dynamic test_fail_feas test_farkas test_foreign_bounds \
-	test_free_rows test_free_workspace test_groups test_infeasible_lp \
-	test_ipm_fallback test_lazy_dynamic test_lock_params test_msk_license \
+NAMES = test_batch_fix test_certificate test_cone test_cutoff_status \
+	test_cuts test_daqp_reuse test_dual test_dynamic test_fail_feas \
+	test_farkas test_foreign_bounds test_free_rows test_free_workspace \
+	test_groups test_infeasible_lp test_ipm_fallback test_lazy_dynamic \
+	test_lock_params test_msk_license \
 	test_ipm_free_rows test_optimal_infeasible test_partial_solution \
 	test_objective_sum test_outside_vars test_qcp_dual test_qp \
 	test_quad_modify test_quad_row_modify \
-	test_reduced_costs test_reserved test_rounding \
+	test_pump_time test_reduced_costs test_reserved test_rounding \
 	test_safe_bound_rc test_stopped_bounds \
 	test_value_estimate test_variable_op
 
@@ -202,6 +203,12 @@ $(DIR)/test_reduced_costs: $(MOBJ) $(DIR)/test_reduced_costs.o
 
 $(DIR)/test_reserved: $(MOBJ) $(DIR)/test_reserved.o
 	$(CC) -o $@ $(DIR)/test_reserved.o $(MOBJ) $(MLIB) $(SW)
+
+$(DIR)/test_certificate: $(MOBJ) $(DIR)/test_certificate.o
+	$(CC) -o $@ $(DIR)/test_certificate.o $(MOBJ) $(MLIB) $(SW)
+
+$(DIR)/test_pump_time: $(MOBJ) $(DIR)/test_pump_time.o
+	$(CC) -o $@ $(DIR)/test_pump_time.o $(MOBJ) $(MLIB) $(SW)
 
 $(DIR)/test_rounding: $(MOBJ) $(DIR)/test_rounding.o
 	$(CC) -o $@ $(DIR)/test_rounding.o $(MOBJ) $(MLIB) $(SW)

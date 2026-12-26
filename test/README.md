@@ -33,6 +33,12 @@ Three testers for the `MILPSolver` module, each registered as a separate
   multipliers, does not depend on the Objective; and that the ray of an
   unbounded convex QP is a ray, with the parameters of `QPPar-farkas.txt`.
 
+- `test_certificate` verifies that `GRBMILPSolver` (`LPPar-certificate.txt`)
+  solves an infeasible LP again for its certificate when the certificate is
+  asked for, and not in `compute()`: the first `has_dual_direction()`
+  answers true after a solve, the second one and `get_dual_direction()`
+  with none.
+
 - `test_dynamic` provides comprehensive tests for any `CDASolver` able to
   handle Linear Programs: it builds a random LP in an `AbstractBlock`, solves
   it with two attached solvers, then repeatedly modifies the LP (rows,
@@ -155,6 +161,12 @@ Three testers for the `MILPSolver` module, each registered as a separate
   finds a true solution where the rounding violates a row, minimizing and
   maximizing, and the bound of the node afterwards is that of the
   relaxation; the node is branched upon in all cases.
+
+- `test_pump_time` verifies that the feasibility pump of each
+  `:MILPSolver` of `MILPPar-pump-time.txt` that the build has is within
+  `dblMaxTime` (`LPCfg-round-pump-time.txt`, 1 second): on a MIP with no
+  integer solution, where the pump would never stop, `compute()` ends `kOK`
+  within 3 seconds, with the bound of the relaxation and no true solution.
 
 - `test_daqp_reuse` verifies that a `DAQPMILPSolver` that gives each new
   problem to its workspace already set up solves it as one that sets DAQP

@@ -273,8 +273,10 @@ class GRBMILPSolver : public MILPRelaxationSolver {
  *  current solution. A certificate of infeasibility or of unboundedness
  *  is there whenever the model has one, the solve that finds the model
  *  infeasible or unbounded being followed by the one that computes it
- *  [see compute_certificate()]; these methods answer false when GUROBI
- *  has none to give.
+ *  [see compute_certificate()], which the first of has_dual_direction(),
+ *  get_dual_direction(), has_var_direction() and get_var_direction()
+ *  that is called runs [see ensure_certificate()]; these methods answer
+ *  false when GUROBI has none to give.
  */
 
  /// tells whether a dual solution is available
@@ -1139,6 +1141,16 @@ void add_mip_starts(
   };
  mutable KeptSolution f_kept;
 
+ /// the GUROBI status of the last solve if its certificate is to come
+ /** GRB_INFEASIBLE, GRB_INF_OR_UNBD or GRB_UNBOUNDED after a compute() that
+  * finds a continuous model infeasible or unbounded, until the certificate
+  * is asked for [see ensure_certificate()], 0 otherwise; a change of the
+  * model clears it [see updated_model()]. */
+ mutable int f_cert_status = 0;
+
+ /// the seconds of the compute() that has set f_cert_status
+ double f_cert_spent = 0;
+
  /// the basis of the last optimal solve, until the next one
  std::vector< int > f_vbasis;
  std::vector< int > f_cbasis;
@@ -1207,6 +1219,20 @@ void add_mip_starts(
   * @param m_status the GUROBI status the model has been found to have. */
 
  void compute_certificate( int m_status );
+
+/*--------------------------------------------------------------------------*/
+ /// runs compute_certificate() if the last solve awaits it
+ /** The certificate is asked for by the methods that give it (e.g.,
+  * has_dual_direction()), which call this first, and not by compute(): a
+  * caller that only reads the status of an infeasible or unbounded model,
+  * as a BundleSolver does with its master problem, does without a solve
+  * that may take as long as the one that found the status. The solve is
+  * run once after the compute() that has found the status [see
+  * f_cert_status], unless the model has changed since, and it is given
+  * what that compute() had left of dblMaxTime [see
+  * MILPSolver::time_left()]. */
+
+ void ensure_certificate( void );
 
 /*--------------------------------------------------------------------------*/
  /// gives a continuous model the cutoff of this Solver, if any

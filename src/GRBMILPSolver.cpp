@@ -599,8 +599,10 @@ GRBmodel * GRBMILPSolver::updated_model( void ) const
 {
  if( f_model_dirty ) {
   update_now();
-  // a changed model has no solution, the kept one included
+  // a changed model has no solution, the kept one included, and no
+  // certificate to come [see ensure_certificate()]
   f_kept.valid = false;
+  f_cert_status = 0;
   }
 
  return( model );
@@ -1336,8 +1338,10 @@ int GRBMILPSolver::guts_of_compute( void )
   GRBwrite( updated_model() , output_file.c_str() );
  }
 
- // the solution kept from the previous solve is about to be replaced
+ // the solution kept from the previous solve is about to be replaced, and
+ // so is the status that awaited its certificate
  f_kept.valid = false;
+ f_cert_status = 0;
 
  // figure out which API function is to be called - - - - - - - - - - - - - -
  bool is_qp = false;
@@ -1503,6 +1507,51 @@ int GRBMILPSolver::guts_of_compute( void )
    }
   }
 
+ // a continuous QP that the dual simplex calls infeasible, or infeasible or
+ // unbounded, may well have a solution: the proof is a ray of the dual,
+ // which the round-off of data that span many orders of magnitude can fake
+ // from the basis of the previous solve and from scratch alike, e.g., on the
+ // master problem of a bundle method whose subgradients have components
+ // from 1e-11 to 1e+2, which the dual simplex of 13.0 calls INF_OR_UNBD
+ // after 24787 iterations, infeasible with DualReductions 0 and INF_OR_UNBD
+ // again from scratch after as many, while the primal simplex from scratch
+ // solves it in 964. Such a QP is solved again from scratch by the primal simplex, whose
+ // phase 1 finds a solution if there is one, and which tells an infeasible
+ // model from an unbounded one with DualReductions 0 if its presolve cannot;
+ // not a QCP, which the simplex does not solve, nor an LP, whose every
+ // infeasible solve (e.g., a subproblem of a decomposition that asks for a
+ // feasibility cut) would be done twice, nor a MIP, whose solve from
+ // scratch is a whole branch-and-bound. Only an answer about the model
+ // (optimal, infeasible, unbounded) replaces the first one: whatever else
+ // the primal simplex says (e.g., that it stops on numerical troubles or at
+ // the time limit), the first answer stays
+ int is_mip = 0;
+ GRBgetintattr( updated_model() , GRB_INT_ATTR_IS_MIP , & is_mip );
+ bool primal_tried = false;
+ if( ( qp == 1 ) && ( ! is_mip ) &&
+     ( ( m_status == GRB_INFEASIBLE ) || ( m_status == GRB_INF_OR_UNBD ) ) ) {
+  primal_tried = true;
+  const int first = m_status;
+  int method;
+  GRBgetintparam( GRBgetenv( model ) , GRB_INT_PAR_METHOD , & method );
+  GRBsetintparam( GRBgetenv( model ) , GRB_INT_PAR_METHOD ,
+                  GRB_METHOD_PRIMAL );
+  GRBreset( model , 0 );
+  int status = optimize_model( elapsed_iter );
+  if( ! status ) {
+   sol_int_attr( GRB_INT_ATTR_STATUS , & m_status );
+   status = settle_inf_or_unbd( m_status );
+   }
+  GRBsetintparam( GRBgetenv( model ) , GRB_INT_PAR_METHOD , method );
+  if( status ) {
+   sol_status = decode_grb_error( status );
+   return( sol_status );
+   }
+  if( ( m_status != GRB_OPTIMAL ) && ( m_status != GRB_INFEASIBLE ) &&
+      ( m_status != GRB_UNBOUNDED ) )
+   m_status = first;
+  }
+
  // a model that the presolve finds infeasible or unbounded, told apart
  if( int status = settle_inf_or_unbd( m_status ) ) {
   sol_status = decode_grb_error( status );
@@ -1512,21 +1561,16 @@ int GRBMILPSolver::guts_of_compute( void )
  // a simplex started from the basis of the previous solve may stop on
  // numerical troubles that a solve from scratch does not meet, e.g., on a
  // master of a cutting-plane method with a few hundred cuts: one more try
- // with no basis. The same holds for a continuous QP that the simplex
- // started from that basis calls infeasible, while a solve from scratch
- // finds it optimal (the dual simplex of 13.0); not for an LP, whose every
- // infeasible solve (e.g., a subproblem of a decomposition that asks for a
- // feasibility cut) would be done twice, the second time with no basis,
- // nor for a MIP, whose solve from scratch is a whole branch-and-bound.
- // Only an optimal solution overturns the first answer: whatever else the
- // solve from scratch says (e.g., that it stops on numerical troubles), the
- // model stays infeasible, as the master problem of a bundle method with t
- // so small that 1 / t is enormous
- int is_mip = 0;
- if( ( m_status == GRB_INFEASIBLE ) || ( m_status == GRB_NUMERIC ) )
-  GRBgetintattr( updated_model() , GRB_INT_ATTR_IS_MIP , & is_mip );
+ // with no basis. The same holds for a continuous QCP that the barrier
+ // calls infeasible (a QP has already been tried by the primal simplex,
+ // see above); not for an LP nor for a MIP, as above. Only an optimal
+ // solution overturns the first answer: whatever else the solve from
+ // scratch says (e.g., that it stops on numerical troubles), the model
+ // stays infeasible, as the master problem of a bundle method with t so
+ // small that 1 / t is enormous
  if( ( m_status == GRB_NUMERIC ) ||
-     ( ( m_status == GRB_INFEASIBLE ) && ( ! is_mip ) && is_qp ) ) {
+     ( ( m_status == GRB_INFEASIBLE ) && ( ! is_mip ) && is_qp &&
+       ( ! primal_tried ) ) ) {
   const int first = m_status;
   GRBreset( model , 0 );
   if( int status = optimize_model( elapsed_iter ) ) {
@@ -1631,9 +1675,12 @@ int GRBMILPSolver::guts_of_compute( void )
  // the status is decided by a solve that leaves INFUNBDINFO alone, since
  // on 13.0 the dual simplex answers that a model is optimal when it is
  // unbounded and that parameter is on; the certificate, which only an
- // infeasible or an unbounded model has, comes from a solve of its own
- if( ( sol_status == kInfeasible ) || ( sol_status == kUnbounded ) )
-  compute_certificate( m_status );
+ // infeasible or an unbounded model has, comes from a solve of its own,
+ // run when it is asked for [see ensure_certificate()]
+ if( ( sol_status == kInfeasible ) || ( sol_status == kUnbounded ) ) {
+  f_cert_status = m_status;
+  f_cert_spent = time_spent();
+  }
 
  // the basis of an optimal solve is given to the next one [see
  // restore_basis()]
@@ -1807,6 +1854,26 @@ void GRBMILPSolver::compute_certificate( int m_status )
  GRBsetintparam( menv , GRB_INT_PAR_METHOD , method );
 
  }  // end( GRBMILPSolver::compute_certificate )
+
+/*--------------------------------------------------------------------------*/
+
+void GRBMILPSolver::ensure_certificate( void )
+{
+ updated_model();  // a change of the model since the solve drops it
+ const int m_status = std::exchange( f_cert_status , 0 );
+ if( ! m_status )
+  return;
+
+ // the solve is given what the compute() that found the status had left
+ // of dblMaxTime [see MILPSolver::time_left()]
+ const auto start = f_compute_start;
+ f_compute_start = std::chrono::steady_clock::now() -
+  std::chrono::duration_cast< std::chrono::steady_clock::duration >(
+				std::chrono::duration< double >( f_cert_spent ) );
+ compute_certificate( m_status );
+ f_compute_start = start;
+
+ }  // end( GRBMILPSolver::ensure_certificate )
 
 /*--------------------------------------------------------------------------*/
 
@@ -2343,6 +2410,7 @@ void GRBMILPSolver::get_var_solution( Configuration * solc )
 
 bool GRBMILPSolver::has_var_direction( void )
 {
+ ensure_certificate();  // if the last solve awaits it
  int isMIP = 1;
  GRBgetintattr( updated_model() , GRB_INT_ATTR_IS_MIP , &isMIP );
 
@@ -2393,6 +2461,7 @@ bool GRBMILPSolver::has_var_direction( void )
 
 void GRBMILPSolver::get_var_direction( Configuration * dirc )
 {
+ ensure_certificate();  // if the last solve awaits it
  const int tot_grb_vars = numcols + int( map_rng_con_aux_var.size() );
  std::vector< double > x;
  std::vector< double > x_grb( tot_grb_vars , 0 );
@@ -2570,6 +2639,7 @@ void GRBMILPSolver::get_dual_solution( Configuration * solc )
 
 bool GRBMILPSolver::has_dual_direction( void )
 {
+ ensure_certificate();  // if the last solve awaits it
  double proof;
  std::vector< double > y( numrows , 0 );
 
@@ -2617,6 +2687,7 @@ bool GRBMILPSolver::has_dual_direction( void )
 
 void GRBMILPSolver::get_dual_direction( Configuration * dirc )
 {
+ ensure_certificate();  // if the last solve awaits it
  const int tot_grb_vars = numcols + int( map_rng_con_aux_var.size() );
  std::vector< double > y( numrows , 0 );
  std::vector< double > dj;

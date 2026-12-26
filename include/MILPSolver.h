@@ -1238,9 +1238,13 @@ class MILPSolver : public CDASolver
   * back-end in it: the load of the problem, the Modification, the solve
   * again without the estimate, the passes of the cut separation and every
   * solve that a derived class runs within one guts_of_compute() (a solve
-  * from scratch after numerical troubles, the one of a certificate, the
-  * barrier after the simplex, ...) are counted in it, each solve being
-  * given what is left of it [see time_left()].
+  * from scratch after numerical troubles, the barrier after the simplex,
+  * ...) are counted in it, each solve being
+  * given what is left of it [see time_left()]. A derived class whose
+  * compute() calls this one several times (as MILPRelaxationSolver with
+  * its feasibility pump) keeps the start of the first call for the others
+  * [see f_keep_start], so that dblMaxTime bounds the whole of its
+  * compute().
   *
   * If the Block cannot be locked (or read_lock()-ed, when the solve does
   * not write in it), compute() returns kBlockLocked without solving, as
@@ -2094,9 +2098,21 @@ class MILPSolver : public CDASolver
   }
 
 /*--------------------------------------------------------------------------*/
+ /// the seconds elapsed since the start of the current compute()
+ /** The start is that of the last compute() that did not find f_keep_start
+  * set [see time_left()]. */
+
+ double time_spent( void ) const {
+  const std::chrono::duration< double > el =
+   std::chrono::steady_clock::now() - f_compute_start;
+  return( el.count() );
+  }
+
+/*--------------------------------------------------------------------------*/
  /// what is left of the time limit \p limit to the current compute()
  /** Returns \p limit minus the seconds elapsed since the start of the
-  * current compute(), not below 0, and \p limit itself if it is not
+  * current compute() [see time_spent()] and minus the f_time_reserve
+  * seconds kept aside, not below 0, and \p limit itself if it is not
   * finite: a derived class gives it as the time limit of each solve of its
   * back-end, so that dblMaxTime bounds the whole compute() [see compute()]
   * however many solves it runs. */
@@ -2104,9 +2120,7 @@ class MILPSolver : public CDASolver
  double time_left( double limit ) const {
   if( ! ( limit < Inf< double >() ) )
    return( limit );
-  const std::chrono::duration< double > el =
-   std::chrono::steady_clock::now() - f_compute_start;
-  return( std::max( limit - el.count() , 0.0 ) );
+  return( std::max( limit - time_spent() - f_time_reserve , 0.0 ) );
   }
 
 /*--------------------------------------------------------------------------*/
@@ -2633,6 +2647,20 @@ class MILPSolver : public CDASolver
 
  /// the start of the current compute(), for dblMaxTime [see time_left()]
  std::chrono::steady_clock::time_point f_compute_start;
+
+ /// whether compute() keeps the start of the previous one
+ /** Set by a derived class between the calls to compute() that make up
+  * one of its own, as MILPRelaxationSolver does around its feasibility
+  * pump [see MILPRelaxationSolver::pump()], so that the solves of all of
+  * them are given what is left of the same dblMaxTime [see time_left()];
+  * the derived class clears it when its compute() ends. */
+ bool f_keep_start = false;
+
+ /// the seconds of the time limit that time_left() keeps aside
+ /** Nonzero only while a derived class runs solves that must leave time to
+  * a later one, as the feasibility pump of MILPRelaxationSolver leaves it
+  * to the solve of the relaxation after it [see time_left()]. */
+ double f_time_reserve = 0;
 
  /// serializes the calls of progress() from the threads of the back-end
  std::mutex f_progress_mutex;

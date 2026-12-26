@@ -863,6 +863,25 @@ void MILPRelaxationSolver::pump( void )
   rj = std::clamp( rj + d , lo[ k ] , up[ k ] );
   };
 
+ // the pump and the solve of the relaxation after it are within the
+ // dblMaxTime of compute(), counted from its start [see
+ // MILPSolver::time_left()]: the solves of the pump leave aside as long as
+ // compute() has taken so far, and at least a tenth of dblMaxTime, which
+ // the solve of the relaxation, started from its State, should not need
+ // more than, and the pump does not start if no more than that is left
+ const double maxt = get_dbl_par( dblMaxTime );
+ const bool timed = ( maxt < Inf< double >() );
+ const double spent = timed ? time_spent() : 0;
+ const double reserve = timed ? std::max( spent , maxt / 10 ) : 0;
+ if( timed && ( maxt - spent <= reserve ) )
+  return;
+ f_keep_start = true;
+ f_time_reserve = reserve;
+ struct Clock {
+  MILPRelaxationSolver & s;
+  ~Clock() { s.f_keep_start = false; s.f_time_reserve = 0; }
+  } clock{ *this };
+
  // the solves of the pump have no cutoff, their Objective being another;
  // the costs, the cutoffs and the State of the relaxation are given back,
  // and the relaxation is solved again, also if the pump throws; the
@@ -880,6 +899,7 @@ void MILPRelaxationSolver::pump( void )
   give_back_obj_coefs( c );
   if( state )
    put_State( *state );
+  f_time_reserve = 0;
   f_status = MILPSolver::compute( false );
   };
 
@@ -892,6 +912,9 @@ void MILPRelaxationSolver::pump( void )
   double alpha = f_pump_alpha;
 
   for( int it = 0 ; it < f_pump_iter ; ++it , alpha *= f_pump_decay ) {
+   if( timed && ( time_left( maxt ) <= 0 ) )
+    break;
+
    // the costs of the distance from xt, and those of the Objective
    std::fill( cost.begin() , cost.end() , 0 );
    std::size_t nd = 0;

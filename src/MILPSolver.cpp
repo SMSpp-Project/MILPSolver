@@ -2821,8 +2821,10 @@ int MILPSolver::compute( bool changedvars )
  // also by an exception of the back-end, after the lock of the Block
  std::unique_lock< Solver > self( *this );
 
- // dblMaxTime counts from here [see time_left()]
- f_compute_start = std::chrono::steady_clock::now();
+ // dblMaxTime counts from here, or from the first of the calls that a
+ // derived class makes one compute() of [see time_left()]
+ if( ! f_keep_start )
+  f_compute_start = std::chrono::steady_clock::now();
 
  // the estimate of the optimal value serves this call only, whatever way
  // out it takes [see set_value_estimate()]

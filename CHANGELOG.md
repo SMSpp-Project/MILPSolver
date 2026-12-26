@@ -706,6 +706,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The feasibility pump of `MILPRelaxationSolver` is within `dblMaxTime`:
+  each of its solves called `MILPSolver::compute()`, which started the
+  time again, so that the pump could last `intPumpIter` times the limit.
+  The solves of the pump and the one of the relaxation after it count from
+  the start of the `compute()` of `MILPRelaxationSolver` (the new protected
+  `MILPSolver::f_keep_start`), the pump keeps for the last one as long as
+  that `compute()` has taken, and at least a tenth of `dblMaxTime` (the
+  new protected `MILPSolver::f_time_reserve`, which `time_left()`
+  subtracts, and `time_spent()`), and it does not start if no more than
+  that is left; `test_pump_time` checks it on a MIP with no integer
+  solution, where the pump would never stop
+
+- `GRBMILPSolver` solves again from scratch by the primal simplex a
+  continuous QP that the solve of `compute()` calls infeasible, or
+  infeasible or unbounded, before it tells the two apart with
+  `DualReductions` 0, and believes the first answer only if the primal
+  simplex does not overturn it: the dual simplex of Gurobi 13.0 called
+  infeasible or unbounded a master problem of the `BundleSolver` of a
+  `PrimalProximalHeur` (UCBlock, AC network over 24 hours) whose
+  subgradients have components from 1e-11 to 1e+2, after 24787 iterations
+  from the previous basis and as many from scratch, while the primal
+  simplex from scratch solves it in 964; before, the solve from scratch of
+  such a QP kept the dual simplex
+
+- `GRBMILPSolver` solves an infeasible or unbounded continuous model again
+  for its certificate when the certificate is asked for, by the first of
+  `has_dual_direction()`, `get_dual_direction()`, `has_var_direction()`
+  and `get_var_direction()` after `compute()` (the new protected
+  `ensure_certificate()`), and no longer in every `compute()` that finds
+  the status: the master problem of a `BundleSolver`, which reads only
+  the status, gave to it the rest of its `dblMaxTime` on the QP above.
+  The solve is given what that `compute()` had left of `dblMaxTime`, and
+  is not run if the model has changed since; `test_certificate` checks
+  that it runs once, after `compute()`
+
 - A `OneVarConstraint` on a column of `MILPSolver` that is of a `Block` out
   of the problem, i.e., of a sub-`Block` given to `set_excluded_blocks()`
   or of a `Block` out of the tree of the `Solver`, is ignored, as an
