@@ -955,8 +955,7 @@ double MILPSolver::get_problem_lb( const ColVariable & var ) const
  double b = var.get_lb();
 
  for( auto * i : var.active_stuff() )
-  if( auto box = cast_active< OneVarConstraint >( i ) ;
-      box && ( ! box->is_relaxed() ) )
+  if( auto box = cast_bound( i ) ; box && ( ! box->is_relaxed() ) )
    b = std::max( b , box->get_lhs() );
 
  if( ! f_col_bounds.empty() ) {
@@ -975,8 +974,7 @@ double MILPSolver::get_problem_ub( const ColVariable & var ) const
  double b = var.get_ub();
 
  for( auto * i : var.active_stuff() )
-  if( auto box = cast_active< OneVarConstraint >( i ) ;
-      box && ( ! box->is_relaxed() ) )
+  if( auto box = cast_bound( i ) ; box && ( ! box->is_relaxed() ) )
    b = std::min( b , box->get_rhs() );
 
  if( ! f_col_bounds.empty() ) {
@@ -1295,14 +1293,14 @@ bool MILPSolver::can_create_threads( int n )
 /*--------------------------------------------------------------------------*/
 
 std::array< double , 2 > MILPSolver::block_bounds( const ColVariable & var )
+ const
 {
  std::array< double , 2 > ret;
  ret[ 0 ] = var.get_lb();
  ret[ 1 ] = var.get_ub();
 
  for( auto * i : var.active_stuff() )
-  if( auto box = cast_active< OneVarConstraint >( i ) ;
-      box && ( ! box->is_relaxed() ) ) {
+  if( auto box = cast_bound( i ) ; box && ( ! box->is_relaxed() ) ) {
    ret[ 0 ] = std::max( ret[ 0 ] , box->get_lhs() );
    ret[ 1 ] = std::min( ret[ 1 ] , box->get_rhs() );
    }
@@ -1349,7 +1347,7 @@ void MILPSolver::get_active_bounds( const ColVariable & var ,
 {
  active_bounds.clear();
  for( auto * i : var.active_stuff() )
-  if( auto row = cast_active< OneVarConstraint >( i ) )
+  if( auto row = cast_bound( i ) )
    active_bounds.push_back( row );
  }
 

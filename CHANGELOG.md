@@ -706,6 +706,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A `OneVarConstraint` on a column of `MILPSolver` that is of a `Block` out
+  of the problem, i.e., of a sub-`Block` given to `set_excluded_blocks()`
+  or of a `Block` out of the tree of the `Solver`, is ignored, as an
+  `FRowConstraint` of it is: `get_problem_lb()`, `get_problem_ub()`,
+  `block_bounds()` and `get_active_bounds()` take only those of a `Block`
+  of the problem, by the new protected `cast_bound()` on `is_mine()`.
+  Before, it entered the bounds of the column at the load and stayed
+  there, its `Modification`s being dropped, and with them the check of the
+  optimality conditions and the safe bound; it counted for
+  `intSingleBound`, and `get_dual_solution()` wrote its dual. `block_bounds()` is no longer
+  static (`test_foreign_bounds`)
+
 - `dblMaxTime` is the limit of the whole `compute()`, and no longer of each
   solve of the back-end in it: `GRBMILPSolver` gave the whole `TimeLimit`
   to every solve of one `guts_of_compute()` (the one that tells infeasible

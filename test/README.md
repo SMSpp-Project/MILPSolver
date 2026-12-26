@@ -66,6 +66,12 @@ Three testers for the `MILPSolver` module, each registered as a separate
   also after a change of the constant or of a coefficient of one of them
   and after the column is removed from one and added back.
 
+- `test_foreign_bounds` verifies that a `OneVarConstraint` of an excluded
+  sub-Block or of the father of the Block, on a column of the problem, is
+  not a bound of it, in the value, in the solution, in the safe bound and
+  in the optimality conditions (`LPPar-kkt.txt`), also after a change of
+  its side, and that its dual is not written.
+
 - `test_outside_vars` verifies that a Variable in a row or in the
   Objective that is not a column, of an excluded sub-Block or of the father
   of the Block, enters the problem as a constant at its current value, in

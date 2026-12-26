@@ -2,9 +2,9 @@
 # - - - - - - - - - - - - - - - - LPPar-kkt.txt - - - - - - - - - - - - - - -
 #
 # A txt description of a BlockSolverConfig for the LPs of
-# test_outside_vars, attaching each :MILPSolver that gives a safe bound
-# with the ComputeConfig of LPCfg-kkt.txt, which checks the optimality
-# conditions as well
+# test_outside_vars and test_foreign_bounds, attaching each :MILPSolver
+# that gives a safe bound with the ComputeConfig of LPCfg-kkt.txt, which
+# checks the optimality conditions as well
 #
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

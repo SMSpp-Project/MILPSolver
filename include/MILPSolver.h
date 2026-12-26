@@ -2675,8 +2675,9 @@ class MILPSolver : public CDASolver
   * The following two methods retrieve the upper and lower bound for the
   * given variable considering both the Variable bounds and all the active
   * OneVarConstraints active for that Variable that are not relaxed (a
-  * relaxed one counts as - Inf and + Inf), intersected with the bounds
-  * that the solver has and the Block has not [see write_col_bounds()].
+  * relaxed one counts as - Inf and + Inf) and are of a Block of the
+  * problem [see cast_bound()], intersected with the bounds that the solver
+  * has and the Block has not [see write_col_bounds()].
   * @{ */
 
  /// gets the LB for the given variable in the problem
@@ -2711,8 +2712,9 @@ class MILPSolver : public CDASolver
 					     const ColVariable & var ) const;
 
  /// the bounds of \p var in the Block: those of its type and of all its
- /// OneVarConstraint that are not relaxed, without those in the solver only
- static std::array< double , 2 > block_bounds( const ColVariable & var );
+ /// OneVarConstraint that are not relaxed and are of a Block of the problem
+ /// [see cast_bound()], without those in the solver only
+ std::array< double , 2 > block_bounds( const ColVariable & var ) const;
 
  /// writes in \p st the bounds in the solver only [see write_col_bounds()]
  void get_col_bounds( MILPSolverState & st ) const;
@@ -2735,6 +2737,19 @@ class MILPSolver : public CDASolver
 
  bool is_mine( Block * b ) const {
   return( b && ( BFS_set.count( b ) > 0 ) );
+  }
+
+ /// \p i as a OneVarConstraint of a Block of the problem, nullptr otherwise
+ /** A OneVarConstraint on a column that is of a Block out of #BFS_set (an
+  * excluded sub-Block, or a Block out of the tree of the one of the
+  * Solver) is not a bound of the problem, as a row of such a Block is not
+  * a row of it [see Block.h]: it does not enter the bounds of the column,
+  * a change of it reaches no Solver of the Block or is dropped, and its
+  * dual is not written [see get_active_bounds()]. */
+
+ OneVarConstraint * cast_bound( ThinVarDepInterface * i ) const {
+  auto box = cast_active< OneVarConstraint >( i );
+  return( box && is_mine( box->get_Block() ) ? box : nullptr );
   }
 
 /*--------------------------------------------------------------------------*/
@@ -2775,8 +2790,9 @@ class MILPSolver : public CDASolver
 
  /// gets the active bounds for the specified variable
  /** As get_active_constraints(), the bounds go in \p active_bounds. They are
-  * found among the active stuff of the variable, which is what
-  * svar_to_bound and dvar_to_bound keep track of. */
+  * found among the active stuff of the variable, those of a Block of the
+  * problem only [see cast_bound()], which is what svar_to_bound and
+  * dvar_to_bound keep track of. */
  void get_active_bounds( const ColVariable & var ,
 		 std::vector< OneVarConstraint * > & active_bounds ) const;
 
