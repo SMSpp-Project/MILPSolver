@@ -110,6 +110,10 @@ void MILPRelaxationSolver::set_Block( Block * block )
 
 int MILPRelaxationSolver::compute( bool changedvars )
 {
+ // the mutex is given back however compute() is left, an exception
+ // included; MILPSolver::compute() takes it again
+ std::lock_guard< Solver > guard( *this );
+
  f_estimates.clear();
  f_status = MILPSolver::compute( changedvars );
  f_read = false;

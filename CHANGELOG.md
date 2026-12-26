@@ -706,6 +706,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `MILPRelaxationSolver::compute()` holds the mutex of the `Solver` also
+  after `MILPSolver::compute()`, while it records the pseudocosts and runs
+  the feasibility pump [see `Solver::compute()`]
+
 - a `ColVariable` in the `DQuadFunction` of the `Objective` of two `Block`
   lost the coefficients of the other `Objective` when it left one of them:
   `CPXMILPSolver`, `GRBMILPSolver`, `HiGHSMILPSolver`, `MOSEKMILPSolver`
