@@ -2167,18 +2167,20 @@ void MILPSolver::refresh_weights( void )
 {
  // the weight of the Objective of each Block of v_BFS, the product along
  // the path from f_Block, whose own weight is excluded: the father of a
- // Block comes before it in v_BFS
+ // Block is the one among whose sub-Block it is, which comes before it in
+ // v_BFS, and not its get_f_Block(), which a Solver may have changed
+ // meanwhile (say, BendersBFunction, which makes itself the father of its
+ // subproblem)
  f_obj_weight.clear();
  std::unordered_map< const Block * , double > w;
+ if( ! v_BFS.empty() )
+  w[ v_BFS.front() ] = 1;  // f_Block
  for( auto b : v_BFS ) {
-  double wb = 1;
-  if( b != f_Block ) {
-   auto it = w.find( b->get_f_Block() );
-   wb = ( it == w.end() ? 1 : it->second ) * b->get_objective_weight();
-   }
-  w[ b ] = wb;
+  const double wb = w[ b ];
   if( wb != 1 )
    f_obj_weight[ b ] = wb;
+  for( auto son : b->get_nested_Blocks() )
+   w[ son ] = wb * son->get_objective_weight();
   }
 
  // the constraints weight of the Block of this Solver concerns the
@@ -2205,12 +2207,18 @@ void MILPSolver::weight_modification( const BlockWeightMod * mod )
   return;
   }
 
- // whether b is the Block whose weights have changed or is below it
- auto below = [ changed ]( const Block * b ) {
-  for( ; b ; b = b->get_f_Block() )
-   if( b == changed )
-    return( true );
-  return( false );
+ // whether b is the Block whose weights have changed or is below it, along
+ // the sub-Block as for the weights [see refresh_weights()]
+ std::set< const Block * > under = { changed };
+ for( std::vector< const Block * > open = { changed } ; ! open.empty() ; ) {
+  const auto b = open.back();
+  open.pop_back();
+  for( auto son : b->get_nested_Blocks() )
+   if( under.insert( son ).second )
+    open.push_back( son );
+  }
+ auto below = [ & under ]( const Block * b ) {
+  return( under.count( b ) > 0 );
   };
 
  /* The weight of the Objective: the linear part of the Objective of the

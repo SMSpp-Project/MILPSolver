@@ -767,6 +767,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   finds the Constraint by `cast_bound()`, and `node_bounds()` starts from
   `get_problem_bounds()` (`test_foreign_branching`)
 
+- the weight of the `Objective` of a sub-`Block` is the product of those
+  along the sub-`Block` from the `Block` of the `Solver`, as with
+  `get_nested_Blocks()`, and so is the set of the `Block` below one whose
+  weights change: they went up along `get_f_Block()`, which a `Solver` may
+  have changed meanwhile, as `BendersBFunction` does with its subproblem
+  and `LagrangianDualSolver` with its components, and a `Block` whose
+  father was not in the tree got weight 1 times its own, silently
+
 - `dblMaxTime` is the limit of the whole `compute()`, and no longer of each
   solve of the back-end in it: `GRBMILPSolver` gave the whole `TimeLimit`
   to every solve of one `guts_of_compute()` (the one that tells infeasible
