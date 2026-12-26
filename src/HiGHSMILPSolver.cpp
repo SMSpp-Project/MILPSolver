@@ -654,6 +654,11 @@ int HiGHSMILPSolver::run_highs( void )
    Highs_setIntOptionValue( highs , "threads" , threads );
    throw;  // no fewer threads to ask for [see MILPSolver::compute()]
    }
+  catch( ... ) {  // say, std::bad_alloc: "threads" is given back all the same
+   if( one )
+    Highs_setIntOptionValue( highs , "threads" , threads );
+   throw;
+   }
   break;
   }
 
