@@ -465,6 +465,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   answered so and those that ran the back-end; `test_certify_basis` checks
   both answers against a solve from scratch
 
+- `intCertifyBasis` in `GRBMILPSolver` and `CPXMILPSolver`, with one
+  `GRBFSolve()` or `CPXftran()` on the factorization of the back-end and
+  the answer kept as the solution is after `intFreeWorkspace`, with which
+  they answer nothing; the logic is shared by the three back-ends in
+  `MILPSolver::move_basis()`, which works on the rows by their activity,
+  and `test_certify_basis` requires the three to answer some steps;
+  `GRBMILPSolver` takes the new bounds from `MILPSolver::problem_bounds()`,
+  which reads them in the `Block`, and digests them in its model only
+  after `GRBFSolve()`, since `GRBupdatemodel()` discards the
+  factorization, and keeps the basis only where the bounds of its model
+  are those of the `Block`; the basis is kept in the space of the columns
+  and the rows of the `Block`, a ranged row, which GUROBI writes as an
+  equality with an auxiliary column, taking the sides and the status in
+  the basis of that column (`MILPSolver::slack_row()`), so that ranged
+  rows are certified too, the auxiliary columns being given back at the
+  values their rows give them; `test_certify_basis` says apart counters
+  that do not add up and a `Solver` that answers no step by the basis
+
 - `MILPSolver::get_phase_time()`, the wall-clock seconds spent since the
   construction (or `reset_phase_times()`) in `compute()`, in loading the
   problem and processing the `Modification`, in `guts_of_compute()`, in

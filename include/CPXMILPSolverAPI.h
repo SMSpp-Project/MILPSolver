@@ -63,6 +63,7 @@
 			int const * , double const * , char ** , \
 			char ** ) ) \
  X( int , CPXbaropt , ( CPXCENVptr , CPXLPptr ) ) \
+ X( int , CPXbinvcol , ( CPXCENVptr , CPXCLPptr , int , double * ) ) \
  X( void , CPXcallbackabort , ( CPXCALLBACKCONTEXTptr ) ) \
  X( int , CPXcallbackaddusercuts , ( CPXCALLBACKCONTEXTptr , int , int , \
 				    double const * , char const * , \
@@ -133,13 +134,18 @@
 			 double * ) ) \
  X( int , CPXdualfarkas , ( CPXCENVptr , CPXCLPptr , double * , \
 			   double * ) ) \
+ X( int , CPXftran , ( CPXCENVptr , CPXCLPptr , double * ) ) \
  X( int , CPXfreeprob , ( CPXCENVptr , CPXLPptr * ) ) \
  X( int , CPXgetax , ( CPXCENVptr , CPXCLPptr , double * , int , int ) ) \
  X( int , CPXgetbase , ( CPXCENVptr , CPXCLPptr , int * , int * ) ) \
  X( int , CPXgetbestobjval , ( CPXCENVptr , CPXCLPptr , double * ) ) \
+ X( int , CPXgetbhead , ( CPXCENVptr , CPXCLPptr , int * , double * ) ) \
+ X( int , CPXgetcols , ( CPXCENVptr , CPXCLPptr , int * , int * , int * , \
+			double * , int , int * , int , int ) ) \
  X( int , CPXgetdblparam , ( CPXCENVptr , int , double * ) ) \
  X( int , CPXgetdj , ( CPXCENVptr , CPXCLPptr , double * , int , int ) ) \
  X( int , CPXgetintparam , ( CPXCENVptr , int , CPXINT * ) ) \
+ X( int , CPXgetlb , ( CPXCENVptr , CPXCLPptr , double * , int , int ) ) \
  X( int , CPXgetlongparam , ( CPXCENVptr , int , CPXLONG * ) ) \
  X( int , CPXgetnodecnt , ( CPXCENVptr , CPXCLPptr ) ) \
  X( int , CPXgetnodeleftcnt , ( CPXCENVptr , CPXCLPptr ) ) \
@@ -181,6 +187,7 @@
  X( int , CPXgetstrparam , ( CPXCENVptr , int , char * ) ) \
  X( int , CPXgetsubstat , ( CPXCENVptr , CPXCLPptr ) ) \
  X( int , CPXgettime , ( CPXCENVptr , double * ) ) \
+ X( int , CPXgetub , ( CPXCENVptr , CPXCLPptr , double * , int , int ) ) \
  X( int , CPXgetx , ( CPXCENVptr , CPXCLPptr , double * , int , int ) ) \
  X( int , CPXinfodblparam , ( CPXCENVptr , int , double * , double * , \
 			     double * ) ) \
@@ -252,6 +259,7 @@
  X( int , CPXMIP_ABORT_RELAXATION_UNBOUNDED , 133 ) \
  X( int , CPXERR_INDEX_RANGE , 1200 ) \
  X( int , CPXERR_THREAD_FAILED , 1234 ) \
+ X( int , CPXERR_NOT_MIP , 3003 ) \
  X( int , CPXERR_SUBPROB_SOLVE , 3019 ) \
  X( int , CPXERR_Q_NOT_POS_DEF , 5002 ) \
  X( int , CPXPROB_LP , 0 ) \
@@ -263,6 +271,7 @@
  X( int , CPXPROB_QCP , 10 ) \
  X( int , CPXPROB_MIQCP , 11 ) \
  X( int , CPXPARAM_Advance , 1001 ) \
+ X( int , CPXPARAM_Simplex_Tolerances_Optimality , 1014 ) \
  X( int , CPXPARAM_Simplex_Tolerances_Feasibility , 1016 ) \
  X( int , CPXPARAM_Simplex_Limits_Iterations , 1020 ) \
  X( int , CPXPARAM_Simplex_Limits_LowerObj , 1025 ) \

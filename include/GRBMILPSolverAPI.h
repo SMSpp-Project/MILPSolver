@@ -78,9 +78,18 @@
  X( int , GRBdelvars , ( GRBmodel * , int , int * ) ) \
  X( void , GRBfreeenv , ( GRBenv * ) ) \
  X( int , GRBfreemodel , ( GRBmodel * ) ) \
+ X( int , GRBFSolve , ( GRBmodel * , GRBsvec * , GRBsvec * ) ) \
+ X( int , GRBgetBasisHead , ( GRBmodel * , int * ) ) \
+ X( int , GRBgetcharattrarray , ( GRBmodel * , const char * , int , int , \
+				 char * ) ) \
+ X( int , GRBgetcharattrelement , ( GRBmodel * , const char * , int , \
+				   char * ) ) \
+ X( int , GRBgetcoeff , ( GRBmodel * , int , int , double * ) ) \
  X( int , GRBgetdblattr , ( GRBmodel * , const char * , double * ) ) \
  X( int , GRBgetdblattrarray , ( GRBmodel * , const char * , int , int , \
 				double * ) ) \
+ X( int , GRBgetdblattrelement , ( GRBmodel * , const char * , int , \
+				  double * ) ) \
  X( int , GRBgetdblattrlist , ( GRBmodel * , const char * , int , int * , \
 			       double * ) ) \
  X( int , GRBgetdblparam , ( GRBenv * , const char * , double * ) ) \
@@ -224,6 +233,8 @@
  X( int , GRB_MAXIMIZE , -1 ) \
  X( int , GRB_BASIC , 0 ) \
  X( int , GRB_NONBASIC_LOWER , -1 ) \
+ X( int , GRB_NONBASIC_UPPER , -2 ) \
+ X( int , GRB_SUPERBASIC , -3 ) \
  X( int , GRB_METHOD_AUTO , -1 ) \
  X( int , GRB_METHOD_PRIMAL , 0 ) \
  X( int , GRB_METHOD_DUAL , 1 ) \
@@ -255,6 +266,7 @@
  X( const char * , GRB_DBL_ATTR_RC , "RC" ) \
  X( const char * , GRB_DBL_ATTR_RHS , "RHS" ) \
  X( const char * , GRB_DBL_ATTR_RUNTIME , "Runtime" ) \
+ X( const char * , GRB_DBL_ATTR_SLACK , "Slack" ) \
  X( const char * , GRB_DBL_ATTR_START , "Start" ) \
  X( const char * , GRB_DBL_ATTR_UB , "UB" ) \
  X( const char * , GRB_DBL_ATTR_UNBDRAY , "UnbdRay" ) \
@@ -267,9 +279,11 @@
  X( const char * , GRB_INT_ATTR_MODELSENSE , "ModelSense" ) \
  X( const char * , GRB_INT_ATTR_NUMBINVARS , "NumBinVars" ) \
  X( const char * , GRB_INT_ATTR_NUMCONSTRS , "NumConstrs" ) \
+ X( const char * , GRB_INT_ATTR_NUMGENCONSTRS , "NumGenConstrs" ) \
  X( const char * , GRB_INT_ATTR_NUMINTVARS , "NumIntVars" ) \
  X( const char * , GRB_INT_ATTR_NUMQCONSTRS , "NumQConstrs" ) \
  X( const char * , GRB_INT_ATTR_NUMQNZS , "NumQNZs" ) \
+ X( const char * , GRB_INT_ATTR_NUMSOS , "NumSOS" ) \
  X( const char * , GRB_INT_ATTR_NUMSTART , "NumStart" ) \
  X( const char * , GRB_INT_ATTR_NUMVARS , "NumVars" ) \
  X( const char * , GRB_INT_ATTR_SOLCOUNT , "SolCount" ) \
@@ -284,6 +298,7 @@
  X( const char * , GRB_DBL_PAR_MIPGAPABS , "MIPGapAbs" ) \
  X( const char * , GRB_DBL_PAR_NODELIMIT , "NodeLimit" ) \
  X( const char * , GRB_DBL_PAR_OBJSCALE , "ObjScale" ) \
+ X( const char * , GRB_DBL_PAR_OPTIMALITYTOL , "OptimalityTol" ) \
  X( const char * , GRB_DBL_PAR_POOLGAP , "PoolGap" ) \
  X( const char * , GRB_DBL_PAR_POOLGAPABS , "PoolGapAbs" ) \
  X( const char * , GRB_DBL_PAR_TIMELIMIT , "TimeLimit" ) \
@@ -314,6 +329,13 @@
 /* the opaque types of Gurobi, declared as its header does */
 typedef struct _GRBenv GRBenv;
 typedef struct _GRBmodel GRBmodel;
+
+/* the sparse vector of GRBFSolve(), as the header of Gurobi has it */
+typedef struct SVector {
+ int len;
+ int * ind;
+ double * val;
+ } GRBsvec;
 
 namespace SMSpp_di_unipi_it::GRBMILPSolverAPI {
 

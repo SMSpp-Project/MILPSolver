@@ -650,6 +650,27 @@ void add_mip_starts(
 
  int guts_of_compute( void ) override;
 
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// answers compute() from the optimal basis of the last solve, if it can
+ /** The last solve of an LP that has ended optimal has left its solution,
+  * its basis and the bounds it was solved with [see keep_basis()], which
+  * MILPSolver::move_basis() moves to the bounds now, with one GRBFSolve()
+  * on the factorization GUROBI has and the tolerances FeasibilityTol and
+  * OptimalityTol [see intCertifyBasis]. Since GRBupdatemodel() discards
+  * the factorization, the new bounds are those of
+  * MILPSolver::problem_bounds(), and the model digests them only after
+  * GRBFSolve(); keep_basis() keeps a basis only if the bounds of the model
+  * are those, and in the space of the columns and the rows of the Block,
+  * the auxiliary column of a ranged row standing for the row. A
+  * Modification that adds an auxiliary column (a row that becomes ranged
+  * or free) leaves the basis unused. GUROBI itself is not
+  * called: the solution, optimal or stopped by the cutoff, is answered by
+  * the attributes kept until the next solve, as after free_workspace(),
+  * and the next call needs a new solve. It answers nothing (kUnEval) with
+  * intFreeWorkspace, whose copy of the model has no factorization. */
+
+ int certify_bounds( void ) override;
+
 /*--------------------------------------------------------------------------*/
  /// gives the back-end the limit out of the estimate of the optimal value
  /** The limit [see MILPSolver::set_objective_limit()] becomes the Cutoff
@@ -1165,6 +1186,28 @@ void add_mip_starts(
   };
  mutable KeptSolution f_kept;
 
+ /// for each basic variable of f_cert, -1 if it is the slack of a row whose
+ /// column is \f$ - e_i \f$, the coefficient \f$ \alpha \f$ if it is the
+ /// auxiliary column of a ranged row [see MILPSolver::slack_row()], 1
+ /// otherwise [see logical_sign()]
+ std::vector< double > f_cert_tau;
+
+ /// the GUROBI column of each column of f_cert, i.e., of the Block
+ std::vector< int > f_cert_gcol;
+
+ /// the GUROBI column of the auxiliary variable of each row of f_cert, -1 if
+ /// it has none, and its coefficient in the row [see map_rng_con_aux_var]
+ std::vector< int > f_cert_aux;
+ std::vector< double > f_cert_alpha;
+
+ /// the reduced costs of all the GUROBI columns in the solve of f_cert
+ std::vector< double > f_cert_rc;
+
+ /// the auxiliary columns of the model in the solve of f_cert
+ std::size_t f_cert_naux = 0;
+
+ /// the sign of the column of the slack of a row, by its sense
+ std::map< char , double > f_logical_sign;
  /// the GUROBI status of the last solve if its certificate is to come
  /** GRB_INFEASIBLE, GRB_INF_OR_UNBD or GRB_UNBOUNDED after a compute() that
   * finds a continuous model infeasible or unbounded, until the certificate
@@ -1243,6 +1286,35 @@ void add_mip_starts(
   * @param m_status the GUROBI status the model has been found to have. */
 
  void compute_certificate( int m_status );
+
+/*--------------------------------------------------------------------------*/
+ /// keeps the solution and the basis of an optimal LP [see f_cert]
+ /** Called at the end of the solve of a continuous model: f_cert is filled
+  * if intCertifyBasis is positive, intFreeWorkspace is not, and the model
+  * is an LP with no quadratic part, no SOS and no general constraint,
+  * solved to optimality with a basis and a factorization of it [see
+  * GRBgetBasisHead()]; it is emptied otherwise. f_cert has the columns
+  * and the rows of the Block, as MILPSolver::move_basis() wants: the rows
+  * by their activity, the right-hand side less the slack, and a ranged row,
+  * which GUROBI writes as an equality with an auxiliary column [see
+  * map_rng_con_aux_var], with the sides and the status that this column
+  * gives it [see MILPSolver::slack_row()]. The basis is kept only if the
+  * bounds and the sides of the model are those that
+  * MILPSolver::problem_bounds() reads in the Block (the sides up to the
+  * rounding of the auxiliary columns), and if the slack of no equality
+  * with an auxiliary column is basic. */
+
+ void keep_basis( int m_status );
+
+/*--------------------------------------------------------------------------*/
+ /// the sign of the column of the slack of rows of the given sense
+ /** The column that GRBFSolve() has for the slack of a row of sense
+  * \p sense is \f$ \tau e_i \f$: \f$ \tau \f$ is found once per sense,
+  * as the entry of \f$ B^{-1} e_i \f$ on the position \p k of the slack of
+  * the basic row \p i, and kept [see f_logical_sign]. Returns 0 if it is
+  * neither 1 nor -1. */
+
+ double logical_sign( char sense , int i , int k );
 
 /*--------------------------------------------------------------------------*/
  /// runs compute_certificate() if the last solve awaits it
