@@ -1006,13 +1006,12 @@ void GRBMILPSolver::load_problem( void )
  std::vector< char > row_sense( sense );
  std::vector< double > grb_rngval( rngval );
  // free_rows has the indices of the linear rows of GUROBI, which skip the
- // quadratic rows with no linear part, as the map of the slacks has
- // [see map_rng_con_aux_var]
+ // quadratic rows, each a quadratic constraint with its linear part, as
+ // the map of the slacks has [see map_rng_con_aux_var, grb_add_qrow()]
  std::vector< int > free_rows;
  for( int i = 0 , nolin = 0 ; i < numrows ; ++i ) {
   if( is_qcp && ( ! q_part[ i ].empty() ) ) {
-   if( matcnt[ i ] == 0 )
-    ++nolin;
+   ++nolin;
    continue;
    }
   if( is_free_row( sense[ i ] , rhs[ i ] ) ) {
@@ -3498,9 +3497,96 @@ void GRBMILPSolver::set_linear_objective( const std::vector< double > & obj )
 {
  if( obj.empty() )
   return;
+ // the column j of the base is not that of GUROBI once a dynamic column
+ // comes after the slack of a ranged or free row [see
+ // grb_index_of_variable()]
  std::vector< int > idxs( obj.size() );
- std::iota( idxs.begin() , idxs.end() , 0 );
+ for( int j = 0 ; j < int( obj.size() ) ; ++j )
+  idxs[ j ] = grb_index_of_variable( j );
  set_obj_coefficients( int( obj.size() ) , idxs.data() , obj.data() );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void GRBMILPSolver::set_own_coefs( const std::vector< int > & rows ,
+				   const std::vector< int > & cols ,
+				   const std::vector< double > & vals )
+{
+ std::vector< int > r( rows.size() ) , c( cols.size() );
+ for( std::size_t k = 0 ; k < rows.size() ; ++k ) {
+  r[ k ] = grb_linear_row( rows[ k ] );
+  c[ k ] = grb_col( grb_index_of_variable( cols[ k ] ) );
+  }
+ if( int status = GRBchgcoeffs( model , int( r.size() ) , r.data() ,
+				c.data() , const_cast< double * >(
+						      vals.data() ) ) )
+  throw( std::runtime_error( "GRBMILPSolver::set_own_coefs: "
+			     "GRBchgcoeffs returned with status " +
+			     std::to_string( status ) ) );
+ f_model_dirty = f_lin_changed = true;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void GRBMILPSolver::set_own_rhs( const std::vector< int > & rows ,
+				 const std::vector< double > & rhs )
+{
+ // an own row is born free, i.e., a'x + s = 0 with the free slack s of
+ // make_free_row(); with a finite rhs b it is a'x <= b, the slack fixed at
+ // 0, as const_modification() does with a free row that gets a side
+ std::unordered_map< int , int > aux;
+ for( auto i : rows )
+  aux.emplace( grb_linear_row( i ) , -1 );
+ for( const auto & [ row , col ] : map_rng_con_aux_var )
+  if( auto it = aux.find( row ) ; it != aux.end() )
+   it->second = col;
+
+ const auto n = rows.size();
+ std::vector< int > r( n ) , s( n );
+ std::vector< char > sense( n );
+ std::vector< double > b( n ) , lo( n ) , up( n );
+ for( std::size_t k = 0 ; k < n ; ++k ) {
+  r[ k ] = grb_linear_row( rows[ k ] );
+  const int col = aux[ r[ k ] ];
+  if( col < 0 )
+   throw( std::logic_error( "GRBMILPSolver::set_own_rhs: an own row "
+			    "with no slack" ) );
+  s[ k ] = grb_col( col );
+  const bool free = ( rhs[ k ] == Inf< double >() );
+  sense[ k ] = free ? GRB_EQUAL : GRB_LESS_EQUAL;
+  b[ k ] = free ? 0 : rhs[ k ];
+  lo[ k ] = free ? -GRB_INFINITY : 0;
+  up[ k ] = free ? GRB_INFINITY : 0;
+  }
+ if( GRBsetcharattrlist( model , GRB_CHAR_ATTR_SENSE , int( n ) ,
+			 r.data() , sense.data() ) ||
+     GRBsetdblattrlist( model , GRB_DBL_ATTR_RHS , int( n ) , r.data() ,
+			b.data() ) ||
+     GRBsetdblattrlist( model , GRB_DBL_ATTR_LB , int( n ) , s.data() ,
+			lo.data() ) ||
+     GRBsetdblattrlist( model , GRB_DBL_ATTR_UB , int( n ) , s.data() ,
+			up.data() ) )
+  throw( std::runtime_error( "GRBMILPSolver::set_own_rhs: "
+			     "GRBsetattrlist failed" ) );
+ f_model_dirty = f_lin_changed = true;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void GRBMILPSolver::set_own_col_bounds( const std::vector< int > & cols ,
+					const std::vector< double > & lb ,
+					const std::vector< double > & ub )
+{
+ std::vector< int > c( cols.size() );
+ for( std::size_t k = 0 ; k < cols.size() ; ++k )
+  c[ k ] = grb_col( grb_index_of_variable( cols[ k ] ) );
+ if( GRBsetdblattrlist( model , GRB_DBL_ATTR_LB , int( c.size() ) ,
+			c.data() , const_cast< double * >( lb.data() ) ) ||
+     GRBsetdblattrlist( model , GRB_DBL_ATTR_UB , int( c.size() ) ,
+			c.data() , const_cast< double * >( ub.data() ) ) )
+  throw( std::runtime_error( "GRBMILPSolver::set_own_col_bounds: "
+			     "GRBsetdblattrlist failed" ) );
+ f_model_dirty = f_lin_changed = true;
  }
 
 /*--------------------------------------------------------------------------*/
@@ -3518,18 +3604,22 @@ void GRBMILPSolver::set_quadratic_objective( const std::vector< int > & cols ,
                      qv.data() ) )
   throw( std::runtime_error( "GRBMILPSolver::set_quadratic_objective: "
                              "GRBgetq failed" ) );
- std::vector< double > old( numcols , 0 );
+ // GRBgetq() gives the columns of GUROBI, among which the slacks of the
+ // ranged and free rows [see grb_index_of_variable()]
+ std::vector< double > old( num_cols() , 0 );
  for( int k = 0 ; k < nqz ; ++k )
   if( qr[ k ] == qc[ k ] )
    old[ qr[ k ] ] += qv[ k ];
 
  std::vector< int > c;
  std::vector< double > d;
- for( std::size_t i = 0 ; i < cols.size() ; ++i )
-  if( vals[ i ] != old[ cols[ i ] ] ) {
-   c.push_back( cols[ i ] );
-   d.push_back( vals[ i ] - old[ cols[ i ] ] );
+ for( std::size_t i = 0 ; i < cols.size() ; ++i ) {
+  const int g = grb_index_of_variable( cols[ i ] );
+  if( vals[ i ] != old[ g ] ) {
+   c.push_back( g );
+   d.push_back( vals[ i ] - old[ g ] );
    }
+  }
  if( c.empty() )
   return;
  grb_cols( int( c.size() ) , c.data() );
@@ -3556,7 +3646,7 @@ void GRBMILPSolver::set_matrix_coefficients(
   if( row == Inf< int >() )  // the Constraint is not (yet?) there
    continue;
   r.push_back( row );
-  c.push_back( cols[ i ] );
+  c.push_back( grb_index_of_variable( cols[ i ] ) );
   v.push_back( vals[ i ] );
   }
  if( r.empty() )

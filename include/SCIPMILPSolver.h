@@ -852,6 +852,22 @@ class SCIPMILPSolver : public MILPRelaxationSolver
  /// set_linear_objective()]
  bool can_write_obj_coefs( void ) override { return( true ); }
 
+ /// the own rows and columns are written by SCIPchgCoefLinear(),
+ /// SCIPchgRhsLinear() and SCIPchgVarUb() in the original problem [see
+ /// MILPSolver::own_slots()]
+ bool can_write_own_slots( void ) override { return( true ); }
+
+ void set_own_coefs( const std::vector< int > & rows ,
+		     const std::vector< int > & cols ,
+		     const std::vector< double > & vals ) override;
+
+ void set_own_rhs( const std::vector< int > & rows ,
+		   const std::vector< double > & rhs ) override;
+
+ void set_own_col_bounds( const std::vector< int > & cols ,
+			  const std::vector< double > & lb ,
+			  const std::vector< double > & ub ) override;
+
  /// handles a function modification applied to the objective
  void objective_function_modification( const FunctionMod * mod ) override;
 

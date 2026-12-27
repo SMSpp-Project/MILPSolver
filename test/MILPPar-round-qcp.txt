@@ -1,0 +1,38 @@
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - MILPPar-round-qcp.txt - - - - - - - - - - - - - -
+#
+# A txt description of a BlockSolverConfig for the MIP with a quadratic
+# row of test_rounding, attaching each :MILPSolver that takes it twice:
+# rounding the solution of the relaxation [see LPCfg-round.txt], and with
+# the feasibility pump when the rounding fails [see LPCfg-round-pump.txt]
+#
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+BlockSolverConfig     # exact type of the Configuration object
+
+1  # the BlockSolverConfig is a "differential" one: values are being set
+
+6  # number of (the names of) Solver in this BlockSolverConfig
+
+# now all the names of the Solver - - - - - - - - - - - - - - - - - - - - - -
+CPXMILPSolver    # name of Solver, if it is in the build
+GRBMILPSolver    # name of Solver, if it is in the build
+SCIPMILPSolver   # name of Solver, if it is in the build
+CPXMILPSolver    # name of Solver, if it is in the build
+GRBMILPSolver    # name of Solver, if it is in the build
+SCIPMILPSolver   # name of Solver, if it is in the build
+
+6  # number of ComputeConfig in this BlockSolverConfig
+
+# now all the ComputeConfig - - - - - - - - - - - - - - - - - - - - - - - - -
+*LPCfg-round.txt
+*LPCfg-round.txt
+*LPCfg-round.txt
+*LPCfg-round-pump.txt
+*LPCfg-round-pump.txt
+*LPCfg-round-pump.txt
+
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - END MILPPar-round-qcp.txt - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

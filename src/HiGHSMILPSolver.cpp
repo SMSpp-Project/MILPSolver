@@ -3178,6 +3178,57 @@ void HiGHSMILPSolver::set_linear_objective(
 
 /*--------------------------------------------------------------------------*/
 
+void HiGHSMILPSolver::set_own_coefs( const std::vector< int > & rows ,
+				     const std::vector< int > & cols ,
+				     const std::vector< double > & vals )
+{
+ for( std::size_t k = 0 ; k < rows.size() ; ++k )
+  if( Highs_changeCoeff( highs , rows[ k ] , cols[ k ] , vals[ k ] ) ==
+      kHighsStatusError )
+   throw( std::runtime_error( "HiGHSMILPSolver::set_own_coefs: "
+			      "Highs_changeCoeff failed" ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void HiGHSMILPSolver::set_own_rhs( const std::vector< int > & rows ,
+				   const std::vector< double > & rhs )
+{
+ const auto n = rows.size();
+ std::vector< HighsInt > r( rows.begin() , rows.end() );
+ std::vector< double > lo( n , -kHighsInf ) , up( n );
+ for( std::size_t k = 0 ; k < n ; ++k )
+  up[ k ] = rhs[ k ] == Inf< double >() ? kHighsInf : rhs[ k ];
+ if( Highs_changeRowsBoundsBySet( highs , HighsInt( n ) , r.data() ,
+				  lo.data() , up.data() ) ==
+     kHighsStatusError )
+  throw( std::runtime_error( "HiGHSMILPSolver::set_own_rhs: "
+			     "Highs_changeRowsBoundsBySet failed" ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void HiGHSMILPSolver::set_own_col_bounds(
+				       const std::vector< int > & cols ,
+				       const std::vector< double > & lb ,
+				       const std::vector< double > & ub )
+{
+ const auto n = cols.size();
+ std::vector< HighsInt > c( cols.begin() , cols.end() );
+ std::vector< double > lo( n ) , up( n );
+ for( std::size_t k = 0 ; k < n ; ++k ) {
+  lo[ k ] = lb[ k ] == -Inf< double >() ? -kHighsInf : lb[ k ];
+  up[ k ] = ub[ k ] == Inf< double >() ? kHighsInf : ub[ k ];
+  }
+ if( Highs_changeColsBoundsBySet( highs , HighsInt( n ) , c.data() ,
+				  lo.data() , up.data() ) ==
+     kHighsStatusError )
+  throw( std::runtime_error( "HiGHSMILPSolver::set_own_col_bounds: "
+			     "Highs_changeColsBoundsBySet failed" ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 void HiGHSMILPSolver::set_quadratic_objective(
 				      const std::vector< int > & cols ,
 				      const std::vector< double > & vals )

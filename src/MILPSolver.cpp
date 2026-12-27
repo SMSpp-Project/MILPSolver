@@ -301,8 +301,8 @@ void MILPSolver::load_problem( void )
  static_vars = 0;
  static_cons = 0;
  static_quadcons = 0;
- f_rsv_cols = f_fake_cols = 0;
- f_rsv_rows = f_fake_rows = 0;
+ f_rsv_cols = f_own_cols = f_fake_cols = 0;
+ f_rsv_rows = f_own_rows = f_fake_rows = 0;
  constant_value = 0;
  f_out_vars.clear();
  f_out_shift.clear();
@@ -532,6 +532,18 @@ void MILPSolver::load_problem( void )
   f_rsv_rows = rr;
   numcols += rc;
   numrows += rr;
+  }
+
+ // those the class derived from MILPSolver wants of its own, after them
+ {
+  const auto [ oc , orw ] = own_slots();
+  if( ( oc < 0 ) || ( orw < 0 ) )
+   throw( std::logic_error( "MILPSolver::load_problem: a negative number "
+                            "of own columns or rows" ) );
+  f_own_cols = oc;
+  f_own_rows = orw;
+  numcols += oc;
+  numrows += orw;
   }
 
  DEBUG_LOG( "Number of blocks      = " << num_block << std::endl );
@@ -1846,6 +1858,89 @@ bool MILPSolver::give_back_obj_coefs( const std::vector< double > & obj )
 
 /*--------------------------------------------------------------------------*/
 
+bool MILPSolver::write_own_coefs( const std::vector< int > & rows ,
+				  const std::vector< int > & cols ,
+				  const std::vector< double > & vals )
+{
+ if( ( rows.size() != cols.size() ) || ( rows.size() != vals.size() ) )
+  return( false );
+ for( std::size_t k = 0 ; k < rows.size() ; ++k )
+  if( ( ! is_own_row( rows[ k ] ) ) || ( cols[ k ] < 0 ) ||
+      ( cols[ k ] >= numcols ) )
+   return( false );
+ if( rows.empty() )
+  return( true );
+ set_own_coefs( rows , cols , vals );
+ f_bounds_only = false;  // certify_bounds() does not see them
+ return( true );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+bool MILPSolver::write_own_rhs( const std::vector< int > & rows ,
+				const std::vector< double > & rhs )
+{
+ if( rows.size() != rhs.size() )
+  return( false );
+ for( auto i : rows )
+  if( ! is_own_row( i ) )
+   return( false );
+ if( rows.empty() )
+  return( true );
+ set_own_rhs( rows , rhs );
+ f_bounds_only = false;  // certify_bounds() does not see them
+ return( true );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+bool MILPSolver::write_own_col_bounds( const std::vector< int > & cols ,
+				       const std::vector< double > & lb ,
+				       const std::vector< double > & ub )
+{
+ if( ( cols.size() != lb.size() ) || ( cols.size() != ub.size() ) )
+  return( false );
+ for( auto j : cols )
+  if( ! is_own_col( j ) )
+   return( false );
+ if( cols.empty() )
+  return( true );
+ set_own_col_bounds( cols , lb , ub );
+ f_bounds_only = false;  // certify_bounds() does not see them
+ return( true );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MILPSolver::set_own_coefs( const std::vector< int > & rows ,
+				const std::vector< int > & cols ,
+				const std::vector< double > & vals )
+{
+ throw( std::logic_error( "MILPSolver::set_own_coefs: the back-end cannot "
+			  "write the own rows" ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MILPSolver::set_own_rhs( const std::vector< int > & rows ,
+			      const std::vector< double > & rhs )
+{
+ throw( std::logic_error( "MILPSolver::set_own_rhs: the back-end cannot "
+			  "write the own rows" ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MILPSolver::set_own_col_bounds( const std::vector< int > & cols ,
+				     const std::vector< double > & lb ,
+				     const std::vector< double > & ub )
+{
+ throw( std::logic_error( "MILPSolver::set_own_col_bounds: the back-end "
+			  "cannot write the own columns" ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 void MILPSolver::get_col_bounds( MILPSolverState & st ) const
 {
  st.bnd_col.clear();
@@ -2074,8 +2169,9 @@ void MILPSolver::scan_dynamic_variable_bound( const ColVariable & var )
 
 void MILPSolver::scan_reserved_cols( Index & col )
 {
- // inert columns [see reserved_slots()], with no entry of the matrix
- for( int k = 0 ; k < f_rsv_cols ; ++k ) {
+ // inert columns [see reserved_slots() and own_slots()], with no entry of
+ // the matrix
+ for( int k = 0 ; k < f_rsv_cols + f_own_cols ; ++k ) {
   idx_to_dvar.push_back( nullptr );
   dvar_to_bound.push_back( nullptr );
   lb[ col ] = ub[ col ] = 0;
@@ -2086,7 +2182,8 @@ void MILPSolver::scan_reserved_cols( Index & col )
    matbeg[ col ] = ( col == 0 ) ? 0 : matbeg[ col - 1 ] + matcnt[ col - 1 ];
    }
   if( use_custom_names ) {
-   const std::string name = "rsv_" + std::to_string( k );
+   const std::string name = k < f_rsv_cols ?
+    "rsv_" + std::to_string( k ) : "own_" + std::to_string( k - f_rsv_cols );
    colname[ col ] = strcpy( new char[ name.length() + 1 ] , name.c_str() );
    }
   ++col;
@@ -2097,8 +2194,9 @@ void MILPSolver::scan_reserved_cols( Index & col )
 
 void MILPSolver::scan_reserved_rows( Index & row )
 {
- // rows always satisfied [see reserved_slots()], with no entry
- for( int k = 0 ; k < f_rsv_rows ; ++k ) {
+ // rows always satisfied [see reserved_slots() and own_slots()], with no
+ // entry
+ for( int k = 0 ; k < f_rsv_rows + f_own_rows ; ++k ) {
   idx_to_dcon.push_back( nullptr );
   sense[ row ] = 'L';
   rhs[ row ] = Inf< double >();
@@ -2108,7 +2206,8 @@ void MILPSolver::scan_reserved_rows( Index & row )
    matbeg[ row ] = ( row == 0 ) ? 0 : matbeg[ row - 1 ] + matcnt[ row - 1 ];
    }
   if( use_custom_names ) {
-   const std::string name = "rsv_" + std::to_string( k );
+   const std::string name = k < f_rsv_rows ?
+    "rsv_" + std::to_string( k ) : "own_" + std::to_string( k - f_rsv_rows );
    rowname[ row ] = strcpy( new char[ name.length() + 1 ] , name.c_str() );
    }
   ++row;
@@ -2865,6 +2964,16 @@ double MILPSolver::set_objective_limit_of( OFValue v )
   return( none );
 
  // made weaker by the accuracy of the Solver
+ const double slack = objective_slack( v );
+ const double limit = ( objsense == 1 ) ? v + slack : v - slack;
+ return( set_objective_limit( limit ) ? limit : none );
+
+ }  // end( MILPSolver::set_objective_limit_of )
+
+/*--------------------------------------------------------------------------*/
+
+double MILPSolver::objective_slack( double v ) const
+{
  const double scale = std::max( 1.0 , std::abs( v ) );
  double slack = 1e-6 * scale;
  if( const double rel = get_dbl_par( dblRelAcc ) ;
@@ -2873,11 +2982,8 @@ double MILPSolver::set_objective_limit_of( OFValue v )
  if( const double abs = get_dbl_par( dblAbsAcc ) ;
      std::isfinite( abs ) && ( abs > 0 ) )
   slack = std::max( slack , abs );
-
- const double limit = ( objsense == 1 ) ? v + slack : v - slack;
- return( set_objective_limit( limit ) ? limit : none );
-
- }  // end( MILPSolver::set_objective_limit_of )
+ return( slack );
+ }
 
 /*--------------------------------------------------------------------------*/
 
@@ -6187,15 +6293,15 @@ void MILPSolver::check_status( void )
 	     << std::endl );
  assert( numquadrows == nq );
 
- if( numcols != v + f_rsv_cols + f_fake_cols )
+ if( numcols != v + f_rsv_cols + f_own_cols + f_fake_cols )
   DEBUG_LOG( "numcols is " << numcols << ", it should be " << v
-	     << " plus " << f_rsv_cols + f_fake_cols << " of the back-end"
-	     << std::endl );
+	     << " plus " << f_rsv_cols + f_own_cols + f_fake_cols
+	     << " of the back-end" << std::endl );
 
- if( numrows != c + f_rsv_rows + f_fake_rows )
+ if( numrows != c + f_rsv_rows + f_own_rows + f_fake_rows )
   DEBUG_LOG( "numrows is " << numrows << ", it should be " << c
-	     << " plus " << f_rsv_rows + f_fake_rows << " of the back-end"
-	     << std::endl );
+	     << " plus " << f_rsv_rows + f_own_rows + f_fake_rows
+	     << " of the back-end" << std::endl );
 
  if( static_vars != sv )
   DEBUG_LOG( "static_vars is " << static_vars
@@ -6270,10 +6376,11 @@ void MILPSolver::check_status( void )
   }
  }
 
- if( idx_to_dvar.size() != dv + f_rsv_cols + f_fake_cols ) {
+ if( idx_to_dvar.size() != dv + f_rsv_cols + f_own_cols + f_fake_cols ) {
   DEBUG_LOG( "Size of idx_to_dvar is " << idx_to_dvar.size()
                                        << ", it should be "
-                                       << dv + f_rsv_cols + f_fake_cols
+                                       << dv + f_rsv_cols + f_own_cols +
+                                          f_fake_cols
                                        << std::endl );
  }
 
@@ -6347,10 +6454,11 @@ void MILPSolver::check_status( void )
   }
  }
 
- if( idx_to_dcon.size() != dc + f_rsv_rows + f_fake_rows ) {
+ if( idx_to_dcon.size() != dc + f_rsv_rows + f_own_rows + f_fake_rows ) {
   DEBUG_LOG( "Size of idx_to_dcon is " << idx_to_dcon.size()
                                        << ", it should be "
-                                       << dc + f_rsv_rows + f_fake_rows
+                                       << dc + f_rsv_rows + f_own_rows +
+                                          f_fake_rows
                                        << std::endl );
  }
 

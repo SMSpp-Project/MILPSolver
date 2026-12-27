@@ -3424,6 +3424,65 @@ void CPXMILPSolver::set_linear_objective( const std::vector< double > & obj )
 
 /*--------------------------------------------------------------------------*/
 
+void CPXMILPSolver::set_own_coefs( const std::vector< int > & rows ,
+				   const std::vector< int > & cols ,
+				   const std::vector< double > & vals )
+{
+ // an own row is a linear one of CPLEX [see cpx_linear_row()]
+ std::vector< int > r( rows.size() );
+ for( std::size_t k = 0 ; k < rows.size() ; ++k )
+  r[ k ] = cpx_linear_row( rows[ k ] );
+ if( int status = CPXchgcoeflist( env , lp , int( r.size() ) , r.data() ,
+				  cols.data() , vals.data() ) )
+  throw( std::runtime_error( "CPXMILPSolver::set_own_coefs: "
+			     "CPXchgcoeflist returned with status " +
+			     std::to_string( status ) ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void CPXMILPSolver::set_own_rhs( const std::vector< int > & rows ,
+				 const std::vector< double > & rhs )
+{
+ std::vector< int > r( rows.size() );
+ std::vector< double > b( rows.size() );
+ for( std::size_t k = 0 ; k < rows.size() ; ++k ) {
+  r[ k ] = cpx_linear_row( rows[ k ] );
+  b[ k ] = cpx_bound( rhs[ k ] );
+  }
+ if( int status = CPXchgrhs( env , lp , int( r.size() ) , r.data() ,
+			     b.data() ) )
+  throw( std::runtime_error( "CPXMILPSolver::set_own_rhs: "
+			     "CPXchgrhs returned with status " +
+			     std::to_string( status ) ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void CPXMILPSolver::set_own_col_bounds( const std::vector< int > & cols ,
+					const std::vector< double > & lb ,
+					const std::vector< double > & ub )
+{
+ const auto n = cols.size();
+ std::vector< int > ind( 2 * n );
+ std::vector< char > lu( 2 * n );
+ std::vector< double > bd( 2 * n );
+ for( std::size_t k = 0 ; k < n ; ++k ) {
+  ind[ 2 * k ] = ind[ 2 * k + 1 ] = cols[ k ];
+  lu[ 2 * k ] = 'L';
+  lu[ 2 * k + 1 ] = 'U';
+  bd[ 2 * k ] = cpx_bound( lb[ k ] );
+  bd[ 2 * k + 1 ] = cpx_bound( ub[ k ] );
+  }
+ if( int status = CPXchgbds( env , lp , int( ind.size() ) , ind.data() ,
+			     lu.data() , bd.data() ) )
+  throw( std::runtime_error( "CPXMILPSolver::set_own_col_bounds: "
+			     "CPXchgbds returned with status " +
+			     std::to_string( status ) ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 void CPXMILPSolver::set_quadratic_objective( const std::vector< int > & cols ,
                                     const std::vector< double > & vals )
 {

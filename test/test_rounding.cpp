@@ -35,7 +35,9 @@
  *
  * - "bound": min 10^4 x + 10^{-4} z , x >= 1 + 5 10^{-8} , z >= 0.5, whose
  *   rounding x = z = 1 is within the tolerance of the rows but better than
- *   the bound of the relaxation, hence no true solution;
+ *   the bound of the relaxation, hence no true solution; the feasibility
+ *   pump with its own columns finds x = 2 , z = 1, of value 20000.0001,
+ *   with none it has no variable in the distance;
  *
  * - "cone": min t + 3 x , 2 x >= 3.4 , t >= || ( x , w ) || (a
  *   SOConeConstraint) , w = 0, whose rounding x = 2 violates the cone,
@@ -46,8 +48,25 @@
  *   infeasible, while the feasibility pump finds x = 1 , z = 0, of value
  *   - 1;
  *
- * - "pump, maximization": the same as the maximization of the opposite.
+ * - "pump, maximization": the same as the maximization of the opposite;
  *
+ * - "general": min 10 - x - 0.9 z , x + z <= 5.5, whose relaxation has
+ *   x = 5.5 and value 4.5, and whose rounding x = 6 is infeasible; the
+ *   feasibility pump with its own columns [see
+ *   MILPRelaxationSolver::own_slots()] finds x = 5 , z = 0, of value 5,
+ *   while without them x, rounded within its bounds, is not in the
+ *   distance and the pump finds nothing;
+ *
+ * - "general, maximization": the same as the maximization of the opposite;
+ *
+ * - "quadratic row": "general" with w continuous and the row
+ *   x + z + w^2 <= 5.7, the objective having + w, which the :MILPSolver of
+ *   MILPPar-round-qcp.txt solve; CPXMILPSolver reserves the column of the
+ *   quadratic row, and its own columns come after it; the pump has to find
+ *   an integer point within the row, not necessarily x = 5 , z = 0, as the
+ *   solutions of an interior point may lead it elsewhere.
+ *
+
  * Each Solver of MILPPar-round.txt (of MILPPar-round-cone.txt, i.e.,
  * MOSEKMILPSolver, for the cone) that is in the factory solves the relaxation
  * of each problem, which has to end kOK, and has to give two children by
@@ -61,8 +80,17 @@
  * With the feasibility pump (LPCfg-round-pump.txt) the problems of the pump
  * have a true solution as well, at the point said above, and the bound of
  * the node after it is that of the relaxation, which has been solved again
- * after the pump; the others are as with the rounding. So they are with
- * the pump and the check of the optimality conditions
+ * after the pump; the others are as with the rounding. Each Solver with the
+ * pump has to have two own rows per own column plus that of the cutoff,
+ * and one own column per general integer variable where said, and none of
+ * these without the pump; the reserved columns are those of the quadratic
+ * rows in CPXMILPSolver, none elsewhere. With intIPMFallback
+ * (LPCfg-round-pump-ipm.txt) HiGHSMILPSolver has no own column, and its
+ * pump finds nothing in "general" and "bound"; with the pump and the
+ * cutoffs 5.05 and -5.05 (LPCfg-round-pump-cutoff.txt), which the pump
+ * writes as its own row, a true solution has to beat them, as that of
+ * "general" does, whose other solutions do not. So they are with the pump
+ * and the check of the optimality conditions
  * (LPCfg-round-pump-kkt.txt), which the solves of the pump have to pass,
  * and with the pump while a cost of the Block changes
  * (LPCfg-round-pump-mod.txt): in a problem of the pump, the cost of z
@@ -80,6 +108,12 @@
  * entity. Once per Solver, branch() is asked while another thread has
  * lock()-ed the Block: it has to wait for the Block to be given back, since
  * it reads the bounds of the variables in the Block under its read lock.
+ * Then "general" is solved by the Solver of MILPPar-round.txt with the pump,
+ * its own columns and no cutoff while the dynamic integer y >= 0 of cost
+ * - 0.8 and the dynamic row y <= 2.5 are added and then removed: the pump
+ * finds x = 5 , z = 0 (value 5), x = 5 , z = 0 , y = 2 (value 3.4), the two
+ * general integers x and y taking the two own columns of the load, and
+ * x = 5 , z = 0 again, the bound being that of the relaxation each time.
  * The test is skipped (exit status 77) if no Solver is in the factory.
  *
  * \author Donato Meoli \n
@@ -98,6 +132,7 @@
 #include <functional>
 #include <iostream>
 #include <limits>
+#include <list>
 #include <set>
 #include <streambuf>
 #include <string>
@@ -149,6 +184,15 @@ struct Case {
  bool down;           ///< whether the "down" child of the root is solved
  bool pumped = false;  ///< whether the pump finds the true solution
  double relax = std::numeric_limits< double >::quiet_NaN();  ///< the bound
+ /// the integer variables of what the pump finds with its own columns, if
+ /// the rounding and the pump without them find nothing
+ std::vector< double > gpoint = {};
+ double gvalue = std::numeric_limits< double >::quiet_NaN();  ///< its value
+ int ngen = -1;       ///< the general integer variables, -1 if not checked
+ int quadrows = 0;    ///< the quadratic rows
+ /// if given, what the pump with its own columns finds may be any point at
+ /// which this is true, of any value, gpoint and gvalue giving only one
+ std::function< bool( const Vars & ) > any = {};
  };
 
 /*--------------------------------------------------------------------------*/
@@ -250,6 +294,45 @@ static double first_value( const Vars & v , bool max )
 {
  const double x = v[ 0 ]->get_value() , y = v[ 1 ]->get_value();
  return( ( max ? -1 : 1 ) * ( 3 * x + 0.25 * x * x + 4 * y ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+// "general", min 10 - x - 0.9 z , x + z <= 5.5 (the maximization of the
+// opposite if max); with quad, w continuous in [ 0 , 10 ], the row is
+// x + z + w^2 <= 5.7 (the solution of an interior point, slightly within
+// 5.5, would be rounded to 5) and the objective has + w
+
+static AbstractBlock * general( Vars & v , bool max , bool quad )
+{
+ const double s = max ? -1 : 1;
+ auto b = new OwnBlock;
+ add_vars( b , v , quad ? 3 : 2 , 2 );
+ auto & rows = * new std::vector< FRowConstraint >( 1 );
+ if( quad )
+  rows[ 0 ].set_function( new DQuadFunction( DQuadFunction::v_coeff_triple{
+			    { v[ 0 ] , 1 , 0 } , { v[ 1 ] , 1 , 0 } ,
+			    { v[ 2 ] , 0 , 1 } } ) );
+ else
+  rows[ 0 ].set_function( new LinearFunction( LinearFunction::v_coeff_pair{
+			    { v[ 0 ] , 1 } , { v[ 1 ] , 1 } } ) );
+ rows[ 0 ].set_lhs( - Inf< double >() );
+ rows[ 0 ].set_rhs( quad ? 5.7 : 5.5 );
+ b->add_static_constraint( rows , "row" );
+ owned( b->get_static_constraint_groups() , & rows );
+ LinearFunction::v_coeff_pair obj = { { v[ 0 ] , - s } ,
+				      { v[ 1 ] , - s * 0.9 } };
+ if( quad )
+  obj.push_back( { v[ 2 ] , s } );
+ set_obj( b , new LinearFunction( std::move( obj ) , s * 10 ) , max );
+ return( b );
+ }
+
+static double general_value( const Vars & v , double s )
+{
+ double f = 10 - v[ 0 ]->get_value() - 0.9 * v[ 1 ]->get_value();
+ if( v.size() > 2 )
+  f += v[ 2 ]->get_value();
+ return( s * f );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -360,7 +443,9 @@ static std::vector< Case > cases( void )
 		[]( const Vars & v ) {
 		 return( 1e4 * v[ 0 ]->get_value() +
 			 1e-4 * v[ 1 ]->get_value() ); } ,
-		{} , false } );
+		{} , false , false ,
+		std::numeric_limits< double >::quiet_NaN() , { 2 , 1 } ,
+		2e4 + 1e-4 , 2 } );
 
  c.push_back( { "cone" , "MILPPar-round-cone.txt" , false , false , 0 ,
 		[]( Vars & v ) {
@@ -399,10 +484,136 @@ static std::vector< Case > cases( void )
 		 [ s ]( const Vars & v ) {
 		  return( - s * ( v[ 0 ]->get_value() +
 				  0.9 * v[ 1 ]->get_value() ) ); } ,
-		 { 1 , 0 } , false , true , - s * 1.45 } );
+		 { 1 , 0 } , false , true , - s * 1.45 , {} ,
+		 std::numeric_limits< double >::quiet_NaN() , 0 } );
   }
 
+ // the rounding x = 6 violates the row, and the pump without the own
+ // columns cannot move x, which is not in the distance; with them it finds
+ // x = 5 , z = 0
+ for( const bool max : { false , true } ) {
+  const double s = max ? -1 : 1;
+  c.push_back( { max ? "general, maximization" : "general" , cfg , max ,
+		 false , 0 ,
+		 [ max ]( Vars & v ) { return( general( v , max , false ) ); } ,
+		 [ s ]( const Vars & v ) { return( general_value( v , s ) ); } ,
+		 {} , false , false , s * 4.5 , { 5 , 0 } , s * 5 , 2 } );
+  }
+
+ c.push_back( { "quadratic row" , "MILPPar-round-qcp.txt" , false , false ,
+		0 ,
+		[]( Vars & v ) { return( general( v , false , true ) ); } ,
+		[]( const Vars & v ) { return( general_value( v , 1 ) ); } ,
+		{} , false , false , 4.3 , { 5 , 0 } , 5 , 2 , 1 ,
+		[]( const Vars & v ) {
+		 const double x = v[ 0 ]->get_value() , z = v[ 1 ]->get_value();
+		 const double w = v[ 2 ]->get_value();
+		 return( ( x == std::round( x ) ) && ( z == std::round( z ) ) &&
+			 ( x + z + w * w <= 5.7 + 1e-6 ) ); } } );
+
  return( c );
+ }
+
+/*--------------------------------------------------------------------------*/
+// "dynamic": "general" with a dynamic integer y >= 0 of cost - 0.8 and the
+// dynamic row y <= 2.5, both added after the first compute() and removed
+// after the second one; each :MILPSolver of MILPPar-round.txt with the pump
+// and its own columns, and no cutoff, finds ( 5 , 0 ) of value 5, then
+// ( 5 , 0 , 2 ) of value 3.4, the general integer variables x and y taking
+// the two own columns of the load, then ( 5 , 0 ) again, with the bound of
+// the relaxation each time; false if one does not, the result being said
+
+static bool dynamic( void )
+{
+ const std::string cfg = "MILPPar-round.txt";
+ auto bsc = dynamic_cast< BlockSolverConfig * >(
+				       Configuration::deserialize( cfg ) );
+ Block::Index there = 0;
+ if( bsc )
+  for( Block::Index i = 0 ; i < bsc->num_ComputeConfig() ; ++i )
+   if( Solver::has_Solver( bsc->get_SolverName( i ) ) )
+    ++there;
+ keep_available_Solvers( bsc , cfg , std::max( there , Block::Index( 1 ) ) );
+
+ Vars v;
+ auto b = general( v , false , false );
+ auto of = static_cast< LinearFunction * >( static_cast< FRealObjective * >(
+					   b->get_objective() )->get_function() );
+ auto y = new std::list< ColVariable >();
+ b->add_dynamic_variable( *y , "y" );
+ owned( b->get_dynamic_variable_groups() , y );
+ auto dr = new std::list< FRowConstraint >();
+ b->add_dynamic_constraint( *dr , "dr" );
+ owned( b->get_dynamic_constraint_groups() , dr );
+ bsc->apply( b );
+ bsc->clear();
+
+ std::vector< MILPRelaxationSolver * > slv;
+ for( auto s : b->get_registered_solvers() ) {
+  auto ms = static_cast< MILPRelaxationSolver * >( s );
+  if( ( ms->get_int_par( MILPRelaxationSolver::intRoundRelaxation ) == 2 )
+      && ( ms->get_num_own_cols() > 0 ) &&
+      ( ms->get_dbl_par( Solver::dblUpCutOff ) == Inf< double >() ) )
+   slv.push_back( ms );
+  }
+
+ bool ok = true;
+ const auto check = [ & ]( const char * what , double value ,
+			   double relax , std::vector< double > point ) {
+  for( auto s : slv ) {
+   std::cout << s->classname() << " (dynamic, " << what << ")";
+   const int st = s->compute();
+   bool sok = ( st == Solver::kOK ) && s->has_true_var_solution() &&
+              ( std::abs( s->get_lb() - relax ) <= 1e-6 ) &&
+              ( std::abs( s->get_true_ub() - value ) <= 1e-6 ) &&
+              ( s->get_num_own_cols() == 2 ) &&
+              ( s->get_num_own_rows() == 5 );
+   if( sok ) {
+    if( ! b->lock( s ) )
+     throw( std::runtime_error( "unable to lock the Block" ) );
+    s->get_true_var_solution();
+    b->unlock( s );
+    std::cout << ": relaxation " << s->get_lb() << ", true solution "
+	      << s->get_true_ub() << " at (";
+    for( std::size_t i = 0 ; i < point.size() ; ++i ) {
+     const double xi = i < 2 ? v[ i ]->get_value() : y->back().get_value();
+     std::cout << " " << xi;
+     sok = sok && ( xi == point[ i ] );
+     }
+    std::cout << " )";
+    }
+   else
+    std::cout << ": status " << st << ", relaxation " << s->get_lb()
+	      << ", true solution " << s->get_true_ub() << ", "
+	      << s->get_num_own_cols() << " own columns, "
+	      << s->get_num_own_rows() << " own rows";
+   std::cout << ( sok ? " -> OK" : " -> KO" ) << std::endl;
+   ok = ok && sok;
+   }
+  };
+
+ check( "loaded" , 5 , 4.5 , { 5 , 0 } );
+
+ std::list< ColVariable > more( 1 );
+ more.front().set_type( ColVariable::kNatural , eNoMod );
+ b->add_dynamic_variables( *y , more );
+ of->add_variable( & y->back() , -0.8 );
+ std::list< FRowConstraint > row( 1 );
+ row.front().set_function( new LinearFunction(
+		  LinearFunction::v_coeff_pair{ { & y->back() , 1 } } ) );
+ row.front().set_lhs( - Inf< double >() );
+ row.front().set_rhs( 2.5 );
+ b->add_dynamic_constraints( *dr , row );
+ check( "y added" , 3.4 , 2.5 , { 5 , 0 , 2 } );
+
+ b->remove_dynamic_constraint( *dr , dr->begin() );
+ b->remove_dynamic_variable( *y , y->begin() );
+ check( "y removed" , 5 , 4.5 , { 5 , 0 } );
+
+ bsc->apply( b );
+ delete bsc;
+ delete b;
+ return( ok );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -421,7 +632,7 @@ int main( void )
    for( Block::Index i = 0 ; i < bsc->num_ComputeConfig() ; ++i )
     if( Solver::has_Solver( bsc->get_SolverName( i ) ) )
      ++there;
-  if( ( cs.name == "cone" ) && ( ! there ) ) {
+  if( ( cs.config != "MILPPar-round.txt" ) && ( ! there ) ) {
    std::cout << "no Solver of " << cs.config << ": cone skipped"
 	     << std::endl;
    delete bsc;
@@ -449,7 +660,10 @@ int main( void )
    const bool relax2 = ( s->get_int_par( MILPSolver::intRelaxIntVars ) ==
 			 2 );
    const bool sep = s->get_int_par( MILPSolver::intCutSepPar );
-   const bool cut = ( s->get_dbl_par( Solver::dblUpCutOff ) == 6.5 );
+   const double upc = s->get_dbl_par( Solver::dblUpCutOff );
+   const double lwc = s->get_dbl_par( Solver::dblLwCutOff );
+   const bool cut = ( upc < Inf< double >() ) || ( lwc > - Inf< double >() );
+   const bool ipm = ( s->get_int_par( MILPSolver::intIPMFallback ) > 0 );
    const bool stop = ( s->get_dbl_par( Solver::dblMaxTime ) == 0 );
    const bool kkt = ( s->get_dbl_par( MILPSolver::dblKKTTol ) > 0 );
 
@@ -483,8 +697,28 @@ int main( void )
     ( ! round ? "no rounding" : relax2 ? "intRelaxIntVars 2" :
       sep ? "intCutSepPar" : cut ? "cutoffs" : stop ? "no time" :
       kkt ? "pump, dblKKTTol" : change ? "pump, cost change" :
-      pump ? "pump" : "rounding" ) + ")";
+      ipm ? "pump, intIPMFallback" : pump ? "pump" : "rounding" ) + ")";
    bool ok = true;
+
+   // the own columns and rows of the pump, which all of these back-ends
+   // have but HiGHSMILPSolver with intIPMFallback, and the reserved ones
+   // of CPXMILPSolver, one per quadratic row, which they leave as they are
+   const bool own = pump && ( ! relax2 ) && ( ! sep ) &&
+                    ( ( ! ipm ) || ( slv->classname() != "HiGHSMILPSolver" ) );
+   const int nown = s->get_num_own_cols();
+   if( ( s->get_num_own_rows() != ( own ? 2 * nown + 1 : 0 ) ) ||
+       ( own && ( cs.ngen >= 0 ) && ( nown != cs.ngen ) ) ||
+       ( s->get_num_reserved_cols() !=
+	 ( slv->classname() == "CPXMILPSolver" ? cs.quadrows : 0 ) ) ) {
+    std::cout << what << ": " << nown << " own columns, "
+	      << s->get_num_own_rows() << " own rows, "
+	      << s->get_num_reserved_cols() << " reserved columns"
+	      << std::endl;
+    ok = false;
+    }
+   const bool gen = ( ! cs.feasible ) && own && ( ! std::isnan( cs.gvalue ) );
+   const double ev = gen ? cs.gvalue : cs.rounded;
+   const auto & ep = gen ? cs.gpoint : cs.point;
    if( change ) {
     std::cout << what << ": " << hook.solves << " solves" << std::endl;
     ok = ( hook.solves >= 3 );  // the cost has changed during the pump
@@ -513,10 +747,9 @@ int main( void )
     const double bound = cs.max ? s->get_ub() : s->get_lb();
     std::cout << ", relaxation " << bound << ", true solution "
               << ( has ? "" : "none " ) << tv;
-    const bool beats = cs.max ? cs.rounded > -6.5 : cs.rounded < 6.5;
-    const bool expect = ( cs.feasible || ( cs.pumped && pump ) ) &&
-                        round && ( ! relax2 ) && ( ! sep ) &&
-                        ( beats || ( ! cut ) );
+    const bool beats = cs.max ? ev > lwc : ev < upc;
+    const bool expect = ( cs.feasible || ( cs.pumped && pump ) || gen ) &&
+                        round && ( ! relax2 ) && ( ! sep ) && beats;
     ok = ok && ( std::isnan( relax ) ||
 		 ( std::abs( bound - relax ) <= 1e-6 ) );
     if( has ) {
@@ -549,11 +782,15 @@ int main( void )
       std::cout << " " << x->get_value();
      std::cout << " )";
      const double f = cs.value( v );
-     for( std::size_t i = 0 ; i < cs.point.size() ; ++i )
-      ok = ok && ( v[ i ]->get_value() == cs.point[ i ] );
+     const bool any = gen && cs.any;
+     if( any )
+      ok = ok && cs.any( v );
+     else
+      for( std::size_t i = 0 ; i < ep.size() ; ++i )
+       ok = ok && ( v[ i ]->get_value() == ep[ i ] );
      ok = ok && ( std::abs( tv - f ) <= 1e-12 * std::max( 1.0 ,
 							    std::abs( f ) ) )
-             && ( std::abs( tv - cs.rounded ) <= 1e-6 )
+             && ( any || ( std::abs( tv - ev ) <= 1e-6 ) )
              && ( cs.max ? tv <= bound : tv >= bound );
      }
     else
@@ -610,6 +847,8 @@ int main( void )
 
  if( ! any )
   return( 77 );
+ if( ! dynamic() )
+  ++failures;
  return( failures ? 1 : 0 );
  }
 

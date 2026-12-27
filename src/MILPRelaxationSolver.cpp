@@ -859,6 +859,25 @@ void MILPRelaxationSolver::pump( void )
   cn += cj * cj;
  cn = std::sqrt( cn );
 
+ // the own columns d_j of the integer variables rounded strictly within
+ // their bounds, each one with the own rows 2 t and 2 t + 1, and the own
+ // row of the cutoff after them [see own_slots()]
+ const int nslot = get_num_own_cols();
+ const bool slots = ( get_num_own_rows() > 2 * nslot ) &&
+                    can_write_own_slots();
+ if( ( ! slots ) && ( ! f_slots_warned ) && f_log )
+  for( std::size_t k = 0 ; k < nint ; ++k )
+   if( up[ k ] - lo[ k ] > 1 ) {
+    f_slots_warned = true;
+    *f_log << "MILPRelaxationSolver: the feasibility pump leaves out of "
+	   << "the distance the integer variables rounded within their "
+	   << "bounds, " << ( get_num_own_rows() ?
+			      "the back-end cannot write the own rows" :
+			      "until the problem is loaded again" )
+	   << std::endl;
+    break;
+    }
+
  // the integer part of a rounding, for the cycles
  const auto key = [ & ]( const std::vector< double > & x ) {
   std::size_t h = nint;
@@ -896,8 +915,9 @@ void MILPRelaxationSolver::pump( void )
   ~Clock() { s.f_keep_start = false; s.f_time_reserve = 0; }
   } clock{ *this };
 
- // the solves of the pump have no cutoff, their Objective being another;
- // the costs, the cutoffs and the State of the relaxation are given back,
+ // the solves of the pump have no cutoff, their Objective being another
+ // (the row of the cutoff takes its place); the own columns and rows, the
+ // costs, the cutoffs and the State of the relaxation are given back,
  // and the relaxation is solved again, also if the pump throws; the
  // Modification that come meanwhile wait in the queue [see
  // MILPSolver::write_obj_coefs()], and that solve applies them to c
@@ -905,11 +925,39 @@ void MILPRelaxationSolver::pump( void )
  const double lwc = get_dbl_par( dblLwCutOff );
  std::unique_ptr< State > state( get_State() );
  bool written = false;
+
+ // what is written in the own columns and rows, to be taken away: the
+ // slot of each integer variable (-1 if none), whether it is active and at
+ // which rounding, the entries of the rows and the rows and the columns
+ // whose data is not the inert one
+ std::vector< int > slot_of( nint , -1 );
+ std::vector< char > active;  // by slot taken, in the order taken
+ std::vector< double > at;
+ std::vector< int > er , ec;  // the entries
+ std::vector< int > wr , wc;  // the rows and the columns written
+ const int frow = first_own_row();
+ const int fcol = first_own_col();
+ const auto empty_slots = [ & ] {
+  if( ! er.empty() )
+   write_own_coefs( er , ec , std::vector< double >( er.size() , 0 ) );
+  if( ! wr.empty() )
+   write_own_rhs( wr , std::vector< double >( wr.size() ,
+					      Inf< double >() ) );
+  if( ! wc.empty() )
+   write_own_col_bounds( wc , std::vector< double >( wc.size() , 0 ) ,
+			 std::vector< double >( wc.size() , 0 ) );
+  er.clear();
+  ec.clear();
+  wr.clear();
+  wc.clear();
+  };
+
  const auto restore = [ & ] {
   set_par( dblUpCutOff , upc );
   set_par( dblLwCutOff , lwc );
   if( ! written )
    return;
+  empty_slots();
   give_back_obj_coefs( c );
   if( state )
    put_State( *state );
@@ -925,22 +973,99 @@ void MILPRelaxationSolver::pump( void )
   std::uniform_real_distribution< double > rho( -0.3 , 0.7 );
   double alpha = f_pump_alpha;
 
+  // the row of the cutoff, s c x <= s ( zbar - constant ) - delta, if
+  // there is an incumbent
+  const double zbar = f_max ? lwc : upc;
+  if( slots && std::isfinite( zbar ) && ( cn > 0 ) ) {
+   const int row = frow + 2 * nslot;
+   std::vector< double > ev;
+   for( std::size_t j = 0 ; j < c.size() ; ++j )
+    if( c[ j ] != 0 ) {
+     er.push_back( row );
+     ec.push_back( int( j ) );
+     ev.push_back( s * c[ j ] );
+     }
+   written = true;
+   wr.push_back( row );
+   if( ( ! write_own_coefs( er , ec , ev ) ) ||
+       ( ! write_own_rhs( wr , { s * ( zbar - constant_value ) -
+				  objective_slack( zbar ) } ) ) )
+    throw( std::logic_error( _prfx + "the row of the cutoff is refused" ) );
+   }
+
   for( int it = 0 ; it < f_pump_iter ; ++it , alpha *= f_pump_decay ) {
    if( timed && ( time_left( maxt ) <= 0 ) )
     break;
+   // the back-end may have bound the free rows meanwhile [see
+   // MILPSolver::can_write_own_slots()]
+   if( slots && ( ! can_write_own_slots() ) )
+    break;
 
-   // the costs of the distance from xt, and those of the Objective
+   // the costs of the distance from xt, and those of the Objective; a
+   // variable rounded within its bounds takes its slot, or the first free
+   // one, which it keeps until the end of the pump
    std::fill( cost.begin() , cost.end() , 0 );
    std::size_t nd = 0;
+   std::vector< int > sr , sc , br , bc;
+   std::vector< double > sv , sb , bl , bu;
    for( std::size_t k = 0 ; k < nint ; ++k ) {
     if( lo[ k ] >= up[ k ] )
      continue;
-    const double xj = xt[ v_int_col[ k ] ];
-    if( ( xj != lo[ k ] ) && ( xj != up[ k ] ) )
+    const int col = v_int_col[ k ];
+    const double xj = xt[ col ];
+    int t = slot_of[ k ];
+    if( ( xj == lo[ k ] ) || ( xj == up[ k ] ) ) {
+     cost[ col ] = s * ( 1 - alpha ) * ( xj == lo[ k ] ? 1 : -1 );
+     ++nd;
+     if( ( t >= 0 ) && active[ t ] ) {  // the slot is inert again
+      active[ t ] = false;
+      br.insert( br.end() , { frow + 2 * t , frow + 2 * t + 1 } );
+      sb.insert( sb.end() , { Inf< double >() , Inf< double >() } );
+      bc.push_back( fcol + t );
+      bl.push_back( 0 );
+      bu.push_back( 0 );
+      }
      continue;
-    cost[ v_int_col[ k ] ] = s * ( 1 - alpha ) * ( xj == lo[ k ] ? 1 : -1 );
+     }
+    if( ! slots )
+     continue;
+    if( t < 0 ) {
+     if( int( active.size() ) >= nslot )
+      continue;  // no slot left
+     t = slot_of[ k ] = int( active.size() );
+     active.push_back( false );
+     at.push_back( 0 );
+     const int r = frow + 2 * t;
+     const int d = fcol + t;
+     sr.insert( sr.end() , { r , r , r + 1 , r + 1 } );
+     sc.insert( sc.end() , { col , d , col , d } );
+     sv.insert( sv.end() , { 1 , -1 , -1 , -1 } );
+     wr.insert( wr.end() , { r , r + 1 } );
+     wc.push_back( d );
+     }
+    if( ( ! active[ t ] ) || ( at[ t ] != xj ) ) {
+     br.insert( br.end() , { frow + 2 * t , frow + 2 * t + 1 } );
+     sb.insert( sb.end() , { xj , -xj } );
+     at[ t ] = xj;
+     }
+    if( ! active[ t ] ) {
+     active[ t ] = true;
+     bc.push_back( fcol + t );
+     bl.push_back( 0 );
+     bu.push_back( Inf< double >() );
+     }
+    cost[ fcol + t ] = s * ( 1 - alpha );
     ++nd;
     }
+   if( ! sr.empty() ) {
+    written = true;
+    er.insert( er.end() , sr.begin() , sr.end() );
+    ec.insert( ec.end() , sc.begin() , sc.end() );
+    }
+   if( ( ! write_own_coefs( sr , sc , sv ) ) ||
+       ( ! write_own_rhs( br , sb ) ) ||
+       ( ! write_own_col_bounds( bc , bl , bu ) ) )
+    throw( std::logic_error( _prfx + "the own rows are refused" ) );
    if( ! nd )
     break;
    if( cn > 0 ) {
@@ -1073,6 +1198,35 @@ bool MILPRelaxationSolver::objective_costs( std::vector< double > & c ) const
  return( true );
 
  }  // end( MILPRelaxationSolver::objective_costs )
+
+/*--------------------------------------------------------------------------*/
+
+std::pair< int , int > MILPRelaxationSolver::own_slots( void )
+{
+ if( ( f_round != 2 ) || ( relax_int_vars != 1 ) || CutSepPar ||
+     ( ! can_write_obj_coefs() ) || ( ! can_write_own_slots() ) )
+  return( std::make_pair( 0 , 0 ) );
+
+ // the integer columns whose bounds in the Block are more than 1 apart,
+ // those in the solver only being of a node
+ int n = 0;
+ const auto count = [ & ]( ColVariable & var ) {
+  if( var.is_integer() ) {
+   const auto bd = block_bounds( var );
+   if( bd[ 1 ] - bd[ 0 ] > 1 )
+    ++n;
+   }
+  };
+ for( auto qb : v_BFS )
+  for( auto groups : { & qb->get_static_variable_groups() ,
+		       & qb->get_dynamic_variable_groups() } )
+   for( const auto & group : *groups )
+    if( group )
+     group->for_each_as< ColVariable >( count );
+
+ return( std::make_pair( n , 2 * n + 1 ) );
+
+ }  // end( MILPRelaxationSolver::own_slots )
 
 /*--------------------------------------------------------------------------*/
 

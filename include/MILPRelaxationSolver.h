@@ -266,7 +266,9 @@ class MILPRelaxationSolver : public MILPSolver , public RelaxationSolver ,
   *   rounding is not a true solution, runs the feasibility pump [see
   *   pump()]. A back-end that cannot write the costs in the solver only
   *   [see MILPSolver::can_write_obj_coefs()], or an Objective that is not
-  *   linear, takes 2 as 1, and says so once in the log.
+  *   linear, takes 2 as 1, and says so once in the log. The value at the
+  *   load decides whether the pump has the own columns of the general
+  *   integer variables and the row of the cutoff [see own_slots()].
   *   FASTQPARelaxationSolver, whose nodes have true solutions of their own,
   *   ignores it;
   *
@@ -550,7 +552,7 @@ class MILPRelaxationSolver : public MILPSolver , public RelaxationSolver ,
   * of the node as
   * \f[
   *  \min \; ( 1 - \alpha ) \Delta( x ) + \alpha
-  *  \frac{ \sqrt{ | L | + | U | } }{ \| c \| } c^\top x
+  *  \frac{ \sqrt{ | L | + | U | + | G | } }{ \| c \| } c^\top x
   * \f]
   * with the costs written in the solver only [see
   * MILPSolver::write_obj_coefs()], where \f$ c \f$ are the costs of the
@@ -558,25 +560,44 @@ class MILPRelaxationSolver : public MILPSolver , public RelaxationSolver ,
   * multiplied by dblPumpAlphaDecay at each iteration, and
   * \f[
   *  \Delta( x ) = \sum_{ j \in L } ( x_j - l_j ) +
-  *                \sum_{ j \in U } ( u_j - x_j )
+  *                \sum_{ j \in U } ( u_j - x_j ) + \sum_{ j \in G } d_j
   * \f]
   * is the distance from \f$ \tilde{x} \f$ of the integer variables at
   * their lower bound \f$ l_j \f$ (L) or at their upper one \f$ u_j \f$
   * (U) in \f$ \tilde{x} \f$, within the node, the binary ones among
-  * them; an integer variable rounded strictly within its bounds is not in
-  * the distance, and is rounded anew at each iteration. The solution of
+  * them, and of those strictly within their bounds (G), each with an own
+  * column \f$ d_j \geq 0 \f$ and the own rows
+  * \f$ x_j - d_j \leq \tilde{x}_j \f$ and
+  * \f$ - x_j - d_j \leq - \tilde{x}_j \f$ [see own_slots()], written in
+  * the solver only. A variable rounded strictly within its bounds that has
+  * no own column, since the back-end cannot write them, intRoundRelaxation
+  * has been set to 2 after the load (which the log says once), or all are
+  * taken (by dynamic variables added after the load), is not in the
+  * distance, and is rounded anew at each iteration. With an incumbent,
+  * i.e., a finite dblUpCutOff \f$ \bar{z} \f$ (dblLwCutOff for a
+  * maximization), the own row
+  * \f$ c^\top x \leq \bar{z} - \gamma - \delta \f$ is also written,
+  * \f$ \gamma \f$ being the constant of the Objective and
+  * \f$ \delta \f$ the accuracy at \f$ \bar{z} \f$ [see
+  * MILPSolver::objective_slack()], so that the pump looks for a solution
+  * better than the incumbent. The own columns and rows are inert again at
+  * the end of the pump. The solution of
   * each iteration is rounded and checked as by round_solution(), with the
   * bound of the node before the pump; the pump ends at the first true
   * solution, after intPumpIter iterations, at a solve that does not end
-  * kOK, or when no variable is in the distance. If the rounding repeats the
-  * previous one, the intPumpPerturb components with the largest
-  * \f$ | x_j - \tilde{x}_j | > 0 \f$ move by one towards \f$ x_j \f$; if
+  * kOK (as one that the row of the cutoff makes empty), when no variable
+  * is in the distance, or when the back-end can no longer write the own
+  * rows (HiGHSMILPSolver once its interior point has run). If the
+  * rounding repeats the previous one, the intPumpPerturb components with
+  * the largest \f$ | x_j - \tilde{x}_j | > 0 \f$ move by one towards
+  * \f$ x_j \f$; if
   * it repeats an older one, with an \f$ \alpha \f$ within 0.005 of that of
   * then, each component moves if
   * \f$ | x_j - \tilde{x}_j | + \max \{ \rho_j , 0 \} > 0.5 \f$, with
   * \f$ \rho_j \f$ uniform in \f$ [ -0.3 , 0.7 ] \f$ from a generator of
-  * fixed seed. The solves of the pump have no cutoff, their Objective not
-  * being that of the problem. The pump runs if the Objective is linear [see
+  * fixed seed. The solves of the pump have no dblUpCutOff or dblLwCutOff,
+  * their Objective not being that of the problem; the row of the cutoff
+  * takes their place. The pump runs if the Objective is linear [see
   * objective_costs()], and assumes that the Block does not change
   * meanwhile.
   *
@@ -607,6 +628,18 @@ class MILPRelaxationSolver : public MILPSolver , public RelaxationSolver ,
 
  /// says once in the log why intRoundRelaxation 2 is taken as 1
  void pump_warn( const std::string & why );
+
+ /// the own columns and rows of the feasibility pump [see pump()]
+ /** With intRoundRelaxation 2, intRelaxIntVars 1, no intCutSepPar and a
+  * back-end that can write the costs and the own columns and rows in the
+  * solver only [see MILPSolver::can_write_obj_coefs() and
+  * MILPSolver::can_write_own_slots()], \f$ ( n_I , 2 n_I + 1 ) \f$, where
+  * \f$ n_I \f$ is the number of the integer columns whose bounds in the
+  * Block [see MILPSolver::block_bounds()] are more than 1 apart at the
+  * load: a column \f$ d \f$ and two rows for each, and the row of
+  * the cutoff; ( 0 , 0 ) otherwise. */
+
+ std::pair< int , int > own_slots( void ) override;
 
  /// the bound of the node: get_lb() for a minimization, get_ub() for a
  /// maximization
@@ -699,6 +732,8 @@ class MILPRelaxationSolver : public MILPSolver , public RelaxationSolver ,
  double f_pump_decay = 0.9;         ///< the value of dblPumpAlphaDecay
  int f_depth = 0;                   ///< the depth of the node
  bool f_pump_warned = false;        ///< whether pump_warn() has said it
+ bool f_slots_warned = false;       ///< whether the pump has said it runs
+                                    ///< without its own columns
  std::mt19937 f_pump_rng;           ///< the generator of the restarts
 
  /// the branching of the Change applied last, whose child the next

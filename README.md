@@ -190,7 +190,8 @@ father [see `MILPSolverState`] with `GRBMILPSolver`, `CPXMILPSolver`,
 rounded, is a true solution when it is feasible within the `dblFAccSol` of
 the back-end; with `intRoundRelaxation` 2, when the rounding fails, the
 feasibility pump runs on the relaxation of the root (of every k-th level
-with `intPumpFreq`), its costs written in the solver only, with
+with `intPumpFreq`), its costs, and the columns and rows that put the
+general integer variables in its distance, written in the solver only, with
 `CPXMILPSolver`, `GRBMILPSolver`, `HiGHSMILPSolver` and `SCIPMILPSolver`
 and a linear `Objective`. A back-end that is not driven as a
 `RelaxationSolver` solves as a plain `:MILPSolver`.

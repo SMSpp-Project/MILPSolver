@@ -1,0 +1,53 @@
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - LPCfg-rsv-CPX-pump.txt  - - - - - - - - - - - - - -
+#
+# A txt description of a ComputeConfig of CPXMILPSolver for the second
+# program of test_reserved.cpp: that of LPCfg-rsv-CPX.txt solving the
+# continuous relaxation with the feasibility pump [see
+# MILPRelaxationSolver::intRoundRelaxation], whose own row comes after the
+# reserved columns of the quadratic rows
+#
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+*LPCfg-rsv-CPX.txt +
+
+1  # f_diff == 1 ==> only the entries listed below are changed
+
+2  # number of integer parameters
+
+# now all the integer parameters
+intRelaxIntVars        1  # the continuous relaxation
+intRoundRelaxation     2  # the rounding, then the feasibility pump
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - END LPCfg-rsv-CPX-pump.txt  - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

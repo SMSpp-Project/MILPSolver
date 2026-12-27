@@ -86,8 +86,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Fischetti, Glover and Lodi with the objective of Achterberg and
   Berthold on the relaxation of the node, the costs written in the solver
   only, with no `Modification`; the distance is that of the integer
-  variables at a bound of the node in the rounding (an integer variable
-  rounded strictly within its bounds is rounded anew at each iteration),
+  variables at a bound of the node in the rounding (for an integer
+  variable rounded strictly within its bounds see the entry below),
   the costs are `(1 - alpha)` times those of the distance plus `alpha`
   times those of the `Objective` scaled to them, `alpha` starting at the
   new `dblPumpAlpha` (default 1) and multiplied by `dblPumpAlphaDecay`
@@ -125,6 +125,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the bound being then that of the new cost (`LPCfg-round-pump.txt`,
   `LPCfg-round-pump-kkt.txt` and `LPCfg-round-pump-mod.txt`, twelve new
   rows of `MILPPar-round.txt`)
+
+- `MILPSolver` numbers, right after the columns and rows reserved by the
+  back-end, those that a class derived from it asks for itself at the
+  load by the new protected virtual `own_slots()`, inert as the reserved
+  ones (`own_<k>` with the custom names) and with counters of their own
+  (`get_num_own_cols()` / `get_num_own_rows()`, `first_own_col()` /
+  `first_own_row()`, `is_own_col()` / `is_own_row()`), so that those of
+  the back-end are as before; `is_fake_col()` / `is_fake_row()` do not
+  count them. Their entries, right-hand sides and column bounds are
+  written in the solver only by the new `write_own_coefs()`,
+  `write_own_rhs()` and `write_own_col_bounds()`, through the new
+  protected virtual `set_own_coefs()`, `set_own_rhs()` and
+  `set_own_col_bounds()`, in a back-end that answers true to the new
+  `can_write_own_slots()`: `CPXMILPSolver`, `GRBMILPSolver` (an own row
+  being, as any free row, an equality with a free slack, fixed at 0 when
+  the row has a side), `SCIPMILPSolver` and `HiGHSMILPSolver` unless its
+  interior point may run (`ipm_on_lp()`, `intIPMFallback`, or the free
+  rows bound after an interior point). The new protected
+  `objective_slack()` is the accuracy that `set_objective_limit_of()`
+  weakens the estimate by
+
+- `MILPRelaxationSolver::intRoundRelaxation` 2 at the load, with
+  `intRelaxIntVars` 1, no `intCutSepPar` and a back-end that can write the
+  own columns and rows, gives the feasibility pump its own columns
+  (`own_slots()`): a column `d_j` and the rows `x_j - d_j <= x~_j` and
+  `- x_j - d_j <= - x~_j` for each integer variable whose bounds in the
+  Block are more than 1 apart, so that one rounded strictly within its
+  bounds is in the distance as well, and the row `c x <= z - constant -
+  delta` when the node has a cutoff `z` (`dblUpCutOff`, `dblLwCutOff` for
+  a maximization), `delta` being `objective_slack( z )`, so that the pump
+  looks for a solution better than the incumbent. They are written at each
+  iteration, only where they change, and made inert again at the end of
+  the pump, before the relaxation is solved again; a dynamic integer
+  variable added after the load takes a free column, if any. Without them
+  (another back-end, or `intRoundRelaxation` set to 2 after the load,
+  which the log says once) the pump is as before. `test_rounding` checks
+  it on two new problems with general integer variables, minimizing and
+  maximizing, whose rounding is infeasible and which only the pump with
+  its own columns solves, on "bound", which it now solves, on a quadratic
+  row with `CPXMILPSolver`, `GRBMILPSolver` and `SCIPMILPSolver`
+  (`MILPPar-round-qcp.txt`), on `HiGHSMILPSolver` with `intIPMFallback`,
+  which runs the pump without them (`LPCfg-round-pump-ipm.txt`), with
+  cutoffs that only one solution beats (`LPCfg-round-pump-cutoff.txt`),
+  eight new rows of `MILPPar-round.txt`, and with a dynamic general
+  integer variable and a dynamic row added and removed between two pumps;
+  `test_reserved` checks the own row of `CPXMILPSolver` with the pump
+  among its reserved columns and fake dynamic ones
+  (`LPCfg-rsv-CPX-pump.txt`, a new row of `LPPar-rsv-qcp.txt`)
 
 - `MILPSolver::compute()` uses the estimate of `set_value_estimate()`, of
   which `MILPSolver::set_value_estimate()` keeps only the end that the
@@ -711,6 +759,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   neither of which an `AbstractBlock` deletes, and the `Block` they left
   undeleted; `test_rounding` writes its off-diagonal term in the lower
   triangle, which a `QuadFunction` asks for and the Debug build checks
+
+- `GRBMILPSolver::set_linear_objective()`, `set_quadratic_objective()` and
+  `set_matrix_coefficients()` took the column of the base for that of
+  GUROBI, which differ once a dynamic column comes after the slack of a
+  ranged or free row: the costs that the feasibility pump writes
+  (`write_obj_coefs()`) went, for such a column, to a slack
+
+- `GRBMILPSolver::load_problem()` freed, in a model with quadratic rows,
+  the slack of a free row counting among the linear rows of GUROBI the
+  quadratic rows with a linear part, which are quadratic constraints: the
+  slack of the next free row was freed in its place, and that of the last
+  one was read past the end of the map of the slacks
 
 - `MILPRelaxationSolver::compute()` holds the mutex of the `Solver` also
   after `MILPSolver::compute()`, while it records the pseudocosts and runs

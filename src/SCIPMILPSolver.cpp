@@ -1626,6 +1626,50 @@ void SCIPMILPSolver::set_linear_objective( const std::vector< double > & obj )
 
 /*--------------------------------------------------------------------------*/
 
+void SCIPMILPSolver::set_own_coefs( const std::vector< int > & rows ,
+				    const std::vector< int > & cols ,
+				    const std::vector< double > & vals )
+{
+ if( SCIPisTransformed( scip ) )
+  SCIP_CALL_ABORT( SCIPfreeTransform( scip ) );
+ for( std::size_t k = 0 ; k < rows.size() ; ++k )
+  SCIP_CALL_ABORT( SCIPchgCoefLinear( scip , cons[ rows[ k ] ] ,
+				      vars[ cols[ k ] ] , vals[ k ] ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void SCIPMILPSolver::set_own_rhs( const std::vector< int > & rows ,
+				  const std::vector< double > & rhs )
+{
+ if( SCIPisTransformed( scip ) )
+  SCIP_CALL_ABORT( SCIPfreeTransform( scip ) );
+ for( std::size_t k = 0 ; k < rows.size() ; ++k )
+  SCIP_CALL_ABORT( SCIPchgRhsLinear( scip , cons[ rows[ k ] ] ,
+				     rhs[ k ] == Inf< double >() ?
+				     SCIPinfinity( scip ) : rhs[ k ] ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void SCIPMILPSolver::set_own_col_bounds( const std::vector< int > & cols ,
+					 const std::vector< double > & lb ,
+					 const std::vector< double > & ub )
+{
+ if( SCIPisTransformed( scip ) )
+  SCIP_CALL_ABORT( SCIPfreeTransform( scip ) );
+ for( std::size_t k = 0 ; k < cols.size() ; ++k ) {
+  SCIP_CALL_ABORT( SCIPchgVarLb( scip , vars[ cols[ k ] ] ,
+				 lb[ k ] == -Inf< double >() ?
+				 -SCIPinfinity( scip ) : lb[ k ] ) );
+  SCIP_CALL_ABORT( SCIPchgVarUb( scip , vars[ cols[ k ] ] ,
+				 ub[ k ] == Inf< double >() ?
+				 SCIPinfinity( scip ) : ub[ k ] ) );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+
 void SCIPMILPSolver::set_quadratic_objective( const std::vector< int > & cols ,
                                      const std::vector< double > & vals )
 {

@@ -715,6 +715,21 @@ class CPXMILPSolver : public MILPRelaxationSolver {
  /// set_linear_objective()]
  bool can_write_obj_coefs( void ) override { return( true ); }
 
+ /// the own rows and columns are written by CPXchgcoeflist(), CPXchgrhs()
+ /// and CPXchgbds() [see MILPSolver::own_slots()]
+ bool can_write_own_slots( void ) override { return( true ); }
+
+ void set_own_coefs( const std::vector< int > & rows ,
+		     const std::vector< int > & cols ,
+		     const std::vector< double > & vals ) override;
+
+ void set_own_rhs( const std::vector< int > & rows ,
+		   const std::vector< double > & rhs ) override;
+
+ void set_own_col_bounds( const std::vector< int > & cols ,
+			  const std::vector< double > & lb ,
+			  const std::vector< double > & ub ) override;
+
  /// adds the whole column of each of the given Variable in one operation
  /** The columns are added by one CPXnewcols() with their costs [see
    * add_dynamic_variables()], and get their entries in one
