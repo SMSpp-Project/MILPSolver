@@ -80,11 +80,14 @@
  * With the feasibility pump (LPCfg-round-pump.txt) the problems of the pump
  * have a true solution as well, at the point said above, and the bound of
  * the node after it is that of the relaxation, which has been solved again
- * after the pump; the others are as with the rounding. Each Solver with the
- * pump has to have two own rows per own column plus that of the cutoff,
- * and one own column per general integer variable where said, and none of
- * these without the pump; the reserved columns are those of the quadratic
- * rows in CPXMILPSolver, none elsewhere. With intIPMFallback
+ * after the pump; the others are as with the rounding. The source of a
+ * true solution [see RelaxationSolver::get_true_solution_source()] is the
+ * rounding in a problem whose rounding is feasible, the pump in the
+ * others. Each Solver with the pump has to have two own rows per own
+ * column plus that of the cutoff, and one own column per general integer
+ * variable where said, and none of these without the pump; the reserved
+ * columns are those of the quadratic rows in CPXMILPSolver, none
+ * elsewhere. With intIPMFallback
  * (LPCfg-round-pump-ipm.txt) HiGHSMILPSolver has no own column, and its
  * pump finds nothing in "general" and "bound"; with the pump and the
  * cutoffs 5.05 and -5.05 (LPCfg-round-pump-cutoff.txt), which the pump
@@ -796,6 +799,14 @@ int main( void )
     else
      ok = ok && ( ! std::isfinite( tv ) );
     ok = ok && ( has == expect );
+
+    // the relaxation is fractional [see the children below]: a true
+    // solution is the rounding if that is feasible, the pump's otherwise
+    const int src = s->get_true_solution_source();
+    std::cout << ", source " << src;
+    ok = ok && ( src == ( ! has ? RelaxationSolver::eNoTrueSolution :
+			  cs.feasible ? RelaxationSolver::eRoundedSolution :
+			  RelaxationSolver::eHeuristicSolution ) );
 
     // the rounding does not solve the node; once per Solver, branch() is
     // asked while another thread holds the Block, and has to wait for it

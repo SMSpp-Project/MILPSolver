@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `MILPRelaxationSolver::get_true_solution_source()`: whether its true
+  solution is that of the relaxation, its rounding or a point of the
+  feasibility pump (`intRoundRelaxation` 2)
+
 - the int parameter `intReoptimize` of `MILPSolver` (default 1): a
   back-end that can keep the search of a MIP keeps it from a `compute()`
   to the next as long as the `Modification` since change the `Objective`

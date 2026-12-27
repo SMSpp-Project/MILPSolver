@@ -96,6 +96,7 @@ void MILPRelaxationSolver::set_Block( Block * block )
   f_x.clear();
   f_integral = false;
   f_rounded = false;
+  f_pumped = false;
   f_round_x.clear();
   f_pending.reset();
   f_estimates.clear();
@@ -636,6 +637,7 @@ void MILPRelaxationSolver::read_solution( void )
  f_x.clear();
  f_integral = false;
  f_rounded = false;
+ f_pumped = false;
  f_round_x.clear();
  f_value = 0;
  if( ! solved( f_status ) )
@@ -1092,8 +1094,10 @@ void MILPRelaxationSolver::pump( void )
     BlockLock lck( f_Block , f_id , true );
     if( ! lck )
      throw( std::runtime_error( _prfx + "unable to read_lock the Block" ) );
-    if( round_solution( x , bound , xn ) )
+    if( round_solution( x , bound , xn ) ) {
+     f_pumped = true;
      break;
+     }
     }
    if( xn.empty() )
     break;

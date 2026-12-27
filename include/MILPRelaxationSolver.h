@@ -461,6 +461,19 @@ class MILPRelaxationSolver : public MILPSolver , public RelaxationSolver ,
   return( f_integral || f_rounded );
   }
 
+ /// eRelaxationSolution if every integer variable is integer in the
+ /// solution, otherwise eRoundedSolution if its rounding is feasible and
+ /// eHeuristicSolution if the feasibility pump has found the true solution
+ /// [see intRoundRelaxation], eNoTrueSolution if there is none
+ [[nodiscard]] int get_true_solution_source( void ) override {
+  read_solution();
+  if( f_integral )
+   return( eRelaxationSolution );
+  if( ! f_rounded )
+   return( eNoTrueSolution );
+  return( f_pumped ? eHeuristicSolution : eRoundedSolution );
+  }
+
  /// the value of the true solution for a maximization, - infinity if none
  [[nodiscard]] OFValue get_true_lb( void ) override {
   read_solution();
@@ -720,6 +733,7 @@ class MILPRelaxationSolver : public MILPSolver , public RelaxationSolver ,
 
  int f_round = 1;                   ///< the value of intRoundRelaxation
  bool f_rounded = false;            ///< whether it is a true solution
+ bool f_pumped = false;             ///< whether the pump has found it
  OFValue f_round_value = 0;         ///< its value
  std::vector< double > f_round_x;   ///< the point, by column
 
