@@ -532,11 +532,19 @@ function Install-Pkg
     foreach ($p in (Get-PkgList $Manager $Names)) {
         switch ($Manager) {
             "choco" {
+                $global:LASTEXITCODE = 0
                 if ($p -match '^([^\[]+)\[(.*)\]$') {
-                    choco install $Matches[1] --installargs $Matches[2] -y `
+                    $n = $Matches[1]
+                    choco install $n --installargs $Matches[2] -y `
                         --limit-output
                 } else {
-                    choco install $p -y --limit-output
+                    $n = $p
+                    choco install $n -y --limit-output
+                }
+                # 1641 and 3010: installed, a reboot is wanted
+                if ($LASTEXITCODE -notin 0, 1641, 3010) {
+                    throw "Install-Pkg: choco install $n failed" +
+                        " (exit code $LASTEXITCODE)"
                 }
             }
             "vcpkg" { }

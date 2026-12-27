@@ -839,6 +839,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   slack of the next free row was freed in its place, and that of the last
   one was read past the end of the map of the slacks
 
+- `tools/install_milp_backends.ps1` stops when `choco install` fails,
+  in place of going on without the package
+
 - `MILPRelaxationSolver::compute()` holds the mutex of the `Solver` also
   after `MILPSolver::compute()`, while it records the pseudocosts and runs
   the feasibility pump [see `Solver::compute()`]
