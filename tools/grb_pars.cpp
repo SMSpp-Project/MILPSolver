@@ -288,7 +288,6 @@ int main( int argc , char ** argv )
  maps_file.open( maps_path );
  maps_file << "/* FILE GENERATED AUTOMATICALLY, DO NOT EDIT */" << std::endl
            << std::endl
-           << "#include <gurobi_c.h>" << std::endl
            << "#include \"GRBMILPSolver.h\"" << std::endl
            << std::endl
            << "using namespace SMSpp_di_unipi_it;" << std::endl

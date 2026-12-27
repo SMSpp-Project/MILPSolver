@@ -167,7 +167,7 @@ class PIQPMILPSolver : public MILPRelaxationSolver
   * dblFAccSol. */
  enum dbl_par_type_PIQP {
   /// relative tolerance on the primal and dual residuals (eps_rel)
-  dblPIQPEpsRel = dblLastAlgParMILP ,
+  dblPIQPEpsRel = dblLastAlgParMRS ,
   /// absolute tolerance on the duality gap (eps_duality_gap_abs)
   dblPIQPEpsGapAbs ,
   /// relative tolerance on the duality gap (eps_duality_gap_rel)
@@ -274,6 +274,10 @@ class PIQPMILPSolver : public MILPRelaxationSolver
 /** @} ---------------------------------------------------------------------*/
 /*------------------ METHODS FOR HANDLING THE PARAMETERS -------------------*/
 /*--------------------------------------------------------------------------*/
+ using MILPRelaxationSolver::set_par;  // restore the hidden overloaded methods
+ using MILPRelaxationSolver::get_int_par;
+ using MILPRelaxationSolver::get_dbl_par;
+
 /** @name Handling the parameters of PIQPMILPSolver
  *
  * Besides those of MILPSolver and those of PIQP above, the standard
@@ -292,8 +296,8 @@ class PIQPMILPSolver : public MILPRelaxationSolver
   }
 
  [[nodiscard]] idx_type get_num_dbl_par( void ) const override {
-  return( MILPSolver::get_num_dbl_par()
-	  + dblLastAlgParPIQP - dblLastAlgParMILP );
+  return( MILPRelaxationSolver::get_num_dbl_par()
+	  + dblLastAlgParPIQP - dblLastAlgParMRS );
   }
 
  [[nodiscard]] int get_dflt_int_par( idx_type par ) const override;

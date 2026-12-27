@@ -25,9 +25,11 @@
 #                                                                             #
 #        .\install_milp_backends.ps1 -Backend <name> [-Prefix <dir>]          #
 #                                    [-Version <ver>] [-EnvFile <file>]       #
+#                                    [-Toolchain <t>]                         #
 #                                                                             #
 #    It accepts the parameters common to the installers of the modules of     #
-#    SMS++ (also -Jobs, which it does not use), throws on failure and on a    #
+#    SMS++ (also -Jobs, which it does not use, and -Toolchain, whose          #
+#    Chocolatey installs Rust [see packages.tsv]), throws on failure and on a #
 #    wrong -Backend, exits with 3 for a backend that it does not install,     #
 #    writes the prefix (SCIP_ROOT, MOSEK_ROOT, GUROBI_ROOT, Clarabel_ROOT)    #
 #    and the directory of the DLLs (BINDIR) into the -EnvFile, and adds       #
@@ -40,19 +42,21 @@
 #                         Dipartimento di Informatica                         #
 #                             Universita' di Pisa                             #
 # --------------------------------------------------------------------------- #
+[CmdletBinding(PositionalBinding=$false)]
 param(
     [string]$Prefix = "",
     [string]$Version = "",
     [int]$Jobs = 0,
     [string]$EnvFile = "",
-    [string]$Backend = ""
+    [string]$Backend = "",
+    [string]$Toolchain = ""
 )
 
 # ----- BEGIN smspp installer helpers --------------------------------------- #
 # The same in every tools/install_*.ps1 of the modules of SMS++, as the CI of #
-# the umbrella checks: the version marker and the set-aside of an             #
-# installation replaced. The common parameters are declared by param() at     #
-# the top of each installer.                                                  #
+# the umbrella checks: the version marker, the set-aside of an installation   #
+# replaced, and the toolchain [see the toolchain helpers]. The common         #
+# parameters are declared by param() at the top of each installer.            #
 # --------------------------------------------------------------------------- #
 
 $ErrorActionPreference = "Stop"
@@ -121,6 +125,32 @@ function Write-Env
     param([string]$Key, [string]$Value)
 
     if ($EnvFile) { Add-Content -Path $EnvFile -Value "$Key=$Value" }
+}
+
+# The toolchain of -Toolchain, of SMSPP_TOOLCHAIN or the default of Windows
+# [see Get-TcDefault], in $script:Toolchain, the manager of its libraries in
+# $script:Manager, and the arguments of CMake that build with it in
+# $script:TcArgs [see Get-TcCmakeArgs]: called once the helpers of the
+# tables are there, it exits with 2 on a toolchain of another system
+function Initialize-Tc
+{
+    $script:Toolchain = Get-TcDefault $Toolchain
+    if ((Get-TcField $script:Toolchain os) -ne "windows") {
+        [Console]::Error.WriteLine(
+            "${script:Toolchain}: no toolchain of windows [see toolchains.tsv]")
+        exit 2
+    }
+    $script:Manager = Get-TcManager $script:Toolchain
+    $script:TcArgs = @(Get-TcCmakeArgs $script:Toolchain)
+}
+
+# Install the programs $Names of packages.tsv that the toolchain takes from
+# Chocolatey, i.e., with its libraries from vcpkg [see Install-Pkg]
+function Install-SysPkg
+{
+    param([string[]]$Names)
+
+    if ($script:Manager -eq "vcpkg") { Install-Pkg choco $Names }
 }
 # ----- END smspp installer helpers ----------------------------------------- #
 
@@ -320,6 +350,221 @@ function Get-DepVersion
 }
 # ----- END smspp deps helpers ---------------------------------------------- #
 
+# ----- BEGIN smspp toolchain helpers --------------------------------------- #
+# The same in INSTALL.ps1 and in every tools/install_*.ps1 of the modules of  #
+# SMS++, as the CI of the umbrella checks: the fields of a toolchain, and the #
+# packages that give a dependency with a package manager, read from           #
+# toolchains.tsv and packages.tsv of the umbrella [see their heads].          #
+# --------------------------------------------------------------------------- #
+
+# toolchains.tsv and packages.tsv: $env:SMSPP_TOOLCHAINS and
+# $env:SMSPP_PACKAGES, those of the checkout that this script is in, or those
+# of the develop of the umbrella, downloaded
+foreach ($t in "TOOLCHAINS", "PACKAGES") {
+    $v = "SMSPP_$t"
+    $n = "$($t.ToLower()).tsv"
+    $f = [Environment]::GetEnvironmentVariable($v)
+    if (-not $f -or -not (Test-Path $f)) {
+        $f = $null
+        if ($PSScriptRoot) {
+            foreach ($g in (Join-Path $PSScriptRoot $n),
+                           (Join-Path $PSScriptRoot "..\..\$n")) {
+                if (Test-Path $g) {
+                    $f = (Resolve-Path $g).Path
+                    break
+                }
+            }
+        }
+        if (-not $f) {
+            $g = Join-Path ([System.IO.Path]::GetTempPath()) "smspp-$n"
+            try {
+                Invoke-WebRequest -UseBasicParsing -OutFile $g -Uri `
+                    "https://gitlab.com/smspp/smspp-project/-/raw/develop/$n"
+                $f = $g
+            } catch {
+            }
+        }
+        if ($f) { [Environment]::SetEnvironmentVariable($v, $f) }
+    }
+}
+
+# The records of the table $Path, each an array of its fields, the records
+# that go on in the next line joined and the comments left out
+function Get-TcRecords
+{
+    param([string]$Path)
+
+    if (-not $Path -or -not (Test-Path $Path)) { return @() }
+    $text = (Get-Content -Raw $Path) -replace '\\\r?\n\s*', ' '
+    $records = @()
+    foreach ($line in $text -split '\r?\n') {
+        $line = $line.Trim()
+        if (-not $line -or $line.StartsWith('#')) { continue }
+        $records += , ($line -split '\s+')
+    }
+    return $records
+}
+
+# The field $Field (key, os, manager, cc, cxx, generator, modules, bootstrap
+# or tools) of the toolchain $Key of toolchains.tsv, "" if it is "-"
+function Get-TcField
+{
+    param([string]$Key, [string]$Field)
+
+    $cols = @{ key = 0; os = 1; manager = 2; cc = 3; cxx = 4;
+               generator = 5; modules = 6; bootstrap = 7; tools = 8 }
+    foreach ($f in @(Get-TcRecords $env:SMSPP_TOOLCHAINS)) {
+        if ($f[0] -eq $Key) {
+            $i = $cols[$Field]
+            if (($i -lt $f.Count) -and ($f[$i] -ne '-')) { return $f[$i] }
+            return ""
+        }
+    }
+    return ""
+}
+
+# The toolchains of the system $Os (linux, macos or windows), its default
+# first
+function Get-TcKeys
+{
+    param([string]$Os)
+
+    return @(Get-TcRecords $env:SMSPP_TOOLCHAINS |
+             Where-Object { $_[1] -eq $Os } | ForEach-Object { $_[0] })
+}
+
+# The toolchain $Key, or else SMSPP_TOOLCHAIN in the environment, or else
+# the first toolchain of Windows, its default
+function Get-TcDefault
+{
+    param([string]$Key)
+
+    if ($Key) { return $Key }
+    if ($env:SMSPP_TOOLCHAIN) { return $env:SMSPP_TOOLCHAIN }
+    return @(Get-TcKeys windows)[0]
+}
+
+# The package manager of the libraries of the toolchain $Key, its field
+# manager
+function Get-TcManager
+{
+    param([string]$Key)
+
+    return (Get-TcField $Key manager)
+}
+
+# The field $Field (name, role, modules, dir, windir, or a manager: apt,
+# aur, msys2, brew, choco, vcpkg) of the dependency $Name of packages.tsv,
+# "" if it is "-"
+function Get-PkgField
+{
+    param([string]$Name, [string]$Field)
+
+    $cols = @{ name = 0; role = 1; apt = 2; aur = 3; msys2 = 4; brew = 5;
+               choco = 6; vcpkg = 7; modules = 8; dir = 9; windir = 10 }
+    foreach ($f in @(Get-TcRecords $env:SMSPP_PACKAGES)) {
+        if ($f[0] -eq $Name) {
+            $i = $cols[$Field]
+            if (($i -lt $f.Count) -and ($f[$i] -ne '-')) { return $f[$i] }
+            return ""
+        }
+    }
+    return ""
+}
+
+# The dependencies of the roles $Role (tool, core, dep, opt, build,
+# package) of packages.tsv, in the order of its records
+function Get-PkgNames
+{
+    param([string[]]$Role)
+
+    return @(Get-TcRecords $env:SMSPP_PACKAGES |
+             Where-Object { $Role -contains $_[1] } |
+             ForEach-Object { $_[0] })
+}
+
+# What the manager $Manager gives of the dependency $Name: the names of its
+# packages separated by ",", + if nothing is to be installed,
+# @<Module>/<what>[:<backend>] if an installer installs it, @cplex or
+# @torch, and "" if it is not available [see packages.tsv]
+function Get-PkgName
+{
+    param([string]$Name, [string]$Manager)
+
+    return (Get-PkgField $Name $Manager)
+}
+
+# The packages that the manager $Manager installs for the dependencies
+# $Names: those that an installer installs, and those that the manager does
+# not have, are left out, and on msys2 each has the prefix of the
+# environment
+function Get-PkgList
+{
+    param([string]$Manager, [string[]]$Names)
+
+    $list = @()
+    foreach ($d in $Names) {
+        $p = Get-PkgName $d $Manager
+        if ((-not $p) -or ($p -eq '+') -or $p.StartsWith('@')) { continue }
+        foreach ($q in $p -split ',') {
+            if ($Manager -eq 'msys2') { $q = "$env:MINGW_PACKAGE_PREFIX-$q" }
+            $list += $q
+        }
+    }
+    return $list
+}
+
+# Installs by the manager $Manager the packages of the dependencies $Names
+# [see Get-PkgList]: by Chocolatey (choco), whose packages may carry the
+# arguments of their installer in brackets, e.g., cmake[ADD_CMAKE_TO_PATH=
+# System]; vcpkg, whose ports are those of vcpkg.json, installs nothing here
+function Install-Pkg
+{
+    param([string]$Manager, [string[]]$Names)
+
+    foreach ($p in (Get-PkgList $Manager $Names)) {
+        switch ($Manager) {
+            "choco" {
+                if ($p -match '^([^\[]+)\[(.*)\]$') {
+                    choco install $Matches[1] --installargs $Matches[2] -y `
+                        --limit-output
+                } else {
+                    choco install $p -y --limit-output
+                }
+            }
+            "vcpkg" { }
+            default {
+                throw "Install-Pkg: $Manager is not a manager of Windows"
+            }
+        }
+    }
+}
+
+# The arguments of CMake that make it build with the toolchain $Key: its
+# generator, but that of Visual Studio, which the script finds, its toolset
+# (vs:<toolset>) and its compilers [see toolchains.tsv]
+function Get-TcCmakeArgs
+{
+    param([string]$Key)
+
+    $a = @()
+    $g = Get-TcField $Key generator
+    if ($g -match '^vs:(.+)$') {
+        $a += @("-T", $Matches[1])
+    } elseif ($g -and ($g -ne 'vs')) {
+        $a += @("-G", $g)
+    }
+    $c = Get-TcField $Key cc
+    if ($c) { $a += "-DCMAKE_C_COMPILER=$c" }
+    $c = Get-TcField $Key cxx
+    if ($c) { $a += "-DCMAKE_CXX_COMPILER=$c" }
+    return $a
+}
+# ----- END smspp toolchain helpers ----------------------------------------- #
+
+# the toolchain [see Initialize-Tc]
+Initialize-Tc
+
 # Clone the repository $Url into the directory $Dir, or bring an existing
 # clone to the reference $Ref (a tag or a commit, the pin of the backend,
 # which -Version overrides), and say whether there is something new to build
@@ -504,7 +749,7 @@ function Install-Clarabel
     $ver = if ($Version) { $Version } else { Get-DepVersion clarabel }
     Write-Host "Installing or updating Clarabel..."
     if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
-        choco install rust-ms -y --limit-output
+        Install-SysPkg rust
         Import-Module $env:ChocolateyInstall\helpers\chocolateyProfile.psm1
         refreshenv
     }

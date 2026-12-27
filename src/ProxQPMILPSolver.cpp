@@ -139,8 +139,7 @@ void ProxQPMILPSolver::load_problem( void )
  d_ws_backend = ws_backend;
 
  if( numquadrows > 0 )
-  refuse( "ProxQPMILPSolver::load_problem: "
-	  "quadratic constraints are not supported" );
+  refuse( quad_rows_refusal() );
 
  if( ( int_vars > 0 ) && ( relax_int_vars == 0 ) )
   refuse( "ProxQPMILPSolver::load_problem: integer "
@@ -753,7 +752,7 @@ double ProxQPMILPSolver::get_dflt_dbl_par( idx_type par ) const
   case( dblProxQPMuIn ):         return( ProxQP_dflt.default_mu_in );
   }
 
- return( MILPSolver::get_dflt_dbl_par( par ) );
+ return( MILPRelaxationSolver::get_dflt_dbl_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -787,7 +786,7 @@ double ProxQPMILPSolver::get_dbl_par( idx_type par ) const
   case( dblProxQPMuIn ):         return( d_mu_in );
   }
 
- return( MILPSolver::get_dbl_par( par ) );
+ return( MILPRelaxationSolver::get_dbl_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -821,19 +820,19 @@ Solver::idx_type ProxQPMILPSolver::dbl_par_str2idx( const std::string & name )
  auto it = std::find( ProxQP_dbl_pars_str.begin() ,
 		      ProxQP_dbl_pars_str.end() , name );
  if( it != ProxQP_dbl_pars_str.end() )
-  return( dblLastAlgParMILP + ( it - ProxQP_dbl_pars_str.begin() ) );
+  return( dblLastAlgParMRS + ( it - ProxQP_dbl_pars_str.begin() ) );
 
- return( MILPSolver::dbl_par_str2idx( name ) );
+ return( MILPRelaxationSolver::dbl_par_str2idx( name ) );
  }
 
 /*--------------------------------------------------------------------------*/
 
 const std::string & ProxQPMILPSolver::dbl_par_idx2str( idx_type idx ) const
 {
- if( ( idx >= dblLastAlgParMILP ) && ( idx < dblLastAlgParProxQP ) )
-  return( ProxQP_dbl_pars_str[ idx - dblLastAlgParMILP ] );
+ if( ( idx >= dblLastAlgParMRS ) && ( idx < dblLastAlgParProxQP ) )
+  return( ProxQP_dbl_pars_str[ idx - dblLastAlgParMRS ] );
 
- return( MILPSolver::dbl_par_idx2str( idx ) );
+ return( MILPRelaxationSolver::dbl_par_idx2str( idx ) );
  }
 
 /*--------------------------------------------------------------------------*/

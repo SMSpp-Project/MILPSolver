@@ -146,7 +146,7 @@ class QuadProgMILPSolver : public MILPRelaxationSolver
    * definite; note that the regularized problem of an unbounded one has a
    * finite solution, far from the origin. 0 [default] means no
    * regularization. */
-  dblQuadProgReg = dblLastAlgParMILP ,
+  dblQuadProgReg = dblLastAlgParMRS ,
   /// first allowed new double parameter for derived classes
   dblLastAlgParQuadProg
   };
@@ -221,6 +221,10 @@ class QuadProgMILPSolver : public MILPRelaxationSolver
 /** @} ---------------------------------------------------------------------*/
 /*------------------ METHODS FOR HANDLING THE PARAMETERS -------------------*/
 /*--------------------------------------------------------------------------*/
+ using MILPRelaxationSolver::set_par;  // restore the hidden overloaded methods
+ using MILPRelaxationSolver::get_int_par;
+ using MILPRelaxationSolver::get_dbl_par;
+
 /** @name Handling the parameters of QuadProgMILPSolver
  *
  * Besides those of MILPSolver, only those of quadprog above are handled.
@@ -236,8 +240,8 @@ class QuadProgMILPSolver : public MILPRelaxationSolver
   }
 
  [[nodiscard]] idx_type get_num_dbl_par( void ) const override {
-  return( MILPSolver::get_num_dbl_par()
-	  + dblLastAlgParQuadProg - dblLastAlgParMILP );
+  return( MILPRelaxationSolver::get_num_dbl_par()
+	  + dblLastAlgParQuadProg - dblLastAlgParMRS );
   }
 
  [[nodiscard]] int get_dflt_int_par( idx_type par ) const override;

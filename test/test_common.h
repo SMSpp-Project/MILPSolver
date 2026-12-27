@@ -12,6 +12,9 @@
  * it has nothing to do rather than something to fail, and exits with 77, the
  * status ctest reads as "skipped" [see SKIP_RETURN_CODE in CMakeLists.txt].
  *
+ * An AbstractBlock deletes neither the Objective given to it nor a container
+ * it has not been told how to dispose of: OwnBlock and owned() tell it to.
+ *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
  *         Universita' di Pisa \n
@@ -29,7 +32,9 @@
 /*------------------------------ INCLUDES ----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
+#include "AbstractBlock.h"
 #include "BlockSolverConfig.h"
+#include "Objective.h"
 #include "Solver.h"
 
 #include <cstdlib>
@@ -40,9 +45,11 @@
 /*----------------------------- FUNCTIONS ----------------------------------*/
 /*--------------------------------------------------------------------------*/
 /// keeps of \p bsc the first \p wanted Solver this build has
-/** Takes out of \p bsc the Solver whose name is not in the factory, keeps the
- * first \p wanted of those that are left, each with the ComputeConfig that
- * goes with it, and returns how many there are. Since the ComputeConfig are
+/** Takes out of \p bsc the Solver that Solver::has_Solver() says cannot be
+ * used, i.e., whose name is not in the factory or whose back-end has not
+ * its library or its license here, keeps the first \p wanted of those
+ * left, each with the ComputeConfig that goes with it, and returns how many
+ * there are. Since the ComputeConfig are
  * positional, the entry of a Solver that goes has to go with it, which is why
  * remove_ComputeConfig() is what takes a name out.
  *
@@ -86,6 +93,34 @@ inline SMSpp_di_unipi_it::Block::Index keep_available_Solvers(
   std::cout << "using " << bsc->get_SolverName( i ) << std::endl;
 
  return( left );
+ }
+
+/*--------------------------------------------------------------------------*/
+/*------------------------------ CLASSES -----------------------------------*/
+/*--------------------------------------------------------------------------*/
+/// an AbstractBlock that deletes its Objective, which an AbstractBlock does
+/// not do with one given to it by set_objective() [see Block::set_objective()]
+
+class OwnBlock : public SMSpp_di_unipi_it::AbstractBlock {
+ public:
+ explicit OwnBlock( SMSpp_di_unipi_it::Block * father = nullptr )
+  : AbstractBlock( father ) {}
+ ~OwnBlock() override {
+  const auto obj = get_objective();
+  reset_objective();
+  delete obj;
+  }
+ };
+
+/*--------------------------------------------------------------------------*/
+/// tells the Block whose groups are \p groups that the container \p c of
+/// the last of them is its own, which it then deletes [see
+/// BaseGroup::set_storage_deleter()]
+
+template< class C >
+inline void owned( const SMSpp_di_unipi_it::Vec_Group & groups , C * c )
+{
+ groups.back()->set_storage_deleter( [ c ]( void ) { delete c; } );
  }
 
 /*--------------------------------------------------------------------------*/

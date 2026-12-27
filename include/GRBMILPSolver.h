@@ -6,7 +6,7 @@
  *
  * GRBMILPSolver implements a general purpose solver that is able to tackle a
  * MI-QCQP problem expressed by a Block using Gurobi Optimizer. Only supports
- * Gurobi versions >= 10.0.0.
+ * Gurobi versions >= 11.0.0.
  *
  * \author Enrico Calandrini \n
  *         Dipartimento di Informatica \n
@@ -34,20 +34,32 @@
 /*------------------------------ INCLUDES ----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
+#include <atomic>
+#include <exception>
 #include <map>
 #include <mutex>
+#include <tuple>
 #include <unordered_map>
-
-#include <gurobi_c.h>
 
 #include "MILPRelaxationSolver.h"
 
-// Include the proper Gurobi parameter mapping
+// the parameters of Gurobi, those of the version of its header, or with
+// MILPSolver_GUROBI_RUNTIME, where the library of Gurobi is opened when it
+// is used [see GRBMILPSolverAPI.h], those of the most recent version that
+// GRBMILPSolver supports, which has those of all the others
 #include <boost/preprocessor/cat.hpp>
 #include <boost/preprocessor/stringize.hpp>
-#include BOOST_PP_STRINGIZE( BOOST_PP_CAT( BOOST_PP_CAT( BOOST_PP_CAT( \
-         BOOST_PP_CAT( GRB , GRB_VERSION_MAJOR ) , GRB_VERSION_MINOR ) , \
-         GRB_VERSION_TECHNICAL ) , _defs.h ) )
+#if MILPSolver_GUROBI_RUNTIME
+ typedef struct _GRBenv GRBenv;
+ typedef struct _GRBmodel GRBmodel;
+ #define GRBMILPSolver_PARS GRB1400
+#else
+ #include <gurobi_c.h>
+ #define GRBMILPSolver_PARS BOOST_PP_CAT( BOOST_PP_CAT( BOOST_PP_CAT( \
+         GRB , GRB_VERSION_MAJOR ) , GRB_VERSION_MINOR ) , \
+         GRB_VERSION_TECHNICAL )
+#endif
+#include BOOST_PP_STRINGIZE( BOOST_PP_CAT( GRBMILPSolver_PARS , _defs.h ) )
 
 /*--------------------------------------------------------------------------*/
 /*----------------------------- NAMESPACE ----------------------------------*/
@@ -113,7 +125,15 @@ namespace SMSpp_di_unipi_it {
  * one of SMS++ nor one of the back-end makes set_ComputeConfig() throw
  * std::invalid_argument, unless the ComputeConfig is "relaxed". All the
  * defaults of the mapped parameters are those of the back-end, not those
- * of Solver. */
+ * of Solver.
+ *
+ * With the defaults of Method and Threads, GUROBI usually solves an LP by
+ * its nondeterministic concurrent method, whose result may change from run
+ * to run with the load of the machine: when the optimum is not unique, the
+ * optimal solution returned (hence, e.g., the subgradient that a
+ * Lagrangian dual gets from it) is not always the same. Setting
+ * intMaxThread to 1, or Method to 4 (the deterministic concurrent method),
+ * makes the solves reproducible. */
 
 class GRBMILPSolver : public MILPRelaxationSolver {
 
@@ -140,7 +160,7 @@ class GRBMILPSolver : public MILPRelaxationSolver {
  /// enum for double parameters
  enum dbl_par_type_GRBS {
   /// first Gurobi double parameter
-  dblFirstGUROBIPar = dblLastAlgParMILP,
+  dblFirstGUROBIPar = dblLastAlgParMRS,
   /// first allowed new double parameter for derived classes
   dblLastAlgParGRBS = dblFirstGUROBIPar + GRB_NUM_DBL_PARS
   };
@@ -249,12 +269,14 @@ class GRBMILPSolver : public MILPRelaxationSolver {
  /// writes the current unbounded direction in the Block
  void get_var_direction( Configuration * dirc = nullptr ) override;
 
- /** The following methods provide access to dual information of the
+ /* The following methods provide access to dual information of the
  *  current solution. A certificate of infeasibility or of unboundedness
  *  is there whenever the model has one, the solve that finds the model
  *  infeasible or unbounded being followed by the one that computes it
- *  [see compute_certificate()]; these methods answer false when GUROBI
- *  has none to give.
+ *  [see compute_certificate()], which the first of has_dual_direction(),
+ *  get_dual_direction(), has_var_direction() and get_var_direction()
+ *  that is called runs [see ensure_certificate()]; these methods answer
+ *  false when GUROBI has none to give.
  */
 
  /// tells whether a dual solution is available
@@ -327,6 +349,13 @@ void add_mip_starts(
 /*--------------------------------------------------------------------------*/
 /** @name Methods for handling parameters
  * @{ */
+
+ using MILPRelaxationSolver::set_par;  // restore the hidden overloaded methods
+ using MILPRelaxationSolver::get_int_par;
+ using MILPRelaxationSolver::get_dbl_par;
+ using MILPRelaxationSolver::get_str_par;
+ using MILPRelaxationSolver::get_vint_par;
+ using MILPRelaxationSolver::get_vstr_par;
 
  /// sets an integer parameter with the given value
  /** Set the "int" parameters specific of GRBMILPSolver, together with the
@@ -588,9 +617,14 @@ void add_mip_starts(
   * dynamic Constraint will be properly added to the formulation. This is
   * consistent with the view that Modification happening when the Solver is
   * running must not *necessarily* be immediately acted upon by changing the
-  * model that the Solver is solving. */
+  * model that the Solver is solving.
+  *
+  * The method throws nothing, since it is called by Gurobi: an exception of
+  * the separation (or of Gurobi) is kept, the method returns nonzero, so
+  * that Gurobi stops, and the exception is thrown again by compute() once
+  * GRBoptimize() has returned. */
 
- int callback( GRBmodel *model , void *cbdata , int where );
+ int callback( GRBmodel *model , void *cbdata , int where ) noexcept;
 
  /// returns the current best solution for the problem when the callback is
  /// set.
@@ -638,6 +672,17 @@ void add_mip_starts(
  int certify_bounds( void ) override;
 
 /*--------------------------------------------------------------------------*/
+ /// gives the back-end the limit out of the estimate of the optimal value
+ /** The limit [see MILPSolver::set_objective_limit()] becomes the Cutoff
+  * parameter of GUROBI, without the constant of the objective, which GUROBI
+  * lacks. Returns false if a limit is set already that is not weaker. */
+
+ bool set_objective_limit( double limit ) override;
+
+ /// gives back the limit that set_objective_limit() has changed
+ void reset_objective_limit( void ) override;
+
+/*--------------------------------------------------------------------------*/
 
  /** @name Get variable bounds for the problem
   *
@@ -682,6 +727,29 @@ void add_mip_starts(
 
  bool can_write_col_bounds( void ) override { return( true ); }
 
+ /// the costs are written in the solver by the Obj attribute [see
+ /// set_linear_objective()]
+ bool can_write_obj_coefs( void ) override { return( true ); }
+
+ /// the own rows and columns are written by GRBchgcoeffs() and by the
+ /// attributes of the rows and of the columns [see MILPSolver::own_slots()]
+ /** An own row is born, as any free row of GUROBI, the equality
+  * \f$ a^\top x + s = 0 \f$ with a free slack \f$ s \f$ [see
+  * make_free_row()]; with a finite rhs it is \f$ a^\top x \leq b \f$,
+  * the slack fixed at 0. */
+ bool can_write_own_slots( void ) override { return( true ); }
+
+ void set_own_coefs( const std::vector< int > & rows ,
+		     const std::vector< int > & cols ,
+		     const std::vector< double > & vals ) override;
+
+ void set_own_rhs( const std::vector< int > & rows ,
+		   const std::vector< double > & rhs ) override;
+
+ void set_own_col_bounds( const std::vector< int > & cols ,
+			  const std::vector< double > & lb ,
+			  const std::vector< double > & ub ) override;
+
  /// handles a Function Modification applied to the Objective
  void objective_function_modification( const FunctionMod * mod ) override;
 
@@ -703,6 +771,11 @@ void add_mip_starts(
  /// handles a Function Variable Modification applied to the Objective
  void objective_fvars_modification( const FunctionModVars * mod )
   override;
+
+ /// takes the Variable that \p mod removes out of the Function of an
+ /// Objective, leaving the coefficients of the other ones [see
+ /// MILPSolver::removal_deltas()]
+ void remove_from_objective( const FunctionModVars * mod );
 
  /// handles a Function Variable Modification applied to a Constraint
  void constraint_fvars_modification( const FunctionModVars * mod )
@@ -731,6 +804,16 @@ void add_mip_starts(
  bool remove_columns( const std::vector< Variable * > & vars ,
                       const GroupModification * gmod ) override;
 
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// what is read: what MILPSolver reads, and a VariableGroupMod whole
+ /** remove_columns() deletes the columns, and the coefficients with them,
+  * hence the removal of the coefficients from the Constraint and the
+  * Objective is of no use here [see Modification::eVariableOp]. */
+
+ [[nodiscard]] Modification::ModConcern concerned_by( void ) const override {
+  return( MILPSolver::concerned_by() | Modification::eVariableOp );
+  }
+
  /// changes the linear coefficients of a whole group in one operation
  /** The entries of the rows go out with one GRBchgcoeffs() and those of the
   * Objective with one GRBsetdblattrlist(); for the Objective the old value
@@ -750,14 +833,6 @@ void add_mip_starts(
  bool change_bounds(
         const std::vector< const OneVarConstraintMod * > & mods ) override;
 
- /// writes the sides of a whole group of rows in one operation
- /** One GRBsetcharattrlist() for the senses and one GRBsetdblattrlist() for
-  * the right-hand sides. A row that is ranged, or that the change would make
-  * ranged, is not written here: GUROBI has no range sense to set on an
-  * existing row and models it with an auxiliary column, so the whole group
-  * goes back to the one-by-one path, which knows how to do that [see
-  * const_modification()]. */
-
  /// one GRBsetdblattrlist() per bound for a whole set of fixings
  /** Fixing a column is writing its two bounds, hence a batch of them is two
    * calls, each naming a column once with the last state the batch gives
@@ -768,6 +843,14 @@ void add_mip_starts(
              const std::vector< const VariableMod * > & mods ) override;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// writes the sides of a whole group of rows in one operation
+ /** One GRBsetcharattrlist() for the senses and one GRBsetdblattrlist() for
+  * the right-hand sides. A row that is ranged, or that the change would make
+  * ranged, is not written here: GUROBI has no range sense to set on an
+  * existing row and models it with an auxiliary column, so the whole group
+  * goes back to the one-by-one path, which knows how to do that [see
+  * const_modification()]. */
+
  bool change_sides(
         const std::vector< const RowConstraintMod * > & mods ) override;
 
@@ -993,7 +1076,7 @@ void add_mip_starts(
   * be started within limit seconds [see start_env()] or the model cannot be
   * copied. */
 
- bool move_to_new_env( double limit = GRB_INFINITY );
+ bool move_to_new_env( double limit = 1e100 );
 
 /*--------------------------------------------------------------------------*/
  /// optimizes a continuous model, with the barrier after intIPMFallback
@@ -1073,21 +1156,17 @@ void add_mip_starts(
  /// update, numbered as before it [see grb_col()]
  mutable std::vector< int > f_del_shift;
 
- /// a_i - i for the GUROBI columns a_0 < a_1 < ... of the auxiliary
- /// variables, ranged and quadratic, valid if f_aux_valid
+ /// a_i - i for the GUROBI columns a_0 < a_1 < ... of the slacks of the
+ /// ranged rows, valid if f_aux_valid
  mutable std::vector< int > f_aux_shift;
  mutable bool f_aux_valid = false;
-
- /// for each static row, the number of quadratic rows with no linear part
- /// before it, valid if f_qskip_valid
- mutable std::vector< int > f_qskip;
- mutable bool f_qskip_valid = false;
 
  bool f_callback_set;  // true if the callback has been set
 
  double f_saved_cutoff = 0;        ///< Cutoff before set_lp_cutoff()
  int f_saved_method = -1;          ///< Method before set_lp_cutoff()
  int f_saved_presolve = -1;        ///< Presolve before set_lp_cutoff()
+ double f_saved_est_limit = 0;     ///< Cutoff before set_objective_limit()
 
  /// the attributes of the solution kept by free_workspace()
  /**< Valid until the model is changed or solved again, which is when GUROBI
@@ -1129,6 +1208,15 @@ void add_mip_starts(
 
  /// the sign of the column of the slack of a row, by its sense
  std::map< char , double > f_logical_sign;
+ /// the GUROBI status of the last solve if its certificate is to come
+ /** GRB_INFEASIBLE, GRB_INF_OR_UNBD or GRB_UNBOUNDED after a compute() that
+  * finds a continuous model infeasible or unbounded, until the certificate
+  * is asked for [see ensure_certificate()], 0 otherwise; a change of the
+  * model clears it [see updated_model()]. */
+ mutable int f_cert_status = 0;
+
+ /// the seconds of the compute() that has set f_cert_status
+ double f_cert_spent = 0;
 
  /// the basis of the last optimal solve, until the next one
  std::vector< int > f_vbasis;
@@ -1167,7 +1255,7 @@ void add_mip_starts(
  /** The attempts stop when the next wait would end beyond limit seconds
   * from the call. Returns nullptr, with the GUROBI error code in status, if
   * it cannot be created or started. */
- static GRBenv * start_env( int & status , double limit = GRB_INFINITY );
+ static GRBenv * start_env( int & status , double limit = 1e100 );
 
  /// one user less of the given environment, freed if it was the last one
  static void release_env( GRBenv * e );
@@ -1229,6 +1317,20 @@ void add_mip_starts(
  double logical_sign( char sense , int i , int k );
 
 /*--------------------------------------------------------------------------*/
+ /// runs compute_certificate() if the last solve awaits it
+ /** The certificate is asked for by the methods that give it (e.g.,
+  * has_dual_direction()), which call this first, and not by compute(): a
+  * caller that only reads the status of an infeasible or unbounded model,
+  * as a BundleSolver does with its master problem, does without a solve
+  * that may take as long as the one that found the status. The solve is
+  * run once after the compute() that has found the status [see
+  * f_cert_status], unless the model has changed since, and it is given
+  * what that compute() had left of dblMaxTime [see
+  * MILPSolver::time_left()]. */
+
+ void ensure_certificate( void );
+
+/*--------------------------------------------------------------------------*/
  /// gives a continuous model the cutoff of this Solver, if any
  /** The cutoff on the bound that the dual simplex certifies, i.e.,
   * dblUpCutOff of a minimization and dblLwCutOff of a maximization, becomes
@@ -1261,10 +1363,31 @@ void add_mip_starts(
  /// the "Configuration DB" istself
  std::vector< Configuration * > v_ConfigDB;
 
-  /** pointer used to keep track of the current data and status of the
-   * callback */
- void * current_cbdata;
- int current_cbwhere;
+ /// the callback that runs in this thread
+ /** The data and the status of the call are kept per thread, together with
+  * the GRBMILPSolver whose callback it is: the methods that ask Gurobi
+  * about the current node (say, get_lb() from a separation) use them only
+  * if they are theirs. The record of an enclosing call (the callback of
+  * another GRBMILPSolver, solving inside a separation) is restored when the
+  * call ends [see callback()]. */
+ struct CallbackFrame {
+  const GRBMILPSolver * who = nullptr;  ///< whose callback it is
+  void * cbdata = nullptr;              ///< its data
+  int where = 0;                        ///< its status
+  };
+
+ static thread_local CallbackFrame f_cb_frame;
+ ///< the callback that runs in this thread, if any
+
+ /// the data of the callback of this GRBMILPSolver in this thread
+ void * cb_data( void ) const {
+  return( f_cb_frame.who == this ? f_cb_frame.cbdata : nullptr );
+  }
+
+ /// the status of the callback of this GRBMILPSolver in this thread
+ int cb_where( void ) const {
+  return( f_cb_frame.who == this ? f_cb_frame.where : 0 );
+  }
 
  /// the mutex to ensure that Gurobi threads do not overstep in the callback
  /** Since Gurobi is multi-threaded, lock()-ing the Block with the f_id of
@@ -1277,12 +1400,23 @@ void add_mip_starts(
   * of the GUROBI threads for the critical sections of the callback(). */
  std::mutex f_callback_mutex;
 
+ std::atomic< bool > f_cb_failed{ false };
+ ///< true if callback() has caught an exception, kept in f_cb_exception
+
+ std::exception_ptr f_cb_exception;
+ ///< the first exception caught by callback(), thrown again by compute()
+
+ int guts_of_callback( GRBmodel * model , void * cbdata , int where );
+ ///< the body of callback(), which may throw
+
  /* Unlike SMS++, Gurobi handles ranged constraints adding an auxiliary
   * variable to the model. Thus, it is important to map exactly the indices
   * of the ranged constraints of the model with the indices of those
   * corresponding variables. To do so, we will use a vector of pair
   * ( idx_rng_con , idx_aux_var ) which will be constantly updated if the
-  * model changes. It is important to note that indices corresponding to
+  * model changes; idx_rng_con is the index of the linear row of Gurobi
+  * [see grb_index_of_linear_constraint()], which skips the quadratic rows
+  * that have none. It is important to note that indices corresponding to
   * static constraints cannot change. Thus, due to the fact that in SMS++
   * static constraints are added before dynamic ones, an int element will
   * point to the last static ranged constraint added (default -1 if no
@@ -1305,37 +1439,73 @@ void add_mip_starts(
  // the vector of pair ( ranged constraint - axiliary variable )
  std::vector<std::pair < int , int >> map_rng_con_aux_var;
 
- /* In GRBMILPSolver we handle quadratic constraints like 
-  * q x + x^T Q x <= q_0 by considering different scenarios:
-  *
-  *  - if q is null, then we simply add the constraint x^T Q x <= q_0
-  *
-  *  - otherwise, we build two separate constraint: q x + v <= q_0 
-  *    and v >= x^T Q x, with v being an auxiliary variable. This is 
-  *    because GUROBI does not allow to directly modify quadratic 
-  *    constraints. Thus, we will need to store for each quadratic constraint 
-  *    the GUROBI index of relative auxiliary variable and constraint being 
-  *    built. To achieve this goal we will use two auxiliary vectors 
-  *    grb_quad_var_aux and grb_quad_con_aux, with length equal to the 
-  *    number of rows and value -1 for linear constraint. In the vector
-  *    grb_idx_aux_qvar we will simply keep track of the indices of 
-  *    auxiliary variables built for this pourpose.
-  *
-  * NOTE: The set of indices of quadratic and linear rows are disjoint. 
-  * For this reason, if the n-th constraint is quadratic, we will store 
-  * in grb_quad_con_aux[n] the index of the quadratic constraint in the
-  * relative set. */
-  std::vector< int > grb_quad_var_aux;
-  std::vector< int > grb_quad_con_aux;
-  std::vector< int > grb_idx_aux_qvar; // Need to be sorted
+ /// the quadratic constraint of GUROBI of each row, -1 if linear
+ /** A row \f$ q x + x^\top Q x \f$ with \f$ Q \neq 0 \f$ is one quadratic
+  * constraint of GUROBI, with its linear part, and no linear row [see
+  * grb_add_qrow()]; a row of a (D)QuadFunction with \f$ Q = 0 \f$ is a
+  * linear row. The vector is as long as the rows, or empty if no row has
+  * been quadratic. */
+ std::vector< int > grb_qcon;
+
+ /// the rows that are quadratic constraints of GUROBI, in increasing order
+ std::vector< int > grb_qrows;
+
+ /// the quadratic rows that are ranged, in increasing order
+ /** Such a row has two quadratic constraints, that of the left-hand side
+  * first, and its dual is the sum of theirs [see grb_add_qrow()]. */
+ std::vector< int > grb_qranged;
+
+ /// the number of quadratic constraints of GUROBI
+ int grb_nqcon = 0;
 
  /// true if row i is a quadratic constraint
  /** After load_problem() the base representation, q_part included, is gone
   * [see MILPSolver::clear_problem()], and what is left is this. */
  bool is_quad_row( int i ) const {
-  return( ( i < int( grb_quad_con_aux.size() ) ) &&
-          ( grb_quad_con_aux[ i ] != -1 ) );
+  return( ( i < int( grb_qcon.size() ) ) && ( grb_qcon[ i ] != -1 ) );
   }
+
+ /// the quadratic row \p row given to GUROBI
+ /** Its linear part \p lind , \p lval and its \f$ Q \f$ \p q are in the
+  * columns of MILPSolver [see MILPSolver::read_quad_row()], its sides in
+  * \p sense, \p rhs and \p rng as MILPSolver has them [see
+  * MILPSolver::read_row_sides()]; it becomes the last quadratic constraint
+  * of GUROBI, or the last two if it is ranged [see grb_qranged], GUROBI
+  * taking the side \f$ \ell \leq q x + x^\top Q x \f$, nonconvex for a
+  * convex \f$ Q \f$, as it takes any nonconvex row. Refuses the problem
+  * [see MILPSolver::refuse()], throwing std::invalid_argument, if GUROBI
+  * refuses the row. */
+ void grb_add_qrow( int row , const std::vector< int > & lind ,
+                    const std::vector< double > & lval ,
+                    const std::map< mat_indices , double > & q , char sense ,
+                    double rhs , double rng , const char * name = nullptr );
+
+ /// the sense, the right-hand side and the range of the quadratic row \p con
+ /** As MILPSolver::read_row_sides() gives them, for grb_add_qrow(). */
+ [[nodiscard]] std::tuple< char , double , double > grb_quad_sides(
+                                        const FRowConstraint & con ) const;
+
+ /// the index of the linear row of GUROBI of the linear row \p i
+ /** The quadratic rows have none [see grb_add_qrow()]. */
+ [[nodiscard]] int grb_linear_row( int i ) const {
+  return( i - int( std::lower_bound( grb_qrows.begin() , grb_qrows.end() ,
+                                     i ) - grb_qrows.begin() ) );
+  }
+
+ /// the quadratic rows are taken, and added and removed in place
+ /** A quadratic row is a quadratic constraint of GUROBI, with no column of
+  * its own [see grb_add_qrow()]: adding or removing one, or a row or a
+  * column while there are some, changes nothing else. */
+ bool takes_quad_rows( void ) const override { return( true ); }
+
+ /// \p x, of the columns of MILPSolver, out of \p xg, of those of GUROBI
+ /** These are the columns of MILPSolver with the slacks of the ranged rows
+  * among them [see map_rng_con_aux_var]. */
+ void grb_to_cols( const std::vector< double > & xg ,
+                   std::vector< double > & x ) const;
+
+ /// the sense of GUROBI of the sense \p s of MILPSolver
+ static char grb_sense( char s );
 
  // last static ranged constraint added
  int last_static_rng_con;
@@ -1433,13 +1603,20 @@ void add_mip_starts(
  // get the right Configuration for ci = 0, 1, 2
  Configuration * get_cfg( Index ci ) const;
 
- /** Create the structures used to provide the quadratic matrix for the
- * constraint of index row to Gurobi. */
- void generate_qcon_matrix( std::vector< int > & qidx1 ,
-			  std::vector< int > & qidx2 ,
-			  std::vector< double > & qcoeff ,
-        Index row ,
-        bool lin_null );
+
+/*--------------------------------------------------------------------------*/
+ /// tells the factory how to know whether Gurobi and its license are there
+ /** With MILPSolver_GUROBI_RUNTIME the library of Gurobi is opened when
+  * the first GRBMILPSolver is constructed [see GRBMILPSolverAPI.h];
+  * otherwise it is linked, and always there. Solver::has_Solver() says
+  * whether the library can be opened and the shared environment started,
+  * the latter being where the license is checked out [see
+  * SMSpp_set_usable()]: the environment it starts is kept for the
+  * GRBMILPSolver that come next, and one that cannot be started is not
+  * asked again in the same process, the license service having been
+  * waited for as the constructor waits [see start_env()]. */
+
+ static void static_initialization( void );
 
 /*--------------------------------------------------------------------------*/
 

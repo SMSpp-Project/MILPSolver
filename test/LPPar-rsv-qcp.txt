@@ -1,0 +1,38 @@
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - LPPar-rsv-qcp.txt - - - - - - - - - - - - - -
+#
+# A txt description of a BlockSolverConfig attaching to a Block the
+# :MILPSolver that take quadratic rows, with the duals of the rows where
+# they give them, and CPXMILPSolver once more with the feasibility pump,
+# for the second program of test_reserved.cpp, which keeps those of the
+# build; it adds them to those already attached, which it leaves as they
+# are
+#
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# BlockSolverConfig - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+BlockSolverConfig     # exact type of the Configuration object
+
+2  # the BlockSolverConfig is an "additive" one: Solver are added
+
+5  # number of (the names of) Solver in this BlockSolverConfig
+# now all the names of the Solver - - - - - - - - - - - - - - - - - - - - - -
+CPXMILPSolver        # name of Solver, if it is in the build
+GRBMILPSolver        # name of Solver, if it is in the build
+MOSEKMILPSolver      # name of Solver, if it is in the build
+SCIPMILPSolver       # name of Solver, if it is in the build
+CPXMILPSolver        # name of Solver, if it is in the build
+
+5  # number of ComputeConfig in this BlockSolverConfig
+
+# now all the ComputeConfig, one per Solver in the same order
+*LPCfg-rsv-CPX.txt   # CPXMILPSolver
+*LPCfg-qcp-GRB.txt   # GRBMILPSolver
+*LPCfg-all.txt       # MOSEKMILPSolver
+*LPCfg-all-SCIP.txt  # SCIPMILPSolver
+*LPCfg-rsv-CPX-pump.txt  # CPXMILPSolver with the feasibility pump
+
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - END LPPar-rsv-qcp.txt - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

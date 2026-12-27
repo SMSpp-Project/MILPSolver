@@ -107,8 +107,7 @@ void QPOASESMILPSolver::load_problem( void )
  d_qp_solved = qp_solved;
 
  if( numquadrows > 0 )
-  refuse( "QPOASESMILPSolver::load_problem: "
-	  "quadratic constraints are not supported" );
+  refuse( quad_rows_refusal() );
 
  if( ( int_vars > 0 ) && ( relax_int_vars == 0 ) )
   refuse( "QPOASESMILPSolver::load_problem: integer "
@@ -323,7 +322,9 @@ int QPOASESMILPSolver::solve_from_scratch( bool guess )
 				    std::max( 10 , ( d_n + d_nc ) / 2 ) )
                         : max_nwsr();
  qpOASES::int_t done = nwsr;
- qpOASES::real_t time = d_max_time;
+ // what is left of dblMaxTime, the limit of the whole compute() [see
+ // MILPSolver::time_left()]
+ qpOASES::real_t time = time_left( d_max_time );
  const bool timed = d_max_time < Inf< double >();
 
  // qpOASES solves the problem within init()
@@ -356,7 +357,9 @@ int QPOASESMILPSolver::hot_start( void )
 
  const int nwsr = max_nwsr();
  qpOASES::int_t done = nwsr;
- qpOASES::real_t time = d_max_time;
+ // what is left of dblMaxTime, the limit of the whole compute() [see
+ // MILPSolver::time_left()]
+ qpOASES::real_t time = time_left( d_max_time );
  const bool timed = d_max_time < Inf< double >();
  qpOASES::returnValue ret;
 
@@ -693,7 +696,7 @@ double QPOASESMILPSolver::get_dflt_dbl_par( idx_type par ) const
   case( dblQPOASESBoundRelax ):    return( o.boundRelaxation );
   }
 
- return( MILPSolver::get_dflt_dbl_par( par ) );
+ return( MILPRelaxationSolver::get_dflt_dbl_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -734,7 +737,7 @@ double QPOASESMILPSolver::get_dbl_par( idx_type par ) const
   case( dblQPOASESBoundRelax ):    return( o.boundRelaxation );
   }
 
- return( MILPSolver::get_dbl_par( par ) );
+ return( MILPRelaxationSolver::get_dbl_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -768,19 +771,19 @@ Solver::idx_type QPOASESMILPSolver::dbl_par_str2idx(
  auto it = std::find( QPOASES_dbl_pars_str.begin() ,
 		      QPOASES_dbl_pars_str.end() , name );
  if( it != QPOASES_dbl_pars_str.end() )
-  return( dblLastAlgParMILP + ( it - QPOASES_dbl_pars_str.begin() ) );
+  return( dblLastAlgParMRS + ( it - QPOASES_dbl_pars_str.begin() ) );
 
- return( MILPSolver::dbl_par_str2idx( name ) );
+ return( MILPRelaxationSolver::dbl_par_str2idx( name ) );
  }
 
 /*--------------------------------------------------------------------------*/
 
 const std::string & QPOASESMILPSolver::dbl_par_idx2str( idx_type idx ) const
 {
- if( ( idx >= dblLastAlgParMILP ) && ( idx < dblLastAlgParQPOASES ) )
-  return( QPOASES_dbl_pars_str[ idx - dblLastAlgParMILP ] );
+ if( ( idx >= dblLastAlgParMRS ) && ( idx < dblLastAlgParQPOASES ) )
+  return( QPOASES_dbl_pars_str[ idx - dblLastAlgParMRS ] );
 
- return( MILPSolver::dbl_par_idx2str( idx ) );
+ return( MILPRelaxationSolver::dbl_par_idx2str( idx ) );
  }
 
 /*--------------------------------------------------------------------------*/

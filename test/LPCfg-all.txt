@@ -1,7 +1,8 @@
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # - - - - - - - - - - - - - - - LPCfg-all.txt - - - - - - - - - - - - - - - -
 #
-# ComputeConfig of the :MILPSolver of LPPar-all.txt, with no log
+# ComputeConfig of the :MILPSolver of LPPar-all.txt and of
+# MILPPar-estimate.txt, with no log
 #
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

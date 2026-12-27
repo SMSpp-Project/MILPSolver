@@ -39,19 +39,32 @@
 /*------------------------------ INCLUDES ----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
-#include <ilcplex/cplex.h>
-
+#include <atomic>
+#include <exception>
+#include <functional>
 #include <map>
-
+#include <mutex>
 #include <unordered_set>
 
 #include "MILPRelaxationSolver.h"
 
-// Include the proper CPLEX parameter mapping
+// the parameters of CPLEX, those of the version of its header, or with
+// MILPSolver_CPLEX_RUNTIME, where the library of CPLEX is opened when it is
+// used [see CPXMILPSolverAPI.h], those of the most recent version of
+// CPLEX whose header has been at hand, 22.1.1
 #include <boost/preprocessor/cat.hpp>
 #include <boost/preprocessor/stringize.hpp>
-#include BOOST_PP_STRINGIZE( BOOST_PP_CAT( BOOST_PP_CAT( CPX, CPX_VERSION ), \
-         _defs.h ) )
+#if MILPSolver_CPLEX_RUNTIME
+ typedef struct cpxenv * CPXENVptr;
+ typedef struct cpxlp * CPXLPptr;
+ typedef struct cpxcallbackcontext * CPXCALLBACKCONTEXTptr;
+ typedef long long CPXLONG;
+ #define CPXMILPSolver_PARS CPX22010100
+#else
+ #include <ilcplex/cplex.h>
+ #define CPXMILPSolver_PARS BOOST_PP_CAT( CPX , CPX_VERSION )
+#endif
+#include BOOST_PP_STRINGIZE( BOOST_PP_CAT( CPXMILPSolver_PARS , _defs.h ) )
 
 /*--------------------------------------------------------------------------*/
 /*----------------------------- NAMESPACE ----------------------------------*/
@@ -144,7 +157,7 @@ class CPXMILPSolver : public MILPRelaxationSolver {
  /// enum for double parameters
  enum dbl_par_type_CPXS {
   /// first CPLEX double parameter
-  dblFirstCPLEXPar = dblLastAlgParMILP,
+  dblFirstCPLEXPar = dblLastAlgParMRS,
   /// first allowed new double parameter for derived classes
   dblLastAlgParCPXS = dblFirstCPLEXPar + CPX_NUM_DBL_PARS
   };
@@ -340,13 +353,21 @@ class CPXMILPSolver : public MILPRelaxationSolver {
 /** @name Methods for handling parameters
  * @{ */
 
+ using MILPRelaxationSolver::set_par;  // restore the hidden overloaded methods
+ using MILPRelaxationSolver::get_int_par;
+ using MILPRelaxationSolver::get_dbl_par;
+ using MILPRelaxationSolver::get_str_par;
+ using MILPRelaxationSolver::get_vint_par;
+ using MILPRelaxationSolver::get_vstr_par;
+
  /// sets an integer parameter with the given value
  /** Set the "int" parameters specific of CPXMILPSolver, together with the
   * parameters of MILPSolver that CPXMILPSolver actually "listens to" and all
   * parameters supported by Cplex:
   *
   * - intMaxThread: maps to CPXPARAM_Threads. The current and default values
-  *   are read from CPLEX.
+  *   are read from CPLEX. A solve whose threads CPLEX cannot create is run
+  *   again on one thread [see solve_or_one_thread()].
   *
   * - intCutSepPar [0]: coded bit-wise, indicate if and when separation of
   *                     either user cuts or lazy constraints is performed:
@@ -593,9 +614,14 @@ class CPXMILPSolver : public MILPRelaxationSolver {
   * dynamic Constraint will be properly added to the formulation. This is
   * consistent with the view that Modification happening when the Solver is
   * running must not *necessarily* be immediately acted upon by changing the
-  * model that the Solver is solving. */
+  * model that the Solver is solving.
+  *
+  * The method throws nothing, since it is called by CPLEX, possibly in one
+  * of its threads: an exception of the separation (or of CPLEX) is kept,
+  * the method returns nonzero, so that CPLEX stops, and the exception is
+  * thrown again by compute() once CPXmipopt() has returned. */
 
- int callback( CPXCALLBACKCONTEXTptr context , CPXLONG contextid );
+ int callback( CPXCALLBACKCONTEXTptr context , CPXLONG contextid ) noexcept;
  
 /** @} ---------------------------------------------------------------------*/
 /*--------------------- PROTECTED PART OF THE CLASS ------------------------*/
@@ -606,6 +632,20 @@ class CPXMILPSolver : public MILPRelaxationSolver {
 /*--------------------------------------------------------------------------*/
 /*-------------------- PROTECTED METHODS OF THE CLASS ----------------------*/
 /*--------------------------------------------------------------------------*/
+
+ /// one column per quadratic row, for its auxiliary variable
+ /** The column v of q x + v <= q_0 , v >= x^T Q x [see cpx_quad_var_aux];
+  * that of a quadratic row with no linear part stays inert, and free for a
+  * quadratic row added later [see cpx_free_aux]. */
+ std::pair< int , int > reserved_slots( void ) override {
+  return( std::make_pair( numquadrows , 0 ) );
+  }
+
+ /// the quadratic rows are taken, and added and removed in place
+ /** A new quadratic row with a linear part takes for its \f$ v \f$ a
+  * reserved column that is free [see cpx_free_aux], or else a fake dynamic
+  * one [see MILPSolver::add_fake_cols()], which goes with the row. */
+ bool takes_quad_rows( void ) const override { return( true ); }
 
  /// CPLEX back-end solve, called by MILPSolver::compute()
  /** Performs the actual CPLEX optimisation. Locking, Modification
@@ -629,6 +669,19 @@ class CPXMILPSolver : public MILPRelaxationSolver {
   * changed. */
 
  int certify_bounds( void ) override;
+
+/*--------------------------------------------------------------------------*/
+ /// gives the back-end the limit out of the estimate of the optimal value
+ /** The limit [see MILPSolver::set_objective_limit()] becomes the cutoff of
+  * the search of CPLEX, the upper one (UpperCutoff) of a minimization and
+  * the lower one (LowerCutoff) of a maximization, without the constant of
+  * the objective, which CPLEX lacks. Returns false if a limit is set already
+  * that is not weaker. */
+
+ bool set_objective_limit( double limit ) override;
+
+ /// gives back the limit that set_objective_limit() has changed
+ void reset_objective_limit( void ) override;
 
 /*--------------------------------------------------------------------------*/
 
@@ -675,6 +728,25 @@ class CPXMILPSolver : public MILPRelaxationSolver {
 
  bool can_write_col_bounds( void ) override { return( true ); }
 
+ /// the costs are written in the solver by CPXchgobj() [see
+ /// set_linear_objective()]
+ bool can_write_obj_coefs( void ) override { return( true ); }
+
+ /// the own rows and columns are written by CPXchgcoeflist(), CPXchgrhs()
+ /// and CPXchgbds() [see MILPSolver::own_slots()]
+ bool can_write_own_slots( void ) override { return( true ); }
+
+ void set_own_coefs( const std::vector< int > & rows ,
+		     const std::vector< int > & cols ,
+		     const std::vector< double > & vals ) override;
+
+ void set_own_rhs( const std::vector< int > & rows ,
+		   const std::vector< double > & rhs ) override;
+
+ void set_own_col_bounds( const std::vector< int > & cols ,
+			  const std::vector< double > & lb ,
+			  const std::vector< double > & ub ) override;
+
  /// adds the whole column of each of the given Variable in one operation
  /** The columns are added by one CPXnewcols() with their costs [see
    * add_dynamic_variables()], and get their entries in one
@@ -693,6 +765,16 @@ class CPXMILPSolver : public MILPRelaxationSolver {
                       const GroupModification * gmod ) override;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// what is read: what MILPSolver reads, and a VariableGroupMod whole
+ /** remove_columns() deletes the columns, and the coefficients with them,
+  * hence the removal of the coefficients from the Constraint and the
+  * Objective is of no use here [see Modification::eVariableOp]. */
+
+ [[nodiscard]] Modification::ModConcern concerned_by( void ) const override {
+  return( MILPSolver::concerned_by() | Modification::eVariableOp );
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// changes the linear coefficients of a whole group in one operation
  /** The entries of the rows go out with one CPXchgcoeflist() and the costs
   * with one CPXchgobj(), with the old costs read together [see
@@ -701,9 +783,6 @@ class CPXMILPSolver : public MILPRelaxationSolver {
 
  bool change_coefficients(
                const std::vector< const FunctionMod * > & mods ) override;
-
- /// writes the bounds of a whole group of columns in one operation
- /** One CPXchgbds() for all of them [see MILPSolver::change_bounds()]. */
 
  /// One CPXchgbds() for the whole set of fixings
  /** Fixing a column is writing its two bounds, each column being named
@@ -715,6 +794,9 @@ class CPXMILPSolver : public MILPRelaxationSolver {
              const std::vector< const VariableMod * > & mods ) override;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// writes the bounds of a whole group of columns in one operation
+ /** One CPXchgbds() for all of them [see MILPSolver::change_bounds()]. */
+
  bool change_bounds(
         const std::vector< const OneVarConstraintMod * > & mods ) override;
 
@@ -747,6 +829,11 @@ class CPXMILPSolver : public MILPRelaxationSolver {
  /// handles a Function Variable Modification applied to the Objective
  void objective_fvars_modification( const FunctionModVars * mod )
   override;
+
+ /// takes the Variable that \p mod removes out of the Function of an
+ /// Objective, leaving the coefficients of the other ones [see
+ /// MILPSolver::removal_deltas()]
+ void remove_from_objective( const FunctionModVars * mod );
 
  /// handles a Function Variable Modification applied to a Constraint
  void constraint_fvars_modification( const FunctionModVars * mod )
@@ -845,6 +932,8 @@ class CPXMILPSolver : public MILPRelaxationSolver {
  int f_lp_cutoff_par = 0;      ///< the limit set_lp_cutoff() has set
  double f_saved_cutoff = 0;    ///< its value before set_lp_cutoff()
  int f_saved_method = 0;       ///< LPMethod before set_lp_cutoff()
+ int f_est_limit_par = 0;      ///< the cutoff set_objective_limit() has set
+ double f_saved_est_limit = 0; ///< its value before set_objective_limit()
 
  /// the solution of the last solve, kept by free_workspace()
  /**< Valid from the end of the solve that free_workspace() follows to the
@@ -911,12 +1000,31 @@ class CPXMILPSolver : public MILPRelaxationSolver {
  /// the "Configuration DB" istself
  std::vector< Configuration * > v_ConfigDB;
 
- /** pointer used to keep track of the current context of the callback */
- CPXCALLBACKCONTEXTptr current_Cntx;
+ /// the callback that runs in this thread
+ /** CPLEX may run the callback in several threads at once, so the context
+  * of the call is kept per thread, together with the CPXMILPSolver whose
+  * callback it is: the methods that ask CPLEX about the current node (say,
+  * get_lb() from a separation) use it only if it is theirs. The record of
+  * an enclosing call (the callback of another CPXMILPSolver, solving inside
+  * a separation) is restored when the call ends [see callback()]. */
+ struct CallbackFrame {
+  const CPXMILPSolver * who = nullptr;   ///< whose callback it is
+  CPXCALLBACKCONTEXTptr context = nullptr;  ///< its context
+  CPXLONG id = 0;                        ///< its context id
+  };
 
- /** an integer value specifying the context in which the callback is
-  * invoked. */
- CPXLONG current_Cntx_id;
+ static thread_local CallbackFrame f_cb_frame;
+ ///< the callback that runs in this thread, if any
+
+ /// the context of the callback of this CPXMILPSolver in this thread
+ CPXCALLBACKCONTEXTptr current_context( void ) const {
+  return( f_cb_frame.who == this ? f_cb_frame.context : nullptr );
+  }
+
+ /// the context id of the callback of this CPXMILPSolver in this thread
+ CPXLONG current_context_id( void ) const {
+  return( f_cb_frame.who == this ? f_cb_frame.id : 0 );
+  }
 
  /** double storing the timestamp when optimization begins. */
  double starting_time;
@@ -932,6 +1040,15 @@ class CPXMILPSolver : public MILPRelaxationSolver {
   * of the CPLEX threads for the critical sections of the callback(). */
  std::mutex f_callback_mutex;
 
+ std::atomic< bool > f_cb_failed{ false };
+ ///< true if callback() has caught an exception, kept in f_cb_exception
+
+ std::exception_ptr f_cb_exception;
+ ///< the first exception caught by callback(), thrown again by compute()
+
+ int guts_of_callback( CPXCALLBACKCONTEXTptr context , CPXLONG contextid );
+ ///< the body of callback(), which may throw
+
  /* In CPXMILPSolver we handle quadratic constraints like 
   * q x + x^T Q x <= q_0 by considering different scenarios:
   *
@@ -940,13 +1057,14 @@ class CPXMILPSolver : public MILPRelaxationSolver {
   *  - otherwise, we build two separate constraint: q x + v <= q_0 
   *    and v >= x^T Q x, with v being an auxiliary variable. This is 
   *    because CPLEX does not allow to directly modify quadratic 
-  *    constraints. Thus, we will need to store for each quadratic constraint 
-  *    the CPLEX index of relative auxiliary variable and constraint being 
-  *    built. To achieve this goal we will use two auxiliary vectors 
-  *    cpx_quad_var_aux and cpx_quad_con_aux, with length equal to the 
-  *    number of rows and value -1 for linear constraint. In the vector
-  *    cpx_idx_aux_qvar we will simply keep track of the indices of 
-  *    auxiliary variables built for this pourpose.
+  *    constraints. v is a column reserved at load_problem() [see
+  *    reserved_slots()]: the one of the k-th quadratic row is
+  *    first_reserved_col() + k, so that the indices of the base are those
+  *    of CPLEX; that of a quadratic row added later is a reserved one left
+  *    free [see cpx_free_aux] or a fake dynamic one. cpx_quad_var_aux and
+  *    cpx_quad_con_aux, with length equal to the number of rows (or empty
+  *    if no row has been quadratic) and value -1 for a linear row, give the
+  *    column v and the index of the quadratic constraint of each row.
   *
   * NOTE: The set of indices of quadratic and linear rows are disjoint. 
   * For this reason, if the n-th constraint is quadratic, we will store 
@@ -954,14 +1072,52 @@ class CPXMILPSolver : public MILPRelaxationSolver {
   * relative set. */
   std::vector< int > cpx_quad_var_aux;
   std::vector< int > cpx_quad_con_aux;
-  std::vector< int > cpx_idx_aux_qvar; // Need to be sorted
 
  /// the sorted indices of the quadratic rows with no linear part
  /**< CPLEX has no linear row for them [see load_problem()]. */
  std::vector< int > cpx_qrows_nolin;
 
- /// the CPLEX index of the column of index idx, past the auxiliary ones
- int cpx_skip_aux( int idx ) const;
+ /// the reserved columns that are the \f$ v \f$ of no row
+ /**< Those of the quadratic rows with no linear part, or with no quadratic
+  * part, at the load, and those of the dynamic quadratic rows of the load
+  * since removed; they are inert, and the next quadratic row with a linear
+  * part added takes the last one. */
+ std::vector< int > cpx_free_aux;
+
+ /// the index in CPLEX of the linear row of row \p i of the problem
+ /** CPLEX has a linear row for each row but the quadratic ones with no
+  * linear part [see cpx_qrows_nolin]; \p i must not be one of these. */
+ [[nodiscard]] int cpx_linear_row( int i ) const {
+  return( i - int( std::lower_bound( cpx_qrows_nolin.begin() ,
+                                     cpx_qrows_nolin.end() , i ) -
+                   cpx_qrows_nolin.begin() ) );
+  }
+
+ /// a column for the \f$ v \f$ of a new quadratic row, free in CPLEX
+ /** The last of cpx_free_aux if there is one, else a new fake dynamic
+  * column [see MILPSolver::add_fake_cols()], appended in CPLEX too. */
+ int cpx_take_aux( void );
+
+ /// CPXaddqconstr() for row \p row, with the linear part v if \p aux >= 0
+ /** Refuses the problem [see MILPSolver::refuse()], throwing
+  * std::invalid_argument, if CPLEX refuses the row, and for a row with no
+  * linear part and two finite sides (\p sense 'R'), which CPLEX would take
+  * as one of sense 'L'. */
+ void cpx_add_qconstr( int row , int aux , char sense , double rhs ,
+                       const std::vector< int > & qidx1 ,
+                       const std::vector< int > & qidx2 ,
+                       const std::vector< double > & qcoeff ,
+                       const char * name );
+
+ /// gives CPLEX the type of the problem as it is now
+ /** The one of int_vars, of the quadratic constraints and of the quadratic
+  * Objective that CPLEX has, i.e., the one a load gives; a FIXED one is
+  * kept if it is that of the same problem. */
+ void cpx_retype( void );
+
+ /// the columns v once the sorted columns \p del are deleted
+ /** Throws std::logic_error if one of them is in \p del. */
+ void cpx_shift_aux( const std::vector< int > & del );
 
  /// true if row i is a quadratic constraint
  /** After load_problem() the base representation, q_part included, is gone
@@ -970,13 +1126,6 @@ class CPXMILPSolver : public MILPRelaxationSolver {
   return( ( i < int( cpx_quad_con_aux.size() ) ) &&
           ( cpx_quad_con_aux[ i ] != -1 ) );
   }
-
- // function to retrieve actual idx of variable considering auxiliary ones
- int cpx_index_of_variable( const ColVariable * var ) const;
-
- // function to retrieve actual idx of dynamic variable considering
- // auxiliary ones
- int cpx_index_of_dynamic_variable( const ColVariable * var ) const;
 
  // function to retrieve actual idx of constraint. In CPLEX indices of
  // linear and quadratic constraint are disjoint, so we need to retrieve
@@ -1115,6 +1264,30 @@ class CPXMILPSolver : public MILPRelaxationSolver {
 
  int optimize_ipm_fallback( bool is_qp );
 
+ /// runs an optimizer of CPLEX, again on one thread if it cannot start its
+ /// threads
+ /** Calls \p solve, which runs an optimizer of CPLEX and returns its error
+  * code. CPLEX gives CPXERR_THREAD_FAILED when it cannot create the
+  * threads it asks for, i.e., when the process or its user is at the limit
+  * of the threads or of the address space, as it happens on a machine
+  * under heavy load; then, unless CPXPARAM_Threads is 1 already, \p solve
+  * is called again with CPXPARAM_Threads = 1, which needs no thread but
+  * the calling one, and the parameter is restored afterwards. Without the
+  * second call the error would come back at every solve for as long as
+  * the limit is reached, and compute() would return kError +
+  * CPXERR_THREAD_FAILED each time. Returns the error code of the last
+  * call. */
+
+ int solve_or_one_thread( const std::function< int( void ) > & solve );
+
+ /// runs an optimizer of CPLEX within what is left of dblMaxTime
+ /** Calls \p solve, which runs an optimizer of CPLEX and returns its error
+  * code, with CPXPARAM_TimeLimit (dblMaxTime, the limit of the whole
+  * compute()) lowered to what is left of it [see MILPSolver::time_left()],
+  * and gives the parameter back afterwards; returns what \p solve does. */
+
+ int within_time( const std::function< int( void ) > & solve );
+
  /// appends to the kept basis, if any, k rows and the given columns
  /** A row is basic, a column is at its lower bound, or at its upper one if
   * it has none, or free and nonbasic if it has neither; \p lb and \p ub
@@ -1196,6 +1369,14 @@ class CPXMILPSolver : public MILPRelaxationSolver {
         Index row ,
         bool lin_null );
 
+ /// as generate_qcon_matrix() for a row, from the entries \p qmat of Q
+ /** The coefficients are those of \p qmat if \p lin_null, else their
+  * opposites, as in \f$ v - x^\top Q x \f$. */
+ static void qcon_triplets( const std::map< mat_indices , double > & qmat ,
+                            std::vector< int > & qidx1 ,
+                            std::vector< int > & qidx2 ,
+                            std::vector< double > & qcoeff , bool lin_null );
+
  /// the dual of the quadratic row with no linear part of index row
  /** CPLEX gives no dual of a quadratic constraint, but its dual slack, which
   * is the multiplier times the gradient of the constraint at the solution
@@ -1206,6 +1387,17 @@ class CPXMILPSolver : public MILPRelaxationSolver {
  double evaluate_dual_qcon( Index row ,
                             const std::vector< double > & x_sol );
 
+
+/*--------------------------------------------------------------------------*/
+ /// tells the factory how to know whether CPLEX and its license are there
+ /** With MILPSolver_CPLEX_RUNTIME the library of CPLEX is opened when the
+  * first CPXMILPSolver is constructed [see CPXMILPSolverAPI.h]; otherwise
+  * it is linked, and always there. Solver::has_Solver() says whether the
+  * library can be opened and an environment of CPLEX, where the license
+  * is checked, opened [see SMSpp_set_usable()], which it asks once for
+  * the process. */
+
+ static void static_initialization( void );
 
 /*--------------------------------------------------------------------------*/
 

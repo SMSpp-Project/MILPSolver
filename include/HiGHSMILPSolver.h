@@ -36,6 +36,9 @@
 /*--------------------------------------------------------------------------*/
 
 #include <array>
+#include <atomic>
+#include <exception>
+#include <mutex>
 
 #include <Highs.h>
 
@@ -89,7 +92,8 @@ namespace SMSpp_di_unipi_it {
  *                   of no effect on an LP
  * - intMaxSol     = mip_max_improving_sols, which stops the search once that
  *                   many improving solutions have been found
- * - intMaxThread  = threads
+ * - intMaxThread  = threads; a run whose threads HiGHS cannot create is
+ *                   made on one thread [see run_highs()]
  * - intLogVerb    = output_flag
  * - dblMaxTime    = time_limit
  * - dblRelAcc     = mip_rel_gap
@@ -258,7 +262,7 @@ class HiGHSMILPSolver : public MILPRelaxationSolver {
  /// enum for double parameters (options in HiGHS)
  enum dbl_par_type_HiGHS {
   /// first HiGHS double parameter
-  dblFirstHiGHSPar = dblLastAlgParMILP,
+  dblFirstHiGHSPar = dblLastAlgParMRS,
   /// first allowed new double parameter for derived classes
   dblLastAlgParHiGHS = dblFirstHiGHSPar + HiGHS_NUM_DBL_PARS
   };
@@ -483,6 +487,13 @@ void add_mip_starts(
 /*--------------------------------------------------------------------------*/
 /** @name Methods for handling parameters
  * @{ */
+
+ using MILPRelaxationSolver::set_par;  // restore the hidden overloaded methods
+ using MILPRelaxationSolver::get_int_par;
+ using MILPRelaxationSolver::get_dbl_par;
+ using MILPRelaxationSolver::get_str_par;
+ using MILPRelaxationSolver::get_vint_par;
+ using MILPRelaxationSolver::get_vstr_par;
 
  /// sets an integer parameter with the given value
  /** Set the "int" parameters specific of HiGHSMILPSolver, together with the
@@ -711,11 +722,15 @@ void add_mip_starts(
   * IMPORTANT NOTE: At the moment (HiGHS version 1.10) HiGHS developers are
   * still working on enabling user cuts and/or lazy constraints. Thus,
   * this version of the callback simply supports basic checks as upper/lower 
-  * bounds. */
+  * bounds.
+  *
+  * The method throws nothing, since it is called by HiGHS: an exception of
+  * the separation (or of HiGHS) is kept, HiGHS is asked to stop, and the
+  * exception is thrown again by compute() once Highs_run() has returned. */
 
  int callback( const int callback_type,
     const HighsCallbackDataOut* data_out,
-    HighsCallbackDataIn* data_in );
+    HighsCallbackDataIn* data_in ) noexcept;
  
 /** @} ---------------------------------------------------------------------*/
 /*--------------------- PROTECTED PART OF THE CLASS ------------------------*/
@@ -726,6 +741,11 @@ void add_mip_starts(
 /*--------------------------------------------------------------------------*/
 /*-------------------- PROTECTED METHODS OF THE CLASS ----------------------*/
 /*--------------------------------------------------------------------------*/
+
+ /// why HiGHS refuses quadratic rows [see load_problem()]
+ [[nodiscard]] std::string quad_rows_refusal( void ) const override {
+  return( "HiGHS cannot solve QCP models" );
+  }
 
  /// HiGHS back-end solve, called by MILPSolver::compute()
  /** Performs the actual HiGHS optimisation. Locking, Modification
@@ -739,6 +759,19 @@ void add_mip_starts(
   * set by the configuration gives kStopTime or kStopIter as it is. */
 
  int guts_of_compute( void ) override;
+
+/*--------------------------------------------------------------------------*/
+ /// gives the back-end the limit out of the estimate of the optimal value
+ /** The limit [see MILPSolver::set_objective_limit()] becomes the
+  * objective_bound option of HiGHS, without the constant of the objective,
+  * which HiGHS lacks; HiGHS acts on it only when minimizing, and a
+  * maximization is given nothing. Returns false if a limit is set already
+  * that is not weaker. */
+
+ bool set_objective_limit( double limit ) override;
+
+ /// gives back the limit that set_objective_limit() has changed
+ void reset_objective_limit( void ) override;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// answers compute() from the optimal basis of the last solve, if it can
@@ -834,12 +867,32 @@ void add_mip_starts(
 
  bool can_write_col_bounds( void ) override { return( true ); }
 
- /// changes the linear coefficients of a whole group in one operation
- /** The costs go out with one Highs_changeColsCostBySet(), with the old cost
-  * of each column read once for the whole group and the deltas of a column
-  * the group touches more than once summed; the entries of the rows go one by
-  * one, HiGHS having no set-based call for them [see
-  * MILPSolver::change_coefficients()]. */
+ /// the costs are written in the solver by
+ /// Highs_changeColsCostByRange() [see set_linear_objective()]
+ bool can_write_obj_coefs( void ) override { return( true ); }
+
+ /// the own rows and columns are written by Highs_changeCoeff() and
+ /// Highs_changeRowsBoundsBySet() [see MILPSolver::own_slots()]
+ /** False while the interior point may solve the model, i.e., with
+  * ipm_on_lp(), intIPMFallback, or once bind_free_rows() has changed the
+  * model, which gives an empty free row the sides -1 and 1, and a slack
+  * to a free row with entries; the methods that write them work in any
+  * case. */
+ bool can_write_own_slots( void ) override {
+  return( ( ! ipm_on_lp() ) && ( ! free_rows_bound() ) &&
+	  ( ipm_fallback == 0 ) );
+  }
+
+ void set_own_coefs( const std::vector< int > & rows ,
+		     const std::vector< int > & cols ,
+		     const std::vector< double > & vals ) override;
+
+ void set_own_rhs( const std::vector< int > & rows ,
+		   const std::vector< double > & rhs ) override;
+
+ void set_own_col_bounds( const std::vector< int > & cols ,
+			  const std::vector< double > & lb ,
+			  const std::vector< double > & ub ) override;
 
  /// adds the whole column of each of the given Variable in one operation
  /** The columns, with their entries, costs and bounds, go in one
@@ -861,12 +914,25 @@ void add_mip_starts(
                       const GroupModification * gmod ) override;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// what is read: what MILPSolver reads, and a VariableGroupMod whole
+ /** remove_columns() deletes the columns, and the coefficients with them,
+  * hence the removal of the coefficients from the Constraint and the
+  * Objective is of no use here [see Modification::eVariableOp]. */
+
+ [[nodiscard]] Modification::ModConcern concerned_by( void ) const override {
+  return( MILPSolver::concerned_by() | Modification::eVariableOp );
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// changes the linear coefficients of a whole group in one operation
+ /** The costs go out with one Highs_changeColsCostBySet(), with the old cost
+  * of each column read once for the whole group and the deltas of a column
+  * the group touches more than once summed; the entries of the rows go one by
+  * one, HiGHS having no set-based call for them [see
+  * MILPSolver::change_coefficients()]. */
+
  bool change_coefficients(
                const std::vector< const FunctionMod * > & mods ) override;
-
- /// writes the bounds of a whole group of columns in one operation
- /** One Highs_changeColsBoundsBySet() for all of them [see
-  * MILPSolver::change_bounds()]. */
 
  /// One Highs_changeColsBoundsBySet() for the whole set of fixings
  /** Fixing a column is writing its two bounds; a batch carrying a
@@ -877,6 +943,10 @@ void add_mip_starts(
              const std::vector< const VariableMod * > & mods ) override;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// writes the bounds of a whole group of columns in one operation
+ /** One Highs_changeColsBoundsBySet() for all of them [see
+  * MILPSolver::change_bounds()]. */
+
  bool change_bounds(
         const std::vector< const OneVarConstraintMod * > & mods ) override;
 
@@ -909,6 +979,13 @@ void add_mip_starts(
  /// handles a Function Variable Modification applied to the Objective
  void objective_fvars_modification( const FunctionModVars * mod )
   override;
+
+ /// takes the Variable that \p mod removes out of the Function of an
+ /// Objective, leaving the coefficients of the other ones, by the changes
+ /// that \p mod carries [see MILPSolver::removal_deltas()] or, if it has
+ /// none, by setting the coefficients to those of the objective as it is
+ /// [see MILPSolver::objective_coefficients()]
+ void remove_from_objective( const FunctionModVars * mod );
 
  /// handles a Function Variable Modification applied to a Constraint
  void constraint_fvars_modification( const FunctionModVars * mod )
@@ -985,6 +1062,11 @@ void add_mip_starts(
 
  bool cut_pool_enforced( void ) const override { return( false ); }
 
+ /// the solution of a continuous QP may be checked [see QPWorkaround]
+ bool may_check_solution( void ) const override {
+  return( QPWorkaround && ( q_hessian_nnz > 0 ) && ( int_vars == 0 ) );
+  }
+
 /** @} ---------------------------------------------------------------------*/
  /// maps a Solver integer parameter into a HiGHS one
  /** Maps the Solver integer parameter \p par into a HiGHS one (or bool);
@@ -1006,6 +1088,8 @@ void add_mip_starts(
  bool f_lp_cutoff_stop = false;  ///< stopped at set_lp_cutoff()'s bound
  bool f_roundoff_optimum = false;  ///< an Unknown LP solved up to rounding
  double f_saved_cutoff = 0;       ///< objective_bound before set_lp_cutoff()
+ double f_saved_est_limit = 0;    ///< objective_bound before
+                                  ///< set_objective_limit()
  HighsInt f_saved_strategy = 0;   ///< simplex_strategy before it
  std::string f_saved_solver;      ///< solver before it
  std::string f_saved_presolve;    ///< presolve before it
@@ -1033,6 +1117,17 @@ void add_mip_starts(
   * Block. Thus, HighsMILPSolver will use this mutex to ensure mutual exclusion
   * of the Highs threads for the critical sections of the callback(). */
  std::mutex f_callback_mutex;
+
+ std::atomic< bool > f_cb_failed{ false };
+ ///< true if callback() has caught an exception, kept in f_cb_exception
+
+ std::exception_ptr f_cb_exception;
+ ///< the first exception caught by callback(), thrown again by compute()
+
+ int guts_of_callback( const int callback_type ,
+		       const HighsCallbackDataOut * data_out ,
+		       HighsCallbackDataIn * data_in );
+ ///< the body of callback(), which may throw
 
  /// the Hessian of the objective, one element per column of the model
  /** HiGHS only takes the Hessian as a whole, so this is the copy that every
@@ -1097,6 +1192,29 @@ void add_mip_starts(
 
  int n_free_slacks;  ///< slack columns of the free rows in HiGHS
 
+ /// the free rows with no entries given the sides -1 and 1 in HiGHS
+ /** [see bind_free_rows()] */
+ std::vector< HighsInt > f_free_ranged;
+
+/*--------------------------------------------------------------------------*/
+ /// appends n fake dynamic columns, fixed to 0 with no cost
+ /** The columns of MILPSolver::add_fake_cols() in HiGHS too; returns the
+  * index of the first one. */
+ int highs_add_fake_cols( int n );
+
+ /// appends n fake dynamic rows, empty and free
+ /** The rows of MILPSolver::add_fake_rows() in HiGHS too; returns the
+  * index of the first one. */
+ int highs_add_fake_rows( int n );
+
+ /// removes the fake dynamic columns idx, in MILPSolver and in HiGHS
+ /** [see MILPSolver::remove_fake_cols()] */
+ void highs_remove_fake_cols( std::vector< int > & idx );
+
+ /// removes the fake dynamic rows idx, in MILPSolver and in HiGHS
+ /** [see MILPSolver::remove_fake_rows()] */
+ void highs_remove_fake_rows( std::vector< int > & idx );
+
 /*--------------------------------------------------------------------------*/
 /*---------------------- PRIVATE PART OF THE CLASS -------------------------*/
 /*--------------------------------------------------------------------------*/
@@ -1138,6 +1256,11 @@ void add_mip_starts(
   * is left with no nonzero, which HiGHS would still take for a QP. */
  void remove_hessian_columns( const std::vector< HighsInt > & del );
 
+ /// deletes the columns cols, strictly increasing, from HiGHS and its copies
+ /** The costs and the Hessian follow [see col_cost and q_hessian]; the
+  * dictionaries of MILPSolver are left to the caller. */
+ void delete_columns( const std::vector< HighsInt > & cols );
+
  /// appends the columns of vars to the model, with one Highs_addCols()
  /** Records vars in the dictionaries [see
   * MILPSolver::register_dynamic_variables()] and gives HiGHS their columns
@@ -1152,6 +1275,11 @@ void add_mip_starts(
                       const std::vector< double > & value );
 
  /// calls Highs_run(), sizing again the scheduler of HiGHS if needed
+ /** A run whose scheduler cannot create its threads, which is tried before
+  * HiGHS creates them, is made on one thread, as one whose scheduler throws
+  * std::system_error all the same is made again, "threads" being given back
+  * afterwards. */
+
  int run_highs( void );
 
  /// keeps the solution and the basis of an optimal LP [see BasisCert]
@@ -1190,12 +1318,21 @@ void add_mip_starts(
   * not, or fails. Each such row becomes the equality a'x + s = 0 with a
   * free slack s appended as the last column, which IPX keeps as it is: the
   * rows keep their index, the slack has cost 0, and the dual value of the
-  * row is 0, as that of a free row. The columns of HiGHS are then more
-  * than those of the Block, and are cut to numcols wherever a solution is
-  * read; the slacks go when the problem is loaded again, which any
-  * Modification does as long as they are there [see
-  * reload_on_modification()]. */
+  * row is 0, as that of a free row. A free row with no entries, e.g., one
+  * of the back-end [see MILPSolver::is_backend_row()], needs no
+  * slack: its sides become -1 and 1, which its activity 0 never reaches,
+  * so that its dual value is 0 too [see f_free_ranged]. The columns of
+  * HiGHS are then more than those of the Block, and are cut to numcols
+  * wherever a solution is read; the slacks and the sides go when the
+  * problem is loaded again, which any Modification does as long as they
+  * are there [see reload_on_modification()], so that a column added after
+  * them is never put after a slack. */
  void bind_free_rows( void );
+
+ /// whether bind_free_rows() has changed the model of HiGHS
+ [[nodiscard]] bool free_rows_bound( void ) const {
+  return( ( n_free_slacks > 0 ) || ( ! f_free_ranged.empty() ) );
+  }
 
  /// writes the model of the Block to the file name
  /** Writes the model of HiGHS, in the format of the extension of name;

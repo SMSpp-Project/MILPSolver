@@ -143,7 +143,7 @@ class PIPSMILPSolver : public MILPRelaxationSolver
   * value dblLastAlgParPIPS is provided so that the list can be easily
   * further extended by derived classes. */
  enum dbl_par_type_PIPS {
-  dblFirstPIPSPar = dblLastAlgParMILP ,  ///< first PIPS double parameter
+  dblFirstPIPSPar = dblLastAlgParMRS ,  ///< first PIPS double parameter
   /// first allowed new double parameter for derived classes
   dblLastAlgParPIPS = dblFirstPIPSPar + PIPS_NUM_DBL_PARS
   };
@@ -255,6 +255,11 @@ class PIPSMILPSolver : public MILPRelaxationSolver
  * not thread safe.
  * @{ */
 
+ using MILPRelaxationSolver::set_par;  // restore the hidden overloaded methods
+ using MILPRelaxationSolver::get_int_par;
+ using MILPRelaxationSolver::get_dbl_par;
+ using MILPRelaxationSolver::get_str_par;
+
  /// sets an integer parameter with the given value
  /** Sets an integer parameter with the given value. Besides the PIPS
   * options, the following MILPSolver / Solver parameters are mapped into
@@ -268,12 +273,14 @@ class PIPSMILPSolver : public MILPRelaxationSolver
   * intMaxThread is stored locally as a total OpenMP thread budget across
   * MPI_COMM_WORLD. A positive value sets the number of threads of the
   * OpenMP runtime [see omp_set_num_threads()] to floor(intMaxThread /
-  * number_of_MPI_processes) before loading the PIPS model and before each
-  * solve, in the thread that calls them, from which PIPS-IPM++ takes it;
-  * the environment (OMP_NUM_THREADS) is not changed. The default, 0, and
-  * positive budgets smaller than the process count leave the current
-  * runtime settings unchanged (they do not undo an earlier positive
-  * setting). Negative values are rejected. All ranks must use the same
+  * number_of_MPI_processes) for the time of the load of the PIPS model
+  * and of each solve, in the thread that calls them, from which
+  * PIPS-IPM++ takes it, and then puts back the number that the thread had
+  * before, so that the OpenMP regions that the caller opens afterwards are
+  * not changed; the environment (OMP_NUM_THREADS) is not changed either.
+  * The default, 0, and positive budgets smaller than the process count
+  * leave the current runtime settings unchanged. Negative values are
+  * rejected. All ranks must use the same
   * budget. This sets the requested OpenMP team size; runtime limits can
   * reduce the actual size.
   * It does not change the number of MPI processes or control non-OpenMP
@@ -406,8 +413,15 @@ class PIPSMILPSolver : public MILPRelaxationSolver
   * all handled by MILPSolver::compute(). */
  int guts_of_compute( void ) override;
 
- /// applies the total thread budget to this rank after MPI initialization
- void apply_thread_budget( void ) const;
+ /// why PIPS-IPM++ refuses quadratic rows [see load_problem()]
+ [[nodiscard]] std::string quad_rows_refusal( void ) const override {
+  return( "PIPSMILPSolver::load_problem: PIPS-IPM++ cannot solve "
+          "quadratically constrained models" );
+  }
+
+ /// the OpenMP threads of this rank by the total thread budget, 0 for
+ /// none, read after MPI initialization
+ [[nodiscard]] int thread_budget( void ) const;
 
  int max_threads = 0;  ///< total OpenMP thread budget across MPI_COMM_WORLD
 

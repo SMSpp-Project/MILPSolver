@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <mutex>
 #include <ostream>
 #include <stdexcept>
 #include <string>
@@ -101,7 +102,8 @@ struct PERMONMILPSolver::PERMONData
  Eigen::SparseMatrix< double , Eigen::RowMajor , PetscInt > Hs , Bs;
  std::vector< double > vrhs , vc , vlb , vub;
 
- void free( void ) {
+ // destroys the objects; the caller holds permon_mutex()
+ void destroy( void ) {
   QPSDestroy( &qps );
   QPDestroy( &qp );
   VecDestroy( &x );
@@ -113,6 +115,9 @@ struct PERMONMILPSolver::PERMONData
   MatDestroy( &H );
   }
 
+ // destroys the objects under permon_mutex()
+ void free( void );
+
  ~PERMONData() { free(); }
  };
 
@@ -122,6 +127,15 @@ struct PERMONMILPSolver::PERMONData
 
 namespace
 {
+
+// the lock of every call to PETSc, which is not thread-safe, from all the
+// PERMONMILPSolver of the process; it also guards permon_error
+
+std::mutex & permon_mutex( void )
+{
+ static std::mutex mtx;
+ return( mtx );
+ }
 
 // the message of the first error of PETSc since the last solve began
 
@@ -142,7 +156,7 @@ PetscErrorCode permon_error_handler( MPI_Comm , int line , const char * fun ,
  return( n );
  }
 
-// starts PETSc and PERMON the first time, unless the program has done it;
+// starts PETSc and PERMON, unless the program has done it;
 // the errors of PETSc then go to permon_error_handler(), PETSc does not
 // catch the signals, and up to PERMON 3.26 (whose version is that of
 // PETSc) the expansion step of MPGP (also the inner solver of SMALXE) is
@@ -150,12 +164,8 @@ PetscErrorCode permon_error_handler( MPI_Comm , int line , const char * fun ,
 // step of the default one may leave the bounds, and MPGP may stop as
 // converged at a point out of them
 
-void permon_initialize( void )
+void permon_start( void )
 {
- static bool done = false;
- if( done )
-  return;
-
  if( PermonInitialize( nullptr , nullptr , nullptr , nullptr ) )
   throw( std::runtime_error( "PERMONMILPSolver: PERMON cannot be started" ) );
  PetscPushErrorHandler( permon_error_handler , nullptr );
@@ -169,7 +179,13 @@ void permon_initialize( void )
    PetscOptionsSetValue( nullptr , opt , "projcg" );
   }
 #endif
- done = true;
+ }
+
+// calls permon_start() once in the process, again only if it has thrown
+
+void permon_initialize( void )
+{
+ [[maybe_unused]] static const bool started = ( permon_start() , true );
  }
 
 // a sequential matrix of PETSc with the entries of a row-major one
@@ -223,6 +239,14 @@ double clamp( double v , double l , double u )
  }
 
 }  // end( namespace )
+
+/*--------------------------------------------------------------------------*/
+
+void PERMONMILPSolver::PERMONData::free( void )
+{
+ const std::lock_guard< std::mutex > lock( permon_mutex() );
+ destroy();
+ }
 
 /*--------------------------------------------------------------------------*/
 /*------------------------- FACTORY MANAGEMENT -----------------------------*/
@@ -281,8 +305,7 @@ void PERMONMILPSolver::load_problem( void )
  d_x = std::move( x );
 
  if( numquadrows > 0 )
-  refuse( "PERMONMILPSolver::load_problem: "
-	  "quadratic constraints are not supported" );
+  refuse( quad_rows_refusal() );
 
  if( ( int_vars > 0 ) && ( relax_int_vars == 0 ) )
   refuse( "PERMONMILPSolver::load_problem: integer "
@@ -497,6 +520,7 @@ int PERMONMILPSolver::guts_of_compute( void )
   x0[ d_n + i ] = clamp( r , pd.vlb[ d_n + i ] , pd.vub[ d_n + i ] );
   }
 
+ const std::lock_guard< std::mutex > lock( permon_mutex() );
  permon_initialize();
 
  const bool hasbox =
@@ -508,7 +532,7 @@ int PERMONMILPSolver::guts_of_compute( void )
  // the objects of PETSc and PermonQP, made anew at each solve
  auto setup = [ & ]( void ) -> PetscErrorCode {
   PetscFunctionBeginUser;
-  pd.free();
+  pd.destroy();
   PetscCall( make_mat( pd.Hs , &pd.H ) );
   PetscCall( make_vec( pd.vrhs , &pd.rhs ) );
   PetscCall( make_vec( x0 , &pd.x ) );
@@ -649,7 +673,7 @@ int PERMONMILPSolver::guts_of_compute( void )
    *f_log << "PERMONMILPSolver: error of PETSc in " << permon_error
 	  << std::endl;
   d_status = 0;
-  pd.free();
+  pd.destroy();
   return( sol_status = kError );
   }
 
@@ -830,7 +854,7 @@ double PERMONMILPSolver::get_dflt_dbl_par( idx_type par ) const
    return( PERMON_dflt_kkt_tol );
   }
 
- return( MILPSolver::get_dflt_dbl_par( par ) );
+ return( MILPRelaxationSolver::get_dflt_dbl_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -858,7 +882,7 @@ double PERMONMILPSolver::get_dbl_par( idx_type par ) const
    return( d_rtol );
   }
 
- return( MILPSolver::get_dbl_par( par ) );
+ return( MILPRelaxationSolver::get_dbl_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -892,19 +916,19 @@ PERMONMILPSolver::dbl_par_str2idx( const std::string & name ) const
  auto it =
    std::find( PERMON_dbl_pars_str.begin() , PERMON_dbl_pars_str.end() , name );
  if( it != PERMON_dbl_pars_str.end() )
-  return( dblLastAlgParMILP + ( it - PERMON_dbl_pars_str.begin() ) );
+  return( dblLastAlgParMRS + ( it - PERMON_dbl_pars_str.begin() ) );
 
- return( MILPSolver::dbl_par_str2idx( name ) );
+ return( MILPRelaxationSolver::dbl_par_str2idx( name ) );
  }
 
 /*--------------------------------------------------------------------------*/
 
 const std::string & PERMONMILPSolver::dbl_par_idx2str( idx_type idx ) const
 {
- if( ( idx >= dblLastAlgParMILP ) && ( idx < dblLastAlgParPERMON ) )
-  return( PERMON_dbl_pars_str[ idx - dblLastAlgParMILP ] );
+ if( ( idx >= dblLastAlgParMRS ) && ( idx < dblLastAlgParPERMON ) )
+  return( PERMON_dbl_pars_str[ idx - dblLastAlgParMRS ] );
 
- return( MILPSolver::dbl_par_idx2str( idx ) );
+ return( MILPRelaxationSolver::dbl_par_idx2str( idx ) );
  }
 
 /*--------------------------------------------------------------------------*/

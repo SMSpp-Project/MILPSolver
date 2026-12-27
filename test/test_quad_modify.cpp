@@ -11,7 +11,18 @@
  * is loaded with ( a0 , b0 ), a and b are changed by
  * QuadFunction::modify_term() and the problem is solved again, and the value
  * is compared with that of a fresh Solver of the same type loaded with the
- * new coefficients. Each :MILPSolver among CPXMILPSolver, GRBMILPSolver,
+ * new coefficients. Then x_2 is removed from the QuadFunction, which takes
+ * away its off-diagonal terms as well, and given back as x_2^2 alone (so
+ * that the Hessian stays positive definite, as some back-ends need): what
+ * is left is x_1^2 - x_1 + x_2^2 + x_3^2 - 3 x_3, whose minimum is -2.5,
+ * which the Solver finds only if the old off-diagonal terms are gone.
+ * Last, the linear coefficients of x_1 and x_2 and both the coefficients
+ * of x_3 are changed (a C05FunctionModLinRngd, a C05FunctionModLinSbst and
+ * a DQuadFunctionModRngd), which gives
+ *
+ *     x_1^2 + 2 x_1 + x_2^2 - 2 x_2 + 2 x_3^2 - 4 x_3
+ *
+ * whose minimum is -4. Each :MILPSolver among CPXMILPSolver, GRBMILPSolver,
  * MOSEKMILPSolver, SCIPMILPSolver, HiGHSMILPSolver, DAQPMILPSolver,
  * QPOASESMILPSolver, ClarabelMILPSolver, ProxQPMILPSolver, PIQPMILPSolver,
  * OSQPMILPSolver, QPMADMILPSolver, QuadProgMILPSolver, HPIPMMILPSolver and
@@ -28,6 +39,7 @@
 
 #include <cmath>
 #include <iostream>
+#include <stdexcept>
 
 #include "AbstractBlock.h"
 
@@ -38,6 +50,7 @@
 #include "QuadFunction.h"
 
 #include "Solver.h"
+#include "test_common.h"
 
 /*--------------------------------------------------------------------------*/
 
@@ -52,10 +65,11 @@ struct Problem {
 
 static Problem make_problem( double a , double b )
 {
- auto block = new AbstractBlock;
+ auto block = new OwnBlock;
 
  std::vector< ColVariable > & x = * new std::vector< ColVariable >( 3 );
  block->add_static_variable( x , "x" );
+ owned( block->get_static_variable_groups() , & x );
 
  auto & box = * new std::vector< BoxConstraint >( 3 );
  for( int i = 0 ; i < 3 ; ++i ) {
@@ -64,6 +78,7 @@ static Problem make_problem( double a , double b )
   box[ i ].set_rhs( 10 );
   }
  block->add_static_constraint( box , "box" );
+ owned( block->get_static_constraint_groups() , & box );
 
  QuadFunction::v_coeff_triple diag;
  for( int i = 0 ; i < 3 ; ++i )
@@ -83,7 +98,14 @@ static Problem make_problem( double a , double b )
 
 static bool solve( Solver * s , double & value )
 {
- const auto status = s->compute();
+ int status;
+ try {
+  status = s->compute();
+  }
+ catch( const std::exception & e ) {
+  std::cout << "compute() threw: " << e.what() << std::endl;
+  return( false );
+  }
  if( ( status < Solver::kOK ) || ( status >= Solver::kError ) )
   return( false );
  value = s->get_var_value();
@@ -104,14 +126,11 @@ int main( void )
 	"ClarabelMILPSolver" , "ProxQPMILPSolver" , "PIQPMILPSolver" ,
 	"OSQPMILPSolver" , "QPMADMILPSolver" , "QuadProgMILPSolver" ,
 	"HPIPMMILPSolver" , "PERMONMILPSolver" } ) {
-  Solver * s;
-  try {
-   s = Solver::new_Solver( name );
-   }
-  catch( ... ) {
+  if( ! Solver::has_Solver( name ) ) {
    std::cout << name << ": not in the factory, skipped" << std::endl;
    continue;
    }
+  auto s = Solver::new_Solver( name );
 
   s->set_par( Solver::intLogVerb , 0 );
 
@@ -122,6 +141,9 @@ int main( void )
   if( ! solve( s , before ) ) {
    std::cout << name << ": the first solve failed" << std::endl;
    ++failures;
+   p.block->unregister_Solver( s );
+   delete s;
+   delete p.block;
    continue;
    }
 
@@ -144,10 +166,43 @@ int main( void )
   if( ! ok )
    ++failures;
 
+  // x_2 goes, and with it a1 x_1 x_2 and b1 x_2 x_3, and comes back alone
+  auto x2 = static_cast< ColVariable * >( p.f->get_active_var( 1 ) );
+  p.f->remove_variable( 1 );
+  p.f->add_variables( { { x2 , 0.0 , 1.0 } } , {} );
+  double removed = NAN;
+  const bool ok_removed = solve( s , removed ) &&
+                          ( std::abs( removed + 2.5 ) <= 1e-6 * 2.5 );
+  std::cout << name << ": after the removal of x_2 = " << removed
+            << " (-2.5)" << ( ok_removed ? " -> OK" : " -> KO" )
+            << std::endl;
+  if( ! ok_removed )
+   ++failures;
+
+  // the linear coefficient of x_1 goes to 2 (a C05FunctionModLinRngd),
+  // that of x_2 to -2 (a C05FunctionModLinSbst), and x_3 has 2 x_3^2 -
+  // 4 x_3 (a DQuadFunctionModRngd): x_1^2 + 2 x_1 + x_2^2 - 2 x_2 +
+  // 2 x_3^2 - 4 x_3, whose minimum is -4
+  auto x1 = static_cast< ColVariable * >( p.f->get_active_var( 0 ) );
+  auto x3 = static_cast< ColVariable * >( p.f->get_active_var( 1 ) );
+  p.f->modify_linear_coefficient( p.f->is_active( x1 ) , 2.0 );
+  p.f->modify_linear_coefficients( { -2.0 } , { p.f->is_active( x2 ) } );
+  p.f->DQuadFunction::modify_term( p.f->is_active( x3 ) , -4.0 , 2.0 );
+  double changed = NAN;
+  const bool ok_changed = solve( s , changed ) &&
+                          ( std::abs( changed + 4 ) <= 1e-6 * 4 );
+  std::cout << name << ": after the change of the diagonal = " << changed
+            << " (-4)" << ( ok_changed ? " -> OK" : " -> KO" )
+            << std::endl;
+  if( ! ok_changed )
+   ++failures;
+
   p.block->unregister_Solver( s );
   q.block->unregister_Solver( s2 );
   delete s;
   delete s2;
+  delete p.block;
+  delete q.block;
   }
 
  return( failures ? 1 : 0 );

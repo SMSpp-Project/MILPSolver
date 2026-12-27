@@ -111,8 +111,13 @@ namespace SMSpp_di_unipi_it {
  *
  * The interior point of MOSEK may stop on slow progress (MSK_RES_TRM_STALL)
  * when what it has is already an answer, typically the certificate of an
- * infeasible or an unbounded problem, which is then taken as such; a stall
- * with no certificate and no solution is kError. On the master problems of
+ * infeasible or an unbounded problem, which is then taken as such. A
+ * continuous problem whose interior point solution has an unknown status
+ * after a stall, a numerical problem or too many setbacks is kLowPrecision
+ * if that solution is nearly primal feasible [see near_primal()]: its
+ * primal part is offered, and its dual part is not, the dual being what
+ * fails to converge in such a stall. Any other stall with no certificate
+ * and no solution is kError. On the master problems of
  * a bundle that are unbounded, a stall of the second kind is avoided by
  * relaxing the tolerance of the certificates of a QP
  * (MSK_DPAR_INTPNT_QO_TOL_INFEAS, e.g., 1e-8). A problem with a
@@ -136,7 +141,10 @@ namespace SMSpp_di_unipi_it {
  *
  * - intMaxIter    = MSK_IPAR_MIO_MAX_NUM_BRANCHES
  * - intMaxSol     = MSK_IPAR_MIO_MAX_NUM_SOLUTIONS
- * - intMaxThread  = MSK_IPAR_NUM_THREADS
+ * - intMaxThread  = MSK_IPAR_NUM_THREADS; a solve whose threads cannot be
+ *                   created is made on one thread [see
+ *                   MILPSolver::can_create_threads()], the pool of threads
+ *                   of MOSEK ending the process when it cannot create one
  * - intLogVerb    = MSK_IPAR_LOG, the log being printed on std::cout only
  *                   if it is > 0, or on the file of strLogFileName
  * - dblMaxTime    = MSK_DPAR_OPTIMIZER_MAX_TIME
@@ -155,7 +163,9 @@ namespace SMSpp_di_unipi_it {
  *
  * The environment of MOSEK, which holds the license once a solve has
  * checked it out, is one for the whole process, shared by all the
- * MOSEKMILPSolver, each of which has a task of its own. */
+ * MOSEKMILPSolver, each of which has a task of its own; where the license
+ * cannot be checked out, Solver::has_Solver() answers false for
+ * MOSEKMILPSolver [see static_initialization()]. */
 
 class MOSEKMILPSolver : public MILPRelaxationSolver {
 
@@ -181,7 +191,7 @@ class MOSEKMILPSolver : public MILPRelaxationSolver {
  /// enum for double parameters
  enum dbl_par_type_MOSEKS {
   /// first MOSEK double parameter
-  dblFirstMOSEKPar = dblLastAlgParMILP ,
+  dblFirstMOSEKPar = dblLastAlgParMRS ,
   /// first allowed new double parameter for derived classes
   dblLastAlgParMOSEKS = dblFirstMOSEKPar + MOSEK_NUM_DBL_PARS
   };
@@ -336,6 +346,11 @@ class MOSEKMILPSolver : public MILPRelaxationSolver {
 /** @name Methods for handling parameters
  * @{ */
 
+ using MILPRelaxationSolver::set_par;  // restore the hidden overloaded methods
+ using MILPRelaxationSolver::get_int_par;
+ using MILPRelaxationSolver::get_dbl_par;
+ using MILPRelaxationSolver::get_str_par;
+
  /// sets an integer parameter with the given value
  /** Besides those of MILPSolver and those of Solver that are mapped onto a
   * parameter of MOSEK [see the class], every integer parameter of MOSEK
@@ -453,6 +468,12 @@ class MOSEKMILPSolver : public MILPRelaxationSolver {
 
  protected:
 
+ /// the column tau, with ConeConstraint and a quadratic Objective
+ /** One column [see f_tau] if the Block has a ConeConstraint and an
+  * Objective that is a QuadFunction or a DQuadFunction with some Variable,
+  * none otherwise. */
+ std::pair< int , int > reserved_slots( void ) override;
+
  /// the shifts of the diagonal of a refused Hessian [see guts_of_compute()]
  /** A convex quadratic objective whose Hessian is singular, e.g., the
   * Gram matrix X X^T of more samples than features, may be refused by the
@@ -496,6 +517,13 @@ class MOSEKMILPSolver : public MILPRelaxationSolver {
   return( true );
   }
 
+ /// the quadratic rows are taken, and added and removed in place
+ /** A quadratic row is a row of the task with its quadratic part
+  * (MSK_putqconk()), and adding or removing one, or a row or a column while
+  * there are some, changes nothing else; a quadratic row is refused while
+  * there are ConeConstraint, as at the load [see load_problem()]. */
+ bool takes_quad_rows( void ) const override { return( true ); }
+
  /// handles a bound (OneVarConstraint) Modification
  void bound_modification( const OneVarConstraintMod * mod ) override;
 
@@ -521,6 +549,13 @@ class MOSEKMILPSolver : public MILPRelaxationSolver {
  void objective_fvars_modification( const FunctionModVars * mod )
   override;
 
+ /// takes the Variable that \p mod removes out of the Function of an
+ /// Objective, leaving the coefficients of the other ones, by the changes
+ /// that \p mod carries [see MILPSolver::removal_deltas()] or, if it has
+ /// none, by setting the coefficients to those of the objective as it is
+ /// [see MILPSolver::objective_coefficients()]
+ void remove_from_objective( const FunctionModVars * mod );
+
  /// handles a Function Variable Modification applied to a Constraint
  void constraint_fvars_modification( const FunctionModVars * mod )
   override;
@@ -536,6 +571,16 @@ class MOSEKMILPSolver : public MILPRelaxationSolver {
  /// removes the whole column of each of the given Variable
  bool remove_columns( const std::vector< Variable * > & vars ,
                       const GroupModification * gmod ) override;
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// what is read: what MILPSolver reads, and a VariableGroupMod whole
+ /** remove_columns() deletes the columns, and the coefficients with them,
+  * hence the removal of the coefficients from the Constraint and the
+  * Objective is of no use here [see Modification::eVariableOp]. */
+
+ [[nodiscard]] Modification::ModConcern concerned_by( void ) const override {
+  return( MILPSolver::concerned_by() | Modification::eVariableOp );
+  }
 
  /// changes the linear coefficients of a whole group in one operation
  /** One MSK_putaijlist() for the entries of the rows and one MSK_putclist()
@@ -642,6 +687,9 @@ class MOSEKMILPSolver : public MILPRelaxationSolver {
   * guts_of_compute()]. */
  MSKsoltypee f_soltype = MSK_SOL_ITR;
 
+ /// true if the last solve left a nearly feasible primal [see has_primal()]
+ bool f_near_primal = false;
+
  bool f_callback_set = false;  ///< true if the callback has been set
 
  /// the bound and the incumbent of the search, as seen by the callback
@@ -724,24 +772,32 @@ class MOSEKMILPSolver : public MILPRelaxationSolver {
  std::map< MSKint64t , MSKint64t > m_free_domain;
 
  /* MOSEK takes no quadratic Objective together with ACC: with a
-  * ConeConstraint, the diagonal quadratic part sum_j q_j x_j^2 of the
-  * Objective is written as one more column tau, with cost s (1 for a
-  * minimization, -1 for a maximization) and the last of the task, and one
-  * rotated cone ( tau , 1/2 , sqrt( s q_1 ) x_1 , ... ), i.e., tau >=
-  * sum_j s q_j x_j^2, over the support of the quadratic part [see
-  * load_problem()]. q_hessian is kept as without tau, and pass_hessian()
-  * writes the entries of the cone instead of the Hessian. The cone is
-  * written balanced, as ( tau / r , r / 2 , ... ), which is the same set,
-  * with r = sqrt( 2 sum_j s q_j x_j^2 ) at the values of the ColVariable
-  * in the Block before each solve, i.e., at the previous solution in a
-  * sequence of solves, so that the first two entries have about the same
-  * size: with r = 1 and a large tau (say, 1e5) the interior point of MOSEK
-  * may stall [see scale_tau()]. */
+  * ConeConstraint, the diagonal quadratic part
+  * \f$ \sum_j q_j x_j^2 \f$ of the Objective is written as one more
+  * column \f$ \tau \f$, with cost s (1 for a minimization, -1 for a
+  * maximization), and one rotated cone
+  * \f$ ( \tau , 1/2 , \sqrt{ s q_1 } x_1 , \ldots ) \f$, i.e.,
+  * \f$ \tau \geq \sum_j s q_j x_j^2 \f$, over the support of the
+  * quadratic part [see load_problem()]. tau is the column reserved at
+  * load_problem() [see reserved_slots()], right after the static ones, so
+  * that dynamic columns are added and removed with no index to change. A
+  * removed column of the support leaves its row of F in the cone, empty,
+  * and its position free for a column that gets a quadratic term later;
+  * with no free position the cone grows by one row [see add_to_tau()].
+  * q_hessian is kept as without tau, and pass_hessian() writes the entries
+  * of the cone instead of the Hessian. The cone is written balanced, as
+  * \f$ ( \tau / r , r / 2 , \ldots ) \f$, which is the same set, with
+  * \f$ r = \sqrt{ 2 \sum_j s q_j x_j^2 } \f$ at the values of the
+  * ColVariable in the Block before each solve, i.e., at the previous
+  * solution in a sequence of solves, so that the first two entries have
+  * about the same size: with r = 1 and a large tau (say, 1e5) the interior
+  * point of MOSEK may stall [see scale_tau()]. */
 
  int f_tau = -1;                     ///< the column of tau, -1 if none
  MSKint64t f_tau_acc = -1;           ///< the ACC of tau
  std::vector< MSKint64t > f_tau_afe; ///< its rows: tau, 1/2, the support
- std::vector< int > f_tau_supp;      ///< the support, by column
+ std::vector< int > f_tau_supp;      ///< the support, by column, -1 free
+ std::vector< int > f_tau_free;      ///< the free positions of the support
  std::vector< int > f_tau_pos;       ///< position of a column in it, or -1
  int f_tau_neg = 0;                  ///< the j with s q_j < 0
  std::vector< double > f_tau_q;      ///< s q_j, by position in the support
@@ -762,6 +818,14 @@ class MOSEKMILPSolver : public MILPRelaxationSolver {
  void check( MSKrescodee r , const char * where ) const;
 
  /// the SMS++ status of the last solve, out of what MOSEK has returned
+ /** kOK for an optimal solution, kInfeasible and kUnbounded for the
+  * certificates, kStopTime and kStopIter for the limits. A solve stopped
+  * on MSK_RES_TRM_STALL, MSK_RES_TRM_NUMERICAL_PROBLEM or
+  * MSK_RES_TRM_MAX_NUM_SETBACKS with no certificate is kLowPrecision if
+  * the solution has a usable primal part [see has_primal()], with an
+  * unknown status too if it is the interior point solution of a
+  * continuous problem that is nearly primal feasible [see near_primal()],
+  * and kError otherwise; never kOK, unless MOSEK says optimal. */
  int decode_status( MSKrescodee r , MSKrescodee trm );
 
  /// the domain of MOSEK of the cone \p c, the free one if \p c is relaxed
@@ -783,6 +847,15 @@ class MOSEKMILPSolver : public MILPRelaxationSolver {
  /// writes the entries of the support in the cone of tau
  void pass_tau( void );
 
+ /// puts column \p j in the support of the cone of tau [see f_tau]
+ /** In a free position if there is one, in a new row of F otherwise, the
+  * ACC taking the domain one larger; false if there is no cone of tau. */
+ bool add_to_tau( int j );
+
+ /// the columns \p del (sorted) of the task are gone: so are they in the
+ /// support of the cone of tau, their positions becoming free
+ void remove_tau_columns( const std::vector< int > & del );
+
  /// balances the cone of tau at the values of the ColVariable [see f_tau]
  /** r changes only if it moves by more than a factor 4, so that a sequence
   * of close solves keeps the task as it is. */
@@ -802,7 +875,29 @@ class MOSEKMILPSolver : public MILPRelaxationSolver {
  MSKsolstae solution_status( void ) const;
 
  /// true if the solution f_soltype has a primal part that can be used
+ /** That is, if MOSEK says it is feasible or optimal, or if its status is
+  * unknown and decode_status() has found it nearly primal feasible at the
+  * last solve [see f_near_primal]. */
  bool has_primal( void ) const;
+
+ /// true if the interior point solution is nearly primal feasible
+ /** For a continuous problem only: the largest primal violation of the
+  * interior point solution [see MSK_getsolutioninfonew()], i.e., of the
+  * rows, of the bounds and of the cones, is at most
+  * \f$ \varepsilon_p \, \rho \, ( 1 + \| b \|_\infty ) \f$, with
+  * \f$ \| b \|_\infty \f$ the largest finite bound of the rows and of
+  * the columns and the constants of the affine expressions of the cones, as
+  * MOSEK scales its own measure by the data and not by the iterate (which
+  * diverges on an infeasible problem), and with
+  * \f$ \varepsilon_p \f$ and \f$ \rho \f$ the primal feasibility
+  * tolerance and the near-optimality factor of the class of the problem
+  * that MOSEK solves: MSK_DPAR_INTPNT_CO_TOL_PFEAS and
+  * MSK_DPAR_INTPNT_CO_TOL_NEAR_REL with an ACC or a quadratic row, the
+  * MSK_DPAR_INTPNT_QO_TOL_* with a quadratic objective, the
+  * MSK_DPAR_INTPNT_TOL_* otherwise. \f$ \rho \f$ is the factor by which
+  * MOSEK multiplies its tolerances when it checks the last iterate of a
+  * run that fails the strict ones. */
+ bool near_primal( void ) const;
 
  /// the value of the solution f_soltype, constant_value comprised
  OFValue primal_value( void ) const;
@@ -842,10 +937,14 @@ class MOSEKMILPSolver : public MILPRelaxationSolver {
  /// sets the entry ( i , j ) of the Hessian to value, zero meaning removed
  void set_hessian( int i , int j , double value );
 
+ /// adds delta to the diagonal entry ( j , j ), a rounding residue being 0
+ void add_to_diagonal( int j , double delta );
+
  /// records that the entry ( i , j ), i >= j, of the Hessian has changed
  void mark_hessian( int i , int j );
 
- /// removes every entry of the Hessian in the rows and columns idx
+ /// removes every entry of the Hessian in the rows and columns idx but for
+ /// the diagonal ones
  void zero_hessian_vars( std::vector< int > idx );
 
  /// the columns del (sorted) of the model are gone: so are they in Q
@@ -864,6 +963,18 @@ class MOSEKMILPSolver : public MILPRelaxationSolver {
  void change_obj_costs( std::vector< int > & idx ,
                         std::vector< double > & val ,
                         bool add , bool removal = false );
+
+/*--------------------------------------------------------------------------*/
+ /// tells the factory how to know whether the license of MOSEK is there
+ /** MOSEK checks the license out at the first solve, not when a
+  * MOSEKMILPSolver is constructed, hence a build where MOSEK is there but
+  * its license is not would construct the Solver and then fail every
+  * solve. Solver::has_Solver() checks the license out on the shared
+  * environment, creating it if needed [see SMSpp_set_usable()], so that it
+  * answers false where it cannot be; the environment is kept for the
+  * MOSEKMILPSolver that come next, as their first solve would have done. */
+
+ static void static_initialization( void );
 
 /*--------------------------------------------------------------------------*/
 

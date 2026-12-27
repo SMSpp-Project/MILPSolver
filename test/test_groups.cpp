@@ -68,6 +68,7 @@
 #include "LinearFunction.h"
 
 #include "MILPSolver.h"
+#include "test_common.h"
 
 /*--------------------------------------------------------------------------*/
 /*-------------------------------- USING -----------------------------------*/
@@ -108,7 +109,7 @@ static constexpr double Eps = 1e-7;
 
 static bool solve( Shape shape , const std::string & solver_name )
 {
- auto ab = new AbstractBlock();
+ auto ab = new OwnBlock();
 
  // the Variable and Constraint, split as [ [ 0 , 1 ] , [ 2 ] ] in a container
  // of the given shape, which the AbstractBlock takes ownership of
@@ -124,7 +125,9 @@ static bool solve( Shape shape , const std::string & solver_name )
     r[ i ] = & (*c)[ i ];
     }
    ab->add_static_variable( *v , "x" );
+   owned( ab->get_static_variable_groups() , v );
    ab->add_static_constraint( *c , "r" );
+   owned( ab->get_static_constraint_groups() , c );
    break;
    }
   case( eIrregular ): {
@@ -142,7 +145,9 @@ static bool solve( Shape shape , const std::string & solver_name )
    r[ 1 ] = & (*c)[ 0 ][ 1 ];
    r[ 2 ] = & (*c)[ 1 ][ 0 ];
    ab->add_static_variable( *v , "x" );
+   owned( ab->get_static_variable_groups() , v );
    ab->add_static_constraint( *c , "r" );
+   owned( ab->get_static_constraint_groups() , c );
    break;
    }
   case( eVectorOfList ): {
@@ -159,7 +164,9 @@ static bool solve( Shape shape , const std::string & solver_name )
    r[ 1 ] = & (*c)[ 0 ].back();
    r[ 2 ] = & (*c)[ 1 ].front();
    ab->add_dynamic_variable( *v , "x" );
+   owned( ab->get_dynamic_variable_groups() , v );
    ab->add_dynamic_constraint( *c , "r" );
+   owned( ab->get_dynamic_constraint_groups() , c );
    break;
    }
   default: {
@@ -178,7 +185,9 @@ static bool solve( Shape shape , const std::string & solver_name )
    r[ 1 ] = & (*c)[ 0 ][ 0 ].back();
    r[ 2 ] = & (*c)[ 1 ][ 0 ].front();
    ab->add_dynamic_variable( *v , "x" );
+   owned( ab->get_dynamic_variable_groups() , v );
    ab->add_dynamic_constraint( *c , "r" );
+   owned( ab->get_dynamic_constraint_groups() , c );
    }
   }
 

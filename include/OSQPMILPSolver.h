@@ -184,7 +184,7 @@ class OSQPMILPSolver : public MILPRelaxationSolver
   * dblFAccSol. */
  enum dbl_par_type_OSQP {
   /// relative tolerance on the primal and dual residuals (eps_rel)
-  dblOSQPEpsRel = dblLastAlgParMILP ,
+  dblOSQPEpsRel = dblLastAlgParMRS ,
   /// tolerance of the certificate of primal infeasibility (eps_prim_inf)
   dblOSQPEpsPrimInf ,
   /// tolerance of the certificate of dual infeasibility (eps_dual_inf)
@@ -289,6 +289,10 @@ class OSQPMILPSolver : public MILPRelaxationSolver
 /** @} ---------------------------------------------------------------------*/
 /*------------------ METHODS FOR HANDLING THE PARAMETERS -------------------*/
 /*--------------------------------------------------------------------------*/
+ using MILPRelaxationSolver::set_par;  // restore the hidden overloaded methods
+ using MILPRelaxationSolver::get_int_par;
+ using MILPRelaxationSolver::get_dbl_par;
+
 /** @name Handling the parameters of OSQPMILPSolver
  *
  * Besides those of MILPSolver and those of OSQP above, the standard
@@ -309,8 +313,8 @@ class OSQPMILPSolver : public MILPRelaxationSolver
   }
 
  [[nodiscard]] idx_type get_num_dbl_par( void ) const override {
-  return( MILPSolver::get_num_dbl_par()
-	  + dblLastAlgParOSQP - dblLastAlgParMILP );
+  return( MILPRelaxationSolver::get_num_dbl_par()
+	  + dblLastAlgParOSQP - dblLastAlgParMRS );
   }
 
  [[nodiscard]] int get_dflt_int_par( idx_type par ) const override;

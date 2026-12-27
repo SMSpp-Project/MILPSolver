@@ -105,9 +105,10 @@ int main( void )
  keep_available_Solvers( bsc , fn , std::max( there , Block::Index( 1 ) ) );
 
  // the LP- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
- auto block = new AbstractBlock;
+ auto block = new OwnBlock;
  auto & x = * new std::vector< ColVariable >( 2 );
  block->add_static_variable( x , "x" );
+ owned( block->get_static_variable_groups() , & x );
 
  auto & box = * new std::vector< BoxConstraint >( 2 );
  for( int j = 0 ; j < 2 ; ++j ) {
@@ -116,6 +117,7 @@ int main( void )
   box[ j ].set_rhs( 10 );
   }
  block->add_static_constraint( box , "box" );
+ owned( block->get_static_constraint_groups() , & box );
 
  auto & row = * new std::vector< FRowConstraint >( 3 );
  const double a[ 3 ][ 2 ] = { { 1 , -1 } , { 1 , 1 } , { 1 , -1 } };
@@ -129,6 +131,7 @@ int main( void )
  row[ 2 ].set_lhs( 0.5 );
  row[ 2 ].set_rhs( Inf< double >() );
  block->add_static_constraint( row , "row" );
+ owned( block->get_static_constraint_groups() , & row );
 
  auto obj = new FRealObjective( block , new LinearFunction(
   LinearFunction::v_coeff_pair{ { & x[ 0 ] , 1 } , { & x[ 1 ] , 1 } } ) );

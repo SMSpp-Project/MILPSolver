@@ -41,6 +41,8 @@
 /*------------------------------ INCLUDES ----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
+#include <cassert>
+
 #include <map>
 
 #include <cmath>
@@ -54,6 +56,16 @@
 #include <iostream>
 
 #include <functional>
+
+#include <system_error>
+
+#include <cstdlib>
+
+#include <mutex>
+
+#include <thread>
+
+#include <vector>
 
 #include "MILPSolver.h"
 
@@ -169,25 +181,17 @@ void MILPSolver::set_Block( Block * block )
  f_col_bounds.clear();  // and so are the bounds in the solver only
 
  if( block ) {
-  bool owned = block->is_owned_by( f_id );
-  if( ( ! owned ) && ( ! block->lock( f_id ) ) )
+  // generate abstract representation, unlocking the Block if it throws
+  BlockLock lck( block , f_id );
+  if( ! lck )
    throw( std::runtime_error(
               "MILPSolver::set_Block: unable to lock the Block" ) );
 
-  // generate abstract representation, unlocking the Block if it throws
-  try {
-   block->generate_abstract_variables();
-   block->generate_abstract_constraints();
-   block->generate_objective();
-   }
-  catch( ... ) {
-   if( ! owned )
-    block->unlock( f_id );
-   throw;
-   }
+  block->generate_abstract_variables();
+  block->generate_abstract_constraints();
+  block->generate_objective();
 
-  if( ! owned )
-   block->unlock( f_id );
+  lck.unlock();
 
   PhaseTimer timer( *this , ePhaseModel );
   load_problem();
@@ -258,6 +262,11 @@ void MILPSolver::load_problem( void )
  f_bounds_only = false;  // no basis of this problem yet
  f_cert.ready = false;
  f_cert_answer = 0;
+ f_obj_written = false;  // the costs of the Block
+
+ // the vectors are filled anew, also when a load refused before has left
+ // them filled [see refuse()]
+ MILPSolver::clear_problem( 31 );
 
  // the columns and rows of the problem loaded before, by address, for
  // previous_column_index() and previous_row_index(); the addresses are only
@@ -296,7 +305,12 @@ void MILPSolver::load_problem( void )
  static_vars = 0;
  static_cons = 0;
  static_quadcons = 0;
+ f_rsv_cols = f_own_cols = f_fake_cols = 0;
+ f_rsv_rows = f_own_rows = f_fake_rows = 0;
  constant_value = 0;
+ f_out_vars.clear();
+ f_out_shift.clear();
+ f_out_fun.clear();
  Index nzelements = 0;
  Index nst_linrow = 0;
  Index nst_quadrow = 0;
@@ -308,23 +322,12 @@ void MILPSolver::load_problem( void )
  numnnzq = 0;
  objsense = 0;
 
- // locking the Block
- bool owned = f_Block->is_owned_by( f_id );
- if( ( ! owned ) && ( ! f_Block->read_lock() ) )
+ // locking the Block: the read-lock is released however this method is
+ // left, also by an exception (say, std::bad_alloc on a large Block)
+ BlockLock rlock( f_Block , f_id , true );
+ if( ! rlock )
   throw( std::runtime_error(
              "MILPSolver::load_problem: unable to lock the Block" ) );
-
- // the read-lock is released however this method is left, also by an
- // exception (say, std::bad_alloc on a large Block)
- struct ReadLock {
-  Block * b;
-  void release( void ) {
-   if( b )
-    b->read_unlock();
-   b = nullptr;
-   }
-  ~ReadLock() { release(); }
-  } rlock{ owned ? nullptr : f_Block };
 
  // construct the set of involved Block in BFS order, skipping any
  // sub-Block marked as ignored. The exclusion list is owned by the
@@ -402,7 +405,7 @@ void MILPSolver::load_problem( void )
 
    throw( std::invalid_argument(
               "MILPSolver::load_problem: static constraint is neither "
-              "FRowConstraint nor OneVarConstraint" ) );
+              "FRowConstraint, OneVarConstraint nor ConeConstraint" ) );
    }
 
   // Dynamic constraints
@@ -433,7 +436,7 @@ void MILPSolver::load_problem( void )
 
    throw( std::invalid_argument(
               "MILPSolver::load_problem: dynamic constraint is neither "
-              "FRowConstraint nor OneVarConstraint" ) );
+              "FRowConstraint, OneVarConstraint nor ConeConstraint" ) );
    }
 
   auto counter_static_lin_quad_row = [ this , & nst_linrow, & nst_quadrow ]
@@ -441,11 +444,8 @@ void MILPSolver::load_problem( void )
    if( memo_cast< LinearFunction * >( cons.get_function() ) )
     ++nst_linrow;
    else
-    if( memo_cast< DQuadFunction * >( cons.get_function() ) )
+    if( is_quad_function( cons.get_function() ) )
      ++nst_quadrow;
-    else
-     if( memo_cast< QuadFunction * >( cons.get_function() ) )
-      ++nst_quadrow;
    };
 
   auto counter_dynamic_lin_quad_row = [ this , & ndy_linrow, & ndy_quadrow ]
@@ -453,11 +453,8 @@ void MILPSolver::load_problem( void )
    if( memo_cast< LinearFunction * >( cons.get_function() ) )
     ++ndy_linrow;
    else
-    if( memo_cast< DQuadFunction * >( cons.get_function() ) )
+    if( is_quad_function( cons.get_function() ) )
      ++ndy_quadrow;
-    else
-     if( memo_cast< QuadFunction * >( cons.get_function() ) )
-      ++ndy_quadrow;
    };
 
   for( const auto & group : qb->get_static_constraint_groups() )
@@ -527,6 +524,31 @@ void MILPSolver::load_problem( void )
  m_cone_slot.reserve( v_cone.size() );
  for( int i = 0 ; i < int( v_cone.size() ) ; ++i )
   m_cone_slot.emplace( v_cone[ i ] , i );
+
+ // the columns and rows the back-end reserves, between the static and the
+ // dynamic ones
+ {
+  const auto [ rc , rr ] = reserved_slots();
+  if( ( rc < 0 ) || ( rr < 0 ) )
+   throw( std::logic_error( "MILPSolver::load_problem: a negative number "
+                            "of reserved columns or rows" ) );
+  f_rsv_cols = rc;
+  f_rsv_rows = rr;
+  numcols += rc;
+  numrows += rr;
+  }
+
+ // those the class derived from MILPSolver wants of its own, after them
+ {
+  const auto [ oc , orw ] = own_slots();
+  if( ( oc < 0 ) || ( orw < 0 ) )
+   throw( std::logic_error( "MILPSolver::load_problem: a negative number "
+                            "of own columns or rows" ) );
+  f_own_cols = oc;
+  f_own_rows = orw;
+  numcols += oc;
+  numrows += orw;
+  }
 
  DEBUG_LOG( "Number of blocks      = " << num_block << std::endl );
  DEBUG_LOG( "numrows (constraints) = " << numrows << " (S:" << static_cons
@@ -619,6 +641,7 @@ void MILPSolver::load_problem( void )
   num_block++;
   }
  std::sort( scon_to_idx.begin() , scon_to_idx.end() );
+ scan_reserved_rows( row );
 
  // scan the dynamic constraints- - - - - - - - - - - - - - - - - - - - - - -
  // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -659,6 +682,7 @@ void MILPSolver::load_problem( void )
   }
 
  std::sort( svar_to_idx.begin() , svar_to_idx.end() );
+ scan_reserved_cols( col );
 
  // scan the dynamic variables- - - - - - - - - - - - - - - - - - - - - - - -
  // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -699,6 +723,7 @@ void MILPSolver::load_problem( void )
    num_block++;
    }
   std::sort( scon_to_idx.begin() , scon_to_idx.end() );
+  scan_reserved_rows( row );
 
   // scan the dynamic constraints - - - - - - - - - - - - - - - - - - - - - -
   // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -752,7 +777,7 @@ void MILPSolver::load_problem( void )
 
  // unlock the Block- - - - - - - - - - - - - - - - - - - - - - - - - - - - -
  // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
- rlock.release();
+ rlock.unlock();
 
  DEBUG_LOG( "objective   = " << log_vector( objective ) << std::endl );
  DEBUG_LOG( "q_objective = " << log_vector( q_objective ) << std::endl );
@@ -946,7 +971,7 @@ double MILPSolver::get_problem_lb( const ColVariable & var ) const
  double b = var.get_lb();
 
  for( auto * i : var.active_stuff() )
-  if( auto box = cast_active< OneVarConstraint >( i ) )
+  if( auto box = cast_bound( i ) ; box && ( ! box->is_relaxed() ) )
    b = std::max( b , box->get_lhs() );
 
  if( ! f_col_bounds.empty() ) {
@@ -965,7 +990,7 @@ double MILPSolver::get_problem_ub( const ColVariable & var ) const
  double b = var.get_ub();
 
  for( auto * i : var.active_stuff() )
-  if( auto box = cast_active< OneVarConstraint >( i ) )
+  if( auto box = cast_bound( i ) ; box && ( ! box->is_relaxed() ) )
    b = std::min( b , box->get_rhs() );
 
  if( ! f_col_bounds.empty() ) {
@@ -1063,8 +1088,11 @@ double MILPSolver::check_kkt( void )
    f->compute();
    act[ i ] = f->get_value();
    }
-  rp = std::max( rp , viol( act[ i ] , rows[ i ]->get_lhs() ,
-			    rows[ i ]->get_rhs() ) );
+  // a relaxed row is a free one, which bounds nothing [see
+  // read_row_sides()]
+  if( ! rows[ i ]->is_relaxed() )
+   rp = std::max( rp , viol( act[ i ] , rows[ i ]->get_lhs() ,
+			     rows[ i ]->get_rhs() ) );
   }
 
  // the enforced ConeConstraint, by their violation relative to the size of
@@ -1081,8 +1109,9 @@ double MILPSolver::check_kkt( void )
 
  kkt_residuals[ 0 ] = rp;
 
- // the dual part needs the duals and a differentiable Objective - - - - - - -
- if( mip || ( ! linear ) )
+ // the dual part needs the duals and a differentiable Objective, whose
+ // costs are those in the solver [see write_obj_coefs()] - - - - - - - - - -
+ if( mip || ( ! linear ) || f_obj_written )
   return( rp );
  try {  // a back-end may throw when it is not asked for duals
   if( ! has_dual_solution() )
@@ -1092,7 +1121,8 @@ double MILPSolver::check_kkt( void )
   return( rp );
   }
 
- // the gradient of the Objective, as that of a minimization
+ // the gradient of the Objective, as that of a minimization, each Function
+ // with the weight of its Objective in the problem [see objective_weight()]
  const double sgn = objsense < 0 ? -1 : 1;
  std::vector< double > z( numcols , 0 );
  double fx = 0;
@@ -1105,15 +1135,16 @@ double MILPSolver::check_kkt( void )
   auto f = memo_cast< C05Function * >( obj->get_function() );
   if( ! f )
    return( rp );
+  const double w = objective_weight( f );
   f->compute();
-  fx += f->get_value();
+  fx += w * f->get_value();
   std::vector< Function::FunctionValue > g( f->get_num_active_var() );
   f->get_linearization_coefficients( g.data() );
   for( Index k = 0 ; k < g.size() ; ++k ) {
    auto j = index_of_variable(
 		static_cast< const ColVariable * >( f->get_active_var( k ) ) );
    if( ( j >= 0 ) && ( j < numcols ) )
-    z[ j ] += sgn * g[ k ];
+    z[ j ] += sgn * w * g[ k ];
    }
   }
 
@@ -1139,12 +1170,19 @@ double MILPSolver::check_kkt( void )
    }
   }
 
+ // only the multipliers of the rows are read here, z being computed out of
+ // them: reduced costs that do not fit the OneVarConstraint of the Block
+ // (one pointing to a bound in the solver only, say) make
+ // write_dual_solution() throw after it has written those multipliers
+ f_rows_dual_written = false;
  try {
   get_dual_solution( nullptr );
   }
- catch( std::exception & ) {  // the duals do not even fit the Block
-  kkt_residuals[ 1 ] = Inf< double >();
-  return( Inf< double >() );
+ catch( std::exception & ) {
+  if( ! f_rows_dual_written ) {  // the duals do not even fit the Block
+   kkt_residuals[ 1 ] = Inf< double >();
+   return( Inf< double >() );
+   }
   }
 
  // the multipliers of the rows, and z = g - A' pi - - - - - - - - - - - - - -
@@ -1154,8 +1192,10 @@ double MILPSolver::check_kkt( void )
   const double pi = - sgn * rows[ i ]->get_dual();
   if( pi == 0 )
    continue;
-  const double lhs = rows[ i ]->get_lhs();
-  const double rhs = rows[ i ]->get_rhs();
+  // the sides of a relaxed row are infinite, as in the back-end
+  const bool relaxed = rows[ i ]->is_relaxed();
+  const double lhs = relaxed ? - Inf< double >() : rows[ i ]->get_lhs();
+  const double rhs = relaxed ? Inf< double >() : rows[ i ]->get_rhs();
   const double side = pi > 0 ? lhs : rhs;
   if( std::isfinite( side ) )
    gap += std::abs( pi * ( act[ i ] - side ) );
@@ -1163,8 +1203,14 @@ double MILPSolver::check_kkt( void )
    rd = std::max( rd , std::abs( pi ) );
   auto lf = static_cast< LinearFunction * >( rows[ i ]->get_function() );
   const bool bounded = bound_it && std::isfinite( side );
-  if( bounded )  // the side is that of the activity, constant included
-   lb += pi * ( side - lf->get_constant_term() );
+  if( bounded ) {  // the side is that of the activity, constant included,
+   // and so are the terms in Variable that are not columns
+   double out = 0;
+   if( const auto it = f_out_shift.find( rows[ i ] ) ;
+       it != f_out_shift.end() )
+    out = it->second;
+   lb += pi * ( side - lf->get_constant_term() - out );
+   }
   for( const auto & [ var , a ] : lf->get_v_var() ) {
    auto j = index_of_variable( var );
    if( ( j >= 0 ) && ( j < numcols ) ) {
@@ -1232,14 +1278,55 @@ double MILPSolver::check_kkt( void )
 
 /*--------------------------------------------------------------------------*/
 
+bool MILPSolver::can_create_threads( int n )
+{
+ // the fewest threads that could not live together: as many or more are
+ // not tried again, which would create and join them at every solve
+ static std::atomic< int > failed = std::numeric_limits< int >::max();
+ if( n >= failed.load( std::memory_order_relaxed ) )
+  return( false );
+
+ std::vector< std::thread > made;
+ made.reserve( std::max( n , 1 ) );
+ std::mutex hold;  // all of them live together, as in a pool
+ bool ok = true;
+ {
+  std::lock_guard< std::mutex > held( hold );
+  try {
+   for( int i = 1 ; i < n ; ++i )
+    made.emplace_back( [ & hold ] {
+			 // the memory of its own that a thread takes when
+			 // it first allocates, as those of a pool do
+			 void * volatile p = std::malloc( 1 );
+			 std::free( p );
+			 std::lock_guard< std::mutex > h( hold ); } );
+   }
+  catch( const std::system_error & ) {
+   ok = false;
+   }
+  }
+ for( auto & t : made )
+  t.join();
+
+ if( ! ok )
+  for( int f = failed.load() ; ( n < f ) &&
+	 ( ! failed.compare_exchange_weak( f , n ) ) ; );
+
+ return( ok );
+
+ }  // end( MILPSolver::can_create_threads )
+
+/*--------------------------------------------------------------------------*/
+
 std::array< double , 2 > MILPSolver::block_bounds( const ColVariable & var )
+ const
 {
  std::array< double , 2 > ret;
  ret[ 0 ] = var.get_lb();
  ret[ 1 ] = var.get_ub();
 
  for( auto * i : var.active_stuff() )
-  if( auto box = cast_active< OneVarConstraint >( i ) ) {
+  if( auto box = cast_bound( i ) ; box && ( ! box->is_relaxed() ) ) {
    ret[ 0 ] = std::max( ret[ 0 ] , box->get_lhs() );
    ret[ 1 ] = std::min( ret[ 1 ] , box->get_rhs() );
    }
@@ -1286,7 +1373,7 @@ void MILPSolver::get_active_bounds( const ColVariable & var ,
 {
  active_bounds.clear();
  for( auto * i : var.active_stuff() )
-  if( auto row = cast_active< OneVarConstraint >( i ) )
+  if( auto row = cast_bound( i ) )
    active_bounds.push_back( row );
  }
 
@@ -1428,7 +1515,7 @@ const ColVariable * MILPSolver::variable_with_index( int i ) const
 
 const ColVariable * MILPSolver::static_variable_with_index( int i ) const
 {
- if( idx_to_svar.empty() )
+ if( ( i < 0 ) || ( i >= static_vars ) || idx_to_svar.empty() )
   return( nullptr );
 
  #ifdef MILPSolver_DEBUG
@@ -1475,7 +1562,7 @@ const FRowConstraint * MILPSolver::constraint_with_index( int i ) const
 
 const FRowConstraint * MILPSolver::static_constraint_with_index( int i )
  const {
- if( idx_to_scon.empty() )
+ if( ( i < 0 ) || ( i >= static_cons ) || idx_to_scon.empty() )
   return( nullptr );
 
  #ifdef MILPSolver_DEBUG
@@ -1582,8 +1669,13 @@ void MILPSolver::fill_columns_by_rows( void )
 
   for( const auto & [ v , coeff ] : lf->get_v_var() ) {
    const int j = index_of_variable( v );
-   if( j == Inf< int >() )
-    continue;  // not a column of this problem
+   if( j == Inf< int >() ) {  // not a column: a constant at its value
+    f_out_shift[ con ] += coeff * constraints_weight( v , con ) *
+                          v->get_value();
+    f_out_vars.emplace_back( v , v->get_value() );
+    f_out_fun.insert( lf );
+    continue;
+    }
 
    const double val = coeff * constraints_weight( v , con );
    const auto pos = matbeg[ j ] + filled[ j ];
@@ -1604,6 +1696,11 @@ void MILPSolver::fill_columns_by_rows( void )
   if( filled[ j ] != matcnt[ j ] )
    throw( std::logic_error( "MILPSolver::fill_columns_by_rows: a column is "
                             "active in a row that is not in the problem" ) );
+
+ // the sides, read before the terms in Variable that are not columns were
+ // known, are read again with them [see read_row_sides()]
+ for( const auto & el : f_out_shift )
+  read_row_sides( *el.first , index_of_constraint( el.first ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -1657,12 +1754,20 @@ void MILPSolver::scan_constraint( const FRowConstraint & con , Index & row  )
       matbeg[ row ] = matbeg[ row - 1 ] + matcnt[ row - 1 ];
 
     if( auto lf = memo_cast< const LinearFunction * >( f ) ) {
-      matcnt[ row ] = lf->get_v_var().size();
       int j = 0;
 
       for( auto el : lf->get_v_var() ) {
         auto * v = memo_cast< ColVariable * >( std::get< 0 >( el ) );
         auto idx_v = index_of_variable( v );
+
+        if( idx_v == Inf< int >() ) {  // not a column: a constant
+         f_out_shift[ & con ] += std::get< 1 >( el ) *
+                                 constraints_weight( v , & con ) *
+                                 v->get_value();
+         f_out_vars.emplace_back( v , v->get_value() );
+         f_out_fun.insert( lf );
+         continue;
+         }
 
         matval[ matbeg[ row ] + j ] =
          std::get< 1 >( el ) * constraints_weight( v , & con );
@@ -1675,115 +1780,23 @@ void MILPSolver::scan_constraint( const FRowConstraint & con , Index & row  )
 
         j++;
       }
+      matcnt[ row ] = j;
     }
-    else if( auto qf = memo_cast< const QuadFunction * >( f ) ) {
-      int nnz = 0;
+    else if( is_quad_function( f ) ) {
+      // the linear part goes in the matrix, the quadratic one in q_part
+      std::vector< int > lind;
+      std::vector< double > lval;
+      read_quad_row( con , lind , lval , q_part[ row ] );
+      matcnt[ row ] = lind.size();
+      for( std::size_t k = 0 ; k < lind.size() ; ++k ) {
+        matval[ matbeg[ row ] + k ] = lval[ k ];
+        matind[ matbeg[ row ] + k ] = lind[ k ];
 
-      /* The quadratic part of the constraint will be represented as an
-       * Eigen::SparseMatrix, as already done in QuadFunction. However, we
-       * need to translate the local indices stored in a specific QuadFunction
-       * into the global one of the model. */
-
-      // Retrieve sparse quadratic matrix
-      auto local_qmatrix = qf->get_matrix();
-      std::map< mat_indices , double > global_qmatrix;
-      //Qmat global_qmatrix;
-      //global_qmatrix.reserve(5);
-
-      // Create map from local indices to global ones
-      std::vector< int > map_local_to_global( qf->get_num_active_var() );
-      int num_var = 0;
-
-      for( auto el : qf->get_v_var() ) {
-        // Fill linear part of the constraint
-        auto * v = memo_cast< ColVariable * >( std::get< 0 >( el ) );
-        auto idx_v = index_of_variable( v );
-        map_local_to_global[ num_var ] = idx_v;
-
-        // If the linear coefficient is nonzero
-        if( std::get< 1 >( el ) != 0 ) {
-          matval[ matbeg[ row ] + nnz ] = std::get< 1 >( el );
-          matind[ matbeg[ row ] + nnz ] = idx_v;
-          nnz++;
-
-          #ifdef MILPSolver_DEBUG
-            // Add the variable index to the safety vector
-            idxs_av.push_back( idx_v );
-          #endif
-        }
-
-        // Note: the quadratic matrix does not contain the diagonal elements.
-        // Thus, if there are nonzeros, we have to insert them.
-        double q_coeff = std::get< 2 >( el );
-        if( q_coeff != 0 ) {
-          global_qmatrix[ { idx_v , idx_v } ] = q_coeff;
-          //Eigen::Triplet< Coefficient > term( idx_v , idx_v , q_coeff );
-          //vv_nd.push_back( term );
-        }
-        ++num_var;
+        #ifdef MILPSolver_DEBUG
+          // Add the variable index to the safety vector
+          idxs_av.push_back( lind[ k ] );
+        #endif
       }
-      matcnt[ row ] = nnz;
-
-      // Now update local quadratic matrix into global one
-      int k_term = 0;
-      for (int k=0; k < local_qmatrix.outerSize(); ++k) {
-        for( Qmat::InnerIterator it( local_qmatrix , k ) ; it ; ++it ) {
-          int glob_idx1 = map_local_to_global[ it.row() ];
-          int glob_idx2 = map_local_to_global[ it.col() ];
-          global_qmatrix[ { glob_idx1 , glob_idx2 } ] = it.value();
-          ++k_term;
-        }
-      }
-
-      //global_qmatrix.setFromTriplets( vv_nd.begin(), vv_nd.end() );
-      //global_qmatrix.makeCompressed();
-
-      q_part[ row ] = global_qmatrix;
-    }
-    else if( auto dqf = memo_cast< const DQuadFunction * >( f ) ) {
-      int nnz = 0;
-
-      /* The quadratic part of the constraint will be represented as an
-       * Eigen::SparseMatrix, as already done in QuadFunction. However, we
-       * need to translate the local indices stored in a specific DQuadFunction
-       * into the global one of the model. */
-
-      // In this case we can simply insert the non-zero diagonal element
-      std::map< mat_indices , double > global_qmatrix;
-      //Qmat global_qmatrix;
-      //std::vector<Eigen::Triplet<Coefficient>> vv_nd;
-
-      for( auto el : dqf->get_v_var() ) {
-        // Fill linear part of the constraint
-        auto * v = memo_cast< ColVariable * >( std::get< 0 >( el ) );
-        auto idx_v = index_of_variable( v );
-
-        // If the linear coefficient is nonzero
-        if( std::get< 1 >( el ) != 0 ) {
-          matval[ matbeg[ row ] + nnz ] = std::get< 1 >( el );
-          matind[ matbeg[ row ] + nnz ] = idx_v;
-          nnz++;
-
-          #ifdef MILPSolver_DEBUG
-            // Add the variable index to the safety vector
-            idxs_av.push_back( idx_v );
-          #endif
-        }
-
-        // Check if the diagonal quadratic coefficient is nonzero
-        double q_coeff = std::get< 2 >( el );
-        if( q_coeff != 0 ) {
-          global_qmatrix[ { idx_v , idx_v } ] = q_coeff;
-          //Eigen::Triplet< Coefficient > term( idx_v , idx_v , q_coeff );
-          //vv_nd.push_back( term );
-        }
-      }
-      matcnt[ row ] = nnz;
-
-      //global_qmatrix.setFromTriplets( vv_nd.begin(), vv_nd.end() );
-      //global_qmatrix.makeCompressed();
-
-      q_part[ row ] = global_qmatrix;
     }
     else
       throw( std::invalid_argument(
@@ -1833,6 +1846,111 @@ bool MILPSolver::write_col_bounds( const ColVariable & var )
  read_column_bounds( var , j );
  f_changed |= kBounds;
  return( true );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+bool MILPSolver::write_obj_coefs( const std::vector< double > & obj )
+{
+ if( ( int( obj.size() ) != numcols ) || ( ! can_write_obj_coefs() ) )
+  return( false );
+ set_linear_objective( obj );
+ f_bounds_only = false;  // the last basis is no longer dual feasible
+ f_obj_written = true;
+ return( true );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+bool MILPSolver::give_back_obj_coefs( const std::vector< double > & obj )
+{
+ if( ! write_obj_coefs( obj ) )
+  return( false );
+ f_obj_written = false;
+ return( true );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+bool MILPSolver::write_own_coefs( const std::vector< int > & rows ,
+				  const std::vector< int > & cols ,
+				  const std::vector< double > & vals )
+{
+ if( ( rows.size() != cols.size() ) || ( rows.size() != vals.size() ) )
+  return( false );
+ for( std::size_t k = 0 ; k < rows.size() ; ++k )
+  if( ( ! is_own_row( rows[ k ] ) ) || ( cols[ k ] < 0 ) ||
+      ( cols[ k ] >= numcols ) )
+   return( false );
+ if( rows.empty() )
+  return( true );
+ set_own_coefs( rows , cols , vals );
+ f_bounds_only = false;  // certify_bounds() does not see them
+ return( true );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+bool MILPSolver::write_own_rhs( const std::vector< int > & rows ,
+				const std::vector< double > & rhs )
+{
+ if( rows.size() != rhs.size() )
+  return( false );
+ for( auto i : rows )
+  if( ! is_own_row( i ) )
+   return( false );
+ if( rows.empty() )
+  return( true );
+ set_own_rhs( rows , rhs );
+ f_bounds_only = false;  // certify_bounds() does not see them
+ return( true );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+bool MILPSolver::write_own_col_bounds( const std::vector< int > & cols ,
+				       const std::vector< double > & lb ,
+				       const std::vector< double > & ub )
+{
+ if( ( cols.size() != lb.size() ) || ( cols.size() != ub.size() ) )
+  return( false );
+ for( auto j : cols )
+  if( ! is_own_col( j ) )
+   return( false );
+ if( cols.empty() )
+  return( true );
+ set_own_col_bounds( cols , lb , ub );
+ f_bounds_only = false;  // certify_bounds() does not see them
+ return( true );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MILPSolver::set_own_coefs( const std::vector< int > & rows ,
+				const std::vector< int > & cols ,
+				const std::vector< double > & vals )
+{
+ throw( std::logic_error( "MILPSolver::set_own_coefs: the back-end cannot "
+			  "write the own rows" ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MILPSolver::set_own_rhs( const std::vector< int > & rows ,
+			      const std::vector< double > & rhs )
+{
+ throw( std::logic_error( "MILPSolver::set_own_rhs: the back-end cannot "
+			  "write the own rows" ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MILPSolver::set_own_col_bounds( const std::vector< int > & cols ,
+				     const std::vector< double > & lb ,
+				     const std::vector< double > & ub )
+{
+ throw( std::logic_error( "MILPSolver::set_own_col_bounds: the back-end "
+			  "cannot write the own columns" ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -1956,6 +2074,74 @@ void MILPSolver::read_row_sides( const FRowConstraint & con , int row )
     rhs[ row ] = lo;
     rngval[ row ] = hi - lo;
     }
+
+ // the terms in Variable that are not columns are constants, which move
+ // both sides (an infinite one stays such)
+ if( ! f_out_shift.empty() )
+  if( const auto it = f_out_shift.find( & con ) ; it != f_out_shift.end() )
+   rhs[ row ] -= it->second;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+bool MILPSolver::is_quad_function( const Function * f )
+{
+ // a QuadFunction is a DQuadFunction too
+ return( f && ( ! memo_cast< const LinearFunction * >( f ) ) &&
+         memo_cast< const DQuadFunction * >( f ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MILPSolver::read_quad_row( const FRowConstraint & con ,
+                                std::vector< int > & lind ,
+                                std::vector< double > & lval ,
+                                std::map< mat_indices , double > & q )
+{
+ lind.clear();
+ lval.clear();
+ q.clear();
+
+ // the linear coefficients that are nonzero and the diagonal of Q, which
+ // QuadFunction keeps apart from the off-diagonal part
+ auto diag = [ & ]( const auto & v_var , std::vector< int > & glob ) {
+  for( const auto & el : v_var ) {
+   const int j = index_of_variable(
+                   memo_cast< const ColVariable * >( std::get< 0 >( el ) ) );
+   if( j == Inf< int >() )
+    refuse( "MILPSolver::read_quad_row: a quadratic row in a Variable that "
+            "is not a column of the problem is not supported" );
+   glob.push_back( j );
+   if( std::get< 1 >( el ) != 0 ) {
+    lind.push_back( j );
+    lval.push_back( std::get< 1 >( el ) );
+    }
+   if( std::get< 2 >( el ) != 0 )
+    q[ { j , j } ] = std::get< 2 >( el );
+   }
+  };
+
+ // a QuadFunction is a DQuadFunction too, with the off-diagonal part
+ std::vector< int > glob;
+ auto qf = memo_cast< const QuadFunction * >( con.get_function() );
+ if( ! qf ) {
+  auto dqf = memo_cast< const DQuadFunction * >( con.get_function() );
+  if( ! dqf )
+   throw( std::invalid_argument( "MILPSolver::read_quad_row: the Function "
+                                 "is neither DQuadFunction nor "
+                                 "QuadFunction" ) );
+  diag( dqf->get_v_var() , glob );
+  return;
+  }
+
+ glob.reserve( qf->get_num_active_var() );
+ diag( qf->get_v_var() , glob );
+
+ // the off-diagonal part, from the local indices to those of the problem
+ const auto & local = qf->get_matrix();
+ for( int k = 0 ; k < local.outerSize() ; ++k )
+  for( Qmat::InnerIterator it( local , k ) ; it ; ++it )
+   q[ { glob[ it.row() ] , glob[ it.col() ] } ] = it.value();
  }
 
 /*--------------------------------------------------------------------------*/
@@ -1996,6 +2182,55 @@ void MILPSolver::scan_dynamic_variable_bound( const ColVariable & var )
 
  dvar_to_bound.push_back( nullptr );
  set_column_bounds( dvar_to_bound.back() , var , active_bounds );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MILPSolver::scan_reserved_cols( Index & col )
+{
+ // inert columns [see reserved_slots() and own_slots()], with no entry of
+ // the matrix
+ for( int k = 0 ; k < f_rsv_cols + f_own_cols ; ++k ) {
+  idx_to_dvar.push_back( nullptr );
+  dvar_to_bound.push_back( nullptr );
+  lb[ col ] = ub[ col ] = 0;
+  objective[ col ] = q_objective[ col ] = 0;
+  xctype[ col ] = 'C';
+  if( numquadrows == 0 ) {
+   matcnt[ col ] = 0;
+   matbeg[ col ] = ( col == 0 ) ? 0 : matbeg[ col - 1 ] + matcnt[ col - 1 ];
+   }
+  if( use_custom_names ) {
+   const std::string name = k < f_rsv_cols ?
+    "rsv_" + std::to_string( k ) : "own_" + std::to_string( k - f_rsv_cols );
+   colname[ col ] = strcpy( new char[ name.length() + 1 ] , name.c_str() );
+   }
+  ++col;
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MILPSolver::scan_reserved_rows( Index & row )
+{
+ // rows always satisfied [see reserved_slots() and own_slots()], with no
+ // entry
+ for( int k = 0 ; k < f_rsv_rows + f_own_rows ; ++k ) {
+  idx_to_dcon.push_back( nullptr );
+  sense[ row ] = 'L';
+  rhs[ row ] = Inf< double >();
+  rngval[ row ] = 0;
+  if( numquadrows != 0 ) {
+   matcnt[ row ] = 0;
+   matbeg[ row ] = ( row == 0 ) ? 0 : matbeg[ row - 1 ] + matcnt[ row - 1 ];
+   }
+  if( use_custom_names ) {
+   const std::string name = k < f_rsv_rows ?
+    "rsv_" + std::to_string( k ) : "own_" + std::to_string( k - f_rsv_rows );
+   rowname[ row ] = strcpy( new char[ name.length() + 1 ] , name.c_str() );
+   }
+  ++row;
+  }
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2046,22 +2281,82 @@ double MILPSolver::objective_weight( const Function * f ) const
 
 /*--------------------------------------------------------------------------*/
 
+std::array< double , 2 > MILPSolver::objective_coefficients(
+					      const ColVariable & var ) const
+{
+ std::array< double , 2 > c = { 0 , 0 };
+ for( auto * i : var.active_stuff() ) {
+  auto obj = memo_cast< const FRealObjective * >( i );
+  if( ( ! obj ) ||
+      ( ! BFS_set.count( const_cast< Block * >( obj->get_Block() ) ) ) ||
+      is_objective_excluded( obj->get_Block() ) )
+   continue;
+  auto f = obj->get_function();
+  const double w = objective_weight( f );
+  if( auto lf = memo_cast< const LinearFunction * >( f ) ) {
+   const auto k = lf->is_active( & var );
+   if( k < lf->get_num_active_var() )
+    c[ 0 ] += w * lf->get_coefficient( k );
+   }
+  else
+   if( auto qf = memo_cast< const DQuadFunction * >( f ) ) {
+    const auto k = qf->is_active( & var );
+    if( k < qf->get_num_active_var() ) {
+     c[ 0 ] += w * qf->get_linear_coefficient( k );
+     c[ 1 ] += w * qf->get_quadratic_coefficient( k );
+     }
+    }
+  }
+ return( c );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+std::array< double , 2 > MILPSolver::removal_deltas(
+			      const FunctionModVars * mod , Block::Index k ) const
+{
+ constexpr double NaN = std::numeric_limits< double >::quiet_NaN();
+ std::array< double , 2 > d = { NaN , NaN };
+ const double w = objective_weight( mod->function() );
+ const bool quad = memo_cast< const DQuadFunction * >( mod->function() );
+ if( auto r = memo_cast< const C05FunctionModVarsRngd * >( mod ) ) {
+  if( r->has_linear_delta() )
+   d[ 0 ] = w * r->linear_delta()[ k ];
+  if( auto qr = memo_cast< const DQuadFunctionModVarsRngd * >( mod ) )
+   d[ 1 ] = w * qr->quadratic_delta()[ k ];
+  }
+ else
+  if( auto b = memo_cast< const C05FunctionModVarsSbst * >( mod ) ) {
+   if( b->has_linear_delta() )
+    d[ 0 ] = w * b->linear_delta()[ k ];
+   if( auto qb = memo_cast< const DQuadFunctionModVarsSbst * >( mod ) )
+    d[ 1 ] = w * qb->quadratic_delta()[ k ];
+   }
+ if( ! quad )
+  d[ 1 ] = 0;  // a linear Function has no quadratic coefficient
+ return( d );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 void MILPSolver::refresh_weights( void )
 {
  // the weight of the Objective of each Block of v_BFS, the product along
  // the path from f_Block, whose own weight is excluded: the father of a
- // Block comes before it in v_BFS
+ // Block is the one among whose sub-Block it is, which comes before it in
+ // v_BFS, and not its get_f_Block(), which a Solver may have changed
+ // meanwhile (say, BendersBFunction, which makes itself the father of its
+ // subproblem)
  f_obj_weight.clear();
  std::unordered_map< const Block * , double > w;
+ if( ! v_BFS.empty() )
+  w[ v_BFS.front() ] = 1;  // f_Block
  for( auto b : v_BFS ) {
-  double wb = 1;
-  if( b != f_Block ) {
-   auto it = w.find( b->get_f_Block() );
-   wb = ( it == w.end() ? 1 : it->second ) * b->get_objective_weight();
-   }
-  w[ b ] = wb;
+  const double wb = w[ b ];
   if( wb != 1 )
    f_obj_weight[ b ] = wb;
+  for( auto son : b->get_nested_Blocks() )
+   w[ son ] = wb * son->get_objective_weight();
   }
 
  // the constraints weight of the Block of this Solver concerns the
@@ -2081,12 +2376,25 @@ void MILPSolver::weight_modification( const BlockWeightMod * mod )
  const Block * changed = mod->get_Block();
  refresh_weights();
 
- // whether b is the Block whose weights have changed or is below it
- auto below = [ changed ]( const Block * b ) {
-  for( ; b ; b = b->get_f_Block() )
-   if( b == changed )
-    return( true );
-  return( false );
+ // the terms in Variable that are not columns are constants in the
+ // Objective and in the sides, with the weights of when they were loaded
+ if( ! f_out_vars.empty() ) {
+  f_reset = true;
+  return;
+  }
+
+ // whether b is the Block whose weights have changed or is below it, along
+ // the sub-Block as for the weights [see refresh_weights()]
+ std::set< const Block * > under = { changed };
+ for( std::vector< const Block * > open = { changed } ; ! open.empty() ; ) {
+  const auto b = open.back();
+  open.pop_back();
+  for( auto son : b->get_nested_Blocks() )
+   if( under.insert( son ).second )
+    open.push_back( son );
+  }
+ auto below = [ & under ]( const Block * b ) {
+  return( under.count( b ) > 0 );
   };
 
  /* The weight of the Objective: the linear part of the Objective of the
@@ -2107,11 +2415,14 @@ void MILPSolver::weight_modification( const BlockWeightMod * mod )
    const bool in = below( qb );
    for( const auto & el : f->get_v_var() ) {
     const auto k = index_of_variable( std::get< 0 >( el ) );
+    if( k == Inf< int >() )
+     return( false );
     obj[ k ] += w * std::get< 1 >( el );
     qobj[ k ] += w * std::get< 2 >( el );
     if( in && ( std::get< 2 >( el ) != 0 ) )
      qchanged[ k ] = true;
     }
+   return( true );
    };
   for( auto qb : v_BFS ) {
    if( is_objective_excluded( qb ) )
@@ -2124,8 +2435,14 @@ void MILPSolver::weight_modification( const BlockWeightMod * mod )
    cst += w * o->get_constant_term();
    auto f = o->get_function();
    if( auto lf = memo_cast< const LinearFunction * >( f ) ) {
-    for( const auto & el : lf->get_v_var() )
-     obj[ index_of_variable( el.first ) ] += w * el.second;
+    for( const auto & el : lf->get_v_var() ) {
+     const auto k = index_of_variable( el.first );
+     if( k == Inf< int >() ) {  // not a column [see f_out_vars]
+      f_reset = true;
+      return;
+      }
+     obj[ k ] += w * el.second;
+     }
     continue;
     }
    if( auto qf = memo_cast< const QuadFunction * >( f ) ) {
@@ -2137,11 +2454,17 @@ void MILPSolver::weight_modification( const BlockWeightMod * mod )
       return;
       }
      }
-    quadratic( qb , qf , w );
+    if( ! quadratic( qb , qf , w ) ) {
+     f_reset = true;
+     return;
+     }
     continue;
     }
    if( auto df = memo_cast< const DQuadFunction * >( f ) ) {
-    quadratic( qb , df , w );
+    if( ! quadratic( qb , df , w ) ) {
+     f_reset = true;
+     return;
+     }
     continue;
     }
    f_reset = true;
@@ -2524,26 +2847,36 @@ void MILPSolver::scan_objective( const FRealObjective * obj , double w )
  // if the ColVariable appears only once this is equivalent to the fact that
  // the final coefficients are the ones found there)
 
- if( auto * lf = memo_cast< const LinearFunction * >(
-						 obj->get_function() ) ) {
+ // the term a x + q x^2 of a Variable, which is a constant at its value if
+ // the Variable is not a column of the problem
+ const Function * f = obj->get_function();
+ auto term = [ & ]( const ColVariable * v , double a , double q ) {
+  if( const int k = index_of_variable( v ) ; k < Inf< int >() ) {
+   objective[ k ] += w * a;
+   q_objective[ k ] += w * q;
+   return;
+   }
+  const double x = v->get_value();
+  constant_value += w * ( a + q * x ) * x;
+  f_out_vars.emplace_back( v , x );
+  f_out_fun.insert( f );
+  };
+
+ if( auto * lf = memo_cast< const LinearFunction * >( f ) ) {
   /* Linear objective function */
   for( auto el : lf->get_v_var() )
-   objective[ index_of_variable( el.first ) ] += w * el.second;
+   term( el.first , el.second , 0 );
 
   return;
   }
 
- if( auto * qf = memo_cast< const QuadFunction * >(
-						 obj->get_function() ) ) {
+ if( auto * qf = memo_cast< const QuadFunction * >( f ) ) {
   /* Non separable Quadratic objective function */
 
   // Firstly, fill the linear and diagonal part of the
   // quadratic function.
-  for( auto el : qf->get_v_var() ) {
-   auto k = index_of_variable( std::get< 0 >( el ) );
-   objective[ k ] += w * std::get< 1 >( el );
-   q_objective[ k ] += w * std::get< 2 >( el );
-   }
+  for( auto el : qf->get_v_var() )
+   term( std::get< 0 >( el ) , std::get< 1 >( el ) , std::get< 2 >( el ) );
 
   // Now get sparse matrix related to the off diagonal terms
   v_off_diag_term nd_terms; // vector of tuples in the form (Idx,Idx,value)
@@ -2565,6 +2898,10 @@ void MILPSolver::scan_objective( const FRealObjective * obj , double w )
 
    int global_idx1 = index_of_variable( memo_cast< ColVariable * >( v1 ) );
    int global_idx2 = index_of_variable( memo_cast< ColVariable * >( v2 ) );
+   if( ( global_idx1 == Inf< int >() ) || ( global_idx2 == Inf< int >() ) )
+    refuse( "MILPSolver::scan_objective: an off-diagonal quadratic term of "
+            "the Objective in a Variable that is not a column of the "
+            "problem is not supported" );
 
    ndq_rowind[ i ] = global_idx1;
    ndq_colind[ i ] = global_idx2;
@@ -2574,14 +2911,10 @@ void MILPSolver::scan_objective( const FRealObjective * obj , double w )
   return;
   }
 
- if( auto * qf = memo_cast< const DQuadFunction * >(
-						 obj->get_function() ) ) {
+ if( auto * qf = memo_cast< const DQuadFunction * >( f ) ) {
   /* Separable Quadratic objective function */
-  for( auto el : qf->get_v_var() ) {
-   auto k = index_of_variable( std::get< 0 >( el ) );
-   objective[ k ] += w * std::get< 1 >( el );
-   q_objective[ k ] += w * std::get< 2 >( el );
-   }
+  for( auto el : qf->get_v_var() )
+   term( std::get< 0 >( el ) , std::get< 1 >( el ) , std::get< 2 >( el ) );
 
   return;
   }
@@ -2625,6 +2958,13 @@ void MILPSolver::progress( double incumbent , double bound , long nodes )
 void MILPSolver::get_col_solution( std::vector< double > & x )
 {
  PhaseTimer timer( *this , ePhaseSolution );
+ // the solution goes through the Variable of the Block, which is therefore
+ // locked with the identity of the Solver unless it owns it already, and
+ // given back also if writing it throws
+ BlockLock lck( f_Block , f_id );
+ if( ! lck )
+  throw( std::runtime_error( "MILPSolver::get_col_solution: unable to lock "
+                             "the Block" ) );
  get_var_solution( nullptr );
  x.resize( numcols );
  for( int i = 0 ; i < numcols ; ++i ) {
@@ -2635,9 +2975,52 @@ void MILPSolver::get_col_solution( std::vector< double > & x )
 
 /*--------------------------------------------------------------------------*/
 
+double MILPSolver::set_objective_limit_of( OFValue v )
+{
+ const double none = std::numeric_limits< double >::quiet_NaN();
+
+ if( ( ( objsense != 1 ) && ( objsense != -1 ) ) || ( ! std::isfinite( v ) ) )
+  return( none );
+
+ // made weaker by the accuracy of the Solver
+ const double slack = objective_slack( v );
+ const double limit = ( objsense == 1 ) ? v + slack : v - slack;
+ return( set_objective_limit( limit ) ? limit : none );
+
+ }  // end( MILPSolver::set_objective_limit_of )
+
+/*--------------------------------------------------------------------------*/
+
+double MILPSolver::objective_slack( double v ) const
+{
+ const double scale = std::max( 1.0 , std::abs( v ) );
+ double slack = 1e-6 * scale;
+ if( const double rel = get_dbl_par( dblRelAcc ) ;
+     std::isfinite( rel ) && ( rel > 0 ) )
+  slack = std::max( slack , rel * scale );
+ if( const double abs = get_dbl_par( dblAbsAcc ) ;
+     std::isfinite( abs ) && ( abs > 0 ) )
+  slack = std::max( slack , abs );
+ return( slack );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 int MILPSolver::compute( bool changedvars )
 {
- lock();  // lock the Solver mutex
+ // lock the Solver mutex, which is given back however this method is left,
+ // also by an exception of the back-end, after the lock of the Block
+ std::unique_lock< Solver > self( *this );
+
+ // dblMaxTime counts from here, or from the first of the calls that a
+ // derived class makes one compute() of [see time_left()]
+ if( ! f_keep_start )
+  f_compute_start = std::chrono::steady_clock::now();
+
+ // the estimate of the optimal value serves this call only, whatever way
+ // out it takes [see set_value_estimate()]
+ const OFValue est_end = std::exchange( f_est_end ,
+		       std::numeric_limits< OFValue >::quiet_NaN() );
  PhaseTimer timer( *this , ePhaseCompute );
  PhaseTimer no_sol( *this , ePhaseSolution , false );  // in ePhaseCompute
  const auto times = f_phase_time;  // for the log at the end
@@ -2651,41 +3034,50 @@ int MILPSolver::compute( bool changedvars )
  // we need write access to the Block (the cut callback can write the LP
  // solution into the Variable; the explicit loop does the same via
  // get_var_solution()), so a full lock() is acquired, and so it is when
- // the solution is checked [see dblKKTTol], which writes it in the Block.
- // Otherwise the Block is only read_lock()-ed for the duration of
- // process_modifications
+ // the solution is checked [see dblKKTTol and may_check_solution()], which
+ // writes it in the Block. Otherwise the Block is only read_lock()-ed for
+ // the duration of process_modifications
  const bool may_separate = ( CutSepPar > 0 ) || ( relax_int_vars == 2 ) ||
-                           ( kkt_tol > 0 ) || safe_bound;
+                           ( kkt_tol > 0 ) || safe_bound ||
+                           may_check_solution();
 
  // a Block that cannot be locked is reported by the return value, as
- // Solver::compute() prescribes, and leaves no solution behind
- bool owned = f_Block->is_owned_by( f_id );
- if( ( ! owned ) &&
-     ( ! ( may_separate ? f_Block->lock( f_id ) : f_Block->read_lock() ) ) ) {
+ // Solver::compute() prescribes, and leaves no solution behind; a Block
+ // that is locked is given back however this method is left, also by an
+ // exception of the back-end
+ BlockLock lck( f_Block , f_id , ! may_separate );
+ if( ! lck ) {
   sol_status = kBlockLocked;
-  unlock();
   return( kBlockLocked );
   }
 
  // a problem refused before [see refuse()] is loaded again, rather than
  // solving what had been loaded of it: a parameter (say, intRelaxIntVars)
- // may have changed since, and if not it is refused again; if the load, or
- // a Modification, throws, the locks are given back before the exception
+ // may have changed since, and if not it is refused again; the load reads
+ // the Block as it is, so the Modification issued so far are ignored, as
+ // after any other load of process_modifications(); if the load, or a
+ // Modification, throws, the locks are given back before the exception
  // leaves
+ // (while the costs in the solver are not those of the Block the queue
+ // waits for them to come back [see write_obj_coefs()])
  try {
   PhaseTimer model( *this , ePhaseModel );
-  if( load_refused )
-   load_problem();
-  MILPSolver::process_modifications();
+  if( ! f_obj_written ) {
+   if( load_refused ) {
+    f_reset = false;
+    load_problem();
+    mod_clear();
+    }
+   MILPSolver::process_modifications();
+
+   // a Variable that is not a column is a constant at its value, which
+   // changedvars says may have changed [see outside_changed()]
+   if( changedvars && outside_changed() )
+    load_problem();
+   }
   }
  catch( ... ) {
-  if( ! owned ) {
-   if( may_separate )
-    f_Block->unlock( f_id );
-   else
-    f_Block->read_unlock();
-   }
-  unlock();
+  lck.unlock();
   throw;
   }
 
@@ -2693,8 +3085,8 @@ int MILPSolver::compute( bool changedvars )
  if( ! cut_pool_enforced() )
   flush_cut_pool();
 
- if( ( ! owned ) && ( ! may_separate ) )
-  f_Block->read_unlock();  // no separation: release the read lock early
+ if( ! may_separate )
+  lck.unlock();  // no separation: release the read lock early
 
  // optional logging: gated by both a non-null log stream and the
  // SMS++-semantic intLogVerb >= 2 (captured at set_par() time as
@@ -2711,6 +3103,24 @@ int MILPSolver::compute( bool changedvars )
   f_progress_start = std::chrono::steady_clock::now();
   }
 
+ // a back-end that cannot get from the system the threads it asks for
+ // (std::system_error, as std::thread throws when pthread_create() fails
+ // with EAGAIN, the process or its user being at its limit of threads or of
+ // address space) has not solved the model: that is kError, as any other
+ // failure of the back-end, and not an exception that would leave this
+ // Solver and the Block locked
+ const auto guts = [ this ]() -> int {
+  try {
+   return( guts_of_compute() );
+   }
+  catch( const std::system_error & e ) {
+   std::cerr << "MILPSolver::compute: warning: the back-end failed with \""
+	     << e.what() << "\" [" << e.code() << "], the model was not "
+	     << "solved" << std::endl;
+   return( sol_status = kError );
+   }
+  };
+
  // a row with its lhs above its rhs needs no back-end to be infeasible
  // [see track_inverted_row()]; otherwise, the optimal basis of the last
  // solve answers first, if only bounds have changed since [see
@@ -2724,7 +3134,34 @@ int MILPSolver::compute( bool changedvars )
       ( f_cert_run < certify_basis ) )
    sts = timed( ePhaseGuts , [ this ] { return( certify_bounds() ); } );
   if( sts == kUnEval ) {
-   sts = timed( ePhaseGuts , [ this ] { return( guts_of_compute() ); } );
+   // the end of the estimate that the optimum is not worse than, made
+   // weaker by the accuracy, limits the solutions of a MIP; if none is found
+   // within it, the estimate was wrong, and the problem is solved again
+   // without it [see compute() in MILPSolver.h]
+   // (a back-end may also end kOK with a solution worse than the limit,
+   // which is then no answer either, and the presolve of a back-end may
+   // find that the limit leaves no solution and say "infeasible or
+   // unbounded", which is kUnbounded: the limit cuts no ray, hence a
+   // problem that is unbounded is so also without it)
+   const double limit = ( ( int_vars > 0 ) && ( relax_int_vars != 2 ) ) ?
+    set_objective_limit_of( est_end ) :
+    std::numeric_limits< double >::quiet_NaN();
+   sts = timed( ePhaseGuts , guts );
+   if( ! std::isnan( limit ) ) {
+    reset_objective_limit();
+    ++f_num_est_limits;
+    const auto worse = [ this , limit ]( double v ) {
+     return( ( objsense == 1 ) ? ( v > limit ) : ( v < limit ) );
+     };
+    if( ( ! f_cutoff_stop ) &&
+        ( ( sts == kInfeasible ) || ( sts == kCutOff ) ||
+          ( sts == kUnbounded ) ||
+          ( ( sts == kOK ) && ( ( ! has_var_solution() ) ||
+                                worse( get_var_value() ) ) ) ) ) {
+     ++f_num_est_retries;
+     sts = timed( ePhaseGuts , guts );
+     }
+    }
    ++f_num_solved;
    f_cert_run = 0;
    }
@@ -2740,7 +3177,8 @@ int MILPSolver::compute( bool changedvars )
   sol_status = sts = kCutOff;
 
  // intRelaxIntVars == 2: explicit LP cut separation loop - - - - - - - - - -
- if( relax_int_vars == 2 ) {
+ // (not with costs that are not those of the Block [see write_obj_coefs()])
+ if( ( relax_int_vars == 2 ) && ( ! f_obj_written ) ) {
   if( log_verb >= 2 )
    *f_log << "MILPSolver::compute: starting LP cut separation loop "
 	  << "(intRelaxIntVars == 2, max " << max_cut_passes << " passes)"
@@ -2760,10 +3198,13 @@ int MILPSolver::compute( bool changedvars )
    get_var_solution( nullptr );
 
    // call the Block's separator; new dynamic Constraint reach this Solver
-   // as BlockModAdd< FRowConstraint > queued in v_mod
-   auto nM = v_mod.size();
+   // as BlockModAdd< FRowConstraint > queued in v_mod, those after the
+   // mark taken before [see Solver::mods_after()], read in one step under
+   // the active lock of the queue, since add_Modification() may come from
+   // any thread, an NBModification among them included
+   const auto mark = mod_back();
    f_Block->generate_dynamic_constraints();
-   auto new_mods = v_mod.size() - nM;
+   const auto new_mods = mods_after( mark ).size();
 
    if( log_verb >= 2 ) {
     f_log->precision( 10 );
@@ -2781,7 +3222,7 @@ int MILPSolver::compute( bool changedvars )
    timed( ePhaseModel , [ this ] { MILPSolver::process_modifications(); } );
 
    // re-solve with the augmented model
-   sts = timed( ePhaseGuts , [ this ] { return( guts_of_compute() ); } );
+   sts = timed( ePhaseGuts , guts );
    }
 
   if( log_verb >= 2 ) {
@@ -2798,8 +3239,15 @@ int MILPSolver::compute( bool changedvars )
  kkt_residuals.fill( std::numeric_limits< double >::quiet_NaN() );
  f_safe_bound = std::numeric_limits< double >::quiet_NaN();
  const double ktol = std::max( kkt_tol , check_tol );
- const double kres = ( ( ( ktol > 0 ) || safe_bound ) && ( sts == kOK ) ) ?
-                     check_kkt() : 0;
+ double kres = 0;
+ if( ( ( ktol > 0 ) || safe_bound ) && ( sts == kOK ) ) {
+  // the check writes the solution in the Block, which is lock()-ed still
+  // unless a Modification of this call has made the model one that
+  // may_check_solution() did not foresee: it is lock()-ed now, and a
+  // solution that cannot be checked is not trusted
+  BlockLock chk( f_Block , f_id );
+  kres = chk ? check_kkt() : std::numeric_limits< double >::infinity();
+  }
  if( ( ktol > 0 ) && ( kres > ktol ) ) {
   if( f_log && ( log_verbosity >= 1 ) ) {
    static const char * what[] = { "primal residual" , "dual residual" ,
@@ -2830,11 +3278,9 @@ int MILPSolver::compute( bool changedvars )
   f_log->precision( savprec );
   }
 
- if( ( ! owned ) && may_separate )
-  f_Block->unlock( f_id );       // release the write lock at the end
+ lck.unlock();  // release the write lock at the end
 
- unlock();  // unlock the Solver mutex
- return( sts );
+ return( sts );  // and the Solver mutex goes with self
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2854,7 +3300,8 @@ void MILPSolver::process_modifications( void )
   while( auto mod = pop() ) {
    if( ! bounds_only( mod.get() ) )
     f_bounds_only = false;
-   if( ! modification_in_place( mod.get() ) ) {
+   if( outside_terms_change( mod.get() ) ||
+       ( ! modification_in_place( mod.get() ) ) ) {
     f_reset = false;
     load_problem();
     mod_clear();
@@ -2879,15 +3326,36 @@ void MILPSolver::process_modifications( void )
    auto pmod = mod.get();   // down to regular Modification *
    if( f_bounds_only && ( ! bounds_only( pmod ) ) )
     f_bounds_only = false;  // the last basis is no longer dual feasible
+
+   // a search kept by the back-end only survives the Objective and
+   // restrictions [see keeps_search()]: anything else of this Solver
+   // reloads everything, the batches collected so far included
+   if( keeps_search() && ( ! restricts_only( pmod ) ) &&
+       ( ! is_excluded( const_cast< Block * >( pmod->get_Block() ) ) ) ) {
+    f_bfmods.clear();
+    f_bbmods.clear();
+    f_brmods.clear();
+    f_bvmods.clear();
+    f_brows.clear();
+    f_held.clear();
+    f_reset = false;
+    load_problem();
+    mod_clear();
+    break;
+    }
+
    if( auto wmod = memo_cast< const BlockWeightMod * >( pmod ) ) {
     if( ! is_excluded( const_cast< Block * >( wmod->get_Block() ) ) )
      weights.push_back( mod );
     continue;
     }
 
-   // an NBModification, which changes the whole problem: reload everything,
-   // the batches collected so far included
-   if( memo_cast< const NBModification * >( pmod ) ) {
+   // an NBModification, which changes the whole problem, or a change of
+   // the terms in Variable that are not columns [see
+   // outside_terms_change()]: reload everything, the batches collected so
+   // far included
+   if( memo_cast< const NBModification * >( pmod ) ||
+       outside_terms_change( pmod ) ) {
     f_bfmods.clear();
     f_bbmods.clear();
     f_brmods.clear();
@@ -3238,6 +3706,132 @@ char MILPSolver::slack_row( double rho , double alpha , double sl ,
 
 /*--------------------------------------------------------------------------*/
 
+bool MILPSolver::restricts_only( const Modification * mod )
+{
+ if( auto gm = memo_cast< const GroupModification * >( mod ) ) {
+  for( const auto & submod : gm->sub_Modifications() )
+   if( ! restricts_only( submod.get() ) )
+    return( false );
+  return( true );
+  }
+
+ // what it says it changes of the model: anything of the Objective, and
+ // of the rest what can only shrink the region and keeps the columns, the
+ // coefficients and the integrality as they are; a physical Modification
+ // is not read by this Solver, its abstract ones are
+ const auto c = mod->changes();
+ if( ( c & Modification::eModPhys ) || ( ! ( c & Modification::eModAbst ) ) )
+  return( true );
+ return( ( ! Modification::may_grow_region( c ) ) &&
+         ( ! Modification::changes_integrality( c ) ) &&
+         ( ! ( c & ( Modification::eModVarSet |
+                     Modification::eModCnsCoef ) ) ) );
+
+ }  // end( MILPSolver::restricts_only )
+
+/*--------------------------------------------------------------------------*/
+
+bool MILPSolver::outside_terms_change( const Modification * mod ) const
+{
+ if( auto gm = memo_cast< const GroupModification * >( mod ) ) {
+  for( const auto & submod : gm->sub_Modifications() )
+   if( outside_terms_change( submod.get() ) )
+    return( true );
+  return( false );
+  }
+
+ // whether a Variable is not, and is not to be, a column, i.e., its Block
+ // is not one of the problem; the last Block found to be one is remembered,
+ // the Variable of a row being mostly of a few Block
+ Block * last = nullptr;
+ auto outside = [ this , & last ]( const Variable * v ) {
+  auto b = v->get_Block();
+  if( b == last )
+   return( false );
+  if( ! is_mine( b ) )
+   return( true );
+  last = b;
+  return( false );
+  };
+
+ auto has_outside = [ & outside ]( const Function * f ) {
+  if( f )
+   for( Index k = 0 ; k < f->get_num_active_var() ; ++k )
+    if( outside( f->get_active_var( k ) ) )
+     return( true );
+  return( false );
+  };
+
+ // a change of the sides of such a row
+ if( auto cm = memo_cast< const ConstraintMod * >( mod ) ) {
+  auto row = memo_cast< const FRowConstraint * >( cm->constraint() );
+  return( row && f_out_fun.count( row->get_function() ) );
+  }
+
+ // a change of the Function of such a row or Objective
+ if( auto fm = memo_cast< const FunctionMod * >( mod ) )
+  return( f_out_fun.count( fm->function() ) > 0 );
+
+ // a change of the Variable of such a row or Objective, or such a
+ // Variable added to a row or to the Objective of the problem
+ if( auto fvm = memo_cast< const FunctionModVars * >( mod ) ) {
+  auto f = fvm->function();
+  if( f_out_fun.count( f ) )
+   return( true );
+  if( ! fvm->added() )
+   return( false );
+  auto obs = f->get_Observer();
+  if( auto row = memo_cast< const FRowConstraint * >( obs ) ) {
+   if( ! is_mine( row->get_Block() ) )
+    return( false );
+   }
+  else {
+   auto obj = memo_cast< const FRealObjective * >( obs );
+   if( ( ! obj ) || ( ! is_mine( obj->get_Block() ) ) ||
+       is_objective_excluded( obj->get_Block() ) )
+    return( false );
+   }
+  for( auto v : fvm->vars() )
+   if( outside( v ) )
+    return( true );
+  return( false );
+  }
+
+ // rows having such Variable added, or removed
+ if( auto tmod = memo_cast< const BlockModAdd< FRowConstraint > * >( mod ) ) {
+  if( ! is_mine( tmod->get_Block() ) )
+   return( false );
+  for( auto row : tmod->added() )
+   if( has_outside( row->get_function() ) )
+    return( true );
+  return( false );
+  }
+
+ if( auto tmod = memo_cast< const BlockModRmv< FRowConstraint > * >( mod ) ) {
+  if( f_out_fun.empty() )
+   return( false );
+  for( const auto & row : tmod->removed() )
+   if( f_out_fun.count( row.get_function() ) )
+    return( true );
+  return( false );
+  }
+
+ return( false );
+
+ }  // end( MILPSolver::outside_terms_change )
+
+/*--------------------------------------------------------------------------*/
+
+bool MILPSolver::outside_changed( void ) const
+{
+ for( const auto & [ v , x ] : f_out_vars )
+  if( v->get_value() != x )
+   return( true );
+ return( false );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 bool MILPSolver::modification_in_place( const Modification * mod )
 {
  if( memo_cast< const NBModification * >( mod ) )
@@ -3276,7 +3870,11 @@ bool MILPSolver::modification_in_place( const Modification * mod )
  auto bm = memo_cast< const OneVarConstraintMod * >( mod );
  auto row = cm ? memo_cast< const FRowConstraint * >( cm->constraint() )
                : nullptr;
- if( cm && ( ! bm ) && ( ! row ) &&
+ // a OneVarConstraint relaxed or enforced, which changes the bounds of its
+ // column [see relaxed_bound_modification()]
+ auto box = ( cm && ( ! bm ) ) ?
+  memo_cast< const OneVarConstraint * >( cm->constraint() ) : nullptr;
+ if( cm && ( ! bm ) && ( ! row ) && ( ! box ) &&
      ( ! memo_cast< const ConeConstraint * >( cm->constraint() ) ) )
   return( true );
 
@@ -3342,6 +3940,9 @@ bool MILPSolver::modification_in_place( const Modification * mod )
  if( bm )
   return( bounds( static_cast< const OneVarConstraint * >(
 				   bm->constraint() )->get_active_var( 0 ) ) );
+
+ if( box )
+  return( bounds( box->get_active_var( 0 ) ) );
 
  // the sides of a linear row
  if( row ) {
@@ -3473,6 +4074,12 @@ void MILPSolver::guts_of_process_modifications( const p_Mod mod )
   bound_modification( bm );
   return;
   }
+
+ if( auto cm = memo_cast< const ConstraintMod * >( mod ) )
+  if( auto box = memo_cast< OneVarConstraint * >( cm->constraint() ) ) {
+   relaxed_bound_modification( box );
+   return;
+   }
 
  // whether the row has its lhs above its rhs is followed here, for the
  // back-ends that read the change on their own as well
@@ -3791,12 +4398,13 @@ bool MILPSolver::batch_leaf( const Modification * mod )
 bool MILPSolver::batch_rows( const Modification * mod )
 {
  auto tmod = memo_cast< const BlockModAdd< FRowConstraint > * >( mod );
- if( ( ! tmod ) || numquadrows )  // quadratic rows: the problem is reloaded
+ if( ! tmod )
   return( false );
 
+ // a row that is not linear goes on its own [see dynamic_modification()]
  for( auto * i : tmod->added() )
   if( ! memo_cast< const LinearFunction * >( i->get_function() ) )
-   return( false );  // nor is it with a row that is not linear
+   return( false );
 
  flush_batch();
  for( auto * i : tmod->added() )
@@ -3901,30 +4509,27 @@ void MILPSolver::separate_in_callback( Configuration * cfg ,
                           std::vector< const FRowConstraint * > & rows )
 {
  // the Block is lock()-ed, hence all the Modification after the current
- // last one are those that it issues in generate_dynamic_constraints()
- auto nM = v_mod.size();
- auto it = v_mod.end();
- if( nM )
-  it = prev( it );
+ // last one are those that it issues in generate_dynamic_constraints();
+ // they are those after the mark taken before [see Solver::mods_after()],
+ // read in one step under the active lock of the queue, since
+ // add_Modification() may come from any thread, an NBModification that
+ // clears the queue included, and not while the Modification are issued,
+ // which take the lock themselves
+ const auto mark = mod_back();
 
  f_Block->generate_dynamic_constraints( cfg );
 
- if( v_mod.size() > nM ) {
-  if( ! nM )
-   it = v_mod.begin();
-  else
-   ++it;
+ const auto issued = mods_after( mark );
 
-  for( ; it != v_mod.end() ; ++it )
-   for_each_row_addition( it->get() ,
-    [ this , & rows ]( const BlockModAdd< FRowConstraint > * tmod ) {
-     // the rows of an excluded sub-Block are not rows of this model
-     if( is_excluded( const_cast< Block * >( tmod->get_Block() ) ) )
-      return;
-     for( auto con : tmod->added() )
-      rows.push_back( con );
-     } );
-  }
+ for( const auto & mod : issued )
+  for_each_row_addition( mod.get() ,
+   [ this , & rows ]( const BlockModAdd< FRowConstraint > * tmod ) {
+    // the rows of an excluded sub-Block are not rows of this model
+    if( is_excluded( const_cast< Block * >( tmod->get_Block() ) ) )
+     return;
+    for( auto con : tmod->added() )
+     rows.push_back( con );
+    } );
 
  // the set of Variable a row is written on, as an index
  auto support = [ this ]( const FRowConstraint * con ) -> Index {
@@ -4158,6 +4763,17 @@ void MILPSolver::const_modification( const ConstraintMod * mod )
 
 /*--------------------------------------------------------------------------*/
 
+void MILPSolver::relaxed_bound_modification( OneVarConstraint * con )
+{
+ // both bounds of the column are read again, the relaxed OneVarConstraint
+ // being out of them [see block_bounds()]: the change of both sides of
+ // the OneVarConstraint, which every back-end makes in its own way
+ const OneVarConstraintMod mod( con , RowConstraintMod::eChgBTS , false );
+ bound_modification( & mod );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 void MILPSolver::bound_modification( const OneVarConstraintMod * mod )
 {
  // this modification has nothing to do if these are empty
@@ -4210,63 +4826,43 @@ void MILPSolver::objective_function_modification( const FunctionMod * mod )
  // between the new and the old value of the linear coefficient, to update
  // the objective[] values without having to recompute them: since they are
  // (potentially) a sum of terms, recomputing them would require fetching
- // back all the terms, while the delta() can just be applied to the sum
+ // back all the terms, while the delta() can just be applied to the sum; a
+ // DQuadFunction (a QuadFunction too) keeps its linear coefficients in
+ // objective[] as a LinearFunction does, its quadratic ones being apart
 
  if( auto * modl = memo_cast< const C05FunctionModLin * >( mod ) ) {
-  if( auto * lf = memo_cast< const LinearFunction * >( f ) ) {
-   for( Block::Index i = 0 ; i < modl->vars().size() ; ++i ) {
-    auto var = static_cast< const ColVariable * >( modl->vars()[ i ] );
-    objective[ index_of_variable( var ) ] += w * modl->delta()[ i ];
+  if( ( ! memo_cast< const LinearFunction * >( f ) ) &&
+      ( ! memo_cast< const DQuadFunction * >( f ) ) )
+   throw( std::invalid_argument(  // this should never happen
+              "MILPSolver::objective_function_modification: "
+              "unknown type of Objective Function" ) );
+
+  for( Block::Index i = 0 ; i < modl->vars().size() ; ++i ) {
+   auto var = static_cast< const ColVariable * >( modl->vars()[ i ] );
+   const int j = index_of_variable( var );
+   if( j == Inf< int >() ) {  // not a column: the problem is loaded again
+    f_reset = true;           // [see outside_terms_change()]
+    return;
     }
-   return;
+   objective[ j ] += w * modl->delta()[ i ];
    }
-
-  // if( const auto * qf = dynamic_cast< const DQuadFunction * > (f) ) {
-  //
-  //  // This may happen if we change from LP to QP
-  //  if( q_objective.empty() ) {
-  //   q_objective.resize( numcols );
-  //  }
-  //
-  //  for( auto i : sbst->subset() ) {
-  //   auto var = static_cast< const ColVariable * >(
-  //                                    qf->get_active_var( i ) );
-  //   auto idx = index_of_variable( var );
-  //   objective[ idx ] = qf->get_linear_coefficient( i );
-  //   q_objective[ idx ] = qf->get_quadratic_coefficient( i );
-  //  }
-  //
-  //  return;
-  // }
-
-  // this should never happen
-  throw( std::invalid_argument(
-             "MILPSolver::objective_function_modification: "
-             "unknown type of Objective Function" ) );
-  }
-
- // fallback method - update all costs
- if( const auto * lf = memo_cast< const LinearFunction * >( f ) ) {
-  // Linear objective function
-  for( auto el : lf->get_v_var() )
-   objective[ index_of_variable( el.first ) ] = w * el.second;
-
   return;
   }
 
- if( const auto * qf = memo_cast< const DQuadFunction * >( f ) ) {
-  // quadratic objective function
+ // a change of the constant only, by its shift
+ if( ( typeid( *mod ) == typeid( C05FunctionMod ) ) &&
+     ( static_cast< const C05FunctionMod * >( mod )->type() ==
+       C05FunctionMod::NothingChanged ) && std::isfinite( mod->shift() ) ) {
+  constant_value += w * mod->shift();
+  return;
+  }
 
-  // this may happen if we change from LP to QP
-  if( q_objective.empty() )
-   q_objective.resize( numcols );
-
-  for( auto el : qf->get_v_var() ) {
-   int idx = index_of_variable( std::get< 0 >( el ) );
-   objective[ idx ] = w * std::get< 1 >( el );
-   q_objective[ idx ] = w * std::get< 2 >( el );
-   }
-
+ // any other change gives no difference to add, and the coefficients of f
+ // cannot be written in place of those of the columns, each of which sums
+ // those of all the Objective it is in: the problem is loaded again
+ if( memo_cast< const LinearFunction * >( f ) ||
+     memo_cast< const DQuadFunction * >( f ) ) {
+  f_reset = true;
   return;
   }
 
@@ -4356,14 +4952,23 @@ void MILPSolver::objective_fvars_modification( const FunctionModVars * mod )
  if( auto * lf = memo_cast< const LinearFunction * >( f ) ) {
   // Linear objective function
 
+  // a removed Variable is no longer in f, whose coefficient has then to
+  // be taken out of the sum in its column with no means to know it: the
+  // problem is loaded again, as it is for an added one that is not a column
+  if( ! mod->added() ) {
+   f_reset = true;
+   return;
+   }
+
   for( auto * it1 : mod->vars() )
    for( auto it2: lf->get_v_var() )
     if( it1 == it2.first ) {
-     if( mod->added() )
-      objective[ index_of_variable( it2.first ) ] = w * it2.second;
-     else
-      objective[ index_of_variable( it2.first ) ] = 0;
-
+     const int j = index_of_variable( it2.first );
+     if( j == Inf< int >() ) {
+      f_reset = true;
+      return;
+      }
+     objective[ j ] += w * it2.second;
      break;
      }
 
@@ -4373,18 +4978,22 @@ void MILPSolver::objective_fvars_modification( const FunctionModVars * mod )
  if( auto * qf = memo_cast< const DQuadFunction * >( f ) ) {
   // Quadratic objective function
 
+  // as in the linear case
+  if( ! mod->added() ) {
+   f_reset = true;
+   return;
+   }
+
   for( auto * it1 : mod->vars() )
    for( auto it2: qf->get_v_var() )
     if( it1 == std::get< 0 >( it2 ) ) {
-     int idx = index_of_variable( std::get< 0 >( it2 ) );
-     if( mod->added() ) {
-      objective[ idx ] = w * std::get< 1 >( it2 );
-      q_objective[ idx ] = w * std::get< 2 >( it2 );
+     const int idx = index_of_variable( std::get< 0 >( it2 ) );
+     if( idx == Inf< int >() ) {
+      f_reset = true;
+      return;
       }
-     else {
-      objective[ idx ] = 0;
-      q_objective[ idx ] = 0;
-      }
+     objective[ idx ] += w * std::get< 1 >( it2 );
+     q_objective[ idx ] += w * std::get< 2 >( it2 );
      break;
      }
 
@@ -4439,18 +5048,24 @@ void MILPSolver::dynamic_modification( const BlockModAD * mod )
 {
  if( auto tmod = memo_cast< const BlockModAdd< FRowConstraint > * >( mod
 									) ) {
-  // the back-ends add only linear rows to a loaded problem, and only to one
-  // with no quadratic row, while loading it reads them all [see
-  // load_problem()]
-  if( numquadrows ) {
+  // a back-end that takes quadratic rows [see takes_quad_rows()] adds them
+  // in place, one that does not refuses them as its load_problem() does;
+  // a row of any other Function makes the problem be loaded again
+  int nquad = 0;
+  for( auto * i : tmod->added() ) {
+   auto f = i->get_function();
+   if( memo_cast< const LinearFunction * >( f ) )
+    continue;
+   if( is_quad_function( f ) ) {
+    if( ! takes_quad_rows() )
+     refuse( quad_rows_refusal() );
+    ++nquad;
+    continue;
+    }
    f_reset = true;
    return;
    }
-  for( auto * i : tmod->added() )
-   if( ! memo_cast< const LinearFunction * >( i->get_function() ) ) {
-    f_reset = true;
-    return;
-    }
+  numquadrows += nquad;
 
   if( ! m_cut_pool.empty() ) {
    // the rows of the pool are not rows of the model
@@ -4497,28 +5112,18 @@ void MILPSolver::dynamic_modification( const BlockModAD * mod )
 
  if( auto tmod = memo_cast< const BlockModRmv< FRowConstraint > * >( mod
 									) ) {
-  // as above, a problem with quadratic rows is loaded again
-  if( numquadrows ) {
-   for( const auto & i : tmod->removed() )
-    erase_from_cut_pool( & i );
-   f_reset = true;
-   return;
-   }
   std::vector< const FRowConstraint * > rows;
   rows.reserve( tmod->removed().size() );
-  for( const auto & i : tmod->removed() )
+  int nquad = 0;
+  for( const auto & i : tmod->removed() ) {
+   if( is_quad_function( i.get_function() ) )  // counted as by
+    ++nquad;                                    // load_problem()
    if( ! erase_from_cut_pool( & i ) )  // a row of the pool is not in the
     rows.push_back( & i );             // model
+   }
 
   remove_dynamic_constraints( rows );
-  return;
-  }
-
- // and so is it if columns come or go
- if( numquadrows && ( memo_cast< const BlockModAdd< ColVariable > * >( mod )
-                      || memo_cast< const BlockModRmv< ColVariable > * >(
-                                                                    mod ) ) ) {
-  f_reset = true;
+  numquadrows -= nquad;
   return;
   }
 
@@ -4541,17 +5146,23 @@ void MILPSolver::dynamic_modification( const BlockModAD * mod )
   return;
   }
 
- // ConeConstraint added or removed: the added ones are refused here if the
- // back-end does not take them, and loaded at the end of the queue; the
- // removed ones leave the back-end and their slot now, so that an added one
- // can take it, and are kept in f_crmv until the end of the queue
+ // ConeConstraint added or removed: the added ones are refused here [see
+ // refuse()] if the back-end does not take them, and loaded at the end of
+ // the queue; the removed ones leave the back-end and their slot now, so
+ // that an added one can take it, and are kept in f_crmv until the end of
+ // the queue
  if( is_cone_mod( mod ) ) {
   std::vector< Constraint * > els;
   mod->get_elements( els );
   if( mod->is_added() ) {
-   for( auto c : els )
-    check_cone( *static_cast< ConeConstraint * >( c ) ,
-		"MILPSolver::dynamic_modification" );
+   try {
+    for( auto c : els )
+     check_cone( *static_cast< ConeConstraint * >( c ) ,
+		 "MILPSolver::dynamic_modification" );
+    }
+   catch( const std::invalid_argument & e ) {
+    refuse( e.what() );  // as at the load
+    }
    for( auto c : els )
     f_cadd.push_back( static_cast< ConeConstraint * >( c ) );
    return;
@@ -4633,6 +5244,12 @@ void MILPSolver::check_cone( const ConeConstraint & c ,
   throw( std::invalid_argument( std::string( where ) + ": " + classname() +
    " does not support the " + c.cone_name() + " of dimension " +
    std::to_string( k ) ) );
+
+ for( auto v : c.get_variables() )
+  if( ! is_mine( v->get_Block() ) )
+   throw( std::invalid_argument( std::string( where ) + ": a "
+    "ConeConstraint in a Variable that is not a column of the problem is "
+    "not supported" ) );
 
  if( f_cons_weighted )
   for( auto v : c.get_variables() )
@@ -5032,6 +5649,35 @@ void MILPSolver::forget_dynamic_constraints(
  std::sort( del.begin() , del.end() );
  del.erase( std::unique( del.begin() , del.end() ) , del.end() );
 
+ if( ! f_inverted_rows.empty() )
+  for( auto * con : cons )
+   f_inverted_rows.erase( con );
+
+ erase_rows( del );
+
+ }  // end( MILPSolver::forget_dynamic_constraints )
+
+/*--------------------------------------------------------------------------*/
+
+void MILPSolver::erase_rows( const std::vector< int > & del )
+{
+ if( del.empty() )
+  return;
+
+ // the matrix, if kept, is not updated [see add_dynamic_constraint()]
+ if( ! matval.empty() )
+  throw( std::logic_error(
+             "MILPSolver::erase_rows: removing rows with the matrix kept "
+             "is not implemented" ) );
+
+ // the indices, sorted and distinct, are checked before anything changes
+ for( std::size_t k = 0 ; k < del.size() ; ++k )
+  if( ( del[ k ] < static_cons ) ||
+      ( del[ k ] >= static_cons + int( idx_to_dcon.size() ) ) ||
+      ( k && ( del[ k ] <= del[ k - 1 ] ) ) )
+   throw( std::logic_error( "MILPSolver::erase_rows: a row that is not "
+                            "after the static ones, or not sorted" ) );
+
  // the dictionaries: the removed go, the others move down by as many
  // removed rows as come before them
  std::erase_if( dcon_to_idx , [ & del ]( const con_int & p ) {
@@ -5044,10 +5690,6 @@ void MILPSolver::forget_dynamic_constraints(
  // update the counter
  numrows -= int( del.size() );
 
- if( ! f_inverted_rows.empty() )
-  for( auto * con : cons )
-   f_inverted_rows.erase( con );
-
  // update the vectors, if any
  if( ! rhs.empty() ) {
   erase_sorted( sense , del , 0 );
@@ -5055,13 +5697,7 @@ void MILPSolver::forget_dynamic_constraints(
   erase_sorted( rngval , del , 0 );
   }
 
- // update the matrix, if any
- if( ! matval.empty() )
-  throw( std::logic_error(
-             "MILPSolver::remove_dynamic_constraint: "
-             "not fully implemented yet" ) );
-
- }  // end( MILPSolver::forget_dynamic_constraints )
+ }  // end( MILPSolver::erase_rows )
 
 /*--------------------------------------------------------------------------*/
 
@@ -5100,7 +5736,32 @@ void MILPSolver::forget_dynamic_variables(
  std::sort( del.begin() , del.end() );
  del.erase( std::unique( del.begin() , del.end() ) , del.end() );
 
- // the dictionaries [see forget_dynamic_constraints()]
+ erase_cols( del );
+
+ }  // end( MILPSolver::forget_dynamic_variables )
+
+/*--------------------------------------------------------------------------*/
+
+void MILPSolver::erase_cols( const std::vector< int > & del )
+{
+ if( del.empty() )
+  return;
+
+ // the matrix, if kept, is not updated [see add_dynamic_variable()]
+ if( ! matval.empty() )
+  throw( std::logic_error(
+             "MILPSolver::erase_cols: removing columns with the matrix kept "
+             "is not implemented" ) );
+
+ // the indices, sorted and distinct, are checked before anything changes
+ for( std::size_t k = 0 ; k < del.size() ; ++k )
+  if( ( del[ k ] < static_vars ) ||
+      ( del[ k ] >= static_vars + int( idx_to_dvar.size() ) ) ||
+      ( k && ( del[ k ] <= del[ k - 1 ] ) ) )
+   throw( std::logic_error( "MILPSolver::erase_cols: a column that is not "
+                            "after the static ones, or not sorted" ) );
+
+ // the dictionaries [see erase_rows()]
  std::erase_if( dvar_to_idx , [ & del ]( const var_int & p ) {
   return( std::binary_search( del.begin() , del.end() , p.second ) );
   } );
@@ -5125,13 +5786,91 @@ void MILPSolver::forget_dynamic_variables(
    erase_sorted( q_objective , del , 0 );
   }
 
- // update the matrix, if any
- if( ! matval.empty() )
-  throw( std::logic_error(
-             "MILPSolver::remove_dynamic_variable: "
-             "not fully implemented yet" ) );
+ // the type vector, which register_dynamic_variables() appends to
+ if( ! xctype.empty() )
+  erase_sorted( xctype , del , 0 );
 
- }  // end( MILPSolver::forget_dynamic_variables )
+ }  // end( MILPSolver::erase_cols )
+
+/*--------------------------------------------------------------------------*/
+
+int MILPSolver::add_fake_cols( int n )
+{
+ const int first = numcols;
+ if( n <= 0 )
+  return( first );
+
+ idx_to_dvar.insert( idx_to_dvar.end() , n , nullptr );
+ dvar_to_bound.insert( dvar_to_bound.end() , n , nullptr );
+ numcols += n;
+ f_fake_cols += n;
+
+ // the inert data, in the vectors that are kept [see is_backend_col()]
+ if( ! lb.empty() ) {
+  lb.insert( lb.end() , n , 0.0 );
+  ub.insert( ub.end() , n , 0.0 );
+  }
+ if( ! objective.empty() ) {
+  objective.insert( objective.end() , n , 0.0 );
+  if( ! q_objective.empty() )
+   q_objective.insert( q_objective.end() , n , 0.0 );
+  }
+ if( ! xctype.empty() )
+  xctype.insert( xctype.end() , n , 'C' );
+
+ return( first );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+int MILPSolver::add_fake_rows( int n )
+{
+ const int first = numrows;
+ if( n <= 0 )
+  return( first );
+
+ idx_to_dcon.insert( idx_to_dcon.end() , n , nullptr );
+ numrows += n;
+ f_fake_rows += n;
+
+ if( ! rhs.empty() ) {
+  sense.insert( sense.end() , n , 'L' );
+  rhs.insert( rhs.end() , n , Inf< double >() );
+  rngval.insert( rngval.end() , n , 0.0 );
+  }
+
+ return( first );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MILPSolver::remove_fake_cols( std::vector< int > & idx )
+{
+ std::sort( idx.begin() , idx.end() );
+ idx.erase( std::unique( idx.begin() , idx.end() ) , idx.end() );
+ for( auto j : idx )
+  if( ! is_fake_col( j ) )
+   throw( std::invalid_argument( "MILPSolver::remove_fake_cols: column " +
+                                 std::to_string( j ) + " is not fake" ) );
+
+ erase_cols( idx );
+ f_fake_cols -= int( idx.size() );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MILPSolver::remove_fake_rows( std::vector< int > & idx )
+{
+ std::sort( idx.begin() , idx.end() );
+ idx.erase( std::unique( idx.begin() , idx.end() ) , idx.end() );
+ for( auto i : idx )
+  if( ! is_fake_row( i ) )
+   throw( std::invalid_argument( "MILPSolver::remove_fake_rows: row " +
+                                 std::to_string( i ) + " is not fake" ) );
+
+ erase_rows( idx );
+ f_fake_rows -= int( idx.size() );
+ }
 
 /*--------------------------------------------------------------------------*/
 
@@ -5225,6 +5964,10 @@ void MILPSolver::set_par( idx_type par , int value )
   }
  if( par == intSafeBound ) {
   safe_bound = ( value != 0 );
+  return;
+  }
+ if( par == intReoptimize ) {
+  reoptimize = ( value != 0 );
   return;
   }
  if( par == intHomogeneousDirection )  // accepted, and of no effect
@@ -5355,6 +6098,9 @@ int MILPSolver::get_dflt_int_par( idx_type par ) const
  if( par == intSafeBound )
   return( 0 );
 
+ if( par == intReoptimize )
+  return( 1 );
+
  if( par == intHomogeneousDirection )
   return( 1 );
 
@@ -5442,6 +6188,9 @@ int MILPSolver::get_int_par( idx_type par ) const
 
  if( par == intSafeBound )
   return( safe_bound );
+
+ if( par == intReoptimize )
+  return( reoptimize );
 
  if( par == intHomogeneousDirection )
   return( 1 );
@@ -5533,6 +6282,9 @@ Solver::idx_type MILPSolver::int_par_str2idx( const std::string & name ) const
  if( name == "intSafeBound" )
   return( intSafeBound );
 
+ if( name == "intReoptimize" )
+  return( intReoptimize );
+
  return( CDASolver::int_par_str2idx( name ) );
  }
 
@@ -5552,7 +6304,8 @@ const std::string & MILPSolver::int_par_idx2str( idx_type idx ) const
   "intIPMFallback" ,
   "intFreeWorkspace" ,
   "intCertifyBasis" ,
-  "intSafeBound" };
+  "intSafeBound" ,
+  "intReoptimize" };
  if( idx == intThrowReducedCostException )
   return( pars[ 0 ] );
 
@@ -5588,6 +6341,9 @@ const std::string & MILPSolver::int_par_idx2str( idx_type idx ) const
 
  if( idx == intSafeBound )
   return( pars[ 11 ] );
+
+ if( idx == intReoptimize )
+  return( pars[ 12 ] );
 
  return( CDASolver::int_par_idx2str( idx ) );
  }
@@ -5730,9 +6486,10 @@ void MILPSolver::check_status( void )
  // ------------------ Count everything -------------------
  std::queue< Block * > Q;
 
- // Locking the Block
- bool owned = f_Block->is_owned_by( f_id );
- if( ( ! owned ) && ( ! f_Block->read_lock() ) )
+ // Locking the Block, which is given back also if a Constraint or a
+ // Variable is refused below
+ BlockLock lck( f_Block , f_id , true );
+ if( ! lck )
   throw( std::runtime_error(
              "MILPSolver::check_status: unable to lock the Block" ) );
 
@@ -5820,17 +6577,36 @@ void MILPSolver::check_status( void )
   dv = v - sv;
  }
 
+ // the quadratic rows, counted as load_problem() counts them, which those
+ // added and removed in place [see takes_quad_rows()] must have kept
+ int nq = 0;
+ for( auto qb : v_BFS )
+  for( auto groups : { & qb->get_static_constraint_groups() ,
+                       & qb->get_dynamic_constraint_groups() } )
+   for( const auto & group : *groups )
+    if( group )
+     group->for_each_as< FRowConstraint >( [ & nq ]( FRowConstraint & con ) {
+       if( is_quad_function( con.get_function() ) )
+        ++nq;
+       } );
+
  // Unlock the Block
- if( ! owned )
-  f_Block->read_unlock();
+ lck.unlock();
 
- if( numcols != v )
+ if( numquadrows != nq )
+  DEBUG_LOG( "numquadrows is " << numquadrows << ", it should be " << nq
+	     << std::endl );
+ assert( numquadrows == nq );
+
+ if( numcols != v + f_rsv_cols + f_own_cols + f_fake_cols )
   DEBUG_LOG( "numcols is " << numcols << ", it should be " << v
-	     << std::endl );
+	     << " plus " << f_rsv_cols + f_own_cols + f_fake_cols
+	     << " of the back-end" << std::endl );
 
- if( numrows != c )
+ if( numrows != c + f_rsv_rows + f_own_rows + f_fake_rows )
   DEBUG_LOG( "numrows is " << numrows << ", it should be " << c
-	     << std::endl );
+	     << " plus " << f_rsv_rows + f_own_rows + f_fake_rows
+	     << " of the back-end" << std::endl );
 
  if( static_vars != sv )
   DEBUG_LOG( "static_vars is " << static_vars
@@ -5884,6 +6660,8 @@ void MILPSolver::check_status( void )
  // ------------------ Dvar dictionaries ------------------
 
  for( auto & i: idx_to_dvar ) {
+  if( ! i )
+   continue;  // a column of the back-end
   auto j = std::find_if( dvar_to_idx.begin(), dvar_to_idx.end(),
                          [ & ]( auto & pair ) { return( pair.first == i ); } );
   if( j == dvar_to_idx.end() ) {
@@ -5903,9 +6681,11 @@ void MILPSolver::check_status( void )
   }
  }
 
- if( idx_to_dvar.size() != dv ) {
+ if( idx_to_dvar.size() != dv + f_rsv_cols + f_own_cols + f_fake_cols ) {
   DEBUG_LOG( "Size of idx_to_dvar is " << idx_to_dvar.size()
-                                       << ", it should be " << dv
+                                       << ", it should be "
+                                       << dv + f_rsv_cols + f_own_cols +
+                                          f_fake_cols
                                        << std::endl );
  }
 
@@ -5959,6 +6739,8 @@ void MILPSolver::check_status( void )
  // ------------------ Dcon dictionaries ------------------
 
  for( auto & i: idx_to_dcon ) {
+  if( ! i )
+   continue;  // a row of the back-end
   auto j = std::find_if( dcon_to_idx.begin(), dcon_to_idx.end(),
                          [ & ]( auto & pair ) { return( pair.first == i ); } );
   if( j == dcon_to_idx.end() ) {
@@ -5977,9 +6759,11 @@ void MILPSolver::check_status( void )
   }
  }
 
- if( idx_to_dcon.size() != dc ) {
+ if( idx_to_dcon.size() != dc + f_rsv_rows + f_own_rows + f_fake_rows ) {
   DEBUG_LOG( "Size of idx_to_dcon is " << idx_to_dcon.size()
-                                       << ", it should be " << dc
+                                       << ", it should be "
+                                       << dc + f_rsv_rows + f_own_rows +
+                                          f_fake_rows
                                        << std::endl );
  }
 
@@ -6116,6 +6900,8 @@ void MILPSolver::write_dual_solution( const std::vector< double > & pi ,
 				      const std::vector< double > & rc ,
 				      Configuration * solc )
 {
+ f_rows_dual_written = false;
+
  std::unordered_set< const Block * > sel;
  const bool part = selected_Blocks( solc , "MILPSolver::write_dual_solution" ,
                                     sel );
@@ -6167,6 +6953,8 @@ void MILPSolver::write_dual_solution( const std::vector< double > & pi ,
    if( row < pi.size() )
     c->set_dual( - pi[ row ] );
    }
+
+  f_rows_dual_written = true;
   }  // end( ! p.empty() )
 
  // handle reduced costs, if any - - - - - - - - - - - - - - - - - - - - - -
@@ -6204,7 +6992,8 @@ void MILPSolver::write_dual_solution( const std::vector< double > & pi ,
 
    for( auto b : active_bounds ) {
     b->set_dual( 0 );
-    if( ( b->get_lhs() == var_lb ) && ( b->get_rhs() == var_lb ) ) {
+    if( ( ! b->is_relaxed() ) &&
+	( b->get_lhs() == var_lb ) && ( b->get_rhs() == var_lb ) ) {
      lhs_con = b;
      rhs_con = b;
      }
@@ -6215,6 +7004,8 @@ void MILPSolver::write_dual_solution( const std::vector< double > & pi ,
   else {  // a non-fixed Variable
    for( auto b: active_bounds ) {
     b->set_dual( 0 );
+    if( b->is_relaxed() )  // not a bound of the problem
+     continue;
 
     if( b->get_lhs() >= var_lb ) {
      var_lb = b->get_lhs();

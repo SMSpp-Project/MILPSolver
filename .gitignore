@@ -16,10 +16,20 @@ tools/.headers.stamp
 test/test_cuts
 test/test_dual
 test/test_dynamic
+test/test_cpx_api
+test/test_cpx_runtime
+test/test_grb_api
+test/test_grb_runtime
 
 # Generated headers (from solver SDKs)
 include/*_defs.h
 include/*_maps.h
+# ...but those of Gurobi 14.0.0 and of CPLEX 22.1.1, read with
+# MILPSolver_GUROBI_RUNTIME and MILPSolver_CPLEX_RUNTIME
+!include/GRB1400_defs.h
+!include/GRB1400_maps.h
+!include/CPX22010100_defs.h
+!include/CPX22010100_maps.h
 
 # --- C/C++ build artifacts ----------------------------------
 *.o

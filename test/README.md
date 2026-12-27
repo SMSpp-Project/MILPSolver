@@ -33,18 +33,78 @@ Three testers for the `MILPSolver` module, each registered as a separate
   multipliers, does not depend on the Objective; and that the ray of an
   unbounded convex QP is a ray, with the parameters of `QPPar-farkas.txt`.
 
+- `test_certificate` verifies that `GRBMILPSolver` (`LPPar-certificate.txt`)
+  solves an infeasible LP again for its certificate when the certificate is
+  asked for, and not in `compute()`: the first `has_dual_direction()`
+  answers true after a solve, the second one and `get_dual_direction()`
+  with none.
+
 - `test_dynamic` provides comprehensive tests for any `CDASolver` able to
   handle Linear Programs: it builds a random LP in an `AbstractBlock`, solves
   it with two attached solvers, then repeatedly modifies the LP (rows,
   variables, bounds, constants) and re-solves, comparing the results each
   time. The solvers are configured by `LPPar-dynamic.txt`; see `batch-dynamic`
-  and `batch-dynamic-L`.
+  and `batch-dynamic-L`. `test_dynamic_rsv`, built from the same source
+  where HiGHS is there, compares `HiGHSMILPSolver` with a `HiGHSMILPSolver`
+  of the tester that keeps inert columns and rows of its own, reserved at
+  the load and fake dynamic ones added and removed among the dynamic ones,
+  and with `MOSEKMILPSolver` (`LPPar-dynamic-rsv.txt`, run by
+  `batch-dynamic`).
+
+- `test_reserved` verifies the columns that a `:MILPSolver` reserves for
+  itself: dynamic columns are added and removed in a program with a cone and
+  a quadratic Objective, which `MOSEKMILPSolver` has to solve without loading
+  it again, its epigraph being in a reserved column, and in one with
+  quadratic rows, whose auxiliary columns `CPXMILPSolver` reserves, with
+  dynamic quadratic rows added and removed among them, which the four
+  `:MILPSolver` that take quadratic rows have to change in place, the
+  auxiliary columns of `CPXMILPSolver` being reserved ones left free or fake
+  dynamic ones, and with a MIP start once a binary column is there, which
+  `SCIPMILPSolver` has to take after a solve (`MILPCfg-start-SCIP.txt`),
+  and with the own row of the feasibility pump of `CPXMILPSolver` after its
+  reserved columns (`LPCfg-rsv-CPX-pump.txt`); the values, the solutions
+  and the duals are compared with those of a Solver attached afresh
+  (`LPPar-rsv-cone.txt`, `LPPar-rsv-qcp.txt`). The
+  certificate of `get_dual_direction()` of `MOSEKMILPSolver` is checked on an
+  infeasible program with a cone and a quadratic Objective, where it must be
+  one of the Block.
+
+- `test_objective_sum` verifies that the cost of a column of the base
+  `MILPSolver` sums its coefficients in the Objective of two sub-Blocks,
+  also after a change of the constant or of a coefficient of one of them
+  and after the column is removed from one and added back.
+
+- `test_foreign_bounds` verifies that a `OneVarConstraint` of an excluded
+  sub-Block or of the father of the Block, on a column of the problem, is
+  not a bound of it, in the value, in the solution, in the safe bound and
+  in the optimality conditions (`LPPar-kkt.txt`), also after a change of
+  its side, and that its dual is not written.
+
+- `test_foreign_branching` verifies that the branching of a
+  `MILPRelaxationSolver` reads the bounds of the problem only: a
+  `OneVarConstraint` of the father, of an excluded sub-Block or relaxed
+  neither enters the column by the undo of a child nor turns the change of
+  a bound into a fixing (`LPPar-branch.txt`).
+
+- `test_outside_vars` verifies that a Variable in a row or in the
+  Objective that is not a column, of an excluded sub-Block or of the father
+  of the Block, enters the problem as a constant at its current value, in
+  the value, in the solution and in the safe bound, also after its value
+  changes with no Modification and after a change of the sides of the row,
+  with the optimality conditions checked (`LPPar-kkt.txt`), which a
+  relaxed row violated by the solution does not fail.
 
 - `test_reduced_costs` verifies that the reduced costs become the duals of
   the bounds of the right Variable when the model has dynamic Variable in a
   Block that comes before the static ones, every registered `:MILPSolver`
   solving a small LP whose duals are known, and that a new one of each has
   `intThrowReducedCostException` at its default.
+
+- `test_safe_bound_rc` verifies that each `:MILPSolver` that gives a safe
+  bound computes it with `intSafeBound` also when a reduced cost points to
+  a bound with no `OneVarConstraint` (that of the sign of a Variable, or
+  one in the solver only, as a branching writes it), the bound being
+  computed out of the duals of the rows.
 
 - `test_stopped_bounds` verifies that each `:MILPSolver` of the build,
   stopped by its time limit on a continuous problem, gives on the side of
@@ -56,8 +116,10 @@ Three testers for the `MILPSolver` module, each registered as a separate
 - `test_free_rows` verifies that each `:MILPSolver` of the build solves
   again, warm and right, a small LP with rows free on both sides after a
   change of the coefficients of other rows, after rows are relaxed and
-  enforced again, and after the free rows get a finite side and lose it,
-  each value being also that of a Solver loaded from scratch.
+  enforced again, after the free rows get a finite side and lose it, and
+  after two bounds on the same variables (one relaxed at the load) are
+  relaxed and enforced again, each value being also that of a Solver
+  loaded from scratch.
 
 - `test_ipm_free_rows` verifies that the interior point of each
   `:MILPSolver` of the build that has one, without presolve, solves right
@@ -81,7 +143,48 @@ Three testers for the `MILPSolver` module, each registered as a separate
   the first solve has to stop (`kCutOff`, with the value of its solution
   beyond the cutoff and a valid bound) at a cutoff that the first solution
   reaches and to give the optimal value otherwise, and a second solve with
-  a cutoff after a first one has to give either, and not throw.
+  a cutoff after a first one has to give either, and not throw; then
+  `SCIPMILPSolver`, which keeps its search, stopped by the time in the
+  presolve of its first solve (`MILPCfg-time0-SCIP.txt`), has to give the
+  optimal value in the two solves that follow with time enough
+  (`MILPCfg-time-SCIP.txt`).
+
+- `test_value_estimate` verifies the estimate of the optimal value of
+  `set_value_estimate()` on the same MIPs, with each `:MILPSolver` of
+  `MILPPar-estimate.txt`: a valid estimate, one at the optimum and a wrong
+  one all give the optimal value, the back-ends that take the limit
+  (`CPXMILPSolver`, `GRBMILPSolver`, `SCIPMILPSolver`, `HiGHSMILPSolver`
+  when minimizing) take it in those solves only, and solve again without it
+  after the wrong one only; a wrong end on the side of the bound, with the
+  other infinite, is not used.
+
+- `test_rounding` verifies the rounding of the solution of the relaxation
+  (`intRoundRelaxation` of `MILPRelaxationSolver`) on small MIPs whose
+  relaxation has a fractional integer variable, with each `:MILPSolver` of
+  `MILPPar-round.txt` (`MILPPar-round-cone.txt` for a cone): the rounding
+  is a true solution, at the right point and of the exact value, when it
+  is feasible, minimizing and maximizing, within the bounds of a variable,
+  with the weights of a sub-Block, a `QuadFunction` and the bound of a node
+  in the solver only; there is none when it violates a row or a cone, when
+  it is better than the bound of the node, with the rounding off, with a
+  cutoff that it does not beat, with `intRelaxIntVars` 2, with
+  `intCutSepPar` and after a solve that does not end `kOK`; with
+  `intRoundRelaxation` 2 (`LPCfg-round-pump.txt`) the feasibility pump
+  finds a true solution where the rounding violates a row, minimizing and
+  maximizing, also with general integer variables rounded within their
+  bounds, which its own columns put in the distance, with a quadratic row
+  (`MILPPar-round-qcp.txt`) and with a dynamic general integer variable
+  added and removed between two pumps, and the bound of the node
+  afterwards is that of the relaxation; `HiGHSMILPSolver` with
+  `intIPMFallback` has no own column (`LPCfg-round-pump-ipm.txt`), and
+  with cutoffs (`LPCfg-round-pump-cutoff.txt`) the pump finds the only
+  solution that beats them; the node is branched upon in all cases.
+
+- `test_pump_time` verifies that the feasibility pump of each
+  `:MILPSolver` of `MILPPar-pump-time.txt` that the build has is within
+  `dblMaxTime` (`LPCfg-round-pump-time.txt`, 1 second): on a MIP with no
+  integer solution, where the pump would never stop, `compute()` ends `kOK`
+  within 3 seconds, with the bound of the relaxation and no true solution.
 
 - `test_daqp_reuse` verifies that a `DAQPMILPSolver` that gives each new
   problem to its workspace already set up solves it as one that sets DAQP
@@ -92,9 +195,18 @@ Three testers for the `MILPSolver` module, each registered as a separate
 - `test_free_workspace` verifies that every `:MILPSolver` of
   `LPPar-ws.txt` that the build has, those that may free after a solve the
   memory that their back-end keeps and the next solve does not need being
-  there twice, without and with `intFreeWorkspace`, gives the same status, value, primal values and duals as the others,
-  across warm re-solves after changes of sides, bounds and costs, an
-  infeasible solve and a solve with no change.
+  there twice, without and with `intFreeWorkspace`, gives the same status,
+  value, primal values and duals as the others, across warm re-solves
+  after changes of sides, bounds and costs, an infeasible solve and a solve
+  with no change.
+
+- `test_msk_license` verifies that, where MOSEK is there and its license
+  is not (ctest gives `MOSEKLM_LICENSE_FILE` a file that does not exist),
+  `Solver::has_Solver()` says that `MOSEKMILPSolver` cannot be used, so
+  that the other tests pass over it, and that a solve of one returns
+  `kError` with no solution; the other tests pass over `GRBMILPSolver` and
+  `CPXMILPSolver` in the same way where the license of Gurobi or of CPLEX
+  is not there.
 
 - `test_certify_basis` verifies that each `:MILPSolver` of
   `LPPar-certify.txt` with `intCertifyBasis`, along 300 changes of the
@@ -108,9 +220,32 @@ Three testers for the `MILPSolver` module, each registered as a separate
   somebody else returns `kBlockLocked` and that the next one solves it,
   that the exceptions of `write_dual_solution()` bear its name, that
   `intComputeDuals` set to 0 leaves SCIP at its defaults and set back to
-  0 gives them back, that `dblRelAcc` does not change `OUTER_BICG_TOL` of
-  PIPS, and that `CPXMILPSolver` gives the solutions of the pool of CPLEX
-  through `new_var_solution()`, the better ones first.
+  0 gives them back, that `intReoptimize` is 1 by default and
+  `reoptimization/enable` of SCIP is the same parameter, that `dblRelAcc`
+  does not change `OUTER_BICG_TOL` of PIPS, and that `CPXMILPSolver`
+  gives the solutions of the pool of CPLEX through `new_var_solution()`,
+  the better ones first.
+
+- `test_pips_threads` verifies that `PIPSMILPSolver` sets the OpenMP
+  threads of its `intMaxThread` only for the load and the solve, the
+  calling thread having its own number back afterwards; it is built where
+  PIPS-IPM++ and OpenMP are, by CMake, and by `make test_pips_threads`.
+
+- `test_check_lock` verifies that `compute()` keeps the `Block`
+  `lock()`-ed for the whole solve of a continuous QP by `HiGHSMILPSolver`,
+  whose solution it may check and write in the `Block`, and only
+  `read_lock()`-s it for the load of an LP, and that with `check_tol` set
+  after the solve the solution is checked in both, the `Block` being
+  unlocked afterwards; it is built where HiGHS is.
+
+- `test_lazy_dynamic` verifies the lazy constraint separation of each
+  `:MILPSolver` of `MILPPar-lazy.txt` of the build on a column added after
+  the first solve, which follows the slack of a ranged row in a back-end
+  that gives one to each such row: the `Block` separates `y <= 2` on the
+  value the `Solver` writes in `y`, and the optimum must be the one with
+  the lazy constraint; before that solve the separation throws once, and
+  the exception must come out of `compute()` as it was, not through the
+  back-end, with the `Block` given back.
 
 - `test_partial_solution` verifies that each `:MILPSolver` of the build
   writes, with a `SimpleConfiguration< std::vector< int > >` given to
@@ -121,15 +256,45 @@ Three testers for the `MILPSolver` module, each registered as a separate
 
 - `test_qcp_dual` verifies the duals that each `:MILPSolver` of the build
   solving a convex problem with quadratic rows writes in them, one with and
-  one without a linear part, and in the linear rows that follow them, on a
-  small problem whose multipliers are known; the `:MILPSolver` are those
-  that take quadratic rows (`LPPar-qcp.txt`), CPLEX and Gurobi have to solve
-  it, SCIP is skipped if it gives no duals of them.
+  one without a linear part, and in the linear rows that follow them, the
+  last one ranged, on a small problem whose multipliers are known; the
+  `:MILPSolver` are those that take quadratic rows (`LPPar-qcp.txt`), CPLEX
+  and Gurobi have to solve it, SCIP is skipped if it gives no duals of
+  them; the same is checked with the first row, linear, written as a
+  `DQuadFunction` with no quadratic part, and after each solve the sides of
+  the ranged row are changed in place and the cost of its Variable reversed,
+  so that the other side binds; last, a linear row is made infeasible
+  against a bound, and a dual direction, if any, must be finite in every
+  row, the quadratic ones included.
 
 - `test_quad_row_modify` verifies that each `:MILPSolver` of the build that
   takes quadratic rows solves right a small problem with one of them after a
   change of its coefficients, of its right-hand side and of its Variable,
-  against the same problem loaded anew.
+  against the same problem loaded anew, and then with the row dynamic, added
+  to the LP of the load, removed and added again, which the four
+  `:MILPSolver` that take quadratic rows have to do in place; with the row
+  in, a column becomes integer and continuous again, and after each step the
+  value is that of a fresh `:MILPSolver` (with `CPXMILPSolver` and
+  `GRBMILPSolver`, also the basis once the row is out); last, a problem with
+  a ranged quadratic row whose left-hand side binds, with and without a
+  linear part, at the load and dynamic, which a back-end may refuse but not
+  solve without that side, not even at the next `compute()`, and
+  `GRBMILPSolver` and `SCIPMILPSolver` must solve; then `MOSEKMILPSolver`
+  must refuse a quadratic row when it is added to a problem with a cone, and
+  the problem until the row is removed, and then solve it again right; each
+  other `:MILPSolver` of the build must refuse the problem with a quadratic
+  row, and refuse it again at the next `compute()`, and refuse a quadratic
+  row added to an LP when it is added, with the same message, until the row
+  is removed; last, a `Variable` that is not a column, in a quadratic row at
+  the load or added, or in a cone added, must make the problem refused at
+  each `compute()` until the row or the cone is removed.
+
+- `test_shared_objective` verifies that each `:MILPSolver` of the build
+  that solves a convex QP (`QPPar-shared.txt`) sums the coefficients of a
+  `ColVariable` that is in the `DQuadFunction` of the `Objective` of two
+  `Block`, when those of one of them change and when it leaves that
+  `Objective` and comes back, also right after a change of them, with no
+  solve in between.
 
 - `test_fail_feas` verifies that a `:MILPSolver` whose solver ends a MIP
   with a solution and no accuracy promise answers `kLowPrecision` with that
@@ -153,6 +318,13 @@ Three testers for the `MILPSolver` module, each registered as a separate
   `UCBlock`), which HiGHS calls optimal with a solution that is not primal
   feasible.
 
+- `test_variable_op` verifies that the `:MILPSolver` declaring
+  `Modification::eVariableOp` are those that delete columns at once, and
+  that the dual representation of a `PolyhedralFunctionBlock` whose rows are
+  added and deleted, i.e., whose columns are, gives each of them the value
+  found from scratch, whether the removal of the coefficients row by row is
+  left out (the `:MILPSolver` alone) or issued (with a `FakeSolver` too).
+
 - `test_qp` verifies what each `:MILPSolver` of the build does with small
   quadratic models whose optimum is known: a convex QP with a separable and
   a non-separable objective, minimized and (its opposite) maximized, with
@@ -169,6 +341,17 @@ Three testers for the `MILPSolver` module, each registered as a separate
   check, and a sloppy `OSQPMILPSolver` having to be caught by it. A
   Solver that is not meant to handle a model has to refuse it with an
   exception or an error status rather than answer.
+
+- `test_thread_limit` verifies that `CPXMILPSolver`, `HiGHSMILPSolver`
+  and `MOSEKMILPSolver` solve a small convex QP, after each of a few
+  changes of its objective, also with the limit on the address space
+  (`RLIMIT_AS`) 16 MB over what the process uses and with the limit on the
+  processes of the user (`RLIMIT_NPROC`) at 1, where the back-end cannot
+  create all its threads, with the value they give with no limit, and that
+  `intMaxThread` keeps its value; it is built, by CMake and by the
+  makefile, only where the compiler finds `<sys/resource.h>` (not on
+  Windows, MSYS2 included), and where the second is not enforced (as for
+  root) it says so.
 
 Run a tester directly (for instance `./test_dynamic seed [...]`, pass no
 argument to see its usage), or run a batch over a set of sizes and seeds.

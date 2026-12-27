@@ -1,0 +1,57 @@
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - QPPar-shared.txt  - - - - - - - - - - - - - - -
+#
+# A txt description of a BlockSolverConfig for the QP of
+# test_shared_objective, attaching each :MILPSolver that solves a convex QP
+# with the ComputeConfig of LPCfg-all.txt (LPCfg-all-SCIP.txt for SCIP)
+#
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+BlockSolverConfig     # exact type of the Configuration object
+
+1  # the BlockSolverConfig is a "differential" one: values are being set
+
+16  # number of (the names of) Solver in this BlockSolverConfig
+
+# now all the names of the Solver - - - - - - - - - - - - - - - - - - - - - -
+CPXMILPSolver        # name of Solver, if it is in the build
+GRBMILPSolver        # name of Solver, if it is in the build
+MOSEKMILPSolver      # name of Solver, if it is in the build
+HiGHSMILPSolver      # name of Solver, if it is in the build
+SCIPMILPSolver       # name of Solver, if it is in the build
+DAQPMILPSolver       # name of Solver, if it is in the build
+QPOASESMILPSolver    # name of Solver, if it is in the build
+ClarabelMILPSolver   # name of Solver, if it is in the build
+ProxQPMILPSolver     # name of Solver, if it is in the build
+PIQPMILPSolver       # name of Solver, if it is in the build
+OSQPMILPSolver       # name of Solver, if it is in the build
+QPMADMILPSolver      # name of Solver, if it is in the build
+QuadProgMILPSolver   # name of Solver, if it is in the build
+HPIPMMILPSolver      # name of Solver, if it is in the build
+PERMONMILPSolver     # name of Solver, if it is in the build
+FASTQPAMILPSolver    # name of Solver, if it is in the build
+
+16  # number of ComputeConfig in this BlockSolverConfig
+
+# now all the ComputeConfig, one per Solver in the same order
+*LPCfg-all.txt       # CPXMILPSolver
+*LPCfg-all.txt       # GRBMILPSolver
+*LPCfg-all.txt       # MOSEKMILPSolver
+*LPCfg-all.txt       # HiGHSMILPSolver
+*LPCfg-all-SCIP.txt  # SCIPMILPSolver
+*LPCfg-all.txt       # DAQPMILPSolver
+*LPCfg-all.txt       # QPOASESMILPSolver
+*LPCfg-all.txt       # ClarabelMILPSolver
+*LPCfg-all.txt       # ProxQPMILPSolver
+*LPCfg-all.txt       # PIQPMILPSolver
+*LPCfg-all.txt       # OSQPMILPSolver
+*LPCfg-all.txt       # QPMADMILPSolver
+*LPCfg-all.txt       # QuadProgMILPSolver
+*LPCfg-all.txt       # HPIPMMILPSolver
+*LPCfg-all.txt       # PERMONMILPSolver
+*LPCfg-all.txt       # FASTQPAMILPSolver
+
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - END QPPar-shared.txt  - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

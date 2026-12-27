@@ -166,6 +166,8 @@ public:
   }
 
 /*-------------------------- OTHER INITIALIZATIONS -------------------------*/
+ using Block::load;  // restore the hidden overloaded methods
+
  /// load the data of the problem, i.e., the cost vector, moving it
  /** The only data of the problem is the cost vector; this also provides the
   * size of the space (number of variables) by its size(). */

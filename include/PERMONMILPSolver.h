@@ -123,7 +123,11 @@ namespace SMSpp_di_unipi_it
  *
  * - PETSc is initialized (sequential, on PETSC_COMM_SELF) the first time a
  *   problem is solved, unless the program has already done it, and it is
- *   never finalized.
+ *   never finalized; PETSc is not thread-safe, hence the calls to it of all
+ *   the PERMONMILPSolver of the process (the initialization, the solve and
+ *   the destruction of its objects) are serialized by one lock: two of them
+ *   whose compute() runs at the same time in different threads solve one
+ *   after the other.
  *
  * PermonQP is described in V. Hapla, D. Horák, L. Pospíšil, M. Čermák,
  * A. Vašatová, R. Sojka, "Solving contact mechanics problems with PERMON",
@@ -173,7 +177,7 @@ class PERMONMILPSolver : public MILPRelaxationSolver
   /**< PermonQP stops when the norm of the projected gradient (and, with
    * SMALXE, that of the residual of the equalities) is below the larger of
    * dblFAccSol and this tolerance times the norm of the linear term. */
-  dblPERMONRelTol = dblLastAlgParMILP ,
+  dblPERMONRelTol = dblLastAlgParMRS ,
   /// first allowed new double parameter for derived classes
   dblLastAlgParPERMON
   };
@@ -248,6 +252,10 @@ class PERMONMILPSolver : public MILPRelaxationSolver
 /** @} ---------------------------------------------------------------------*/
 /*------------------ METHODS FOR HANDLING THE PARAMETERS -------------------*/
 /*--------------------------------------------------------------------------*/
+ using MILPRelaxationSolver::set_par;  // restore the hidden overloaded methods
+ using MILPRelaxationSolver::get_int_par;
+ using MILPRelaxationSolver::get_dbl_par;
+
 /** @name Handling the parameters of PERMONMILPSolver
  *
  * Besides those of MILPSolver and those of PermonQP above, the standard
@@ -266,8 +274,8 @@ class PERMONMILPSolver : public MILPRelaxationSolver
   }
 
  [[nodiscard]] idx_type get_num_dbl_par( void ) const override {
-  return( MILPSolver::get_num_dbl_par() + dblLastAlgParPERMON -
-	   dblLastAlgParMILP );
+  return( MILPRelaxationSolver::get_num_dbl_par() + dblLastAlgParPERMON -
+	   dblLastAlgParMRS );
   }
 
  [[nodiscard]] int get_dflt_int_par( idx_type par ) const override;

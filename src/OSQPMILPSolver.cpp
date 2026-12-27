@@ -154,8 +154,7 @@ void OSQPMILPSolver::load_problem( void )
  d_reloading = false;
 
  if( numquadrows > 0 )
-  refuse( "OSQPMILPSolver::load_problem: "
-	  "quadratic constraints are not supported" );
+  refuse( quad_rows_refusal() );
 
  if( ( int_vars > 0 ) && ( relax_int_vars == 0 ) )
   refuse( "OSQPMILPSolver::load_problem: integer "
@@ -413,8 +412,11 @@ int OSQPMILPSolver::guts_of_compute( void )
  // is the largest one that OSQP can count to
  d_settings.max_iter = ( d_max_iter < Inf< int >() ) ? d_max_iter
                        : std::numeric_limits< int >::max() - 1;
+ // (what is left of dblMaxTime, the limit of the whole compute() [see
+ // MILPSolver::time_left()])
  d_settings.time_limit = ( d_max_time < Inf< double >() ) ?
-  std::max( d_max_time , std::numeric_limits< double >::min() ) :
+  std::max( time_left( d_max_time ) ,
+            std::numeric_limits< double >::min() ) :
   OSQP_dflt.time_limit;
  d_settings.verbose = ( log_verbosity > 0 );
 
@@ -846,7 +848,7 @@ double OSQPMILPSolver::get_dflt_dbl_par( idx_type par ) const
   case( dblOSQPDelta ):      return( OSQP_dflt.delta );
   }
 
- return( MILPSolver::get_dflt_dbl_par( par ) );
+ return( MILPRelaxationSolver::get_dflt_dbl_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -883,7 +885,7 @@ double OSQPMILPSolver::get_dbl_par( idx_type par ) const
   case( dblOSQPDelta ):      return( d_settings.delta );
   }
 
- return( MILPSolver::get_dbl_par( par ) );
+ return( MILPRelaxationSolver::get_dbl_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -917,19 +919,19 @@ Solver::idx_type OSQPMILPSolver::dbl_par_str2idx( const std::string & name )
  auto it = std::find( OSQP_dbl_pars_str.begin() ,
 		      OSQP_dbl_pars_str.end() , name );
  if( it != OSQP_dbl_pars_str.end() )
-  return( dblLastAlgParMILP + ( it - OSQP_dbl_pars_str.begin() ) );
+  return( dblLastAlgParMRS + ( it - OSQP_dbl_pars_str.begin() ) );
 
- return( MILPSolver::dbl_par_str2idx( name ) );
+ return( MILPRelaxationSolver::dbl_par_str2idx( name ) );
  }
 
 /*--------------------------------------------------------------------------*/
 
 const std::string & OSQPMILPSolver::dbl_par_idx2str( idx_type idx ) const
 {
- if( ( idx >= dblLastAlgParMILP ) && ( idx < dblLastAlgParOSQP ) )
-  return( OSQP_dbl_pars_str[ idx - dblLastAlgParMILP ] );
+ if( ( idx >= dblLastAlgParMRS ) && ( idx < dblLastAlgParOSQP ) )
+  return( OSQP_dbl_pars_str[ idx - dblLastAlgParMRS ] );
 
- return( MILPSolver::dbl_par_idx2str( idx ) );
+ return( MILPRelaxationSolver::dbl_par_idx2str( idx ) );
  }
 
 /*--------------------------------------------------------------------------*/

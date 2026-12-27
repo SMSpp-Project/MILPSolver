@@ -134,6 +134,16 @@ void smspp_terminate( void ) {
 
 /*--------------------------------------------------------------------------*/
 
+/// the number of a parameter, as the maps have it, with its name: the maps
+/// do not need the header of CPLEX [see CPXMILPSolverAPI.h]
+
+std::string id_name( int id , const char * name )
+{
+ return( std::to_string( id ) + " /* " + name + " */" );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 int main( int argc , char ** argv )
 {
  // override the default terminate handler to print the exception message
@@ -202,7 +212,7 @@ int main( int argc , char ** argv )
    switch( type ) {
     case( CPX_PARAMTYPE_INT ):
     case( CPX_PARAMTYPE_LONG ):
-     int_parameters.insert( { int_counter++ , std::string( name ) } );
+     int_parameters.insert( { int_counter++ , id_name( i , name ) } );
      break;
 
     case( CPX_PARAMTYPE_DOUBLE ):
@@ -215,11 +225,11 @@ int main( int argc , char ** argv )
          strcmp( name , "CPX_PARAM_SINGTOL" ) == 0 ) {
       break;
      }
-     dbl_parameters.insert( { dbl_counter++ , std::string( name ) } );
+     dbl_parameters.insert( { dbl_counter++ , id_name( i , name ) } );
      break;
 
     case( CPX_PARAMTYPE_STRING ):
-     str_parameters.insert( { str_counter++ , std::string( name ) } );
+     str_parameters.insert( { str_counter++ , id_name( i , name ) } );
      break;
 
     default:
@@ -256,8 +266,7 @@ int main( int argc , char ** argv )
  maps_file.open( maps_path );
  maps_file << "/* FILE GENERATED AUTOMATICALLY, DO NOT EDIT */" << std::endl
            << std::endl
-           << "#include <ilcplex/cplex.h>" << std::endl
-           << "#include \"CPXMILPSolver.h\"" << std::endl
+            << "#include \"CPXMILPSolver.h\"" << std::endl
            << std::endl
            << "using namespace SMSpp_di_unipi_it;" << std::endl
            << std::endl;

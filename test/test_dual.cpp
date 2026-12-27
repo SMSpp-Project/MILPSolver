@@ -110,12 +110,13 @@ void test_lower( Objective::of_type sense , const bool frow_constraint ) {
   * s.t. x >= 1
   */
 
- auto lp = new AbstractBlock;
+ auto lp = new OwnBlock;
 
  // Variable
 
  auto x = new ColVariable;
  lp->add_static_variable( *x , "x" );
+ owned( lp->get_static_variable_groups() , x );
 
  // Objective
 
@@ -141,6 +142,7 @@ void test_lower( Objective::of_type sense , const bool frow_constraint ) {
   constraint_->set_lhs( 1.0 );
   constraint_->set_rhs( Inf< double >() );
   lp->add_static_constraint( *constraint_ , "constraint" );
+  owned( lp->get_static_constraint_groups() , constraint_ );
   constraint = constraint_;
  }
  else {
@@ -149,6 +151,7 @@ void test_lower( Objective::of_type sense , const bool frow_constraint ) {
   constraint_->set_lhs( 1.0 );
   constraint_->set_rhs( Inf< double >() );
   lp->add_static_constraint( *constraint_ , "constraint" );
+  owned( lp->get_static_constraint_groups() , constraint_ );
   constraint = constraint_;
  }
 
@@ -193,12 +196,13 @@ void test_upper( Objective::of_type sense , const bool frow_constraint ) {
   * s.t. x <= 1
   */
 
- auto lp = new AbstractBlock;
+ auto lp = new OwnBlock;
 
  // Variable
 
  auto x = new ColVariable;
  lp->add_static_variable( *x , "x" );
+ owned( lp->get_static_variable_groups() , x );
 
  // Objective
 
@@ -224,6 +228,7 @@ void test_upper( Objective::of_type sense , const bool frow_constraint ) {
   constraint_->set_lhs( -Inf< double >() );
   constraint_->set_rhs( 1.0 );
   lp->add_static_constraint( *constraint_ , "constraint" );
+  owned( lp->get_static_constraint_groups() , constraint_ );
   constraint = constraint_;
  }
  else {
@@ -232,6 +237,7 @@ void test_upper( Objective::of_type sense , const bool frow_constraint ) {
   constraint_->set_lhs( -Inf< double >() );
   constraint_->set_rhs( 1.0 );
   lp->add_static_constraint( *constraint_ , "constraint" );
+  owned( lp->get_static_constraint_groups() , constraint_ );
   constraint = constraint_;
  }
 
@@ -274,12 +280,13 @@ void test_equality( Objective::of_type sense , const bool frow_constraint ) {
   * s.t. x = 1
   */
 
- auto lp = new AbstractBlock;
+ auto lp = new OwnBlock;
 
  // Variable
 
  auto x = new ColVariable;
  lp->add_static_variable( *x , "x" );
+ owned( lp->get_static_variable_groups() , x );
 
  // Objective
 
@@ -302,6 +309,7 @@ void test_equality( Objective::of_type sense , const bool frow_constraint ) {
   constraint_->set_function( function );
   constraint_->set_both( 1.0 );
   lp->add_static_constraint( *constraint_ , "constraint" );
+  owned( lp->get_static_constraint_groups() , constraint_ );
   constraint = constraint_;
  }
  else {
@@ -309,6 +317,7 @@ void test_equality( Objective::of_type sense , const bool frow_constraint ) {
   constraint_->set_variable( x );
   constraint_->set_both( 1.0 );
   lp->add_static_constraint( *constraint_ , "constraint" );
+  owned( lp->get_static_constraint_groups() , constraint_ );
   constraint = constraint_;
  }
 
@@ -368,35 +377,34 @@ int test_dynamic_in_wrapper( void ) {
          "HiGHSMILPSolver" , "DAQPMILPSolver" , "QPOASESMILPSolver" ,
          "ClarabelMILPSolver" , "ProxQPMILPSolver" , "PIQPMILPSolver" ,
          "OSQPMILPSolver" , "HPIPMMILPSolver" } ) {
-  Solver * solver;
-  try {
-   solver = Solver::new_Solver( name );
-   }
-  catch( ... ) {
+  if( ! Solver::has_Solver( name ) ) {
    std::cout << name << ": not in the factory, skipped" << std::endl;
    continue;
    }
+  auto solver = Solver::new_Solver( name );
   solver->set_par( Solver::intLogVerb , 0 );
 
-  auto wrapper = new AbstractBlock;
-  auto inner = new AbstractBlock( wrapper );
+  auto wrapper = new OwnBlock;
+  auto inner = new OwnBlock( wrapper );
   wrapper->add_nested_Block( inner );
 
   ColVariable * y[ 2 ];
   FRowConstraint * cap[ 2 ];
 
   for( int k = 0 ; k < 2 ; ++k ) {
-   auto sub = new AbstractBlock( inner );
+   auto sub = new OwnBlock( inner );
 
    y[ k ] = new ColVariable;
    y[ k ]->set_type( ColVariable::kContinuous );
    sub->add_static_variable( * y[ k ] , "y" );
+   owned( sub->get_static_variable_groups() , y[ k ] );
 
    auto box = new BoxConstraint;
    box->set_variable( y[ k ] );
    box->set_lhs( 0 );
    box->set_rhs( 10 );
    sub->add_static_constraint( * box , "box" );
+   owned( sub->get_static_constraint_groups() , box );
 
    cap[ k ] = new FRowConstraint;
    auto cf = new LinearFunction();
@@ -405,6 +413,7 @@ int test_dynamic_in_wrapper( void ) {
    cap[ k ]->set_lhs( - Inf< double >() );
    cap[ k ]->set_rhs( 2.0 + k );
    sub->add_static_constraint( * cap[ k ] , "cap" );
+   owned( sub->get_static_constraint_groups() , cap[ k ] );
 
    auto of = new LinearFunction();
    of->add_variable( y[ k ] , - 1.0 - k );
@@ -426,6 +435,7 @@ int test_dynamic_in_wrapper( void ) {
   link->front().set_lhs( - Inf< double >() );
   link->front().set_rhs( 1.0 );
   wrapper->add_dynamic_constraint( * link , "link" );
+  owned( wrapper->get_dynamic_constraint_groups() , link );
 
   wrapper->register_Solver( solver );
 
@@ -491,17 +501,19 @@ int test_no_duals( void ) {
   const auto name = bsc->get_SolverName( i );
   if( infeasible && ( name != "HiGHSMILPSolver" ) )
    continue;
-  auto mip = new AbstractBlock;
+   auto mip = new OwnBlock;
 
   auto x = new ColVariable;
   x->set_type( ColVariable::kInteger );
   mip->add_static_variable( *x , "x" );
+   owned( mip->get_static_variable_groups() , x );
 
   auto box = new BoxConstraint;
   box->set_variable( x );
   box->set_lhs( infeasible ? 2.6 : 0 );
   box->set_rhs( infeasible ? 2.9 : 3 );
   mip->add_static_constraint( *box , "box" );
+   owned( mip->get_static_constraint_groups() , box );
 
   auto row = new FRowConstraint;
   auto rf = new LinearFunction();
@@ -510,6 +522,7 @@ int test_no_duals( void ) {
   row->set_lhs( - Inf< double >() );
   row->set_rhs( 2.5 );
   mip->add_static_constraint( *row , "row" );
+   owned( mip->get_static_constraint_groups() , row );
 
   auto of = new LinearFunction();
   of->add_variable( x , - 1.0 );

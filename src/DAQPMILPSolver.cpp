@@ -113,8 +113,7 @@ void DAQPMILPSolver::load_problem( void )
 
  if( numquadrows > 0 ) {
   free_workspace();
-  refuse( "DAQPMILPSolver::load_problem: "
-	  "quadratic constraints are not supported" );
+  refuse( quad_rows_refusal() );
   }
 
  if( ( int_vars > 0 ) && ( relax_int_vars == 0 ) ) {
@@ -622,11 +621,13 @@ int DAQPMILPSolver::guts_of_compute( void )
 
   // DAQP keeps its own iteration limit if none is set, and has no time
   // limit if its own is 0, so that a time limit of 0 is the smallest
-  // positive one
+  // positive one; the solve has what is left of dblMaxTime, the limit of
+  // the whole compute() [see MILPSolver::time_left()]
   d_settings.iter_limit = ( d_max_iter < Inf< int >() ) ?
    d_max_iter : DAQP_DEFAULT_ITER_LIMIT;
   d_settings.time_limit = ( d_max_time < Inf< double >() ) ?
-   std::max( d_max_time , std::numeric_limits< double >::min() ) : 0;
+   std::max( time_left( d_max_time ) ,
+             std::numeric_limits< double >::min() ) : 0;
 
   d_res = DAQPResult{};
   d_res.x = d_x.data();
@@ -989,6 +990,7 @@ void DAQPMILPSolver::get_col_solution( std::vector< double > & x )
 			   "no solution available" ) );
 
  x = dense_qp_x( d_dq , d_x.data() );
+ zero_backend_cols( x );  // the columns of the back-end
  }
 
 /*--------------------------------------------------------------------------*/
@@ -1114,7 +1116,7 @@ double DAQPMILPSolver::get_dflt_dbl_par( idx_type par ) const
   case( dblDAQPEtaProx ):  return( DAQP_DEFAULT_ETA );
   }
 
- return( MILPSolver::get_dflt_dbl_par( par ) );
+ return( MILPRelaxationSolver::get_dflt_dbl_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -1151,7 +1153,7 @@ double DAQPMILPSolver::get_dbl_par( idx_type par ) const
   case( dblDAQPEtaProx ):  return( d_settings.eta_prox );
   }
 
- return( MILPSolver::get_dbl_par( par ) );
+ return( MILPRelaxationSolver::get_dbl_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -1185,19 +1187,19 @@ Solver::idx_type DAQPMILPSolver::dbl_par_str2idx( const std::string & name )
  auto it = std::find( DAQP_dbl_pars_str.begin() , DAQP_dbl_pars_str.end() ,
 		      name );
  if( it != DAQP_dbl_pars_str.end() )
-  return( dblLastAlgParMILP + ( it - DAQP_dbl_pars_str.begin() ) );
+  return( dblLastAlgParMRS + ( it - DAQP_dbl_pars_str.begin() ) );
 
- return( MILPSolver::dbl_par_str2idx( name ) );
+ return( MILPRelaxationSolver::dbl_par_str2idx( name ) );
  }
 
 /*--------------------------------------------------------------------------*/
 
 const std::string & DAQPMILPSolver::dbl_par_idx2str( idx_type idx ) const
 {
- if( ( idx >= dblLastAlgParMILP ) && ( idx < dblLastAlgParDAQP ) )
-  return( DAQP_dbl_pars_str[ idx - dblLastAlgParMILP ] );
+ if( ( idx >= dblLastAlgParMRS ) && ( idx < dblLastAlgParDAQP ) )
+  return( DAQP_dbl_pars_str[ idx - dblLastAlgParMRS ] );
 
- return( MILPSolver::dbl_par_idx2str( idx ) );
+ return( MILPRelaxationSolver::dbl_par_idx2str( idx ) );
  }
 
 /*--------------------------------------------------------------------------*/

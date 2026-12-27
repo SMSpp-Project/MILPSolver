@@ -33,6 +33,8 @@
 #include <numeric>
 #include <algorithm>
 #include <queue>
+#include <system_error>
+#include <thread>
 
 #include <LinearFunction.h>
 
@@ -335,7 +337,7 @@ HiGHSMILPSolver::~HiGHSMILPSolver()
  f_hessian_changed = false;
  }
 
- /*--------------------------------------------------------------------------*/
+/*--------------------------------------------------------------------------*/
 /*--------------------- DERIVED METHODS OF BASE CLASS ----------------------*/
 /*--------------------------------------------------------------------------*/
 
@@ -348,13 +350,14 @@ void HiGHSMILPSolver::clear_problem( unsigned int what )
 
  Highs_clearModel(highs);
  n_free_slacks = 0;
+ f_free_ranged.clear();
  col_cost.clear();
  q_hessian.clear();
  q_hessian_nnz = 0;
  f_hessian_changed = false;
  }
 
- /*--------------------------------------------------------------------------*/
+/*--------------------------------------------------------------------------*/
 
 void HiGHSMILPSolver::load_problem( void )
 {
@@ -373,6 +376,7 @@ void HiGHSMILPSolver::load_problem( void )
 
  // the model passed below replaces the one with the slacks, if any
  n_free_slacks = 0;
+ f_free_ranged.clear();
 
  std::vector< double > highs_lb = lb;
  std::vector< double > highs_ub = ub;
@@ -457,7 +461,7 @@ void HiGHSMILPSolver::load_problem( void )
  // column-wise format declared below would misread it and fail with a cryptic
  // "duplicate index" error instead of this explanation.
  if( is_qcp )
-  throw( std::runtime_error( "HiGHS cannot solve QCP models" ) );
+  refuse< std::runtime_error >( quad_rows_refusal() );
 
  // HiGHS uses different function to instantiate a model based on
  // his type
@@ -569,22 +573,96 @@ std::array< double , 2 > HiGHSMILPSolver::get_problem_bounds(
 // different values of it, its scheduler is sized again whenever this happens.
 // Nobody else can be running on the scheduler of this thread, as its runs are
 // the ones of this thread.
+//
+// The scheduler creates its threads with std::thread at the first run, and
+// one that cannot be created (the process or its user at its limit of
+// threads or of address space, as on a machine under heavy load) throws
+// std::system_error: if it is the first, the exception leaves Highs_run()
+// with no scheduler left behind, but if some have been created before it
+// HiGHS cannot give them back and std::terminate() ends the process. So,
+// before a scheduler is created, as many threads as it needs are created and
+// given back here, and if they cannot be the run is made on one thread,
+// which needs none, as it is made again if the scheduler throws all the
+// same (as when other threads of the process or of the user have taken in
+// between what was left); "threads" is then given back, and the next run
+// is made on one thread too without any thread created, as many having
+// failed once [see MILPSolver::can_create_threads()].
 
 static thread_local HighsInt highs_scheduler_threads = -1;  // -1 = not started
 
+// the threads of a scheduler of HiGHS with the given value of "threads",
+// the calling thread being the first of them, as initialize_scheduler() of
+// HiGHS sizes it [see MILPSolver::can_create_threads()]
+
+static int scheduler_threads( HighsInt threads )
+{
+ return( threads ? int( threads ) :
+	 int( ( std::thread::hardware_concurrency() + 1 ) / 2 ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 int HiGHSMILPSolver::run_highs( void )
 {
+ // time_limit is dblMaxTime, the limit of the whole compute(): each run is
+ // given what is left of it [see MILPSolver::time_left()], and the option
+ // gets its value back after, also if the run throws
+ const auto run = [ this ] {
+  double own = Inf< double >();
+  Highs_getDoubleOptionValue( highs , "time_limit" , & own );
+  const double limit = time_left( own );
+  if( limit < own )
+   Highs_setDoubleOptionValue( highs , "time_limit" , limit );
+  HighsInt st;
+  try {
+   st = timed( ePhaseSolve , [ this ] { return( Highs_run( highs ) ); } );
+   }
+  catch( ... ) {
+   if( limit < own )
+    Highs_setDoubleOptionValue( highs , "time_limit" , own );
+   throw;
+   }
+  if( limit < own )
+   Highs_setDoubleOptionValue( highs , "time_limit" , own );
+  return( st );
+  };
+
  HighsInt threads;
  Highs_getIntOptionValue( highs , "threads" , & threads );
 
- if( threads != highs_scheduler_threads ) {
-  if( highs_scheduler_threads >= 0 )
-   Highs_resetGlobalScheduler( 1 );
-  highs_scheduler_threads = threads;
+ bool one = ( threads != 1 ) && ( threads != highs_scheduler_threads ) &&
+            ( ! can_create_threads( scheduler_threads( threads ) ) );
+ HighsInt status;
+ for( ; ; ) {
+  if( one )
+   Highs_setIntOptionValue( highs , "threads" , 1 );
+  const HighsInt size = one ? 1 : threads;
+  if( size != highs_scheduler_threads ) {
+   if( highs_scheduler_threads >= 0 )
+    Highs_resetGlobalScheduler( 1 );
+   highs_scheduler_threads = size;
+   }
+
+  try {
+   status = run();
+   }
+  catch( const std::system_error & ) {
+   if( ( ! one ) && ( threads != 1 ) ) {
+    one = true;
+    continue;
+    }
+   Highs_setIntOptionValue( highs , "threads" , threads );
+   throw;  // no fewer threads to ask for [see MILPSolver::compute()]
+   }
+  break;
   }
 
- const HighsInt status = timed( ePhaseSolve , [ this ] {
-					  return( Highs_run( highs ) ); } );
+ if( one )
+  Highs_setIntOptionValue( highs , "threads" , threads );
+
+ // an exception of the callback, kept there, is thrown again here
+ if( f_cb_failed.exchange( false ) )
+  std::rethrow_exception( std::exchange( f_cb_exception , nullptr ) );
 
  // the iterations of the run, of every algorithm it has used
  for( const char * info : { "simplex_iteration_count" ,
@@ -635,7 +713,7 @@ bool HiGHSMILPSolver::reload_on_modification( void )
 {
  std::array< char , kHighsMaximumStringLength > solver = {};
  Highs_getStringOptionValue( highs , "solver" , solver.data() );
- return( ( std::string( solver.data() ) == "ipm" ) || ( n_free_slacks > 0 ) );
+ return( ( std::string( solver.data() ) == "ipm" ) || free_rows_bound() );
 
  }  // end( HiGHSMILPSolver::reload_on_modification )
 
@@ -736,11 +814,36 @@ void HiGHSMILPSolver::bind_free_rows( void )
   throw( std::runtime_error( "HiGHSMILPSolver::bind_free_rows: "
                              "Highs_getRowsByRange() failed" ) );
 
- // the test of HiGHS for a row that IPX drops
- std::vector< HighsInt > rows;
+ // the number of entries of each row
+ std::vector< HighsInt > start( nrow + 1 , 0 );
+ if( got_nz > 0 ) {
+  std::vector< HighsInt > index( got_nz );
+  std::vector< double > value( got_nz );
+  if( Highs_getRowsByRange( highs , 0 , nrow - 1 , & got_row ,
+                            lower.data() , upper.data() , & got_nz ,
+                            start.data() , index.data() , value.data() ) ==
+      kHighsStatusError )
+   throw( std::runtime_error( "HiGHSMILPSolver::bind_free_rows: "
+                              "Highs_getRowsByRange() failed" ) );
+  }
+ start[ nrow ] = got_nz;
+
+ // the test of HiGHS for a row that IPX drops; one with no entries gets the
+ // sides -1 and 1, the others a slack
+ std::vector< HighsInt > rows , empty;
  for( HighsInt i = 0 ; i < nrow ; ++i )
   if( ( lower[ i ] <= -kHighsInf ) && ( upper[ i ] >= kHighsInf ) )
-   rows.push_back( i );
+   ( start[ i + 1 ] > start[ i ] ? rows : empty ).push_back( i );
+
+ if( ! empty.empty() ) {
+  const std::vector< double > lo( empty.size() , -1 ) , up( empty.size() , 1 );
+  if( Highs_changeRowsBoundsBySet( highs , HighsInt( empty.size() ) ,
+                                   empty.data() , lo.data() , up.data() ) ==
+      kHighsStatusError )
+   throw( std::runtime_error( "HiGHSMILPSolver::bind_free_rows: "
+                              "unable to bound the empty free rows" ) );
+  f_free_ranged.insert( f_free_ranged.end() , empty.begin() , empty.end() );
+  }
 
  if( rows.empty() )
   return;
@@ -748,11 +851,11 @@ void HiGHSMILPSolver::bind_free_rows( void )
  const HighsInt n = rows.size();
  std::vector< double > cost( n , 0 ) , zero( n , 0 ) , one( n , 1 );
  std::vector< double > lb( n , -kHighsInf ) , ub( n , kHighsInf );
- std::vector< HighsInt > start( n );
- std::iota( start.begin() , start.end() , 0 );
+ std::vector< HighsInt > cstart( n );
+ std::iota( cstart.begin() , cstart.end() , 0 );
 
  if( ( Highs_addCols( highs , n , cost.data() , lb.data() , ub.data() , n ,
-                      start.data() , rows.data() , one.data() ) ==
+                      cstart.data() , rows.data() , one.data() ) ==
        kHighsStatusError ) ||
      ( Highs_changeRowsBoundsBySet( highs , n , rows.data() , zero.data() ,
                                     zero.data() ) == kHighsStatusError ) )
@@ -768,7 +871,7 @@ void HiGHSMILPSolver::bind_free_rows( void )
 
 void HiGHSMILPSolver::write_model( const std::string & name )
 {
- if( n_free_slacks == 0 ) {
+ if( ! free_rows_bound() ) {
   Highs_writeModel( highs , name.c_str() );
   return;
   }
@@ -804,6 +907,13 @@ void HiGHSMILPSolver::write_model( const std::string & name )
   row_lower[ index[ start[ j ] ] ] = -kHighsInf;
   row_upper[ index[ start[ j ] ] ] = kHighsInf;
   }
+
+ // and the empty ones are free again
+ for( const auto i : f_free_ranged )
+  if( i < nrow ) {
+   row_lower[ i ] = -kHighsInf;
+   row_upper[ i ] = kHighsInf;
+   }
 
  const HighsInt nnz_block = start[ nblock ];
  const HighsInt qnnz_block = qnnz ? q_start[ nblock ] : 0;
@@ -1415,12 +1525,39 @@ void HiGHSMILPSolver::reset_lp_cutoff( void )
 
 /*--------------------------------------------------------------------------*/
 
+bool HiGHSMILPSolver::set_objective_limit( double limit )
+{
+ // objective_bound, which HiGHS acts upon only when minimizing, and which
+ // lacks the constant of the objective
+ HighsInt sense;
+ Highs_getObjectiveSense( highs , & sense );
+ if( sense != kHighsObjSenseMinimize )
+  return( false );
+ Highs_getDoubleOptionValue( highs , "objective_bound" , & f_saved_est_limit );
+ const double lim = limit - constant_value;
+ if( lim >= f_saved_est_limit )
+  return( false );
+ Highs_setDoubleOptionValue( highs , "objective_bound" , lim );
+ return( true );
+
+ }  // end( HiGHSMILPSolver::set_objective_limit )
+
+/*--------------------------------------------------------------------------*/
+
+void HiGHSMILPSolver::reset_objective_limit( void )
+{
+ Highs_setDoubleOptionValue( highs , "objective_bound" , f_saved_est_limit );
+
+ }  // end( HiGHSMILPSolver::reset_objective_limit )
+
+/*--------------------------------------------------------------------------*/
+
 void HiGHSMILPSolver::keep_basis( int m_status )
 {
  f_cert.ready = false;
  if( ( sol_status != kOK ) || ( m_status != kHighsModelStatusOptimal ) ||
      f_roundoff_optimum || ( ( int_vars > 0 ) && ( relax_int_vars == 0 ) ) ||
-     ( q_hessian_nnz > 0 ) || ( numquadrows > 0 ) || ( n_free_slacks > 0 ) ||
+     ( q_hessian_nnz > 0 ) || ( numquadrows > 0 ) || free_rows_bound() ||
      ipm_on_lp() )
   return;
 
@@ -1509,7 +1646,7 @@ int HiGHSMILPSolver::certify_bounds( void )
  const HighsInt nc = Highs_getNumCol( highs );
  const HighsInt nr = Highs_getNumRow( highs );
  if( ( HighsInt( c.col_value.size() ) != nc ) ||
-     ( HighsInt( c.row_value.size() ) != nr ) || ( n_free_slacks > 0 ) ||
+     ( HighsInt( c.row_value.size() ) != nr ) || free_rows_bound() ||
      ( q_hessian_nnz > 0 ) || ( numquadrows > 0 ) ||
      ( ( int_vars > 0 ) && ( relax_int_vars == 0 ) ) || ipm_on_lp() ) {
   c.ready = false;  // not the problem whose basis is kept
@@ -1912,6 +2049,7 @@ void HiGHSMILPSolver::get_col_solution( std::vector< double > & x )
  if( f_cert_answer ) {  // the kept solution [see certify_bounds()]
   x.assign( f_cert.col_value.begin() ,
             f_cert.col_value.begin() + numcols );
+  zero_backend_cols( x );  // the columns of the back-end
   return;
   }
 
@@ -1939,6 +2077,7 @@ void HiGHSMILPSolver::get_col_solution( std::vector< double > & x )
              "an error occurred in Highs_getSolution()" ) );
 
  x.resize( numcols );
+ zero_backend_cols( x );  // the columns of the back-end
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2187,7 +2326,7 @@ int HiGHSMILPSolver::get_nodes( void ) const
  return( (int)nodecnt );
  }
 
- /*--------------------------------------------------------------------------*/
+/*--------------------------------------------------------------------------*/
 /*-------------------- PROTECTED FIELDS OF THE CLASS -----------------------*/
 /*--------------------------------------------------------------------------*/
 
@@ -2822,39 +2961,34 @@ void HiGHSMILPSolver::objective_function_modification(
    return;
   }
 
-  if( auto qf = memo_cast< const DQuadFunction * >( f ) ) {
+  if( memo_cast< const DQuadFunction * >( f ) ) {
    // quadratic objective function
 
-   Subset idxs;
-   if( auto modlr = memo_cast< const C05FunctionModLinRngd * >( modl ) )
-    idxs = qf->map_index( modl->vars() , modlr->range() );
-   else
-    if( auto modls = memo_cast< const C05FunctionModLinSbst * >( modl ) )
-     idxs = qf->map_index( modl->vars() , modls->subset() );
-    else
-     throw( std::logic_error(
+   if( ( ! memo_cast< const C05FunctionModLinRngd * >( modl ) ) &&
+       ( ! memo_cast< const C05FunctionModLinSbst * >( modl ) ) )
+    throw( std::logic_error(
                 "HiGHSMILPSolver: unknown type of C05FunctionModLinRngd" ) );
 
    std::vector< int > cidx;
    std::vector< double > delta;
-   cidx.reserve( idxs.size() );
-   delta.reserve( idxs.size() );
-   auto idxit = idxs.begin();
+   cidx.reserve( modl->vars().size() );
+   delta.reserve( modl->vars().size() );
 
    // we exploit the delta() vector of C05FunctionModLin, giving the difference
    // between the new and the old value of the linear coefficient, to update
    // the objective values without having to recompute them: since they are
    // (potentially) a sum of terms, recomputing them would require fetching
-   // back all the terms, while the delta() can just be applied to the sum
+   // back all the terms, while the delta() can just be applied to the sum;
+   // every delta is applied in queue order, also that of a Variable that a
+   // later Modification has removed from the Function, and only a Variable
+   // no longer in the model has no column to change
    for( Block::Index i = 0 ; i < modl->vars().size() ; ++i )
-    if( *( idxit++ ) < Inf< Index >() )
-     // a Variable no longer in the model has no column to change
-     if( auto c = index_of_variable(
-                   static_cast< const ColVariable * >( modl->vars()[ i ] ) ) ;
-         c < Inf< int >() ) {
-      cidx.push_back( c );
-      delta.push_back( w * modl->delta()[ i ] );
-      }
+    if( auto c = index_of_variable(
+                  static_cast< const ColVariable * >( modl->vars()[ i ] ) ) ;
+        c < Inf< int >() ) {
+     cidx.push_back( c );
+     delta.push_back( w * modl->delta()[ i ] );
+     }
 
    change_obj_costs( cidx , delta , true );
    return;
@@ -2884,15 +3018,10 @@ void HiGHSMILPSolver::objective_function_modification(
    return;
    }
 
-  auto qf = memo_cast< const QuadFunction * >( f );
-  auto dqf = memo_cast< const DQuadFunction * >( f );
-  if( ( ! qf ) && ( ! dqf ) )
+  if( ! memo_cast< const DQuadFunction * >( f ) )  // a QuadFunction too
     throw( std::logic_error(
                "HiGHSMILPSolver::objective_function_modification: "
                "unexpected *C05FunctionMod* from Linear Objective" ) );
-
-  // Select correct quadratic function
-  auto fqf = ( qf ) ? qf : dqf;
 
   if( auto modld = memo_cast< const DQuadFunctionModRngd * >( modl ) ;
       modld || memo_cast< const DQuadFunctionModSbst * >( modl ) ) {
@@ -2902,32 +3031,26 @@ void HiGHSMILPSolver::objective_function_modification(
    // to recompute them: since they are (potentially) a sum of terms,
    // recomputing them would require fetching back all the terms, while the
    // delta() can just be applied to the sum
-   Subset idxs;
    c_Vec_p_Var * vars;
    c_v_coeff_pair * delta_coeff;
    if( modld ) {
-    idxs = fqf->map_index( modld->vars() , modld->range() );
     vars = & modld->vars();
     delta_coeff = & modld->delta();
     }
    else {
     auto modls = static_cast< const DQuadFunctionModSbst * >( modl );
-    idxs = fqf->map_index( modls->vars() , modls->subset() );
     vars = & modls->vars();
     delta_coeff = & modls->delta();
     }
 
    std::vector< int > cidx;
    std::vector< double > delta;
-   cidx.reserve( idxs.size() );
-   delta.reserve( idxs.size() );
-   auto idxit = idxs.begin();
+   cidx.reserve( vars->size() );
+   delta.reserve( vars->size() );
    auto dcoeffit = delta_coeff->begin();
 
    for( auto v : *vars ) {
-    auto c = *( idxit++ ) < Inf< Index >() ?
-     index_of_variable( static_cast< const ColVariable * >( v ) ) :
-     Inf< int >();
+    auto c = index_of_variable( static_cast< const ColVariable * >( v ) );
     if( c < Inf< int >() ) {  // [see the linear case above]
      cidx.push_back( c );
      delta.push_back( w * std::get< 0 >( *dcoeffit ) );
@@ -2979,6 +3102,57 @@ void HiGHSMILPSolver::set_linear_objective(
  if( col_cost.size() < obj.size() )
   col_cost.resize( obj.size() , 0 );
  std::copy( obj.begin() , obj.end() , col_cost.begin() );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void HiGHSMILPSolver::set_own_coefs( const std::vector< int > & rows ,
+				     const std::vector< int > & cols ,
+				     const std::vector< double > & vals )
+{
+ for( std::size_t k = 0 ; k < rows.size() ; ++k )
+  if( Highs_changeCoeff( highs , rows[ k ] , cols[ k ] , vals[ k ] ) ==
+      kHighsStatusError )
+   throw( std::runtime_error( "HiGHSMILPSolver::set_own_coefs: "
+			      "Highs_changeCoeff failed" ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void HiGHSMILPSolver::set_own_rhs( const std::vector< int > & rows ,
+				   const std::vector< double > & rhs )
+{
+ const auto n = rows.size();
+ std::vector< HighsInt > r( rows.begin() , rows.end() );
+ std::vector< double > lo( n , -kHighsInf ) , up( n );
+ for( std::size_t k = 0 ; k < n ; ++k )
+  up[ k ] = rhs[ k ] == Inf< double >() ? kHighsInf : rhs[ k ];
+ if( Highs_changeRowsBoundsBySet( highs , HighsInt( n ) , r.data() ,
+				  lo.data() , up.data() ) ==
+     kHighsStatusError )
+  throw( std::runtime_error( "HiGHSMILPSolver::set_own_rhs: "
+			     "Highs_changeRowsBoundsBySet failed" ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void HiGHSMILPSolver::set_own_col_bounds(
+				       const std::vector< int > & cols ,
+				       const std::vector< double > & lb ,
+				       const std::vector< double > & ub )
+{
+ const auto n = cols.size();
+ std::vector< HighsInt > c( cols.begin() , cols.end() );
+ std::vector< double > lo( n ) , up( n );
+ for( std::size_t k = 0 ; k < n ; ++k ) {
+  lo[ k ] = lb[ k ] == -Inf< double >() ? -kHighsInf : lb[ k ];
+  up[ k ] = ub[ k ] == Inf< double >() ? kHighsInf : ub[ k ];
+  }
+ if( Highs_changeColsBoundsBySet( highs , HighsInt( n ) , c.data() ,
+				  lo.data() , up.data() ) ==
+     kHighsStatusError )
+  throw( std::runtime_error( "HiGHSMILPSolver::set_own_col_bounds: "
+			     "Highs_changeColsBoundsBySet failed" ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -3173,19 +3347,18 @@ void HiGHSMILPSolver::objective_fvars_modification(
   // Quadratic objective function modification
 
   if( ! mod->added() ) {  // the Variable leave the Objective, and so does
-   // every term they appear in
+   // every term they appear in, but for the coefficients that the other
+   // Objective give them
    for( auto v : mod->vars() )
     if( auto idx = index_of_variable( static_cast< const ColVariable * >( v ) )
         ; idx < Inf< int >() ) {
-     for( int j = 0 ; j <= idx ; ++j )
+     for( int j = 0 ; j < idx ; ++j )  // the diagonal goes below
       set_hessian( idx , j , 0 );
      for( int i = idx + 1 ; i < int( q_hessian.size() ) ; ++i )
       set_hessian( i , idx , 0 );
-     indices.push_back( idx );
-     values.push_back( 0 );
      }
 
-   change_obj_costs( indices , values , false );
+   remove_from_objective( mod );
    return;
    }
 
@@ -3214,16 +3387,8 @@ void HiGHSMILPSolver::objective_fvars_modification(
  if( memo_cast< const DQuadFunction * >( f ) ) {
   // Separable quadratic objective function modification
 
-  if( ! mod->added() ) {  // the Variable leave the Objective
-   for( auto v : mod->vars() )
-    if( auto idx = index_of_variable( static_cast< const ColVariable * >( v ) )
-        ; idx < Inf< int >() ) {
-     set_hessian( idx , idx , 0 );
-     indices.push_back( idx );
-     values.push_back( 0 );
-     }
-
-   change_obj_costs( indices , values , false );
+  if( ! mod->added() ) {  // the Variable leave the Objective of f
+   remove_from_objective( mod );
    return;
    }
 
@@ -3259,6 +3424,39 @@ void HiGHSMILPSolver::objective_fvars_modification(
             "unknown type of Objective Function" ) );
 
  }  // end( HiGHSMILPSolver::objective_fvars_modification )
+
+/*--------------------------------------------------------------------------*/
+
+void HiGHSMILPSolver::remove_from_objective( const FunctionModVars * mod )
+{
+ // the coefficients that the other Objective give the Variable stay: those
+ // of the Function of mod are taken away [see removal_deltas()], or, when
+ // mod does not carry them, the coefficients are set to those of the
+ // objective as it is [see objective_coefficients()]
+ std::vector< int > didx , aidx;
+ std::vector< double > dval , aval;
+ for( Block::Index i = 0 ; i < mod->vars().size() ; ++i ) {
+  auto var = static_cast< const ColVariable * >( mod->vars()[ i ] );
+  const auto idx = index_of_variable( var );
+  if( idx >= Inf< int >() )
+   continue;
+  const auto d = removal_deltas( mod , i );
+  if( std::isnan( d[ 0 ] ) || std::isnan( d[ 1 ] ) ) {
+   const auto c = objective_coefficients( * var );
+   set_hessian( idx , idx , 2 * c[ 1 ] );
+   aidx.push_back( idx );
+   aval.push_back( c[ 0 ] );
+   }
+  else {
+   if( d[ 1 ] != 0 )
+    add_to_hessian( idx , idx , 2 * d[ 1 ] );
+   didx.push_back( idx );
+   dval.push_back( d[ 0 ] );
+   }
+  }
+ change_obj_costs( didx , dval , true , true );
+ change_obj_costs( aidx , aval , false );
+ }
 
 /*--------------------------------------------------------------------------*/
 
@@ -3640,17 +3838,110 @@ void HiGHSMILPSolver::remove_dynamic_variables(
  std::sort( cols.begin() , cols.end() );
  cols.erase( std::unique( cols.begin() , cols.end() ) , cols.end() );
 
- Highs_deleteColsBySet( highs , HighsInt( cols.size() ) , cols.data() );
-
- // HiGHS takes the columns away from its costs and its Hessian, the copies
- // follow
- erase_sorted( col_cost , cols );
- remove_hessian_columns( cols );
+ delete_columns( cols );
 
  // call the method of MILPSolver to update the dictionaries (only)
  forget_dynamic_variables( vars );
 
  }  // end( HiGHSMILPSolver::remove_dynamic_variables )
+
+/*--------------------------------------------------------------------------*/
+
+void HiGHSMILPSolver::delete_columns( const std::vector< HighsInt > & cols )
+{
+ if( cols.empty() )
+  return;
+
+ if( Highs_deleteColsBySet( highs , HighsInt( cols.size() ) , cols.data() )
+     == kHighsStatusError )
+  throw( std::runtime_error( "HiGHSMILPSolver::delete_columns: "
+                             "unable to delete the columns" ) );
+
+ // HiGHS takes the columns away from its costs and its Hessian, the copies
+ // follow
+ erase_sorted( col_cost , cols );
+ remove_hessian_columns( cols );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+int HiGHSMILPSolver::highs_add_fake_cols( int n )
+{
+ // the slacks of the free rows are the last columns of HiGHS until the
+ // problem is loaded again [see bind_free_rows()]
+ if( n_free_slacks > 0 )
+  throw( std::logic_error( "HiGHSMILPSolver::highs_add_fake_cols: "
+                           "the free rows have their slacks" ) );
+
+ const int first = add_fake_cols( n );
+ if( n <= 0 )
+  return( first );
+
+ const std::vector< double > zero( n , 0 );
+ if( Highs_addVars( highs , n , zero.data() , zero.data() ) ==
+     kHighsStatusError )
+  throw( std::runtime_error( "HiGHSMILPSolver::highs_add_fake_cols: "
+                             "unable to add the columns" ) );
+ col_cost.resize( col_cost.size() + n , 0 );
+ q_hessian.resize( numcols );
+ return( first );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+int HiGHSMILPSolver::highs_add_fake_rows( int n )
+{
+ const int first = add_fake_rows( n );
+ if( n <= 0 )
+  return( first );
+
+ const std::vector< double > lo( n , -kHighsInf ) , up( n , kHighsInf );
+ const std::vector< HighsInt > start( n , 0 );
+ const HighsInt none = 0;
+ const double nil = 0;
+ if( Highs_addRows( highs , n , lo.data() , up.data() , 0 , start.data() ,
+                    & none , & nil ) == kHighsStatusError )
+  throw( std::runtime_error( "HiGHSMILPSolver::highs_add_fake_rows: "
+                             "unable to add the rows" ) );
+ return( first );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void HiGHSMILPSolver::highs_remove_fake_cols( std::vector< int > & idx )
+{
+ std::sort( idx.begin() , idx.end() );
+ idx.erase( std::unique( idx.begin() , idx.end() ) , idx.end() );
+ for( auto j : idx )
+  if( ! is_fake_col( j ) )
+   throw( std::invalid_argument(
+                        "HiGHSMILPSolver::highs_remove_fake_cols: column " +
+                        std::to_string( j ) + " is not fake" ) );
+
+ delete_columns( std::vector< HighsInt >( idx.begin() , idx.end() ) );
+ remove_fake_cols( idx );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void HiGHSMILPSolver::highs_remove_fake_rows( std::vector< int > & idx )
+{
+ std::sort( idx.begin() , idx.end() );
+ idx.erase( std::unique( idx.begin() , idx.end() ) , idx.end() );
+ for( auto i : idx )
+  if( ! is_fake_row( i ) )
+   throw( std::invalid_argument(
+                        "HiGHSMILPSolver::highs_remove_fake_rows: row " +
+                        std::to_string( i ) + " is not fake" ) );
+
+ const std::vector< HighsInt > rows( idx.begin() , idx.end() );
+ if( ( ! rows.empty() ) &&
+     ( Highs_deleteRowsBySet( highs , HighsInt( rows.size() ) ,
+                              rows.data() ) == kHighsStatusError ) )
+  throw( std::runtime_error( "HiGHSMILPSolver::highs_remove_fake_rows: "
+                             "unable to delete the rows" ) );
+ remove_fake_rows( idx );
+ }
 
 /*--------------------------------------------------------------------------*/
 
@@ -3677,9 +3968,29 @@ void HiGHSMILPSolver::remove_dynamic_bound( const OneVarConstraint * con )
 
 /*--------------------------------------------------------------------------*/
 
-int HiGHSMILPSolver::callback( const int callback_type,
-  const HighsCallbackDataOut* data_out,
-  HighsCallbackDataIn* data_in )
+int HiGHSMILPSolver::callback( const int callback_type ,
+			       const HighsCallbackDataOut * data_out ,
+			       HighsCallbackDataIn * data_in ) noexcept
+{
+ // an exception must not cross HiGHS: the first one is kept, and HiGHS is
+ // asked to stop
+ try {
+  return( guts_of_callback( callback_type , data_out , data_in ) );
+  }
+ catch( ... ) {
+  if( ! f_cb_failed.exchange( true ) )
+   f_cb_exception = std::current_exception();
+  if( data_in )
+   data_in->user_interrupt = 1;
+  return( 1 );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+
+int HiGHSMILPSolver::guts_of_callback( const int callback_type ,
+				       const HighsCallbackDataOut * data_out ,
+				       HighsCallbackDataIn * data_in )
 {
  // main switch: depending on callback_type - - - - - - - - - - - - - - - - -
  // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -3747,12 +4058,13 @@ int HiGHSMILPSolver::callback( const int callback_type,
 
    // this is a critical section where different GUROBI threads may compete
    // for access to the Block: ensure mutual exclusion
-   f_callback_mutex.lock();
+   std::unique_lock< std::mutex > cb_lock( f_callback_mutex );
 
    // ensure no interference from other threads (except GUROBI ones) by also
    // lock()-ing the Block
-   bool owned = f_Block->is_owned_by( f_id );
-   if( ( ! owned ) && ( ! f_Block->lock( f_id ) ) )
+   // (both are given back also if an exception comes first)
+   BlockLock lck( f_Block , f_id );
+   if( ! lck )
     throw( std::runtime_error(
                "HiGHSMILPSolver: unable to lock the Block" ) );
 
@@ -3771,11 +4083,10 @@ int HiGHSMILPSolver::callback( const int callback_type,
    std::vector< char > sense;
    perform_separation( get_cfg( 2 ) ,
      rmatbeg , rmatind , rmatval , rhs , sense );
-   if( ! owned )
-    f_Block->unlock( f_id );  // unlock the Block
+   lck.unlock();  // unlock the Block
 
    // critical section ends here, release the mutex
-   f_callback_mutex.unlock();
+   cb_lock.unlock();
 
    // if any lazy constraint was generated, add them
    if( ! rmatbeg.empty() ) {
@@ -3941,7 +4252,7 @@ std::string HiGHSMILPSolver::highs_dbl_par_map( idx_type par ) const
  return( "" );
  }
 
- /*--------------------------------------------------------------------------*/
+/*--------------------------------------------------------------------------*/
 /*------------------- METHODS FOR HANDLING THE PARAMETERS ------------------*/
 /*--------------------------------------------------------------------------*/
 
@@ -4093,8 +4404,8 @@ Solver::idx_type HiGHSMILPSolver::get_num_int_par( void ) const {
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
 
 Solver::idx_type HiGHSMILPSolver::get_num_dbl_par( void ) const {
- return( MILPSolver::get_num_dbl_par()
-	 + dblLastAlgParHiGHS - dblLastAlgParMILP );
+ return( MILPRelaxationSolver::get_num_dbl_par()
+	 + dblLastAlgParHiGHS - dblLastAlgParMRS );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -4170,7 +4481,7 @@ double HiGHSMILPSolver::get_dflt_dbl_par( idx_type par ) const
    }
  }
 
- return( MILPSolver::get_dflt_dbl_par( par ) );
+ return( MILPRelaxationSolver::get_dflt_dbl_par( par ) );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -4291,7 +4602,7 @@ double HiGHSMILPSolver::get_dbl_par( idx_type par ) const
   return( value );
   }
 
- return( MILPSolver::get_dbl_par( par ) );
+ return( MILPRelaxationSolver::get_dbl_par( par ) );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -4391,7 +4702,7 @@ Solver::idx_type HiGHSMILPSolver::dbl_par_str2idx( const std::string & name )
  /* In HiGHSMILPSolver::*_par_str2idx() methods we check with MILPSolver
     first */
 
- idx_type idx = MILPSolver::dbl_par_str2idx( name );
+ idx_type idx = MILPRelaxationSolver::dbl_par_str2idx( name );
  if( idx < Inf< idx_type >() )
   return( idx );
 
@@ -4425,7 +4736,7 @@ const std::string & HiGHSMILPSolver::dbl_par_idx2str( idx_type idx ) const
   return( par_name );
   }
 
- return( MILPSolver::dbl_par_idx2str( idx ) );
+ return( MILPRelaxationSolver::dbl_par_idx2str( idx ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -4759,7 +5070,14 @@ void HiGHSMILPSolver::add_to_hessian( int i , int j , double delta )
                               } );
 
  if( ( it != col.end() ) && ( it->first == i ) ) {
+  // a sum that brings the entry back to 0 up to the rounding is 0: a
+  // residue on a singular Hessian is enough to make it not convex
+  const double old = it->second;
   it->second += delta;
+  const double eps = 64 * std::numeric_limits< double >::epsilon();
+  if( std::abs( it->second ) <=
+      eps * std::max( std::abs( old ) , std::abs( delta ) ) )
+   it->second = 0;
   if( it->second == 0 ) {  // the term is gone
    col.erase( it );
    --q_hessian_nnz;

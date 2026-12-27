@@ -156,8 +156,7 @@ void PIQPMILPSolver::load_problem( void )
  free_solver();
 
  if( numquadrows > 0 )
-  refuse( "PIQPMILPSolver::load_problem: "
-	  "quadratic constraints are not supported" );
+  refuse( quad_rows_refusal() );
 
  if( ( int_vars > 0 ) && ( relax_int_vars == 0 ) )
   refuse( "PIQPMILPSolver::load_problem: integer "
@@ -744,7 +743,7 @@ double PIQPMILPSolver::get_dflt_dbl_par( idx_type par ) const
    return( PIQP_dflt_eps_inf( PIQP_dflt , false ) );
   }
 
- return( MILPSolver::get_dflt_dbl_par( par ) );
+ return( MILPRelaxationSolver::get_dflt_dbl_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -780,7 +779,7 @@ double PIQPMILPSolver::get_dbl_par( idx_type par ) const
   case( dblPIQPEpsDualInf ):      return( d_eps_dinf );
   }
 
- return( MILPSolver::get_dbl_par( par ) );
+ return( MILPRelaxationSolver::get_dbl_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -814,19 +813,19 @@ Solver::idx_type PIQPMILPSolver::dbl_par_str2idx( const std::string & name )
  auto it = std::find( PIQP_dbl_pars_str.begin() ,
 		      PIQP_dbl_pars_str.end() , name );
  if( it != PIQP_dbl_pars_str.end() )
-  return( dblLastAlgParMILP + ( it - PIQP_dbl_pars_str.begin() ) );
+  return( dblLastAlgParMRS + ( it - PIQP_dbl_pars_str.begin() ) );
 
- return( MILPSolver::dbl_par_str2idx( name ) );
+ return( MILPRelaxationSolver::dbl_par_str2idx( name ) );
  }
 
 /*--------------------------------------------------------------------------*/
 
 const std::string & PIQPMILPSolver::dbl_par_idx2str( idx_type idx ) const
 {
- if( ( idx >= dblLastAlgParMILP ) && ( idx < dblLastAlgParPIQP ) )
-  return( PIQP_dbl_pars_str[ idx - dblLastAlgParMILP ] );
+ if( ( idx >= dblLastAlgParMRS ) && ( idx < dblLastAlgParPIQP ) )
+  return( PIQP_dbl_pars_str[ idx - dblLastAlgParMRS ] );
 
- return( MILPSolver::dbl_par_idx2str( idx ) );
+ return( MILPRelaxationSolver::dbl_par_idx2str( idx ) );
  }
 
 /*--------------------------------------------------------------------------*/

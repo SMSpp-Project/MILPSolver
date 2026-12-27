@@ -146,6 +146,7 @@
 #include "OneVarConstraint.h"
 
 #include "QuadFunction.h"
+#include "test_common.h"
 
 /*--------------------------------------------------------------------------*/
 /*-------------------------------- USING -----------------------------------*/
@@ -269,16 +270,18 @@ static QP make_qp( bool nonsep , Objective::of_type sense )
  QP p;
  p.nonsep = nonsep;
  p.sign = ( sense == Objective::eMin ) ? 1 : -1;
- p.block = new AbstractBlock;
- p.sub = new AbstractBlock( p.block );
+ p.block = new OwnBlock;
+ p.sub = new OwnBlock( p.block );
 
  p.x = new std::vector< ColVariable >( NV );
  p.sub->add_static_variable( * p.x , "x" );
+ owned( p.sub->get_static_variable_groups() , p.x );
 
  p.rows = new std::vector< FRowConstraint >( NR );
  for( int i = 0 ; i < NR ; ++i )
   make_row( * p.x , A[ i ] , Lhs[ i ] , Rhs[ i ] , ( * p.rows )[ i ] );
  p.sub->add_static_constraint( * p.rows , "rows" );
+ owned( p.sub->get_static_constraint_groups() , p.rows );
 
  // finite and infinite bounds, by each kind of OneVarConstraint
  auto box = new std::vector< BoxConstraint >( 2 );
@@ -289,16 +292,19 @@ static QP make_qp( bool nonsep , Objective::of_type sense )
  ( * box )[ 1 ].set_lhs( -1 , eNoMod );
  ( * box )[ 1 ].set_rhs( 2 , eNoMod );
  p.sub->add_static_constraint( * box , "box" );
+ owned( p.sub->get_static_constraint_groups() , box );
 
  auto lb = new LBConstraint;
  lb->set_variable( & ( * p.x )[ 3 ] , eNoMod );
  lb->set_lhs( 0 , eNoMod );
  p.sub->add_static_constraint( * lb , "lb" );
+ owned( p.sub->get_static_constraint_groups() , lb );
 
  auto ub = new UBConstraint;
  ub->set_variable( & ( * p.x )[ 4 ] , eNoMod );
  ub->set_rhs( 0 , eNoMod );
  p.sub->add_static_constraint( * ub , "ub" );
+ owned( p.sub->get_static_constraint_groups() , ub );
 
  p.bound[ 0 ] = & ( * box )[ 0 ];
  p.bound[ 1 ] = nullptr;
@@ -309,6 +315,7 @@ static QP make_qp( bool nonsep , Objective::of_type sense )
 
  p.dyn = new std::list< FRowConstraint >;
  p.sub->add_dynamic_constraint( * p.dyn , "dyn" );
+ owned( p.sub->get_dynamic_constraint_groups() , p.dyn );
 
  const double * lin = nonsep ? LinQ : LinD;
  QuadFunction::v_coeff_triple diag;
@@ -646,10 +653,11 @@ static int test_hpipm_too_large( void )
  // the LQ factorization of HPIPM has a matrix of 2 n^2 entries, 2.3e9
  // bytes, more than an int can count
  const int n = 12000;
- auto block = new AbstractBlock;
- auto sub = new AbstractBlock( block );
+ auto block = new OwnBlock;
+ auto sub = new OwnBlock( block );
  auto x = new std::vector< ColVariable >( n );
  sub->add_static_variable( * x , "x" );
+ owned( sub->get_static_variable_groups() , x );
  QuadFunction::v_coeff_triple diag;
  for( int i = 0 ; i < n ; ++i )
   diag.emplace_back( & ( * x )[ i ] , 1.0 , 1.0 );
@@ -679,10 +687,11 @@ static int test_hpipm_too_large( void )
 
 static int test_miqp( const Ability & ab )
 {
- auto block = new AbstractBlock;
- auto sub = new AbstractBlock( block );
+ auto block = new OwnBlock;
+ auto sub = new OwnBlock( block );
  auto x = new std::vector< ColVariable >( 3 );
  sub->add_static_variable( * x , "x" );
+ owned( sub->get_static_variable_groups() , x );
  ( * x )[ 0 ].set_type( ColVariable::kInteger , eNoMod );
  ( * x )[ 1 ].set_type( ColVariable::kInteger , eNoMod );
 
@@ -693,11 +702,13 @@ static int test_miqp( const Ability & ab )
   ( * box )[ i ].set_rhs( i < 2 ? 3 : 5 , eNoMod );
   }
  sub->add_static_constraint( * box , "box" );
+ owned( sub->get_static_constraint_groups() , box );
 
  auto row = new FRowConstraint;
  const double a[ NV ] = { 1 , 1 , 1 , 0 , 0 , 0 };
  make_row( * x , a , -Inf< double >() , 1.5 , * row );
  sub->add_static_constraint( * row , "row" );
+ owned( sub->get_static_constraint_groups() , row );
 
  QuadFunction::v_coeff_triple diag = { { & ( * x )[ 0 ] , -0.8 , 1 } ,
 				       { & ( * x )[ 1 ] , -3.2 , 1 } ,
@@ -773,10 +784,11 @@ static int test_semidef( const Ability & ab )
  if( ab.name != "DAQPMILPSolver" )
   return( 0 );
 
- auto block = new AbstractBlock;
- auto sub = new AbstractBlock( block );
+ auto block = new OwnBlock;
+ auto sub = new OwnBlock( block );
  auto x = new std::vector< ColVariable >( 4 );  // v_0 , v_1 , d_0 , d_1
  sub->add_static_variable( * x , "x" );
+ owned( sub->get_static_variable_groups() , x );
 
  auto lb = new std::vector< LBConstraint >( 2 );
  const double vlb[ 2 ] = { -1760.8 , -448.2 };
@@ -785,11 +797,13 @@ static int test_semidef( const Ability & ab )
   ( * lb )[ i ].set_lhs( vlb[ i ] , eNoMod );
   }
  sub->add_static_constraint( * lb , "lb" );
+ owned( sub->get_static_constraint_groups() , lb );
 
  auto row = new FRowConstraint;
  const double a[ NV ] = { 0 , 0 , -0.9 , 0 , 0 , 0 };
  make_row( * x , a , 10.01 , Inf< double >() , * row );
  sub->add_static_constraint( * row , "row" );
+ owned( sub->get_static_constraint_groups() , row );
 
  QuadFunction::v_coeff_triple diag = { { & ( * x )[ 0 ] , 1 , 0 } ,
 				       { & ( * x )[ 1 ] , 1 , 0 } ,
@@ -841,10 +855,11 @@ static int test_tiny_hessian( const Ability & ab , Objective::of_type sense )
   return( 0 );
 
  const double sign = ( sense == Objective::eMin ) ? 1 : -1;
- auto block = new AbstractBlock;
- auto sub = new AbstractBlock( block );
+ auto block = new OwnBlock;
+ auto sub = new OwnBlock( block );
  auto x = new std::vector< ColVariable >( 3 );  // v , z_0 , z_1
  sub->add_static_variable( * x , "x" );
+ owned( sub->get_static_variable_groups() , x );
 
  auto rows = new std::vector< FRowConstraint >( 2 );
  const double cut[ NV ] = { 1 , 0.7 , -0.3 , 0 , 0 , 0 };
@@ -852,6 +867,7 @@ static int test_tiny_hessian( const Ability & ab , Objective::of_type sense )
  const double sum[ NV ] = { 0 , 1 , 1 , 0 , 0 , 0 };
  make_row( * x , sum , -Inf< double >() , 2e5 , ( * rows )[ 1 ] );
  sub->add_static_constraint( * rows , "rows" );
+ owned( sub->get_static_constraint_groups() , rows );
 
  QuadFunction::v_coeff_triple diag = {
   { & ( * x )[ 0 ] , sign , 0 } ,
@@ -907,10 +923,11 @@ static int test_tiny_singular( const Ability & ab )
  if( ab.name != "HiGHSMILPSolver" )
   return( 0 );
 
- auto block = new AbstractBlock;
- auto sub = new AbstractBlock( block );
+ auto block = new OwnBlock;
+ auto sub = new OwnBlock( block );
  auto x = new std::vector< ColVariable >( 3 );
  sub->add_static_variable( * x , "x" );
+ owned( sub->get_static_variable_groups() , x );
 
  auto box = new std::vector< BoxConstraint >( 3 );
  for( int i = 0 ; i < 3 ; ++i ) {
@@ -919,11 +936,13 @@ static int test_tiny_singular( const Ability & ab )
   ( * box )[ i ].set_rhs( 1e7 , eNoMod );
   }
  sub->add_static_constraint( * box , "box" );
+ owned( sub->get_static_constraint_groups() , box );
 
  auto row = new FRowConstraint;
  const double a[ NV ] = { 2 , -1 , -1 , 0 , 0 , 0 };
  make_row( * x , a , -Inf< double >() , 1e6 , * row );
  sub->add_static_constraint( * row , "row" );
+ owned( sub->get_static_constraint_groups() , row );
 
  QuadFunction::v_coeff_triple diag = { { & ( * x )[ 0 ] , 2 , 1e-6 } ,
 				       { & ( * x )[ 1 ] , 1 , 1e-6 } ,

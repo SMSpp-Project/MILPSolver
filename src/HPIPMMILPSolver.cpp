@@ -201,8 +201,7 @@ void HPIPMMILPSolver::load_problem( void )
  MILPSolver::load_problem();
 
  if( numquadrows > 0 )
-  refuse( "HPIPMMILPSolver::load_problem: "
-	  "quadratic constraints are not supported" );
+  refuse( quad_rows_refusal() );
 
  if( ( int_vars > 0 ) && ( relax_int_vars == 0 ) )
   refuse( "HPIPMMILPSolver::load_problem: integer "
@@ -655,7 +654,7 @@ double HPIPMMILPSolver::get_dflt_dbl_par( idx_type par ) const
  if( par == dblFAccSol )
   return( HPIPM_dflt_tol );
 
- return( MILPSolver::get_dflt_dbl_par( par ) );
+ return( MILPRelaxationSolver::get_dflt_dbl_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -680,7 +679,7 @@ double HPIPMMILPSolver::get_dbl_par( idx_type par ) const
   case( dblFAccSol ): return( d_tol );
   }
 
- return( MILPSolver::get_dbl_par( par ) );
+ return( MILPRelaxationSolver::get_dbl_par( par ) );
  }
 
 /*--------------------------------------------------------------------------*/

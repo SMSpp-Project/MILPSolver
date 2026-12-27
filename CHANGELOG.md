@@ -9,6 +9,247 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- the int parameter `intReoptimize` of `MILPSolver` (default 1): a
+  back-end that can keep the search of a MIP keeps it from a `compute()`
+  to the next as long as the `Modification` since change the `Objective`
+  and restrict the feasible region only, and loads the problem again
+  otherwise; it is in force on a MIP solved as such with linear
+  `Objective` and rows and no lazy constraints. `SCIPMILPSolver`
+  implements it by the reoptimization of SCIP: a new linear `Objective` by
+  `SCIPchgReoptObjective()`, a tighter bound, a fixing or tighter sides by
+  a new row of the presolved problem, a full MIP start given to the
+  transformed problem, the next solve starting from the leaves of the tree
+  of the previous one; a run that the time stops in the presolve, which
+  SCIP cannot resume, is followed by a new problem, and the cutoffs stop
+  SCIP at the first node after the presolve; the others ignore it
+
+- `MILPSolver` has the static `restricts_only()`, true if a
+  `Modification` changes the `Objective` or restricts the region only, and
+  the protected virtual `keeps_search()`, with which a back-end says that
+  it keeps a search that only those preserve: `process_modifications()`
+  then loads the problem again at the first `Modification` that is not
+  `restricts_only()`, before the back-end sees it
+
+- `MILPSolver` numbers a buffer of columns and rows that a back-end
+  reserves for itself at the load, after the static ones and before the
+  dynamic ones: the new protected virtual `reserved_slots()`, called by
+  `load_problem()` once the entries of the Block are counted, says how
+  many, and the base writes them inert (a column fixed to 0 with no cost,
+  a row with infinite right-hand side, `rsv_<k>` with the custom names);
+  they keep their index for as long as the problem stays loaded, and
+  `get_num_reserved_cols()` / `get_num_reserved_rows()`,
+  `first_reserved_col()` / `first_reserved_row()` and `is_reserved_col()`
+  / `is_reserved_row()` say how many and where they are
+
+- `MILPSolver` has fake dynamic columns and rows of the back-end after the
+  load, numbered as dynamic entries with no Variable or Constraint:
+  `add_fake_cols()` / `add_fake_rows()` append them inert and
+  `remove_fake_cols()` / `remove_fake_rows()` remove them, the indices
+  shifting as when dynamic entries are removed (`shifted_index()` says
+  how), and `get_num_fake_cols()` / `get_num_fake_rows()` and
+  `is_fake_col()` / `is_fake_row()` say how many and which. A column or a
+  row of the back-end, reserved or fake (`is_backend_col()` /
+  `is_backend_row()`), has no Variable or Constraint
+  (`variable_with_index()` and `constraint_with_index()` give nullptr),
+  is skipped by the solutions, the duals and the KKT check, and has 0 in
+  `get_col_solution()` (`zero_backend_cols()`); `get_numcols()` /
+  `get_numrows()` count them
+
+- `HiGHSMILPSolver` has the protected `highs_add_fake_cols()`,
+  `highs_add_fake_rows()`, `highs_remove_fake_cols()` and
+  `highs_remove_fake_rows()`, the fake dynamic columns and rows of
+  `MILPSolver` in HiGHS too
+
+- `test_reserved` (CMake and makefile, `LPPar-rsv-cone.txt`,
+  `LPPar-rsv-qcp.txt`, `LPCfg-rsv-CPX.txt`) adds and removes dynamic
+  columns in a program with a cone and a quadratic Objective, which
+  `MOSEKMILPSolver` must solve without loading it again, also once the
+  cone is removed, and in one with quadratic rows, which `CPXMILPSolver`
+  and `GRBMILPSolver` solve with a MIP start, after changes in place that
+  `CPXMILPSolver` must make without loading it again, comparing the
+  values, the solutions and the duals with those of a Solver attached
+  afresh, and checks the certificate of `get_dual_direction()` of
+  `MOSEKMILPSolver` on an infeasible program with a cone and a quadratic
+  Objective, which must be one of the Block; `test_dynamic_rsv` (CMake
+  and makefile, `LPPar-dynamic-rsv.txt`) is `test_dynamic` with a
+  `HiGHSMILPSolver` that reserves columns and rows at the load and adds
+  and removes fake dynamic ones among the dynamic ones, also when they
+  come in a
+  `VariableGroupMod`, with the simplex and with the interior point
+  (`LPCfg-dynamic-ipm.txt`), against `HiGHSMILPSolver` and
+  `MOSEKMILPSolver`, and `LPPar-dynamic.txt` names `MOSEKMILPSolver` too,
+  its ComputeConfig being `LPCfg-dynamic.txt`
+
+- `MILPRelaxationSolver::intRoundRelaxation` (default 1): the solution of
+  a kOK solve of the relaxation of a node with a fractional integer
+  variable is rounded, each integer variable that is not integer to the
+  nearest integer within its bounds in the node, and the point is a true
+  solution [see `has_true_var_solution()`], of the value of the
+  `Objective` at it, if that value is better than the cutoff and not
+  better than the bound of the node, and each row with a variable whose
+  value changes is within its sides up to the `dblFAccSol` of the
+  back-end, an absolute tolerance; the node is still branched upon. The
+  check reads the rows of the `Block` that the rounded variables are in,
+  with no call to the back-end, and gives no solution with an enforced
+  `ConeConstraint` on a rounded variable, with rows that the `Block`
+  separates (`intRelaxIntVars` 2 or `intCutSepPar`), or with a `Function`
+  other than a `LinearFunction` or a `DQuadFunction`.
+  `FASTQPARelaxationSolver` ignores it. `test_rounding` (CMake and
+  makefile, `MILPPar-round.txt` and `MILPPar-round-cone.txt`) checks it on
+  small MIQPs, minimizing and maximizing, with the rounding off, the
+  cutoffs, the bounds of a node in the solver only, the bounds of the
+  variables, the weights of a sub-Block, a `QuadFunction`, a cone, a
+  stopped solve, `intRelaxIntVars` 2, `intCutSepPar` and a rounding better
+  than the bound of the node
+
+- `MILPRelaxationSolver::intRoundRelaxation` 2: if the rounding of a kOK
+  solve is not a true solution, `compute()` runs the feasibility pump of
+  Fischetti, Glover and Lodi with the objective of Achterberg and
+  Berthold on the relaxation of the node, the costs written in the solver
+  only, with no `Modification`; the distance is that of the integer
+  variables at a bound of the node in the rounding (for an integer
+  variable rounded strictly within its bounds see the entry below),
+  the costs are `(1 - alpha)` times those of the distance plus `alpha`
+  times those of the `Objective` scaled to them, `alpha` starting at the
+  new `dblPumpAlpha` (default 1) and multiplied by `dblPumpAlphaDecay`
+  (default 0.9) at each iteration, a rounding that repeats the previous
+  one moves its `intPumpPerturb` (default 10) components farthest from
+  the solution, one that repeats an older one restarts from a random
+  perturbation of fixed seed, and the pump ends at the first rounding that
+  is a true solution, checked as by the rounding, or after `intPumpIter`
+  (default 50) iterations. It runs at the root, or with `intPumpFreq` k at
+  the nodes whose depth is a multiple of k, the depth being carried by the
+  `MILPRelaxationChange` of `branch()` and by the undo that `apply()`
+  gives of it (`MILPRelaxationChange::get_depth()`); afterwards the costs,
+  the cutoffs and the `State` of the back-end are given back and the
+  relaxation is solved again, so that the bound, the solution, the duals
+  and the `State` of the node are those of the relaxation. The pump runs
+  if the back-end can write the costs in the solver only, by the new
+  virtual `MILPSolver::can_write_obj_coefs()` / `write_obj_coefs()`
+  (`CPXMILPSolver`, `GRBMILPSolver`, `HiGHSMILPSolver` and
+  `SCIPMILPSolver`, through their `set_linear_objective()`), and if the
+  `Objective` is linear; otherwise 2 is taken as 1, which the log says
+  once. Until the new `MILPSolver::give_back_obj_coefs()` writes back the
+  costs of the Block, `compute()` leaves the `Modification` in the queue,
+  so that one that gives a difference (a `C05FunctionModLin` of the
+  `Objective`, which every back-end adds to the coefficients in the
+  solver) is applied to the costs of the Block by the solve after the
+  pump and not to those of the pump, which would lose it; it does no
+  separation, and its check of `dblKKTTol` is that of the primal residual
+  only, the duals being those of other costs (with the full check every
+  solve of the pump failed it, and the pump stopped at its first
+  iteration); the pump does not start if a `Modification` has come since
+  the solve. `test_rounding` checks it on a minimization and a
+  maximization whose rounding is infeasible and which the pump solves,
+  the bound of the node after the pump being that of the relaxation, also
+  with `dblKKTTol` and with a cost of the `Block` changed during the pump,
+  the bound being then that of the new cost (`LPCfg-round-pump.txt`,
+  `LPCfg-round-pump-kkt.txt` and `LPCfg-round-pump-mod.txt`, twelve new
+  rows of `MILPPar-round.txt`)
+
+- `MILPSolver` numbers, right after the columns and rows reserved by the
+  back-end, those that a class derived from it asks for itself at the
+  load by the new protected virtual `own_slots()`, inert as the reserved
+  ones (`own_<k>` with the custom names) and with counters of their own
+  (`get_num_own_cols()` / `get_num_own_rows()`, `first_own_col()` /
+  `first_own_row()`, `is_own_col()` / `is_own_row()`), so that those of
+  the back-end are as before; `is_fake_col()` / `is_fake_row()` do not
+  count them. Their entries, right-hand sides and column bounds are
+  written in the solver only by the new `write_own_coefs()`,
+  `write_own_rhs()` and `write_own_col_bounds()`, through the new
+  protected virtual `set_own_coefs()`, `set_own_rhs()` and
+  `set_own_col_bounds()`, in a back-end that answers true to the new
+  `can_write_own_slots()`: `CPXMILPSolver`, `GRBMILPSolver` (an own row
+  being, as any free row, an equality with a free slack, fixed at 0 when
+  the row has a side), `SCIPMILPSolver` and `HiGHSMILPSolver` unless its
+  interior point may run (`ipm_on_lp()`, `intIPMFallback`, or the free
+  rows bound after an interior point). The new protected
+  `objective_slack()` is the accuracy that `set_objective_limit_of()`
+  weakens the estimate by
+
+- `MILPRelaxationSolver::intRoundRelaxation` 2 at the load, with
+  `intRelaxIntVars` 1, no `intCutSepPar` and a back-end that can write the
+  own columns and rows, gives the feasibility pump its own columns
+  (`own_slots()`): a column `d_j` and the rows `x_j - d_j <= x~_j` and
+  `- x_j - d_j <= - x~_j` for each integer variable whose bounds in the
+  Block are more than 1 apart, so that one rounded strictly within its
+  bounds is in the distance as well, and the row `c x <= z - constant -
+  delta` when the node has a cutoff `z` (`dblUpCutOff`, `dblLwCutOff` for
+  a maximization), `delta` being `objective_slack( z )`, so that the pump
+  looks for a solution better than the incumbent. They are written at each
+  iteration, only where they change, and made inert again at the end of
+  the pump, before the relaxation is solved again; a dynamic integer
+  variable added after the load takes a free column, if any. Without them
+  (another back-end, or `intRoundRelaxation` set to 2 after the load,
+  which the log says once) the pump is as before. `test_rounding` checks
+  it on two new problems with general integer variables, minimizing and
+  maximizing, whose rounding is infeasible and which only the pump with
+  its own columns solves, on "bound", which it now solves, on a quadratic
+  row with `CPXMILPSolver`, `GRBMILPSolver` and `SCIPMILPSolver`
+  (`MILPPar-round-qcp.txt`), on `HiGHSMILPSolver` with `intIPMFallback`,
+  which runs the pump without them (`LPCfg-round-pump-ipm.txt`), with
+  cutoffs that only one solution beats (`LPCfg-round-pump-cutoff.txt`),
+  eight new rows of `MILPPar-round.txt`, and with a dynamic general
+  integer variable and a dynamic row added and removed between two pumps;
+  `test_reserved` checks the own row of `CPXMILPSolver` with the pump
+  among its reserved columns and fake dynamic ones
+  (`LPCfg-rsv-CPX-pump.txt`, a new row of `LPPar-rsv-qcp.txt`)
+
+- `MILPSolver::compute()` uses the estimate of `set_value_estimate()`, of
+  which `MILPSolver::set_value_estimate()` keeps only the end that the
+  optimum is not worse than (the upper one when minimizing, the lower one
+  when maximizing), the other being neither read nor kept: for a MIP, that
+  end, made weaker by the accuracy, is a limit on the value of the
+  solutions of the back-end, given by the new virtual
+  `set_objective_limit()` / `reset_objective_limit()`: the MIP
+  cutoff of `CPXMILPSolver` (UpperCutoff / LowerCutoff), the Cutoff of
+  `GRBMILPSolver`, the objective limit of `SCIPMILPSolver` and the
+  objective_bound of `HiGHSMILPSolver` (when minimizing); a solve that then
+  finds no solution, or whose presolve says "infeasible or unbounded"
+  (`kUnbounded`, which the limit may cause while it cuts no ray), is done
+  again without it.
+  `get_num_estimate_limits()` and `get_num_estimate_retries()` count them,
+  and `test_value_estimate` (CMake and makefile, `MILPPar-estimate.txt`)
+  checks on the knapsack, in both senses, that a valid estimate gives the
+  optimum, that a wrong one is solved again and gives it too, that a wrong
+  end on the side of the bound is not used, and that the estimate serves
+  one `compute()` only
+
+- `MILPSolver_GUROBI_RUNTIME` (CMake option, `GUROBI_RUNTIME` of the
+  makefiles, default off), with which `GRBMILPSolver` does not link Gurobi
+  but opens its library when the first one is constructed, so that it is
+  built with no Gurobi (e.g., by the packages that cannot depend on it) and
+  runs with Gurobi 11 to 14, whichever is there: the functions and the
+  constants of Gurobi that it uses are declared by
+  `GRBMILPSolverAPI.h`, written from the reference manual and checked
+  against the header of Gurobi by `test_grb_api` where Gurobi is
+  installed, and the library is looked for in `SMSpp_GUROBI_LIBRARY`,
+  `GUROBI_HOME` (the directory of the platform), `GUROBI_ROOT` (the one
+  that holds it, which `tools/install_milp_backends.sh` writes),
+  `CONDA_PREFIX`, the directories of the installers of Gurobi, the
+  `gurobi*` of the home directory and those of the system. Where it is not
+  found,
+  `Solver::has_Solver()` answers false for `GRBMILPSolver` (by
+  `SMSpp_set_usable()` of SMS++) and constructing one throws
+  `std::runtime_error` with the files tried, which `test_grb_runtime`
+  checks. The parameters are those of Gurobi 14.0.0, in
+  `GRB1400_defs.h` and `GRB1400_maps.h`, which have those of 11, 12 and
+  13 too; a parameter that the version opened does not have is ignored,
+  with a warning
+- `GRBMILPSolver::set_par()` ignores, with a warning, a parameter that the
+  version of Gurobi does not have
+- `MILPSolver_CPLEX_RUNTIME` (`CPLEX_RUNTIME` of the makefiles, default
+  off), the same for `CPXMILPSolver` and CPLEX 12.10 to 22.2: the
+  functions and the constants of CPLEX are declared by
+  `CPXMILPSolverAPI.h` and checked by `test_cpx_api`, the library is
+  looked for in `SMSpp_CPLEX_LIBRARY`, `CPLEX_STUDIO_DIR<version>`,
+  `CPLEX_ROOT`, `CONDA_PREFIX`, the directories of the installers of CPLEX
+  and those of the system, `test_cpx_runtime` checks the error where it is
+  not found, and the parameters are those of CPLEX 22.1.1, in
+  `CPX22010100_defs.h` and `CPX22010100_maps.h`; `CPXMILPSolver::set_par()`
+  ignores, with a warning, a parameter that the version of CPLEX does not
+  have
+
 - The `ConeConstraint` of SMS++ (the second-order, rotated second-order,
   exponential and power cones) in `MOSEKMILPSolver` and
   `ClarabelMILPSolver`, static or dynamic, with the dual of each cone
@@ -237,6 +478,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rows are certified too, the auxiliary columns being given back at the
   values their rows give them; `test_certify_basis` says apart counters
   that do not add up and a `Solver` that answers no step by the basis
+
 - `MILPSolver::get_phase_time()`, the wall-clock seconds spent since the
   construction (or `reset_phase_times()`) in `compute()`, in loading the
   problem and processing the `Modification`, in `guts_of_compute()`, in
@@ -247,7 +489,128 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   back-end wraps its calls with `MILPSolver::timed()`, and with
   `intLogVerb` >= 2 `compute()` writes a line with those of each solve
 
+- `CPXMILPSolver`, `GRBMILPSolver`, `HiGHSMILPSolver` and `MOSEKMILPSolver`
+  declare `Modification::eVariableOp` in `concerned_by()`, since they take a
+  `VariableGroupMod` of removed `Variable` whole, deleting the columns: a
+  `Block` listened to only by them leaves out the removal of the
+  coefficients from the `Constraint` and the `Objective` [see
+  `Block::variable_ops_taken_whole()`], which `test_variable_op` checks
+
 ### Changed
+
+- `get_num_estimate_limits()` and `get_num_estimate_retries()` override
+  the virtual methods of the same name of `Solver` (SMS++), so that a
+  caller reads them out of any `Solver`
+
+- the double parameters of each back-end of `MILPSolver` come after those
+  of `MILPRelaxationSolver` (`dblLastAlgParMRS`), which has
+  `dblPumpAlpha` and `dblPumpAlphaDecay`, as the int ones already did
+  (`intLastAlgParMRS`): their names are the same, their indices grow by
+  2; `intRoundRelaxation` rejects a value other than 0, 1 and 2 with
+  `std::invalid_argument`
+
+- the documentation of `GRBMILPSolver` says that with the default
+  `Method` and `Threads` Gurobi usually solves an LP by its
+  nondeterministic concurrent method, so that when the optimum is not
+  unique the solution returned may change from run to run, and that
+  `intMaxThread` 1 or `Method` 4 makes the solves reproducible
+
+- `GRBMILPSolver` gives Gurobi each quadratic row q x + x^T Q x as one
+  quadratic constraint with its linear part, rather than as the linear row
+  q x + v with the quadratic constraint v >= x^T Q x on an auxiliary
+  column v: the columns of Gurobi are those of `MILPSolver` with the slacks
+  of the ranged rows only, a quadratic row has no linear row, and its dual
+  is the one of its quadratic constraint (`GRB_DBL_ATTR_QCPI`), equal to
+  that of the linear row it had; a change of a quadratic row loads the
+  problem again as before
+
+- `MILPSolver` no longer loads the problem again when a quadratic row is
+  added or removed, or a row or a column while there are some: the new
+  protected virtual `takes_quad_rows()` says whether a back-end takes
+  quadratic rows, and those that do (`CPXMILPSolver`, `GRBMILPSolver`,
+  `MOSEKMILPSolver` and `SCIPMILPSolver`) add and remove them in place,
+  while the others refuse a quadratic row when it is added [see
+  `refuse()`], throwing `std::invalid_argument` with the message of their
+  `load_problem()`, which the new protected virtual `quad_rows_refusal()`
+  gives. `test_quad_row_modify` checks it
+
+- `GRBMILPSolver` adds and removes the dynamic quadratic rows, and the
+  rows and columns of a problem with quadratic rows, in place, rather than
+  loading the problem again: a new quadratic row is one quadratic
+  constraint of Gurobi, two if it is ranged, and a linear row if its
+  quadratic part is empty, and a removed one takes its quadratic
+  constraints with it (`GRBdelqconstrs()`). `test_reserved` and
+  `test_quad_row_modify` check it
+
+- `SCIPMILPSolver` adds and removes the dynamic quadratic rows, and the
+  rows and columns of a problem with quadratic rows, in place, rather than
+  loading the problem again: a new quadratic row is a quadratic nonlinear
+  constraint of SCIP, as at the load, and the convexity of the problem is
+  checked again at the next solve when one comes or goes.
+  `test_reserved` and `test_quad_row_modify` check it
+
+- `MOSEKMILPSolver` adds and removes the dynamic quadratic rows, and the
+  rows and columns of a problem with quadratic rows, in place, rather than
+  loading the problem again: a new quadratic row is a row of the task with
+  its quadratic part (`MSK_putqconk()`), as at the load; one added while
+  there are ConeConstraint throws `std::invalid_argument`, as the load
+  refuses them together. `test_reserved` and `test_quad_row_modify` check
+  it
+
+- `CPXMILPSolver` keeps the auxiliary column v of each quadratic row
+  (q x + v <= q_0 with v >= x^T Q x) among the columns it reserves at the
+  load, one per quadratic row, after the static ones: the indices of the
+  columns are those of `MILPSolver`, with no translation past the
+  auxiliary ones, and the auxiliary columns have no name of their own
+  (`rsv_<k>` with the custom names)
+
+- `CPXMILPSolver` adds and removes the dynamic quadratic rows, and the
+  rows and columns of a problem with quadratic rows, in place, rather than
+  loading the problem again: the auxiliary column v of a new quadratic row
+  with a linear part is a reserved one left free (by a quadratic row with
+  no linear part at the load, or by a dynamic quadratic row of the load
+  since removed), or else a fake dynamic one, which goes with its row.
+  `MILPSolver` keeps `numquadrows` right through the rows added and
+  removed, and `read_quad_row()` gives the data of a quadratic row in the
+  indices of the problem. `test_reserved` and `test_quad_row_modify` check
+  it
+
+- `CPXMILPSolver` sets the type of the problem of CPLEX when quadratic rows
+  come or go in place as the load would: back to LP or MILP (QP or MIQP
+  with a quadratic Objective) when the last one goes, so that the simplex,
+  the basis and the duals are those of a problem loaded anew, and between
+  QCP and MIQCP when a column changes integrality with quadratic rows. A
+  quadratic row that CPLEX refuses (nonconvex) throws the same
+  `std::invalid_argument` at the load and when it is added, where the load
+  went on without it. `test_quad_row_modify` checks both
+
+- `MOSEKMILPSolver` keeps the epigraph tau of a quadratic Objective with
+  ConeConstraint in a column it reserves at the load, after the static
+  ones, so that adding and removing dynamic columns no longer loads the
+  problem again: a column that enters the quadratic part takes a free
+  position of the cone of tau, or makes the cone one row larger (with
+  `MSK_putacc()`), and a removed one leaves its position free; the problem
+  is still loaded again when a quadratic term comes where there is no tau
+  (no ConeConstraint or no quadratic Objective at the load)
+
+- `tools/install_milp_backends.sh` and `.ps1` take `--toolchain`
+  (`-Toolchain`), the toolchain of `toolchains.tsv` of the umbrella that
+  `INSTALL.sh` and `INSTALL.ps1` give them (by default the one of the
+  system): the back-ends are built with its compilers, and the packages
+  that they need (OpenBLAS, gfortran, TBB, MPI, LAPACK, METIS, MUMPS,
+  bzip2, Rust) are installed by its package manager as the records of
+  `packages.tsv` of the umbrella say, in place of the calls to apt,
+  Homebrew and Chocolatey of the script; `.ps1` refuses an argument that
+  is none of its parameters, which it took by position
+
+- The package configuration file asks for Gurobi 11.0.0 or later, as the
+  build does (it asked for 10.0.0), and for no Gurobi with
+  `MILPSolver_GUROBI_RUNTIME`
+- The files of the parameters of Gurobi written by `grb_pars`
+  (`GRB<version>_maps.h`) no longer include the header of Gurobi, which
+  they do not use, and those of CPLEX written by `cpx_pars`
+  (`CPX<version>_maps.h`) give each parameter by its number, with its name
+  in a comment, and no longer include the header of CPLEX
 
 - `tools/install_milp_backends.sh` and `.ps1` take each backend at its latest
   release at run time (SCIP, MOSEK and Gurobi within the major.minor version
@@ -434,6 +797,566 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `SCIPMILPSolver::has_dual_solution()` returns false after a MIP solved as
+  such, which has no dual solution, instead of throwing when
+  `intComputeDuals` is 0, so that `get_Solution()` of a MIP works
+
+- `reoptimization/enable` set in the `ComputeConfig` of a
+  `SCIPMILPSolver` is `intReoptimize`: set to 1, SCIP read after the first
+  change of the problem the reoptimization data of the transformed problem
+  that it had freed, and setting it once the problem was transformed
+  aborted
+
+- the tests delete the `Objective` and the containers they give to an
+  `AbstractBlock` (`OwnBlock` and `owned()` of `test/test_common.h`),
+  neither of which an `AbstractBlock` deletes, and the `Block` they left
+  undeleted; `test_rounding` writes its off-diagonal term in the lower
+  triangle, which a `QuadFunction` asks for and the Debug build checks
+
+- `GRBMILPSolver::set_linear_objective()`, `set_quadratic_objective()` and
+  `set_matrix_coefficients()` took the column of the base for that of
+  GUROBI, which differ once a dynamic column comes after the slack of a
+  ranged or free row: the costs that the feasibility pump writes
+  (`write_obj_coefs()`) went, for such a column, to a slack
+
+- `GRBMILPSolver::load_problem()` freed, in a model with quadratic rows,
+  the slack of a free row counting among the linear rows of GUROBI the
+  quadratic rows with a linear part, which are quadratic constraints: the
+  slack of the next free row was freed in its place, and that of the last
+  one was read past the end of the map of the slacks
+
+- `MILPRelaxationSolver::compute()` holds the mutex of the `Solver` also
+  after `MILPSolver::compute()`, while it records the pseudocosts and runs
+  the feasibility pump [see `Solver::compute()`]
+
+- a `ColVariable` in the `DQuadFunction` of the `Objective` of two `Block`
+  lost the coefficients of the other `Objective` when it left one of them:
+  `CPXMILPSolver`, `GRBMILPSolver`, `HiGHSMILPSolver`, `MOSEKMILPSolver`
+  and `SCIPMILPSolver` set both its coefficients to 0, and
+  `SCIPMILPSolver` overwrote its linear one with that of the `Function` it
+  entered; besides, `MOSEKMILPSolver` wrote in the Hessian the quadratic
+  coefficient of a changed `Function` alone: it now adds the differences,
+  as the other back-ends do, a sum that brings a diagonal entry back to 0
+  up to the rounding being 0 (`add_to_diagonal()`). The change of the
+  coefficients of a `DQuadFunction` is now applied also to a `Variable`
+  that a later `Modification` in the same queue removes from it, which
+  all of them dropped (and the group of `Modification` of
+  `GRBMILPSolver` then gave the next `Variable` the delta of the dropped
+  one), as the removal takes away the coefficients that the `Variable` has
+  then
+  (`MILPSolver_ObjectiveWeight_test/batch-weight` of tests, whose
+  solvers disagreed and whose SCIP did not end). A removal now takes away the
+  coefficients that the `Modification` carries (the new protected
+  `removal_deltas()`), and otherwise the back-end sets them to the sums
+  over all the `Objective` (the new protected `objective_coefficients()`);
+  `HiGHSMILPSolver` and `MOSEKMILPSolver` take away the differences also
+  from a `QuadFunction`, whose off-diagonal terms alone they drop, as
+  writing the sums would count twice a term that a later `Modification`
+  in the same queue adds back (`test_quad_modify`), and
+  `HiGHSMILPSolver` and `SCIPMILPSolver` take as 0 a coefficient that a
+  difference brings back to 0 up to the rounding, a residue being enough
+  for a convex objective to look not convex;
+  `test_shared_objective` checks it on every back-end, also with the
+  changes processed in a row
+
+- The feasibility pump of `MILPRelaxationSolver` is within `dblMaxTime`:
+  each of its solves called `MILPSolver::compute()`, which started the
+  time again, so that the pump could last `intPumpIter` times the limit.
+  The solves of the pump and the one of the relaxation after it count from
+  the start of the `compute()` of `MILPRelaxationSolver` (the new protected
+  `MILPSolver::f_keep_start`), the pump keeps for the last one as long as
+  that `compute()` has taken, and at least a tenth of `dblMaxTime` (the
+  new protected `MILPSolver::f_time_reserve`, which `time_left()`
+  subtracts, and `time_spent()`), and it does not start if no more than
+  that is left; `test_pump_time` checks it on a MIP with no integer
+  solution, where the pump would never stop
+
+- `GRBMILPSolver` solves again from scratch by the primal simplex a
+  continuous QP that the solve of `compute()` calls infeasible, or
+  infeasible or unbounded, before it tells the two apart with
+  `DualReductions` 0, and believes the first answer only if the primal
+  simplex does not overturn it: the dual simplex of Gurobi 13.0 called
+  infeasible or unbounded a master problem of the `BundleSolver` of a
+  `PrimalProximalHeur` (UCBlock, AC network over 24 hours) whose
+  subgradients have components from 1e-11 to 1e+2, after 24787 iterations
+  from the previous basis and as many from scratch, while the primal
+  simplex from scratch solves it in 964; before, the solve from scratch of
+  such a QP kept the dual simplex
+
+- `GRBMILPSolver` solves an infeasible or unbounded continuous model again
+  for its certificate when the certificate is asked for, by the first of
+  `has_dual_direction()`, `get_dual_direction()`, `has_var_direction()`
+  and `get_var_direction()` after `compute()` (the new protected
+  `ensure_certificate()`), and no longer in every `compute()` that finds
+  the status: the master problem of a `BundleSolver`, which reads only
+  the status, gave to it the rest of its `dblMaxTime` on the QP above.
+  The solve is given what that `compute()` had left of `dblMaxTime`, and
+  is not run if the model has changed since; `test_certificate` checks
+  that it runs once, after `compute()`
+
+- A `OneVarConstraint` on a column of `MILPSolver` that is of a `Block` out
+  of the problem, i.e., of a sub-`Block` given to `set_excluded_blocks()`
+  or of a `Block` out of the tree of the `Solver`, is ignored, as an
+  `FRowConstraint` of it is: `get_problem_lb()`, `get_problem_ub()`,
+  `block_bounds()` and `get_active_bounds()` take only those of a `Block`
+  of the problem, by the new protected `cast_bound()` on `is_mine()`.
+  Before, it entered the bounds of the column at the load and stayed
+  there, its `Modification`s being dropped, and with them the check of the
+  optimality conditions and the safe bound; it counted for
+  `intSingleBound`, and `get_dual_solution()` wrote its dual.
+  `block_bounds()` is no longer static (`test_foreign_bounds`)
+
+- The branching of `MILPRelaxationSolver` reads the bounds of the problem
+  only, as `get_problem_bounds()` does: a `OneVarConstraint` of a `Block`
+  out of the problem, or relaxed, is not a bound of the column. Before,
+  the undo of a change of a bound written in the solver only took the side
+  of the first `BoxConstraint`, `LBConstraint` or `UBConstraint` of the
+  variable, whatever its `Block` and even if relaxed, and wrote it in the
+  column if tighter, where it stayed after the backtrack, cutting off
+  solutions of the rest of the tree; and `node_bounds()` intersected all of
+  them, so that the "down" child of a variable whose lower bound came from
+  such a Constraint was its fixing, and the rounding, the feasibility pump
+  and `fixed_fraction()` read wrong bounds. The new private `side_bound()`
+  finds the Constraint by `cast_bound()`, and `node_bounds()` starts from
+  `get_problem_bounds()` (`test_foreign_branching`)
+
+- the weight of the `Objective` of a sub-`Block` is the product of those
+  along the sub-`Block` from the `Block` of the `Solver`, as with
+  `get_nested_Blocks()`, and so is the set of the `Block` below one whose
+  weights change: they went up along `get_f_Block()`, which a `Solver` may
+  have changed meanwhile, as `BendersBFunction` does with its subproblem
+  and `LagrangianDualSolver` with its components, and a `Block` whose
+  father was not in the tree got weight 1 times its own, silently
+
+- `dblMaxTime` is the limit of the whole `compute()`, and no longer of each
+  solve of the back-end in it: `GRBMILPSolver` gave the whole `TimeLimit`
+  to every solve of one `guts_of_compute()` (the one that tells infeasible
+  from unbounded with `DualReductions` 0, the one from scratch, the one of
+  the certificate, the barrier after the simplex, ...), so that the master
+  problem of a `BundleSolver`, 4 solves of which ran in one call, took
+  1382 s with 927 s left. The time counts from the start of `compute()`,
+  and the new protected `MILPSolver::time_left()` gives each solve what is
+  left of it: so do `GRBMILPSolver::optimize_model()`, the new
+  `CPXMILPSolver::within_time()` around every optimizer of CPLEX, the runs
+  of HiGHS, the solve of SCIP, the optimizations of MOSEK and the solves
+  of DAQP, OSQP, Clarabel, qpOASES and FASTQPA, which also count the load
+  of the problem and the solves of `compute()` itself (again without the
+  estimate, the passes of the cut separation)
+
+- `MILPRelaxationSolver` reads the `Block` under its read lock wherever it
+  does after `MILPSolver::compute()` has given back its own: the
+  integrality of the variables and, for `intRoundRelaxation`, their bounds,
+  the `Objective` and the rows when the solution is first read
+  (`has_true_var_solution()`, `get_true_lb()`, `get_true_ub()`,
+  `get_true_var_solution()`, `get_true_solution()`, `branch()`), the bounds
+  and the paths of the variables in `branch()` (strong branching included),
+  and the variable, its bounds and its `Constraint` when `apply()` writes a
+  bound in the solver; before, another thread could change the `Block`
+  meanwhile. `test_rounding` checks that `branch()` waits for a `Block`
+  that another thread has `lock()`-ed
+
+- `MILPRelaxationSolver::compute()` takes the sense of the objective from
+  the problem that `MILPSolver::compute()` has just solved, read from the
+  `Block` under its lock, instead of reading it from the `Block` after the
+  lock is given back, when another thread may be changing it
+
+- `MILPSolver::compute()` keeps the `Block` `lock()`-ed for the whole
+  solve also when the back-end may set `check_tol`, which the new
+  protected virtual `may_check_solution()` says (`HiGHSMILPSolver` on a
+  continuous QP, while `QPWorkaround` is true), and takes the lock for the
+  check if a `Modification` of the call has made the model one that it did
+  not foresee, a solution that cannot be checked being `kError`: with
+  `dblKKTTol = 0` and `intSafeBound = 0` the `Block` was only
+  `read_lock()`-ed for the load, and the check that `check_tol` asks for
+  wrote the solution and the duals in it with no lock; `test_check_lock`
+  (where HiGHS is) checks the lock in the solve of a QP and of an LP, and
+  the check of both with `check_tol` set after the solve
+
+- `SCIPMILPSolver` lets no exception cross SCIP: one of the separation in
+  the callbacks of its constraint handler (`scip_sepalp`, `scip_enfolp`,
+  `scip_check`), or of a handler of `eProgress` in its event handler, went
+  up through the C code of SCIP; the first one is kept, SCIP is
+  interrupted, and `compute()` throws it again once `SCIPsolve()` has
+  returned, the transformed problem freed so that the next solve starts
+  over; `test_lazy_dynamic` checks it, its separation throwing once on
+  every `:MILPSolver` of `MILPPar-lazy.txt`
+
+- The base `MILPSolver::get_col_solution()`, which `MOSEKMILPSolver`,
+  `PIPSMILPSolver` and the QP back-ends that read no column of their own
+  use, locks the `Block` with the identity of the `Solver` (unless it owns
+  it already) while it writes the solution in its `Variable` and reads it
+  back, and throws `std::runtime_error` if it cannot: `branch()` of
+  `MILPRelaxationSolver` called it with no lock, and wrote the `Block`
+  while another thread could read it
+
+- `MILPSolver::can_create_threads()` keeps the fewest threads that have
+  failed to live together, and answers false for as many or more with no
+  thread created: `HiGHSMILPSolver` and `MOSEKMILPSolver` ask it at every
+  solve, and once it had failed it created and joined the threads again
+  each time, as in `LagBFunction_test -e 9 -k 1023 -N 2 -f -2 -t 1 -d 3`
+  (tests) under `ulimit -v 8000000` on a machine of 384 cores, where the
+  `HiGHSMILPSolver` of each `LagBFunction` asks for 192: 1306 s, 1293 of
+  them of system time, against 21 s now and 28 s with no limit (one run
+  each, on a loaded machine)
+
+- The loop of the separation of `MILPSolver::compute()` (`intRelaxIntVars`
+  = 2) and `separate_in_callback()` take the new `Modification` as those
+  after a mark of the queue, read in one step under its active lock [see
+  `Solver::mods_after()` of SMS++], and no longer by its length read at
+  two moments: an `NBModification` from another thread followed by as
+  many `Modification` as were there before left the length as it was, and
+  the new rows went unseen; `Concurrency_test` of SMS++ checks
+  `mods_after()` on that sequence
+
+- `PIPSMILPSolver::set_Block()` initializes MPI once by a
+  `std::call_once`, so that two `PIPSMILPSolver` given a `Block` in two
+  threads no longer both call `MPI_Init_thread()`
+
+- `PIPSMILPSolver` sets the OpenMP threads of `intMaxThread` only for the
+  load and the solve, and then puts back the number that the calling
+  thread had, in place of leaving it changed for the OpenMP regions that
+  the caller opens afterwards; the new `test_pips_threads` checks it
+
+- `test_thread_limit` is built, by CMake and by `test/makefile`, only
+  where the compiler finds `<sys/resource.h>`, whose `setrlimit()` it
+  uses: the makefile built it everywhere, and the build by make failed on
+  Windows under MSYS2
+
+- `Solver::has_Solver()` answers false for `MOSEKMILPSolver`,
+  `GRBMILPSolver` and `CPXMILPSolver` where the library of the back-end is
+  there and its license is not: `MOSEKMILPSolver::static_initialization()`
+  checks the license out on the shared environment, the function that
+  `GRBMILPSolver` gives the factory starts the shared environment, and
+  that of `CPXMILPSolver` opens an environment of CPLEX, the environment
+  of MOSEK and of Gurobi being kept for the Solver that come next. The
+  tests then pass over an unlicensed back-end as over a missing one,
+  rather than failing every solve of `MOSEKMILPSolver`; `test_dual` and
+  `test_quad_modify` ask `Solver::has_Solver()` rather than catching the
+  exception of `new_Solver()`, and the new `test_msk_license` checks
+  `MOSEKMILPSolver` with no license
+
+- `test_free_workspace` compares the values of a Solver with those of the
+  first one only if the first one has them, rather than reading past the
+  end of its empty solution (a segmentation fault) when its solve fails,
+  as that of an unlicensed `MOSEKMILPSolver` did; `test_rounding` includes
+  `Solution.h`, the `Solution` it deletes having been of incomplete type
+
+- `MILPSolver::compute()` with `intRelaxIntVars` = 2 reads the length
+  of the queue of the `Modification` under its active lock in the loop of
+  the separation, as `separate_in_callback()` does, and a queue that an
+  `NBModification` has cleared counts as all new
+
+- `MILPSolver::separate_in_callback()` reads the queue of the `Modification`
+  under its active lock (a `FlagLock`), and counts it rather than keeping an
+  iterator: `add_Modification()` may come from any thread, also one that
+  holds no lock of the `Block`, and an `NBModification` clearing the queue
+  invalidated the iterator
+
+- `CPXMILPSolver` and `GRBMILPSolver` keep the context of the callback per
+  thread, with the `:MILPSolver` whose callback it is, instead of in a member
+  that the callbacks running at once in several threads of the back-end
+  wrote over each other; `get_lb()`, `get_ub()` and the other methods that
+  ask about the current node use it only if the callback is theirs, and the
+  one of an enclosing callback (of another `:MILPSolver`, solving inside a
+  separation) comes back when the call ends
+
+- `HiGHSMILPSolver::callback()` throws nothing: an exception of the
+  separation (or of HiGHS), which crossed HiGHS, is kept, HiGHS is asked to
+  stop, and `compute()` throws it again once `Highs_run()` has returned
+
+- `GRBMILPSolver::callback()` throws nothing: an exception of the
+  separation (or of Gurobi), which crossed Gurobi, is kept, Gurobi is
+  stopped, and `compute()` throws it again once `GRBoptimize()` has returned
+
+- `CPXMILPSolver::callback()` throws nothing: an exception of the
+  separation (or of CPLEX), which crossed CPLEX, and in one of its threads
+  ended the program, is kept, CPLEX is stopped, and `compute()` throws it
+  again once `CPXmipopt()` has returned
+
+- `MILPSolver::compute()` gives back the mutex of the `Solver` (after the
+  lock of the `Block`) also when the back-end throws in
+  `guts_of_compute()`, which left both taken
+
+- The lock of the `Block` is given back on every way out (by the
+  `BlockLock` of SMS++): by `MILPSolver::compute()` also when the back-end
+  throws, by `check_status()` also when it refuses a `Constraint` or a
+  `Variable`, by the separation callbacks of `CPXMILPSolver`,
+  `GRBMILPSolver` and `HiGHSMILPSolver` also when the back-end refuses to
+  give the solution, together with their mutex, which also the failure to
+  lock the `Block` left locked, and by `get_true_solution()` of
+  `MILPRelaxationSolver` and `FASTQPARelaxationSolver` also when writing
+  the solution throws; `SCIPMILPSolver` records whether its callback has
+  locked the `Block`, which it never unlocked, gives the mutex back when the
+  `Block` cannot be locked and both when the separation throws; the
+  `get_true_solution()` lock the `Block` with the identity of the `Solver`
+  [see `Solver::id()`], and `test_rounding` checks a `Block` that the
+  `Solver` owns and one that another entity of the same thread owns
+
+- `GRBMILPSolver` and `CPXMILPSolver` build again with
+  `MILPSolver_GUROBI_RUNTIME` and `MILPSolver_CPLEX_RUNTIME`: the lists of
+  `GRBMILPSolverAPI.h` and `CPXMILPSolverAPI.h` have `GRBdelqconstrs()`,
+  `CPXdelqconstrs()`, `CPXgetnumqconstrs()`, `CPXERR_THREAD_FAILED` and
+  `CPXPARAM_MIP_Tolerances_LowerCutoff` / `UpperCutoff`, which the code
+  uses, and `GRBMILPSolver::grb_sense()` is defined in the source, where
+  the constants of Gurobi are
+
+- `MILPSolver::objective_function_modification()` adds the differences of
+  a `C05FunctionModLin` on a `DQuadFunction` (or `QuadFunction`)
+  Objective to the linear coefficients of the columns, as it does on a
+  `LinearFunction` and as `modification_in_place()` does already: it threw
+  "unknown type of Objective Function", in a back-end that neither
+  overrides it nor loads the problem again at a `Modification` (none of
+  those in the module). `test_quad_modify` changes the linear coefficients
+  and the diagonal of the Objective as well
+
+- `PERMONMILPSolver` can be used by several threads at once: PETSc (and
+  MPI under it) is initialized once in the process even when two of them
+  start their first solve together, and the calls to PETSc of all of them
+  (the initialization, the solve and the destruction of the objects of
+  PETSc), together with the message of the first error of PETSc, are
+  serialized by one lock, since PETSc is not thread-safe; before, two
+  concurrent `compute()` could both initialize PETSc and race on its
+  state
+
+- The state of the backends seen out of `MILPSolver` is the one built: an
+  option `MILPSolver_USE_<X>` stays ON in the cache when its library is
+  not found (so that a later run finds it once installed), and a module
+  of the umbrella reading it took the backend for built. The property
+  `MILPSolver_BACKENDS` of the target, exported with the package, lists
+  the backends built, for a generator expression that holds also in a
+  module configured before `MILPSolver`; the directories added after it
+  see the options turned OFF, and the configuration prints the backends
+  built
+
+- `MILPSolver` refuses [see `refuse()`] a problem with a Variable that is
+  not a column in a quadratic row (`read_quad_row()`), off the diagonal of
+  a quadratic Objective (`scan_objective()`) or in a `ConeConstraint`
+  added by a `Modification`, as it does with the other problems that it
+  does not take: it threw `std::invalid_argument` with the problem half
+  loaded, which the next `compute()` solved without the row or the cone.
+  `test_quad_row_modify` checks it with the row at the load and added, and
+  with the cone added
+
+- `CPXMILPSolver` solves again on one thread a problem whose threads
+  CPLEX cannot create (`CPXERR_THREAD_FAILED`, the process or its user at
+  its limit of threads or of address space, as on a machine under heavy
+  load), restoring `CPXPARAM_Threads` afterwards
+  (`solve_or_one_thread()`, around `CPXmipopt()`, `CPXlpopt()`,
+  `CPXqpopt()` and `CPXbaropt()`): `compute()` returned `kError` +
+  `CPXERR_THREAD_FAILED`, i.e., 1252, which reads as
+  `CPXERR_NEED_OPT_SOLN`, at every solve for as long as the limit held, as
+  in `batch-weight` (tests) on a loaded machine. `test_thread_limit`
+  solves a QP with the limit on the processes of the user at 1
+
+- A Variable in a row or in the Objective that is not a column of a
+  `:MILPSolver`, of a sub-Block given to `Solver::set_excluded_blocks()`
+  or of a Block out of the tree of the Solver, is a constant at its current
+  value, as `Solver::compute()` says: its terms go in the constant of the
+  Objective and shift the sides of the rows (`read_row_sides()`),
+  `compute( true )` loads the problem again if its value has changed, and
+  so does a `Modification` of such a row or Objective or bringing such a
+  Variable in (`outside_terms_change()`); the KKT check and the safe bound
+  count it. `scan_objective()` wrote its coefficient out of the vector of
+  the Objective, and the rows of an LP left it out as if it were 0; in a
+  quadratic row, off the diagonal of a quadratic Objective or in a
+  `ConeConstraint` it is refused with `std::invalid_argument`
+  (`test_outside_vars`)
+
+- The base `MILPSolver` keeps the cost of a column the sum of its
+  coefficients in all the Objective it is in: a change of the Objective of
+  one Block that gives no difference to add (the constant, by its shift,
+  goes in the constant) and the removal of a Variable from it load the
+  problem again, where they wrote the coefficients of that Objective alone
+  in the columns, or left the removed one there (`test_objective_sum`)
+
+- The check of the optimality conditions of `MILPSolver` (`dblKKTTol`,
+  `intSafeBound`) leaves a relaxed row out of the primal residual and
+  takes its sides as infinite in the dual part, as the back-end has it
+  free: a solution violating a relaxed row failed the check, and
+  `compute()` returned `kError` (`test_outside_vars`)
+
+- `MILPSolver::compute()` returns `kError`, with the reason on
+  `std::cerr`, when `guts_of_compute()` throws `std::system_error`, as
+  `std::thread` does when the back-end cannot create its threads: the
+  exception left `compute()` with the Solver and the Block still locked.
+  `HiGHSMILPSolver` runs HiGHS on one thread when the scheduler of HiGHS
+  cannot create its threads, which it tries before HiGHS does, or when
+  the scheduler throws all the same, giving `threads` back afterwards
+  (`run_highs()`): the first solve of a process at its limit of threads
+  threw `std::system_error` if no thread of the scheduler could be
+  created, and ended the process with `std::terminate()` if some could, as
+  in `batch-weight` (tests) under `ulimit -v`. `test_thread_limit` solves
+  its QP with `HiGHSMILPSolver` too. A failure of this kind in a thread of
+  the back-end other than the calling one cannot be caught, and
+  `std::terminate()` ends the process
+
+- `MOSEKMILPSolver` runs MOSEK on one thread when the threads of its pool
+  cannot be created, which it tries before MOSEK does unless the pool is
+  known to have as many already, giving `MSK_IPAR_NUM_THREADS` back
+  afterwards: the pool of the TBB of MOSEK threw `std::runtime_error`
+  (`pthread_create has failed`) or `std::bad_alloc` from a thread of its
+  own, and `std::terminate()` ended the process, as in `batch-weight`
+  (tests) with `ulimit -v 4000000`, or MOSEK ended it with status 255 when
+  no thread could be created. The check of `HiGHSMILPSolver`, which creates
+  the threads and holds them together, is the new protected
+  `MILPSolver::can_create_threads()`, used by both. `test_thread_limit`
+  solves its QP, now of 30 variables, with `MOSEKMILPSolver` too, and also
+  with the limit on the address space 16 MB over what the process uses
+
+- `SCIPMILPSolver` returns `kError` when `SCIPsolve()` fails (say, out of
+  memory), whose return code went unread: the status and the solution of
+  the failed solve were read as those of a finished one
+
+- A relaxed `OneVarConstraint` is no longer a bound of the problem in any
+  `:MILPSolver`: the bounds of its column are those of the `ColVariable`
+  intersected with the ones of the other `OneVarConstraint` on it that are
+  not relaxed, at the load (`block_bounds()`, `get_problem_lb()`,
+  `get_problem_ub()`) and when the `ConstraintMod` that relaxes or
+  enforces it comes, which went unread and now reaches
+  `bound_modification()` of the back-end as a change of both sides
+  (the new protected `relaxed_bound_modification()`), also in place;
+  `write_dual_solution()` gives it a zero dual. The back-ends solved the
+  problem with the relaxed bounds still there (`test_free_rows`)
+
+- `GRBMILPSolver` read in its callback the first columns of the model as
+  those of the `Block`, so that the separation saw in a column added after
+  a ranged row the value of the slack of that row: it takes the slacks out
+  now [see `grb_to_cols()`]. The new `test_lazy_dynamic` checks it
+
+- `CPXMILPSolver` and `GRBMILPSolver` threw on a quadratic row that their
+  solver does not take, at the load or when it is added, without marking
+  the problem refused, so that the next `compute()` solved the problem
+  without the row: they refuse it now [see `refuse()`], with the same
+  `std::invalid_argument`. `test_quad_row_modify` checks it on a ranged
+  quadratic row with no linear part, which `CPXMILPSolver` refuses
+
+- `HiGHSMILPSolver` threw on a problem with quadratic rows at the load
+  without marking it refused, so that the next `compute()` solved what had
+  been loaded of it: it refuses it now [see `refuse()`], with the same
+  `std::runtime_error`, as the other back-ends that do not take quadratic
+  rows do. `test_quad_row_modify` checks it on each of them
+
+- `MILPSolver` loads right a problem refused before [see `refuse()`] once
+  a Modification has made it acceptable: the load that refused it, e.g.,
+  that of `MOSEKMILPSolver` refusing quadratic rows with a cone, left the
+  vectors of the model filled, so the next load added the objective to the
+  old one, and the Modification that made it acceptable reached the
+  problem just loaded, which had it already (the removal of a row it did
+  not have threw). Now `load_problem()` starts from empty vectors, and the
+  Modification issued before the load are ignored, as after any other
+  load. `test_quad_row_modify` checks it
+
+- `SCIPMILPSolver` asked SCIP for the Farkas value of a quadratic row,
+  which SCIP has only for a linear one: `has_dual_direction()` answered
+  true on any infeasible problem with quadratic rows, and
+  `get_dual_direction()` wrote 1e99 in those rows, with an error of SCIP
+  for each. Only the linear rows are asked now, the others getting 0.
+  `test_qcp_dual` checks it
+
+- `SCIPMILPSolver` lost a MIP start given after a solve, which SCIP does
+  not take once the problem is transformed, with an error in the output:
+  `add_mip_starts()` frees the transformed problem first, gives SCIP a
+  start of every column as a solution, which it checks before the search,
+  and throws `std::runtime_error` with `intComputeDuals`, whose settings
+  keep SCIP from storing solutions. `test_reserved` checks it
+
+- `GRBMILPSolver` gave Gurobi a ranged quadratic row with the sense 'R',
+  which Gurobi refuses, ignoring the error: the row was missing from the
+  model. It is now two quadratic constraints, one for each side, and its
+  dual is the sum of theirs; Gurobi takes the side that is nonconvex as it
+  takes any nonconvex row. `test_quad_row_modify` checks it on a problem
+  whose left-hand side binds
+
+- `CPXMILPSolver` gave CPLEX a ranged quadratic row with no linear part as
+  a quadratic constraint of sense 'R', which CPLEX takes as one of sense
+  'L', losing the left-hand side: it now throws `std::invalid_argument`, as
+  for a row CPLEX refuses. `test_quad_row_modify` checks it on a problem
+  whose left-hand side binds
+
+- `GRBMILPSolver` did not find the slack of a ranged row that comes after
+  a quadratic row with no linear part, when its sides changed: the slacks
+  were recorded with the index of the row in `MILPSolver` and looked for
+  with that of the linear row of Gurobi, which skips the quadratic rows
+  with no linear part, so the row was given a second slack and its
+  left-hand side was lost. `test_qcp_dual` checks it by changing the sides
+  of its last row, ranged, with the left-hand side binding
+
+- `GRBMILPSolver` threw in `get_dual_solution()` on a problem with a row
+  whose Function is a `DQuadFunction` or a `QuadFunction` with no
+  quadratic part: such a row, counted among the quadratic ones by
+  `MILPSolver`, is a linear row of Gurobi, and the duals asked one linear
+  row too few and one quadratic constraint too many. `test_qcp_dual`
+  checks it with its first row written with a zero quadratic part
+
+- `MOSEKMILPSolver` returns `kLowPrecision`, with the primal solution and
+  no dual one, when the interior point of a continuous problem stops on
+  `MSK_RES_TRM_STALL`, `MSK_RES_TRM_NUMERICAL_PROBLEM` or
+  `MSK_RES_TRM_MAX_NUM_SETBACKS` with a solution of unknown status whose
+  primal violation is within the feasibility tolerance of the class of the
+  problem times its near-optimality factor (`near_primal()`): it returned
+  `kError`, as on a QP of `batch-weight` (tests) whose tolerances of 1e-10
+  the dual does not reach. The factor is read by name, so that the module
+  also compiles with MOSEK 11, which has none for the linear problems: with
+  it the factor of a linear problem is 1
+
+- `CPXMILPSolver` gave the range of a ranged linear row that comes after a
+  quadratic row with a linear part to another row, at the load: the
+  quadratic rows with a linear part have a linear row in CPLEX too, and the
+  index skipped them; the ranged row was left an equality at its left-hand
+  side. `test_qcp_dual` checks it with its last row ranged
+
+- `CPXMILPSolver` changed the sides of a row named by two Modification of
+  the same batch twice in the same list, which CPLEX rejects whole when it
+  checks the data, as it does with `MILPSolver_DEBUG`: none of the sides
+  of the batch were changed and the model solved was wrong
+  (`test_dynamic`, `batch-dynamic` and `batch-dynamic-L`); each row now
+  has one entry
+
+- `CPXMILPSolver` and `GRBMILPSolver` kept the off-diagonal terms of a
+  Variable removed from a `QuadFunction` in the Objective: they are taken
+  away by the `QuadFunctionModSbst` that `QuadFunction` now issues for each
+  of them (SMS++), which both apply, and `test_quad_modify` checks it on
+  every back-end
+
+- with `intSafeBound`, `MILPSolver::compute()` computes the safe bound also
+  when a reduced cost of the back-end points to a bound with no
+  `OneVarConstraint` (that of the sign of a Variable, or one in the solver
+  only, as a branching writes it), for which `write_dual_solution()` throws
+  after it has written the duals of the rows: the bound, which only needs
+  these, was NaN; with `dblKKTTol` such a solution is now checked too,
+  instead of being taken for one whose duals do not fit the Block.
+  `test_safe_bound_rc` (CMake and makefile, `LPPar-safe-bound.txt`) checks
+  it
+
+- `MOSEKMILPSolver` keeps a quadratic term in the cone of tau also once
+  the last ConeConstraint is gone, where a column entering the quadratic
+  Objective did not reach MOSEK; a MIP start gives tau the value of the
+  quadratic part of now, and not of the last solve; the rows of F of the
+  free positions of tau are emptied explicitly
+
+- the `get_col_solution()` of `HiGHSMILPSolver`, `GRBMILPSolver`,
+  `SCIPMILPSolver` and `DAQPMILPSolver` give 0 on the reserved columns, as
+  that of `MILPSolver` does, and `MILPSolver` checks the indices of the
+  dynamic entries to remove before it changes its dictionaries
+
+- a MIP start of `MOSEKMILPSolver` gives tau the value of the quadratic
+  part of now, and not of the last solve
+
+- `HiGHSMILPSolver` gives the free rows with no entries that it hands to
+  IPX (up to HiGHS 1.15.1) the sides -1 and 1 instead of a slack column
+
+- `MILPSolver::static_variable_with_index()` and
+  `static_constraint_with_index()` give nullptr for an index past the static
+  columns or rows, which they looked up in the dictionary of the static
+  ones, and removing dynamic columns takes them out of `xctype` too, which
+  kept their types
+
+- `MILPSolver`, `MILPRelaxationSolver` and all the `:MILPSolver` of the
+  backends keep in view all the `set_par()` and `get_*_par()` of their base,
+  by index and by name, which those they redefine hid when the class is the
+  static type of the call (e.g., `set_par( "intMaxIter" , 5 )` did not
+  compile)
+
 - `HiGHSMILPSolver` multiplies the regularizations of the Hessian with
   which it solves again a continuous QP that HiGHS has not solved
   (`QPRegularization`, `QPRetryRegularization` and, if the configuration
@@ -581,9 +1504,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   continuous relaxation, with status `kOK` in `ClarabelMILPSolver`,
   `DAQPMILPSolver`, `OSQPMILPSolver`, `PIQPMILPSolver`, `ProxQPMILPSolver`
   and `QPOASESMILPSolver`, and `HPIPMMILPSolver`, `QPMADMILPSolver`,
-  `QuadProgMILPSolver` and `PIPSMILPSolver` crashed in the engine; also, the locks of the Solver
-  and of the Block are given back when the load throws; `test_qp` checks
-  both the second refusal and the relaxed problem taken afterwards
+  `QuadProgMILPSolver` and `PIPSMILPSolver` crashed in the engine; also,
+  the locks of the Solver and of the Block are given back when the load
+  throws; `test_qp` checks both the second refusal and the relaxed problem
+  taken afterwards
+
 - the makefiles build `FASTQPAMILPSolver`: a second definition of
   `MILPSOBJ` and `MILPSH`, left by a merge, left it out of the makefile
   build
@@ -825,9 +1750,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   primal residual when `has_dual_solution()` throws, as that of
   `SCIPMILPSolver` does without `intComputeDuals`, rather than letting the
   exception out of `compute()`
+- the check of the optimality conditions (`dblKKTTol`) weighs the
+  gradient and the value of each `Objective` by its weight in the problem
+  (`Block::get_objective_weight()`), as the back-ends do: without it the
+  multipliers of the bounds were off by the gradient times one minus the
+  weight, and the gap of a right solution was of the order of the
+  objective, e.g., 0.95 on the scenario subproblems of a two-stage program
+  with 20 scenarios of weight 1/20
 - `intThrowReducedCostException` has default 0 in `get_dflt_int_par()` and
   in the Doxygen, as in the constructor, whereas a `ComputeConfig` with
   `f_diff == 0` set it to 1 and a new Solver had it at 0
+- the Doxygen of `change_bounds()` of `CPXMILPSolver` and `HiGHSMILPSolver`,
+  of `change_sides()` of `MILPSolver` and `GRBMILPSolver` and of
+  `change_coefficients()` of `HiGHSMILPSolver` stands right above its
+  declaration, rather than going to the method declared before it (e.g.,
+  `add_columns()`); `scan_group()` has its own brief, and the note on the
+  dual information in `GRBMILPSolver` is no longer the Doxygen of
+  `has_dual_solution()`
+- the Doxygen of `dblKKTTol` gives the multipliers of the rows as
+  `pi = - sigma y`, with `sigma = -1` for a maximization, as the check
+  computes them, rather than `pi = - y` also for a maximization; the
+  comment of `GRBMILPSolver` on `intFreeWorkspace` says that an LP stopped
+  by `GRB_CUTOFF` has no solution information, as GUROBI documents, rather
+  than its solution being in X, Pi and RC
 
 ## [0.12.0] - 2026-11-16
 

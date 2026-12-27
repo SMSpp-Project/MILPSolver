@@ -239,6 +239,18 @@ class MILPSolverState : public State
  * 2. Then, the dynamic part, i.e., the part of the rows (Constraints) and
  *    columns (Variables) that can potentially change or stop existing.
  *
+ * A Variable in a row or in the Objective that is not a column of the
+ * problem, i.e., one of a Block out of the tree of the Solver or of a
+ * sub-Block given to Solver::set_excluded_blocks(), enters the problem as a
+ * constant at its current value [see Solver::compute()]: its terms go in
+ * the constant of the Objective and shift the sides of the rows, and
+ * compute( true ) loads the problem again if its value has changed since
+ * it was loaded. A Modification of such a row or Objective, or one bringing
+ * such a Variable into a row or into the Objective, has the problem loaded
+ * again too. Such a Variable in a quadratic row, in the off-diagonal part
+ * of a quadratic Objective or in a ConeConstraint is not supported, and the
+ * load throws std::invalid_argument.
+ *
  * After set_Block() has been called, the constraint matrix is assumed to
  * have all the information needed from the Block to solve the problem.
  * The information can be retrieved by a library of getters. The methods
@@ -479,13 +491,38 @@ class MILPSolver : public CDASolver
    * solution is, up to the rounding of these sums, and it is \f$ - \infty
    * \f$ as soon as a \f$ z_j \neq 0 \f$ points to an infinite bound, which
    * happens on any variable with no bound on one side (integer or not)
-   * unless \f$ z_j \f$ is exactly 0. A finite safe bound replaces the
-   * get_lb() of a minimization (the get_ub() of a maximization) of
-   * GRBMILPSolver, CPXMILPSolver, HiGHSMILPSolver, SCIPMILPSolver and
-   * DAQPMILPSolver, which is how a driver such as BranchAndXSolver bounds a
-   * node with it [see MILPRelaxationSolver]. The default is 0, i.e., no
-   * bound is computed and the Block is not written. */
+   * unless \f$ z_j \f$ is exactly 0. The bounds \f$ \underline{x} \f$
+   * and \f$ \overline{x} \f$ are those of the Block intersected with the
+   * ones in the solver only [see write_col_bounds()], and z is computed out
+   * of \f$ \pi \f$, the reduced costs of the back-end not being read: the
+   * bound is computed also when they do not fit the OneVarConstraint of the
+   * Block (one pointing to a bound in the solver only, say), for which
+   * write_dual_solution() throws after it has written \f$ \pi \f$. A
+   * finite safe bound replaces the get_lb() of a minimization (the get_ub()
+   * of a maximization) of GRBMILPSolver, CPXMILPSolver, HiGHSMILPSolver,
+   * SCIPMILPSolver and DAQPMILPSolver, which is how a driver such as
+   * BranchAndXSolver bounds a node with it [see MILPRelaxationSolver].
+   * The default is 0, i.e., no bound is computed and the Block is not
+   * written. */
   intSafeBound ,
+  /// whether the search of a MIP is kept from a compute() to the next
+  /**< If nonzero, a back-end that can keep what a solve of a MIP has learnt
+   * (the presolved problem, the open and the pruned nodes of its tree, its
+   * solutions) keeps it for the next compute() as long as the Modification
+   * since have only changed the Objective, in any way, and restricted the
+   * feasible region, e.g., by tightening a bound or a side, fixing a
+   * Variable, enforcing or adding a Constraint [see restricts_only()]; any
+   * other Modification has the problem loaded again, and the search starts
+   * from scratch. It is in force only on a MIP that is solved as such
+   * (intRelaxIntVars == 0) with a linear Objective, linear rows and no lazy
+   * constraint [see intCutSepPar], and ignored otherwise. Keeping the
+   * search switches off in the back-end the reductions that hold for one
+   * Objective only (the dual reductions, the restarts, the
+   * multi-aggregation of the presolve), the first solve included. A change
+   * of the value takes effect at the next compute(), which loads the
+   * problem again. SCIPMILPSolver implements it [see keeps_search()], the
+   * others ignore it. The default is 1, i.e., the search is kept. */
+  intReoptimize ,
   intLastAlgParMILP  ///< 1st allowed new int parameter for derived classes
   };
 
@@ -512,11 +549,17 @@ class MILPSolver : public CDASolver
    * and checks it against the Block itself, with the convention of the duals
    * of write_dual_solution(). For the problem written as
    * \f$ \min \{ f(x) : l \leq A x \leq u , \underline{x} \leq x \leq
-   * \overline{x} \} \f$ (a maximization is checked as the minimization of
-   * \f$ - f \f$), with \f$ \pi = - y \f$ the multipliers of the rows,
-   * \f$ y \f$ being their get_dual(), and
+   * \overline{x} \} \f$, where \f$ f \f$ is the sum of the Function of
+   * each Objective times its weight in the problem [see
+   * Block::get_objective_weight()] (a maximization is checked as the
+   * minimization of \f$ - f \f$), with \f$ \pi = - \sigma y \f$ the
+   * multipliers of the rows, \f$ y \f$ being their get_dual() and
+   * \f$ \sigma \f$ being 1 for a minimization and -1 for a maximization,
+   * and
    * \f$ z = \nabla f(x) - A^\top \pi \f$ the ones of the bounds, three
-   * residuals are measured:
+   * residuals are measured (a relaxed row has both sides infinite, as it is
+   * free in the back-end, and a Variable that is not a column is a constant
+   * in \f$ f \f$ and in the sides):
    *
    * - primal: the largest violation of a row or of a bound (and of the
    *   integrality of an integer Variable in a MIP), each divided by
@@ -696,11 +739,8 @@ class MILPSolver : public CDASolver
  virtual void load_problem( void );
 
 /*--------------------------------------------------------------------------*/
- /// methods to scan a single group of Constraints or Variables
-
- /** Scans a static group of FRowConstraint or ColVariable.
- *
- * This function is called from load_problem() for each group of static
+ /// scans a static group of FRowConstraint or ColVariable
+ /** This function is called from load_problem() for each group of static
  * FRowConstraint or ColVariable of a Block, whatever the shape of the group:
  * the elements are visited in storage order and each run of contiguous ones
  * is recorded, so that the index of an element can be found back from its
@@ -744,6 +784,48 @@ class MILPSolver : public CDASolver
 
  /// returns the number of constraints/rows
  [[nodiscard]] int get_numrows( void ) const { return( numrows ); }
+
+ /// returns the number of columns reserved by the back-end at the load
+ /** These are among the get_numcols() ones, and have no ColVariable
+  * [see reserved_slots()]. */
+ [[nodiscard]] int get_num_reserved_cols( void ) const {
+  return( f_rsv_cols );
+  }
+
+ /// returns the number of rows reserved by the back-end at the load
+ /** These are among the get_numrows() ones, and have no FRowConstraint
+  * [see reserved_slots()]. */
+ [[nodiscard]] int get_num_reserved_rows( void ) const {
+  return( f_rsv_rows );
+  }
+
+ /// returns the number of fake dynamic columns of the back-end
+ /** These are among the get_numcols() ones, and have no ColVariable
+  * [see add_fake_cols()]. */
+ [[nodiscard]] int get_num_fake_cols( void ) const {
+  return( f_fake_cols );
+  }
+
+ /// returns the number of fake dynamic rows of the back-end
+ /** These are among the get_numrows() ones, and have no FRowConstraint
+  * [see add_fake_rows()]. */
+ [[nodiscard]] int get_num_fake_rows( void ) const {
+  return( f_fake_rows );
+  }
+
+ /// returns the number of columns of the :MILPSolver of its own at the load
+ /** These are among the get_numcols() ones, and have no ColVariable
+  * [see own_slots()]. */
+ [[nodiscard]] int get_num_own_cols( void ) const {
+  return( f_own_cols );
+  }
+
+ /// returns the number of rows of the :MILPSolver of its own at the load
+ /** These are among the get_numrows() ones, and have no FRowConstraint
+  * [see own_slots()]. */
+ [[nodiscard]] int get_num_own_rows( void ) const {
+  return( f_own_rows );
+  }
 
   /// returns the number of quadratic constraints/rows
  [[nodiscard]] int get_numquadrows( void ) const { return( numquadrows ); }
@@ -973,7 +1055,8 @@ class MILPSolver : public CDASolver
   *
   * @param i a constraint matrix column index
   * @return a pointer to the corresponding ColVariable, or nullptr if \p i
-  *         is an invalid variable index */
+  *         is an invalid variable index or a column of the back-end
+  *         [see is_backend_col()] */
 
  const ColVariable * variable_with_index( int i ) const;
 
@@ -1005,7 +1088,8 @@ class MILPSolver : public CDASolver
   *
   * @param i a constraint matrix row index
   * @return a pointer to the corresponding FRowConstraint, or nullptr if \p i
-  *         is an invalid constraint index */
+  *         is an invalid constraint index or a row of the back-end
+  *         [see is_backend_row()] */
 
  const FRowConstraint * constraint_with_index( int i ) const;
 
@@ -1167,15 +1251,69 @@ class MILPSolver : public CDASolver
   * get_var_solution() gives the incumbent. The cutoffs are not checked on
   * a continuous problem, nor with intRelaxIntVars == 2.
   *
+  * The estimate of the optimal value given by set_value_estimate() serves
+  * this compute() only. For a MIP (not with intRelaxIntVars == 2), its end
+  * that the optimum is not worse than (the upper one when minimizing, the
+  * lower one when maximizing), made weaker by the accuracy of the Solver
+  * (the largest of 1e-6, dblRelAcc, both relative to max{ 1 , |v| }, and
+  * dblAbsAcc, if finite), is given to the back-end as a limit on the value
+  * of the solutions it looks for [see set_objective_limit()]. If the solve
+  * then ends kInfeasible, kCutOff, kUnbounded (an "infeasible or unbounded"
+  * of the presolve, which the limit may cause, while it cuts no ray) or kOK
+  * with no solution or with one worse than the limit, and not because of
+  * dblUpCutOff or dblLwCutOff, the estimate was wrong (or right but for
+  * the accuracy) and the problem is solved again without the limit, so
+  * that the answer is that of a solve without the estimate [see
+  * get_num_estimate_limits() and get_num_estimate_retries()]. The other
+  * end is neither read nor kept [see set_value_estimate()].
+  *
+  * dblMaxTime is the limit of the whole compute(), not of each solve of the
+  * back-end in it: the load of the problem, the Modification, the solve
+  * again without the estimate, the passes of the cut separation and every
+  * solve that a derived class runs within one guts_of_compute() (a solve
+  * from scratch after numerical troubles, the barrier after the simplex,
+  * ...) are counted in it, each solve being
+  * given what is left of it [see time_left()]. A derived class whose
+  * compute() calls this one several times (as MILPRelaxationSolver with
+  * its feasibility pump) keeps the start of the first call for the others
+  * [see f_keep_start], so that dblMaxTime bounds the whole of its
+  * compute().
+  *
   * If the Block cannot be locked (or read_lock()-ed, when the solve does
   * not write in it), compute() returns kBlockLocked without solving, as
   * Solver::compute() prescribes, and no solution is available until the
   * next compute().
   *
+  * A guts_of_compute() that throws std::system_error (say, the back-end
+  * could not create its threads, the process or its user being at its limit
+  * of threads or of address space) makes compute() return kError, with the
+  * reason on std::cerr, the locks given back. A failure of this kind in a
+  * thread of the back-end other than the calling one (as when a worker of
+  * the TBB that MOSEK uses cannot create another worker) cannot be caught
+  * here, and std::terminate() ends the process: a back-end whose threads
+  * may fail so checks them before it starts them [see
+  * can_create_threads()].
+  *
   * Derived classes should *not* override compute(); they should instead
   * override guts_of_compute(). */
 
  int compute( bool changedvars = true ) override;
+
+/*--------------------------------------------------------------------------*/
+ /// keeps the end of the estimate that the optimum is not worse than
+ /** Keeps, of the estimate [ \p lo , \p up ] of the optimal value for the
+  * next compute() [see ThinComputeInterface::set_value_estimate()], only
+  * the end that the optimum is not worse than in the sense that the problem
+  * has when it is given, \p up when minimizing and \p lo when maximizing,
+  * which replaces the one given before, if any; the other end is neither
+  * read nor kept. The next compute() uses it and forgets it [see
+  * compute()]; a sense changed in between makes it a wrong estimate, which
+  * compute() detects as any other. */
+
+ void set_value_estimate( double lo = - Inf< double >() ,
+			  double up = Inf< double >() ) override {
+  f_est_end = ( objsense == -1 ) ? lo : up;
+  }
 
 /*--------------------------------------------------------------------------*/
  /// does nothing as there is nothing to do
@@ -1312,6 +1450,26 @@ class MILPSolver : public CDASolver
 
  [[nodiscard]] long get_num_certified( void ) const {
   return( f_num_certified );
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// the compute() whose back-end had the limit of the estimate
+ /** The number of compute(), since the Solver was constructed, whose solve
+  * the back-end has made with the limit on the value of the solutions that
+  * comes from the estimate of set_value_estimate() [see compute()]. */
+
+ [[nodiscard]] long get_num_estimate_limits( void ) const override {
+  return( f_num_est_limits );
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// the compute() that solved again without the limit of the estimate
+ /** The number of compute(), among those of get_num_estimate_limits(),
+  * whose solve with the limit has found no solution, and that have then
+  * solved the problem again without it [see compute()]. */
+
+ [[nodiscard]] long get_num_estimate_retries( void ) const override {
+  return( f_num_est_retries );
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
@@ -1466,7 +1624,12 @@ class MILPSolver : public CDASolver
   * caller that only reads the values (say, to choose a variable to branch
   * upon) needs no lock on it, and their get_var_solution() is this method
   * followed by write_var_solution(); the base class writes the solution in
-  * the Block with get_var_solution() and reads it back. */
+  * the Block with get_var_solution() and reads it back, with the Block
+  * locked with the identity of the Solver [see Solver::id()] unless it owns
+  * it already, and throws std::runtime_error if it cannot be locked (say,
+  * if another entity of the same thread owns it, or read_lock()-s it). A
+  * column of the back-end [see is_backend_col()] has 0 [see
+  * zero_backend_cols()]. */
 
  virtual void get_col_solution( std::vector< double > & x );
 
@@ -1497,6 +1660,12 @@ class MILPSolver : public CDASolver
 /*--------------------------------------------------------------------------*/
 /** @name Methods for handling parameters
  * @{ */
+
+ using CDASolver::set_par;  // restore the hidden overloaded methods
+ using CDASolver::get_int_par;
+ using CDASolver::get_dbl_par;
+ using CDASolver::get_str_par;
+ using CDASolver::get_vstr_par;
 
  /// sets an integer parameter with the given value
   /** Set the "int" parameters specific of MILPSolver, together with the
@@ -1627,10 +1796,15 @@ class MILPSolver : public CDASolver
  /// refuses the problem being loaded, throwing E( what )
  /** To be called by load_problem() of a derived class on a problem that its
   * engine does not take (e.g., quadratic rows, or integer Variable that are
-  * not relaxed): the next compute() loads the problem again, rather than
-  * solving what had been loaded of it, so that it is refused again unless
-  * something (a Modification, or a parameter such as intRelaxIntVars) has
-  * made it acceptable since. */
+  * not relaxed), on one that no back-end takes (e.g., a Variable that is
+  * not a column in a quadratic row or in a ConeConstraint [see
+  * read_quad_row()]), or on a Modification that makes the problem one of
+  * these (e.g., a quadratic row added [see takes_quad_rows()]): the next
+  * compute() loads the problem again, rather than solving what had been
+  * loaded of it, so that it is refused again unless something (a
+  * Modification, or a parameter such as intRelaxIntVars) has made it
+  * acceptable since; that load reads the Block as it is, and the
+  * Modification issued before it are ignored. */
 
  template< class E = std::invalid_argument >
  [[noreturn]] void refuse( const std::string & what ) {
@@ -1684,6 +1858,37 @@ class MILPSolver : public CDASolver
   * \p f. */
 
  double objective_weight( const Function * f ) const;
+
+/*--------------------------------------------------------------------------*/
+ /// the linear and the quadratic coefficient of \p var in the objective
+ /** Returns the linear coefficient and the diagonal quadratic one of \p var
+  * in the objective of the problem, i.e., the sums, over the FRealObjective
+  * of the Block of #v_BFS whose Objective is not excluded [see
+  * Solver::set_excluded_objectives()] and whose LinearFunction or
+  * DQuadFunction (a QuadFunction included) has \p var, of its coefficients
+  * there times the weight of the Objective [see objective_weight()]: a
+  * ColVariable may be in the Objective of many Block. The sums are those of
+  * the Functions as they are, whatever Modification is still to be
+  * processed. */
+
+ std::array< double , 2 > objective_coefficients( const ColVariable & var )
+  const;
+
+ /// the changes of the coefficients of the k-th Variable that \p mod removes
+ /** Returns the change of the linear and of the diagonal quadratic
+  * coefficient that the removal of the k-th Variable of \p mod (a
+  * FunctionModVars that is not added()) makes in the objective of the
+  * problem, i.e., those of the Function of \p mod times the weight of its
+  * Objective [see objective_weight()]: the opposite of the coefficients
+  * that the Variable had in that Function alone, the other Objective that
+  * have it keeping theirs. A back-end adds them to the coefficients it
+  * has, which keeps right a removal that comes in the queue after other
+  * changes of the same Variable. Returns NaN for a coefficient that \p mod
+  * does not carry, in which case the back-end has to fall back on
+  * objective_coefficients(). */
+
+ std::array< double , 2 > removal_deltas( const FunctionModVars * mod ,
+					  Block::Index k ) const;
 
 /*--------------------------------------------------------------------------*/
  /// the weight of the coefficient of \p var in \p con
@@ -1861,6 +2066,45 @@ class MILPSolver : public CDASolver
   * Block (no actual optimisation is performed). */
 
  virtual int guts_of_compute( void ) { return( kOK ); }
+
+/*--------------------------------------------------------------------------*/
+ /// gives the back-end a limit on the value of the solutions of a MIP
+ /** Called by MILPSolver::compute() before guts_of_compute() for a MIP
+  * that has been given an estimate of its optimal value [see
+  * set_value_estimate()], with \p limit the value (the constant of the
+  * objective included) that the optimum is not worse than, already made
+  * weaker by the accuracy of the Solver: an upper one when minimizing, a
+  * lower one when maximizing. The back-end is to discard the solutions
+  * worse than \p limit (say, by a cutoff of its search). Returns true if
+  * the limit has been given, in which case reset_objective_limit() is
+  * called after the solve; false (as the base class does) if the back-end
+  * has no such limit, or if it has one already that is not weaker. */
+
+ virtual bool set_objective_limit( double limit ) { return( false ); }
+
+/*--------------------------------------------------------------------------*/
+ /// gives back the limit that set_objective_limit() has changed
+
+ virtual void reset_objective_limit( void ) {}
+
+/*--------------------------------------------------------------------------*/
+ /// gives set_objective_limit() the limit out of the estimate \p v
+ /** Calls set_objective_limit() with \p v, the end of the estimate that the
+  * optimum is not worse than [see set_value_estimate()], made weaker by the
+  * accuracy [see compute()], and returns the limit if it has been given,
+  * NaN if not; NaN, without calling it, if \p v is not finite or the
+  * problem has no objective sense. */
+
+ double set_objective_limit_of( OFValue v );
+
+ /// the accuracy of the Solver at the value \p v of the objective
+ /** The largest of \f$ 10^{-6} \max \{ 1 , | v | \} \f$, of dblRelAcc
+  * times \f$ \max \{ 1 , | v | \} \f$ and of dblAbsAcc, the last two
+  * if finite and positive: what set_objective_limit_of() weakens the
+  * estimate by, and two values of the objective closer than this are taken
+  * as the same. */
+
+ [[nodiscard]] double objective_slack( double v ) const;
 
 /*--------------------------------------------------------------------------*/
  /// answers compute() from the optimal basis of the last solve, if it can
@@ -2044,6 +2288,32 @@ class MILPSolver : public CDASolver
   }
 
 /*--------------------------------------------------------------------------*/
+ /// the seconds elapsed since the start of the current compute()
+ /** The start is that of the last compute() that did not find f_keep_start
+  * set [see time_left()]. */
+
+ double time_spent( void ) const {
+  const std::chrono::duration< double > el =
+   std::chrono::steady_clock::now() - f_compute_start;
+  return( el.count() );
+  }
+
+/*--------------------------------------------------------------------------*/
+ /// what is left of the time limit \p limit to the current compute()
+ /** Returns \p limit minus the seconds elapsed since the start of the
+  * current compute() [see time_spent()] and minus the f_time_reserve
+  * seconds kept aside, not below 0, and \p limit itself if it is not
+  * finite: a derived class gives it as the time limit of each solve of its
+  * back-end, so that dblMaxTime bounds the whole compute() [see compute()]
+  * however many solves it runs. */
+
+ double time_left( double limit ) const {
+  if( ! ( limit < Inf< double >() ) )
+   return( limit );
+  return( std::max( limit - time_spent() - f_time_reserve , 0.0 ) );
+  }
+
+/*--------------------------------------------------------------------------*/
  /// scatter a LinearFunction into a CSR row of (index, value) buffers
  /** Iterate over the (variable, coefficient) pairs of \p lf and push,
   * into the back of \p out_ind / \p out_val, the (back-end column
@@ -2120,7 +2390,8 @@ class MILPSolver : public CDASolver
   *  - idx_to_dvar, idx_to_dcon : vectors that store the addresses of dynamic
   *    variables and constraints, respectively. The element at idx_to_d*[ i ]
   *    has index ( i + static_*s ), that is, it is the column/row
-  *    ( i + static_*s ) of the constraint matrix.
+  *    ( i + static_*s ) of the constraint matrix. A column or a row of
+  *    the back-end [see is_backend_col()] has nullptr.
   *
   *  - svar_to_bound : a OneVarConstraint * associated to each static
   *    variable (nullptr if it has none), in the order of the columns, so that
@@ -2129,7 +2400,7 @@ class MILPSolver : public CDASolver
   *    intSingleBound is set to 1, each variable has at most one.
   *
   *  - dvar_to_bound : the same for the dynamic variables, in the order of
-  *    idx_to_dvar.
+  *    idx_to_dvar (nullptr for a reserved column).
   *
   *  - m_more_bounds : the other OneVarConstraint * of the few variables that
   *    have more than one, by variable rather than by index, so that it stays
@@ -2285,11 +2556,14 @@ class MILPSolver : public CDASolver
  std::string output_file;  ///< output file
 
  /** An integer that specifies the number of columns in the constraint matrix,
-  * or equivalently, the number of variables in the problem object. */
+  * i.e., those of the ColVariable plus the ones of the back-end [see
+  * is_backend_col()]. */
  int numcols{};
 
  /** An integer that specifies the number of rows in the constraint matrix,
-  * not including the objective function or bounds on the variables. */
+  * not including the objective function or bounds on the variables, i.e.,
+  * those of the FRowConstraint plus the ones of the back-end [see
+  * is_backend_row()]. */
  int numrows{};
 
  /** An integer that specifies the number of quadratic rows in the set of
@@ -2307,6 +2581,19 @@ class MILPSolver : public CDASolver
 
  /// A double that specify the summation of the constant terms of all blocks.
  OFValue constant_value{};
+
+ /** The Variable of the rows and of the Objective that are not columns of
+  * the problem, each with the value it had when the problem was loaded
+  * [see outside_changed()], once per term. */
+ std::vector< std::pair< const ColVariable * , double > > f_out_vars;
+
+ /** The sum of the terms in Variable that are not columns of each row that
+  * has some, by which its sides are shifted [see read_row_sides()]. */
+ std::unordered_map< const FRowConstraint * , double > f_out_shift;
+
+ /** The Function of the rows and of the Objective that have terms in
+  * Variable that are not columns [see outside_terms_change()]. */
+ std::unordered_set< const Function * > f_out_fun;
 
  /** An array of length at least numcols containing the linear objective
   * function coefficients. */
@@ -2411,6 +2698,10 @@ class MILPSolver : public CDASolver
  /// no Modification but of bounds since the last compute()
  bool f_bounds_only = false;
 
+ /// the costs in the solver are not those of the Block [see
+ /// write_obj_coefs()]
+ bool f_obj_written = false;
+
  /// compute() answered by certify_bounds() [see get_num_certified()]
  long f_num_certified = 0;
 
@@ -2428,11 +2719,28 @@ class MILPSolver : public CDASolver
  /// compute() that ran the back-end [see get_num_solved()]
  long f_num_solved = 0;
 
+ /// compute() with the limit of the estimate [see get_num_estimate_limits()]
+ long f_num_est_limits = 0;
+
+ /// compute() solved again without it [see get_num_estimate_retries()]
+ long f_num_est_retries = 0;
+
+ /// the end of the estimate that the optimum is not worse than, for the
+ /// next compute(), NaN if none [see set_value_estimate()]
+ OFValue f_est_end = std::numeric_limits< OFValue >::quiet_NaN();
+
  /// whether the safe bound is computed (see intSafeBound)
  bool safe_bound = false;
 
+ /// whether the search of a MIP is kept (see intReoptimize)
+ bool reoptimize = true;
+
  /// the safe bound of the last compute() [see get_safe_bound()]
  double f_safe_bound = std::numeric_limits< double >::quiet_NaN();
+
+ /// whether the last write_dual_solution() has written the duals of the
+ /// rows, which it does before the reduced costs [see check_kkt()]
+ bool f_rows_dual_written = false;
 
  /// bounds of columns in the solver only, intersected with those of the
  /// Block by get_problem_bounds() [see write_col_bounds()]
@@ -2452,7 +2760,8 @@ class MILPSolver : public CDASolver
  /** Cleared by compute() before guts_of_compute(), and set by a derived
   * class whose back-end has returned a solution that it does not trust:
   * compute() then checks the optimality conditions as with dblKKTTol, with
-  * the larger of the two tolerances, and gives kError if they fail. */
+  * the larger of the two tolerances, and gives kError if they fail; a
+  * back-end that may set it says so [see may_check_solution()]. */
  double check_tol = 0;
 
  /// integrality tolerance, when the back-end has none (see dblIntFeasTol)
@@ -2540,6 +2849,23 @@ class MILPSolver : public CDASolver
  /// the start of the current compute(), for Progress::time
  std::chrono::steady_clock::time_point f_progress_start;
 
+ /// the start of the current compute(), for dblMaxTime [see time_left()]
+ std::chrono::steady_clock::time_point f_compute_start;
+
+ /// whether compute() keeps the start of the previous one
+ /** Set by a derived class between the calls to compute() that make up
+  * one of its own, as MILPRelaxationSolver does around its feasibility
+  * pump [see MILPRelaxationSolver::pump()], so that the solves of all of
+  * them are given what is left of the same dblMaxTime [see time_left()];
+  * the derived class clears it when its compute() ends. */
+ bool f_keep_start = false;
+
+ /// the seconds of the time limit that time_left() keeps aside
+ /** Nonzero only while a derived class runs solves that must leave time to
+  * a later one, as the feasibility pump of MILPRelaxationSolver leaves it
+  * to the solve of the relaxation after it [see time_left()]. */
+ double f_time_reserve = 0;
+
  /// serializes the calls of progress() from the threads of the back-end
  std::mutex f_progress_mutex;
 
@@ -2553,6 +2879,12 @@ class MILPSolver : public CDASolver
  int static_vars{};        ///< Number of static variables
  int static_cons{};        ///< Number of static constraints
  int static_quadcons{};    ///< Number of static quadratic constraints
+ int f_rsv_cols{};         ///< Reserved columns asked at load_problem()
+ int f_rsv_rows{};         ///< Reserved rows asked at load_problem()
+ int f_fake_cols{};        ///< Fake dynamic columns [see add_fake_cols()]
+ int f_fake_rows{};        ///< Fake dynamic rows [see add_fake_rows()]
+ int f_own_cols{};         ///< Own columns asked at load_problem()
+ int f_own_rows{};         ///< Own rows asked at load_problem()
 
  /// the values of strWarmStartVariables and strWarmStartSolution
  /**< Kept only so that get_str_par() gives back what set_par() was given:
@@ -2576,8 +2908,10 @@ class MILPSolver : public CDASolver
   *
   * The following two methods retrieve the upper and lower bound for the
   * given variable considering both the Variable bounds and all the active
-  * OneVarConstraints active for that Variable, intersected with the bounds
-  * that the solver has and the Block has not [see write_col_bounds()].
+  * OneVarConstraints active for that Variable that are not relaxed (a
+  * relaxed one counts as - Inf and + Inf) and are of a Block of the
+  * problem [see cast_bound()], intersected with the bounds that the solver
+  * has and the Block has not [see write_col_bounds()].
   * @{ */
 
  /// gets the LB for the given variable in the problem
@@ -2618,8 +2952,9 @@ class MILPSolver : public CDASolver
 					     const ColVariable & var ) const;
 
  /// the bounds of \p var in the Block: those of its type and of all its
- /// OneVarConstraint, without those in the solver only
- static std::array< double , 2 > block_bounds( const ColVariable & var );
+ /// OneVarConstraint that are not relaxed and are of a Block of the problem
+ /// [see cast_bound()], without those in the solver only
+ std::array< double , 2 > block_bounds( const ColVariable & var ) const;
 
  /// writes in \p st the bounds in the solver only [see write_col_bounds()]
  void get_col_bounds( MILPSolverState & st ) const;
@@ -2644,6 +2979,38 @@ class MILPSolver : public CDASolver
   return( b && ( BFS_set.count( b ) > 0 ) );
   }
 
+ /// \p i as a OneVarConstraint of a Block of the problem, nullptr otherwise
+ /** A OneVarConstraint on a column that is of a Block out of #BFS_set (an
+  * excluded sub-Block, or a Block out of the tree of the one of the
+  * Solver) is not a bound of the problem, as a row of such a Block is not
+  * a row of it [see Block.h]: it does not enter the bounds of the column,
+  * a change of it reaches no Solver of the Block or is dropped, and its
+  * dual is not written [see get_active_bounds()]. */
+
+ OneVarConstraint * cast_bound( ThinVarDepInterface * i ) const {
+  auto box = cast_active< OneVarConstraint >( i );
+  return( box && is_mine( box->get_Block() ) ? box : nullptr );
+  }
+
+/*--------------------------------------------------------------------------*/
+ /// true if \p n threads, the calling one comprised, can live together
+ /** Creates the \p n - 1 threads other than the calling one, each taking
+  * the memory of its own that a thread takes when it first allocates (the
+  * arena of the allocator of the C library), holds them all until the last
+  * is created and joins them: it is false if one could not be created, the
+  * process or its user being at its limit of threads or of address space.
+  * Once \p n threads have failed so, \p n or more are false with no thread
+  * created for the rest of the process, since a back-end asks at every
+  * solve, and creating and joining them each time can take most of the
+  * time of the run. A back-end whose pool of threads fails when it cannot
+  * create one, either
+  * with an exception from a thread of its own or by ending the process, is
+  * asked to run on one thread when this is false, before its pool is
+  * started [see HiGHSMILPSolver::run_highs() and
+  * MOSEKMILPSolver::guts_of_compute()]. */
+
+ static bool can_create_threads( int n );
+
 /*--------------------------------------------------------------------------*/
  /// gets the active constraints for the specified variable
  /** The constraints are written in \p active_constraints, which is cleared
@@ -2663,8 +3030,9 @@ class MILPSolver : public CDASolver
 
  /// gets the active bounds for the specified variable
  /** As get_active_constraints(), the bounds go in \p active_bounds. They are
-  * found among the active stuff of the variable, which is what
-  * svar_to_bound and dvar_to_bound keep track of. */
+  * found among the active stuff of the variable, those of a Block of the
+  * problem only [see cast_bound()], which is what svar_to_bound and
+  * dvar_to_bound keep track of. */
  void get_active_bounds( const ColVariable & var ,
 		 std::vector< OneVarConstraint * > & active_bounds ) const;
 
@@ -2695,6 +3063,19 @@ class MILPSolver : public CDASolver
  /// processes all the pending modifications
  void process_modifications( void );
 
+ /// whether \p mod has the terms in Variable that are not columns changed
+ /** True if \p mod, or a Modification inside it if it is a
+  * GroupModification, is about a row or an Objective with terms in Variable
+  * that are not columns of the problem [see #f_out_fun], adds to a row or
+  * to the Objective a Variable of a Block out of #BFS_set, or adds or
+  * removes rows having one: the problem is then loaded again, since the
+  * back-ends write such changes from the Block, which knows nothing of the
+  * shifted sides. */
+ [[nodiscard]] bool outside_terms_change( const Modification * mod ) const;
+
+ /// whether a Variable that is not a column has changed value since loaded
+ [[nodiscard]] bool outside_changed( void ) const;
+
  /// whether \p mod changes nothing but sides of rows and bounds of columns
  /** True if what \p mod says it changes [see Modification::changes()], or
   * each Modification of it if it is a GroupModification, is at most the
@@ -2703,6 +3084,29 @@ class MILPSolver : public CDASolver
   * a physical Modification that says nothing of the model is not read by
   * this Solver, and passes. */
  static bool bounds_only( const Modification * mod );
+
+ /// whether \p mod changes nothing but the Objective and restrictions
+ /** True if what \p mod says it changes [see Modification::changes()], or
+  * each Modification of it if it is a GroupModification, does not make the
+  * feasible region grow, does not change the coefficients of a Constraint
+  * nor the integrality of a Variable, and adds or removes no Variable: the
+  * Objective may change in any way, a bound or a side be tightened, a
+  * Variable be fixed, a Constraint be enforced or added [see
+  * intReoptimize]; a physical Modification that says nothing of the model
+  * is not read by this Solver, and passes. */
+ static bool restricts_only( const Modification * mod );
+
+ /// whether the back-end keeps a search that only restrictions preserve
+ /** If this returns true, the back-end keeps across compute() something
+  * that holds as long as the Modification only change the Objective and
+  * restrict the feasible region [see restricts_only() and intReoptimize],
+  * e.g., the search tree of a MIP: process_modifications() then loads the
+  * problem again whole at the first Modification that is not
+  * restricts_only(), before the back-end sees it, as for an
+  * NBModification, so that the handlers of the back-end only get the ones
+  * it can apply to what it keeps. */
+
+ [[nodiscard]] virtual bool keeps_search( void ) const { return( false ); }
 
  /// whether a pending Modification makes the problem be loaded again whole
  /** If this returns true, process_modifications() does not change the
@@ -2764,6 +3168,49 @@ class MILPSolver : public CDASolver
  {
   return( false );
   }
+
+ /// whether the back-end takes quadratic rows
+ /** A back-end that takes the rows whose Function is a DQuadFunction or a
+  * QuadFunction [see is_quad_function()] adds and removes them in place:
+  * these rows, and the rows and columns added or removed while there are
+  * some, go to add_dynamic_constraints(), remove_dynamic_constraints(),
+  * add_dynamic_variables() and remove_dynamic_variables(), and numquadrows
+  * counts the quadratic rows added and removed, before the call for the
+  * added ones and after it for the removed ones. One that does not, as
+  * here, refuses a problem with quadratic rows at the load, and refuses it
+  * with std::invalid_argument and the same message [see refuse() and
+  * quad_rows_refusal()] when one is added, the next compute() loading the
+  * problem again and refusing it until the row is removed. */
+
+ virtual bool takes_quad_rows( void ) const { return( false ); }
+
+ /// why a back-end that does not take quadratic rows refuses them
+ /** The message of the refusal by load_problem(), and of the exception
+  * thrown when a quadratic row is added [see takes_quad_rows()]. */
+
+ [[nodiscard]] virtual std::string quad_rows_refusal( void ) const {
+  return( classname() + "::load_problem: quadratic constraints are not "
+          "supported" );
+  }
+
+ /// whether \p f makes a quadratic row, i.e., is a (D)QuadFunction
+ /** These are the rows counted in numquadrows, also when their quadratic
+  * part is empty. */
+
+ static bool is_quad_function( const Function * f );
+
+ /// the data of the quadratic row \p con in the indices of the problem
+ /** For the row \f$ q x + x^\top Q x \f$ of \p con, whose Function is a
+  * DQuadFunction or a QuadFunction: \p lind and \p lval get the nonzero
+  * entries of \f$ q \f$, \p q the nonzero entries \f$ Q_{jk} \f$, keyed
+  * by \f$ ( j , k ) \f$, both \f$ ( j , k ) \f$ and \f$ ( k , j ) \f$ of
+  * an off-diagonal one being there as the QuadFunction has them. A
+  * Variable that is not a column of the problem has no place in a
+  * quadratic row, which then is refused [see refuse()]. */
+
+ void read_quad_row( const FRowConstraint & con , std::vector< int > & lind ,
+                     std::vector< double > & lval ,
+                     std::map< mat_indices , double > & q );
 
  /// process all not-GroupModification (bulk of the work)
  void guts_of_process_modifications( const p_Mod mod );
@@ -2929,18 +3376,6 @@ class MILPSolver : public CDASolver
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
- /// changes the sides of the rows of \p mods in one operation
- /** The counterpart of change_bounds() for the rows: a group of
-  * RowConstraintMod, which is what a :Block issues when one datum of it is
-  * the right-hand side of a whole vector of Constraint, one per time
-  * instant.
-  *
-  * The implementation here does nothing and answers false, which is how a
-  * back-end says that the sides have to be written one at a time as usual.
-  *
-  * @param mods the changes, in the order they were issued
-  * @return true if the sides have been written */
-
  /// changes the state of a whole set of Variable in one operation
  /** Executes a batch of VariableMod, i.e., of changes of the state of a
   * Variable, all of which the Solver has collected out of one
@@ -2966,6 +3401,18 @@ class MILPSolver : public CDASolver
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// changes the sides of the rows of \p mods in one operation
+ /** The counterpart of change_bounds() for the rows: a group of
+  * RowConstraintMod, which is what a :Block issues when one datum of it is
+  * the right-hand side of a whole vector of Constraint, one per time
+  * instant.
+  *
+  * The implementation here does nothing and answers false, which is how a
+  * back-end says that the sides have to be written one at a time as usual.
+  *
+  * @param mods the changes, in the order they were issued
+  * @return true if the sides have been written */
+
  virtual bool change_sides(
               const std::vector< const RowConstraintMod * > & mods ) {
   return( false );
@@ -2994,6 +3441,45 @@ class MILPSolver : public CDASolver
   * the next solve of a back-end that changes its data in place. */
 
  virtual bool write_col_bounds( const ColVariable & var );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// whether write_obj_coefs() writes the costs of the columns in the solver
+ /** The base class answers false; GRBMILPSolver, CPXMILPSolver,
+  * HiGHSMILPSolver and SCIPMILPSolver answer true, since they change the
+  * linear coefficients of their Objective in place [see
+  * set_linear_objective()]. */
+
+ virtual bool can_write_obj_coefs( void ) { return( false ); }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// writes in the solver the costs \p obj of the columns
+ /** Writes in the solver, and only there, the linear coefficients \p obj of
+  * the Objective, one per column in the order of the columns, as
+  * set_linear_objective() does, with no Modification; the next solve
+  * starts from the last basis, if any, but certifies nothing with it [see
+  * intCertifyBasis]. The vector objective is not changed, and the costs of
+  * the Block come back by give_back_obj_coefs(). Until then compute()
+  * leaves the Modification in the queue, since one that gives a difference
+  * (say, a C05FunctionModLin of the Objective) would be added to the costs
+  * in the solver, which are not those of the Block; it does no separation
+  * [see intRelaxIntVars], and its check of the optimality conditions [see
+  * dblKKTTol] is that of the primal residual only, the duals being those
+  * of other costs. Returns false, with nothing done, if \p obj has not
+  * numcols entries or the back-end cannot do it [see
+  * can_write_obj_coefs()]. */
+
+ virtual bool write_obj_coefs( const std::vector< double > & obj );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// writes in the solver the costs \p obj of the Block, after
+ /// write_obj_coefs()
+ /** Writes \p obj in the solver as write_obj_coefs() does, \p obj being
+  * the costs of the Block when the costs of write_obj_coefs() have been
+  * first written, and makes the next compute() process the Modification
+  * that came since, which are thus applied to the costs of the Block.
+  * Returns false, with nothing done, as write_obj_coefs() does. */
+
+ bool give_back_obj_coefs( const std::vector< double > & obj );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// Checks if the given function is an objective function
@@ -3027,13 +3513,32 @@ class MILPSolver : public CDASolver
  /// handles a bound modification
  virtual void bound_modification( const OneVarConstraintMod * mod );
 
+ /// handles the relaxation or the enforcement of the OneVarConstraint con
+ /** A relaxed OneVarConstraint is not a bound of the problem: its column
+  * has the bounds of its ColVariable intersected with those of the other
+  * OneVarConstraint on it that are not relaxed [see block_bounds()], and
+  * enforcing it again brings its sides back in. The ConstraintMod that
+  * relaxes or enforces \p con is given to bound_modification() as the
+  * change of both its sides, so that every back-end follows it. */
+
+ void relaxed_bound_modification( OneVarConstraint * con );
+
  /// handles a function modification applied to the objective
+ /** A column sums the coefficients of all the Objective it is in, hence a
+  * C05FunctionModLin adds its differences, on a LinearFunction and on a
+  * DQuadFunction alike, the quadratic coefficients of the latter being
+  * apart from the linear ones, and a change of the constant
+  * only adds its shift to the constant, while any other change, which
+  * gives no difference, has the problem loaded again (f_reset). */
  virtual void objective_function_modification( const FunctionMod * mod );
 
  /// handles a function modification applied to a constraint
  virtual void constraint_function_modification( const FunctionMod * mod );
 
  /// handles a function vars modification to the objective
+ /** The coefficients of the added Variable are added to their columns, as
+  * in objective_function_modification(); a removal, whose coefficients are
+  * no longer in the Function, has the problem loaded again (f_reset). */
  virtual void objective_fvars_modification( const FunctionModVars * mod );
 
  /// handles a function vars modification to a constraint
@@ -3130,9 +3635,10 @@ class MILPSolver : public CDASolver
 
  /// gives the back-end the linear coefficients \p obj of the Objective
  /** \p obj has one coefficient per column, in the order of the columns,
-  * the weights comprised. The method of the base class sets f_reset, so
-  * that the problem is loaded again: a back-end that can change the
-  * coefficients of its Objective in place redefines it. */
+  * the weights comprised, and 0 on the ones of the back-end [see
+  * is_backend_col()], whose cost is the back-end's. The method of the base
+  * class sets f_reset, so that the problem is loaded again: a back-end that
+  * can change the coefficients of its Objective in place redefines it. */
  virtual void set_linear_objective( const std::vector< double > & obj ) {
   f_reset = true;
   }
@@ -3220,6 +3726,17 @@ class MILPSolver : public CDASolver
  virtual bool cut_pool_enforced( void ) const {
   return( ( CutSepPar & 4 ) && ( int_vars > 0 ) && ( ! relax_int_vars ) );
   }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// whether the next solve may set check_tol
+ /** True if guts_of_compute() may give a solution that it does not trust
+  * and set check_tol for compute() to check it [see check_tol]: the check
+  * writes the solution in the Block, which compute() then keeps lock()-ed
+  * for the whole solve instead of read_lock()-ing it only for
+  * process_modifications(). The default says false; a back-end that sets
+  * check_tol answers for the model it has loaded. */
+
+ virtual bool may_check_solution( void ) const { return( false ); }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// adds all the rows of the pool to the model, and empties it
@@ -3348,6 +3865,250 @@ class MILPSolver : public CDASolver
                                  std::span< const ColVariable * const > vars );
 
 /** @} ---------------------------------------------------------------------*/
+/*--------------------------------------------------------------------------*/
+/*------------------- COLUMNS AND ROWS OF THE BACK-END ---------------------*/
+/*--------------------------------------------------------------------------*/
+/** @name Columns and rows of the back-end
+ *
+ * A :MILPSolver may need columns and rows of its own, which no Variable or
+ * Constraint of the Block has, e.g., the epigraph \f$ \tau \f$ of a
+ * quadratic Objective written as a cone, or the auxiliary column
+ * \f$ v \f$ of a quadratic row \f$ q x + v \leq q_0 \f$,
+ * \f$ v \geq x^\top Q x \f$. These are entries of the same numbering as
+ * the dynamic ColVariable and FRowConstraint, with nullptr in idx_to_dvar
+ * and idx_to_dcon: variable_with_index() and constraint_with_index() give
+ * nullptr on them, index_of_variable() and index_of_constraint() never give
+ * them, write_var_solution() and write_dual_solution() skip them, and the
+ * base get_col_solution() gives 0 on them. Hence the index of the base is
+ * the one of the back-end, and the vectors of the problem keep their length
+ * numcols or numrows.
+ *
+ * MILPSolver writes inert data in them: a column fixed at \f$ [ 0 , 0 ] \f$,
+ * continuous, with cost 0 and no entry; a row 'L' with rhs +Inf, i.e., always
+ * satisfied, with no entry; a name "rsv_<k>" with intUseCustomNames for the
+ * reserved ones. The back-end gives them its own data in its own model.
+ *
+ * They are of two kinds. The reserved ones, asked by reserved_slots() at
+ * the load, are a buffer numbered right after the static
+ * columns (rows) and before the dynamic ones, i.e., they are static_vars,
+ * ..., static_vars + n - 1 (static_cons, ..., for the rows): since only the
+ * columns and rows after the static ones are ever removed, and the dynamic
+ * ones all come after them, they keep their index for as long as the problem
+ * stays loaded, and dynamic columns and rows are added and removed with no
+ * index of the back-end to change. The fake dynamic ones, added after the
+ * load by add_fake_cols() and add_fake_rows(), are numbered as dynamic
+ * entries with no Variable or Constraint: they are appended at the end and
+ * removed by remove_fake_cols() and remove_fake_rows(), the following
+ * indices moving down as for the removal of dynamic ones, at the same
+ * cost.
+ *
+ * A class derived from MILPSolver above the back-ends may also want columns
+ * and rows of its own, e.g., MILPRelaxationSolver for its feasibility pump.
+ * These are asked by own_slots() at the load, right after reserved_slots(),
+ * and are numbered right after the reserved ones, so that they too keep
+ * their index for as long as the problem stays loaded; they have the same
+ * inert data, with the name "own_<k>". Their data is changed in the solver
+ * only, by write_own_coefs(), write_own_rhs() and write_own_col_bounds(),
+ * in a back-end that can [see can_write_own_slots()]. They are neither
+ * reserved nor fake ones [see is_reserved_col() and is_fake_col()]:
+ * get_num_reserved_cols(), first_reserved_col() and is_reserved_col() are
+ * those of the back-end only.
+ * @{ */
+
+ /// the columns and rows the back-end reserves at load_problem()
+ /** Called by load_problem() once the Block has been counted (so v_cone,
+  * numquadrows, static_vars and static_cons are known) and before any index
+  * is given, with the Block read-locked; a derived class returns how many
+  * columns and rows it wants between the static and the dynamic ones. The
+  * count holds for one loaded problem. The default is none. */
+
+ virtual std::pair< int , int > reserved_slots( void ) {
+  return( std::make_pair( 0 , 0 ) );
+  }
+
+ /// the index of the first column reserved at load_problem()
+ [[nodiscard]] int first_reserved_col( void ) const {
+  return( static_vars );
+  }
+
+ /// the index of the first row reserved at load_problem()
+ [[nodiscard]] int first_reserved_row( void ) const {
+  return( static_cons );
+  }
+
+ /// whether column \p j is reserved by the back-end at the load
+ [[nodiscard]] bool is_reserved_col( int j ) const {
+  return( ( j >= static_vars ) && ( j < static_vars + f_rsv_cols ) );
+  }
+
+ /// whether row \p i is reserved by the back-end at the load
+ [[nodiscard]] bool is_reserved_row( int i ) const {
+  return( ( i >= static_cons ) && ( i < static_cons + f_rsv_rows ) );
+  }
+
+ /// the columns and rows a class derived from MILPSolver wants of its own
+ /** Called by load_problem() right after reserved_slots(), with the Block
+  * read-locked, the numbering being as there; a derived class returns how
+  * many columns and rows it wants after the reserved ones [see
+  * write_own_coefs()]. The count holds for one loaded problem. The default
+  * is none. */
+
+ virtual std::pair< int , int > own_slots( void ) {
+  return( std::make_pair( 0 , 0 ) );
+  }
+
+ /// the index of the first own column [see own_slots()]
+ [[nodiscard]] int first_own_col( void ) const {
+  return( static_vars + f_rsv_cols );
+  }
+
+ /// the index of the first own row [see own_slots()]
+ [[nodiscard]] int first_own_row( void ) const {
+  return( static_cons + f_rsv_rows );
+  }
+
+ /// whether column \p j is an own one [see own_slots()]
+ [[nodiscard]] bool is_own_col( int j ) const {
+  return( ( j >= first_own_col() ) && ( j < first_own_col() + f_own_cols ) );
+  }
+
+ /// whether row \p i is an own one [see own_slots()]
+ [[nodiscard]] bool is_own_row( int i ) const {
+  return( ( i >= first_own_row() ) && ( i < first_own_row() + f_own_rows ) );
+  }
+
+ /// whether the back-end writes the data of the own columns and rows
+ /** True if write_own_coefs(), write_own_rhs() and write_own_col_bounds()
+  * change the solver in place now. The base class answers false;
+  * GRBMILPSolver, CPXMILPSolver and SCIPMILPSolver answer true, and
+  * HiGHSMILPSolver unless its interior point may run [see
+  * HiGHSMILPSolver::bind_free_rows()]. */
+
+ virtual bool can_write_own_slots( void ) { return( false ); }
+
+ /// writes the entries of the own rows in the solver only
+ /** The coefficient of column cols[ k ] in the own row rows[ k ] becomes
+  * vals[ k ], 0 taking the entry away; a column may be one of the Block or
+  * an own one. Nothing is written in the vectors of the problem, which keep
+  * the inert data, nor in the Block; the next solve starts from the last
+  * basis, if any, and certifies nothing with it [see intCertifyBasis].
+  * Returns false, with nothing done, if an index is not of an own row or of
+  * a column, or if the three vectors have not the same size; throws
+  * std::logic_error if the back-end cannot do it. */
+
+ bool write_own_coefs( const std::vector< int > & rows ,
+		       const std::vector< int > & cols ,
+		       const std::vector< double > & vals );
+
+ /// writes the right-hand sides of the own rows in the solver only
+ /** An own row is always \f$ a^\top x \leq b \f$: rows[ k ] gets
+  * \f$ b = \f$ rhs[ k ], +Inf making it free. Otherwise as
+  * write_own_coefs(). */
+
+ bool write_own_rhs( const std::vector< int > & rows ,
+		     const std::vector< double > & rhs );
+
+ /// writes the bounds of the own columns in the solver only
+ /** The own column cols[ k ] gets the bounds lb[ k ] and ub[ k ]; its type
+  * is always continuous. Otherwise as write_own_coefs(). */
+
+ bool write_own_col_bounds( const std::vector< int > & cols ,
+			    const std::vector< double > & lb ,
+			    const std::vector< double > & ub );
+
+ /// the back-end part of write_own_coefs(), whose arguments it has checked
+ /** The base class throws std::logic_error: a back-end that answers true
+  * to can_write_own_slots() redefines it, and the two below. */
+
+ virtual void set_own_coefs( const std::vector< int > & rows ,
+			     const std::vector< int > & cols ,
+			     const std::vector< double > & vals );
+
+ /// the back-end part of write_own_rhs(), whose arguments it has checked
+ virtual void set_own_rhs( const std::vector< int > & rows ,
+			   const std::vector< double > & rhs );
+
+ /// the back-end part of write_own_col_bounds(), whose arguments it has
+ /// checked
+ virtual void set_own_col_bounds( const std::vector< int > & cols ,
+				  const std::vector< double > & lb ,
+				  const std::vector< double > & ub );
+
+ /// whether column \p j is a fake dynamic one [see add_fake_cols()]
+ [[nodiscard]] bool is_fake_col( int j ) const {
+  return( is_backend_col( j ) &&
+	  ( j >= static_vars + f_rsv_cols + f_own_cols ) );
+  }
+
+ /// whether row \p i is a fake dynamic one [see add_fake_rows()]
+ [[nodiscard]] bool is_fake_row( int i ) const {
+  return( is_backend_row( i ) &&
+	  ( i >= static_cons + f_rsv_rows + f_own_rows ) );
+  }
+
+ /// whether column \p j is of the back-end, reserved, own or fake
+ [[nodiscard]] bool is_backend_col( int j ) const {
+  return( ( j >= static_vars ) && ( j < numcols ) &&
+          ( j - static_vars < int( idx_to_dvar.size() ) ) &&
+          ( ! idx_to_dvar[ j - static_vars ] ) );
+  }
+
+ /// whether row \p i is of the back-end, reserved, own or fake
+ [[nodiscard]] bool is_backend_row( int i ) const {
+  return( ( i >= static_cons ) && ( i < numrows ) &&
+          ( i - static_cons < int( idx_to_dcon.size() ) ) &&
+          ( ! idx_to_dcon[ i - static_cons ] ) );
+  }
+
+ /// adds \p n fake dynamic columns, appended at the end, and gives the first
+ /** The columns numcols, ..., numcols + \p n - 1 (numcols before the call)
+  * are fake dynamic ones, with the inert data in the vectors of the problem
+  * that are kept; the back-end appends them to its own model. */
+
+ int add_fake_cols( int n );
+
+ /// adds \p n fake dynamic rows, appended at the end, and gives the first
+ /** As add_fake_cols(), for the rows. */
+
+ int add_fake_rows( int n );
+
+ /// removes the fake dynamic columns of \p idx
+ /** The indices in \p idx are those before the removal, in any order; on
+  * return \p idx is sorted and has no repetition, which is the form a
+  * back-end removes them in. Each index past a removed one moves down by
+  * as many removed ones as come before it [see shifted_index()], as at the
+  * removal of dynamic columns. Throws std::invalid_argument if an index is
+  * not of a fake dynamic column. */
+
+ void remove_fake_cols( std::vector< int > & idx );
+
+ /// removes the fake dynamic rows of \p idx
+ /** As remove_fake_cols(), for the rows. */
+
+ void remove_fake_rows( std::vector< int > & idx );
+
+ /// writes 0 in the entries of \p x of the columns of the back-end
+ void zero_backend_cols( std::vector< double > & x ) const {
+  if( ! ( f_rsv_cols + f_own_cols + f_fake_cols ) )
+   return;
+  const auto n = std::min( idx_to_dvar.size() ,
+                           x.size() > std::size_t( static_vars ) ?
+                           x.size() - static_vars : std::size_t( 0 ) );
+  for( std::size_t k = 0 ; k < n ; ++k )
+   if( ! idx_to_dvar[ k ] )
+    x[ static_vars + k ] = 0;
+  }
+
+ /// the index of \p i once the sorted \p del is removed, -1 if it is in it
+ [[nodiscard]] static int shifted_index( int i ,
+                                         const std::vector< int > & del ) {
+  const auto it = std::lower_bound( del.begin() , del.end() , i );
+  if( ( it != del.end() ) && ( *it == i ) )
+   return( -1 );
+  return( i - int( it - del.begin() ) );
+  }
+
+/** @} ---------------------------------------------------------------------*/
 /*--------------------- PRIVATE FIELDS OF THE CLASS ------------------------*/
 /*--------------------------------------------------------------------------*/
 
@@ -3417,6 +4178,8 @@ class MILPSolver : public CDASolver
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// writes the sides of the row \p row of \p con in sense, rhs, rngval
+ /** The sides are those of \p con less the terms of it in Variable that are
+  * not columns [see #f_out_shift]. */
 
  void read_row_sides( const FRowConstraint & con , int row );
 
@@ -3435,6 +4198,29 @@ class MILPSolver : public CDASolver
   * @param var a reference to a ColVariable */
 
  void scan_dynamic_variable_bound( const ColVariable & var );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// writes the inert data of the columns reserved at load, from \p col on
+
+ void scan_reserved_cols( Index & col );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// writes the inert data of the rows reserved at load, from \p row on
+
+ void scan_reserved_rows( Index & row );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// removes the columns of the sorted \p del from the numbering
+ /** What forget_dynamic_variables() and remove_fake_cols() share: the
+  * dictionaries, numcols and the vectors of the problem that are kept. */
+
+ void erase_cols( const std::vector< int > & del );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// removes the rows of the sorted \p del from the numbering
+ /** As erase_cols(), for the rows. */
+
+ void erase_rows( const std::vector< int > & del );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /** Scans a FRealObjective and fills the vectors of the LP accordingly.

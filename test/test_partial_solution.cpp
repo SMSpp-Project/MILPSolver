@@ -81,9 +81,9 @@ using namespace SMSpp_di_unipi_it;
 /*--------------------------------------------------------------------------*/
 /// an AbstractBlock with a classname() of its own, for the "meta" format
 
-class LeafBlock : public AbstractBlock {
+class LeafBlock : public OwnBlock {
  public:
- explicit LeafBlock( Block * father = nullptr ) : AbstractBlock( father ) {}
+ explicit LeafBlock( Block * father = nullptr ) : OwnBlock( father ) {}
  SMSpp_insert_in_factory_h;
  };
 
@@ -110,12 +110,14 @@ static ColVariable * add_item( Problem & pb , AbstractBlock * b , char who ,
  auto x = new ColVariable;
  x->set_type( ColVariable::kContinuous );
  b->add_static_variable( * x , name.c_str() );
+ owned( b->get_static_variable_groups() , x );
 
  auto box = new BoxConstraint;
  box->set_variable( x );
  box->set_lhs( 0 );
  box->set_rhs( 10 );
  b->add_static_constraint( * box , ( name + "_box" ).c_str() );
+ owned( b->get_static_constraint_groups() , box );
 
  auto row = new FRowConstraint;
  row->set_function( new LinearFunction(
@@ -123,6 +125,7 @@ static ColVariable * add_item( Problem & pb , AbstractBlock * b , char who ,
  row->set_lhs( - Inf< double >() );
  row->set_rhs( cap );
  b->add_static_constraint( * row , ( name + "_cap" ).c_str() );
+ owned( b->get_static_constraint_groups() , row );
 
  auto of = new FRealObjective( b , new LinearFunction(
                        LinearFunction::v_coeff_pair{ { x , 1.0 } } ) );
@@ -143,8 +146,8 @@ static ColVariable * add_item( Problem & pb , AbstractBlock * b , char who ,
 static Problem make_problem( void )
 {
  Problem pb;
- pb.root = new AbstractBlock;
- auto A = new AbstractBlock( pb.root );
+ pb.root = new OwnBlock;
+ auto A = new OwnBlock( pb.root );
  auto A1 = new LeafBlock( A );
  auto B = new LeafBlock( pb.root );
  pb.root->add_nested_Block( A );
@@ -164,6 +167,7 @@ static Problem make_problem( void )
  rows->front().set_lhs( - Inf< double >() );
  rows->front().set_rhs( 4 );
  A->add_dynamic_constraint( * rows , "link" );
+ owned( A->get_dynamic_constraint_groups() , rows );
  pb.cons.push_back( & rows->front() );
  pb.con_of.push_back( 'A' );
 
@@ -172,12 +176,14 @@ static Problem make_problem( void )
  auto d = & cols->front();
  d->set_type( ColVariable::kContinuous );
  B->add_dynamic_variable( * cols , "d" );
+ owned( B->get_dynamic_variable_groups() , cols );
  auto boxes = new std::list< BoxConstraint >( 1 );
  auto dbox = & boxes->front();
  dbox->set_variable( d );
  dbox->set_lhs( 0 );
  dbox->set_rhs( 6 );
  B->add_dynamic_constraint( * boxes , "d_box" );
+ owned( B->get_dynamic_constraint_groups() , boxes );
  static_cast< LinearFunction * >( static_cast< FRealObjective * >(
      B->get_objective() )->get_function() )->add_variable( d , 2.0 );
  pb.vars.push_back( d );

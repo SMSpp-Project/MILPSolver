@@ -16,6 +16,9 @@
  *   they are, 1 switches them off and 0 again gives them back their
  *   defaults [see LPCfg-duals-on-SCIP.txt and LPCfg-duals-off-SCIP.txt];
  *
+ * - intReoptimize is 1 by default, and reoptimization/enable of SCIP is the
+ *   same parameter under another name [see MILPCfg-reopt-SCIP.txt];
+ *
  * - dblRelAcc does not change OUTER_BICG_TOL of PIPS, the tolerance of its
  *   BiCGStab [see LPCfg-relacc-PIPS.txt];
  *
@@ -56,6 +59,7 @@
 #include "LinearFunction.h"
 
 #include "Solver.h"
+#include "test_common.h"
 
 /*--------------------------------------------------------------------------*/
 
@@ -120,11 +124,12 @@ static AbstractBlock * make_problem( const std::vector< double > & c ,
 				     double b , ColVariable::var_type t ,
 				     std::vector< ColVariable > * & x )
 {
- auto blk = new AbstractBlock;
+ auto blk = new OwnBlock;
  x = new std::vector< ColVariable >( c.size() );
  for( auto & xi : *x )
   xi.set_type( t , eNoMod );
  blk->add_static_variable( *x , "x" );
+ owned( blk->get_static_variable_groups() , x );
 
  LinearFunction::v_coeff_pair row , obj;
  for( std::size_t i = 0 ; i < c.size() ; ++i ) {
@@ -136,6 +141,7 @@ static AbstractBlock * make_problem( const std::vector< double > & c ,
  cap->front().set_lhs( - Inf< double >() );
  cap->front().set_rhs( b );
  blk->add_static_constraint( *cap , "cap" );
+ owned( blk->get_static_constraint_groups() , cap );
 
  auto o = new FRealObjective( blk , new LinearFunction( std::move( obj ) ) );
  o->set_sense( Objective::eMin , eNoMod );
@@ -279,6 +285,30 @@ static void test_scip_duals( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// intReoptimize is 1 by default, and reoptimization/enable is the same
+
+static void test_scip_reopt( void )
+{
+ if( ! Solver::has_Solver( "SCIPMILPSolver" ) )
+  return;
+
+ auto s = Solver::new_Solver( "SCIPMILPSolver" );
+ const auto par = s->int_par_str2idx( "intReoptimize" );
+ const auto alias = s->int_par_str2idx( "reoptimization/enable" );
+ check( ( s->int_par_idx2str( par ) == "intReoptimize" ) &&
+	( s->get_dflt_int_par( par ) == 1 ) && ( s->get_int_par( par ) == 1 ) &&
+	( s->get_dflt_int_par( alias ) == 1 ) &&
+	( s->get_int_par( alias ) == 1 ) ,
+	"SCIPMILPSolver, intReoptimize 1 by default" );
+
+ configure( s , "MILPCfg-reopt-SCIP.txt" );
+ check( ( s->get_int_par( par ) == 0 ) && ( s->get_int_par( alias ) == 0 ) ,
+	"SCIPMILPSolver, reoptimization/enable 0 is intReoptimize 0" );
+
+ delete s;
+ }
+
+/*--------------------------------------------------------------------------*/
 /// dblRelAcc does not touch OUTER_BICG_TOL of PIPS
 
 static void test_pips_relacc( void )
@@ -381,6 +411,7 @@ int main( void )
   test_lock();
   test_dual_prefix();
   test_scip_duals();
+  test_scip_reopt();
   test_pips_relacc();
   test_cplex_pool();
   }

@@ -37,6 +37,8 @@
 #include "MILPRelaxationSolver.h"
 
 #include <array>
+#include <atomic>
+#include <exception>
 #include <map>
 #include <tuple>
 #include <unordered_map>
@@ -102,6 +104,8 @@ class SCIPMILPSolver_CutOff;  // the event handler of the cutoffs
  * - dblAbsAcc     = limits/absgap, the absolute gap at which SCIP stops
  * - dblFAccSol    = numerics/feastol, the feasibility tolerance of the rows,
  *                   of the bounds and of the integrality
+ * - intReoptimize = reoptimization/enable, whose default is 1 here [see
+ *                   below]
  *
  * each value of the double ones out of the range of its SCIP parameter being
  * taken as the nearest end of the range (e.g., an infinite dblAbsAcc as the
@@ -120,6 +124,31 @@ class SCIPMILPSolver_CutOff;  // the event handler of the cutoffs
  * std::invalid_argument, unless the ComputeConfig is "relaxed". All the
  * defaults of the mapped parameters are those of the back-end, not those
  * of Solver.
+ *
+ * With intReoptimize (MILPSolver::intReoptimize) the reoptimization of SCIP
+ * [G. Gamrath, B. Hiller and J. Witzig, "Reoptimization techniques for MIP
+ * solvers", SEA 2015, LNCS 9125, doi:10.1007/978-3-319-20086-6_14] keeps
+ * the search of a MIP from a compute() to the next: after a solve the
+ * presolved problem and the open and pruned nodes of the tree stay in SCIP,
+ * a new linear Objective is given by SCIPchgReoptObjective(), and a
+ * restriction is a new row of the presolved problem, \f$ l \leq x_j \leq
+ * u \f$ for the bounds of a column (the fixing of a Variable included) or
+ * the row itself with its new sides, since the global bounds of the columns
+ * are those of the first solve in all the following ones (SCIP gives each
+ * run back only the rows of the first one, and such a row that a run
+ * deletes as redundant is added again before the next); the next solve
+ * starts from the leaves of the tree of the previous one. Any other
+ * Modification [see MILPSolver::restricts_only()] loads the problem again
+ * (SCIPfreeProb() and a new problem: a problem whose transformed form is
+ * freed would keep the reoptimization data of the old one). Reoptimization
+ * is enabled when the problem is loaded, and only for a MIP solved as such
+ * with a linear Objective, linear rows and no lazy constraints; it switches
+ * off the dual reductions, the restarts and the multi-aggregation of the
+ * presolve also on the first solve. With it a full MIP start is given to the
+ * transformed problem before the solve [see add_mip_starts()], a partial
+ * one has the problem loaded again first, and the written problem [see
+ * MILPSolver::strOutputFile] is the transformed one once a solve has been
+ * kept. The other reoptimization/ parameters of SCIP can be set by name.
  *
  * SCIP has no quadratic objective: min c' x + x' Q x is solved as min c' x
  * + z with the nonlinear constraint z >= x' Q x, which SCIP enforces by
@@ -194,7 +223,8 @@ class SCIPMILPSolver : public MILPRelaxationSolver
   /// whether the dual solution of a continuous problem is asked for
   /**< SCIP gives the dual values of an LP only if what it solves is the LP
    * itself, not a presolved or a reduced one: has_dual_solution() throws
-   * std::runtime_error unless this parameter is nonzero. Setting it to a
+   * std::runtime_error unless this parameter is nonzero (after a MIP
+   * solved as such, which has no duals, it returns false). Setting it to a
    * nonzero value also switches off in SCIP the presolve (presolving
    * emphasis off), the propagation (propagating/maxroundsroot and
    * propagating/maxrounds 0), the primal heuristics (heuristics emphasis
@@ -213,7 +243,7 @@ class SCIPMILPSolver : public MILPRelaxationSolver
  /// Types of double parameters
  enum dbl_par_type_SCPS {
   /// First SCIP double parameter
-  dblFirstSCIPPar = dblLastAlgParMILP ,
+  dblFirstSCIPPar = dblLastAlgParMRS ,
   /// First allowed new double parameter for derived classes
   dblLastAlgParSCPS = dblFirstSCIPPar + SCIP_NUM_DBL_PARS
   };
@@ -306,6 +336,8 @@ class SCIPMILPSolver : public MILPRelaxationSolver
   void get_var_direction( Configuration * dirc = nullptr ) override;
 
  /// tells whether a dual solution is available
+ /** False after a MIP solved as such; otherwise, it throws
+  * std::runtime_error if intComputeDuals is 0 [see intComputeDuals]. */
  bool has_dual_solution( void ) override;
 
  /// tells whether the current dual solution is feasible
@@ -371,6 +403,19 @@ class SCIPMILPSolver : public MILPRelaxationSolver
 
  void unset_f_cb_mutex( void );
 
+ /// keeps the exception being handled, which must not cross SCIP
+ /** Called inside the catch of a callback of SCIP (the constraint handler
+  * of the separation, the event handler of the cutoffs), whose exception
+  * would otherwise go through the C code of SCIP: the first one is kept,
+  * SCIP is interrupted, and compute() throws it again once SCIPsolve() has
+  * returned. */
+ void keep_cb_exception( void ) noexcept;
+
+ /// true if a callback has kept an exception [see keep_cb_exception()]
+ bool cb_failed( void ) const noexcept {
+  return( f_cb_failed.load( std::memory_order_acquire ) );
+  }
+
  /// the SCIP variables of the columns, in their order
  const std::vector< SCIP_VAR * > & get_SCIP_var( void ) const {
   return( vars );
@@ -383,6 +428,10 @@ class SCIPMILPSolver : public MILPRelaxationSolver
  * 
  * NOTE: Partial solutions are allowed. In such cases, the solver will attempt 
  * to infer values for the unspecified variables.
+ *
+ * A start given after a solve is for the next one, the transformed problem
+ * being freed. Throws std::runtime_error with intComputeDuals, whose
+ * settings keep SCIP from storing solutions [see set_par()].
  */
  void add_mip_starts( 
    std::vector< std::vector<int> > varidxs, 
@@ -398,6 +447,13 @@ class SCIPMILPSolver : public MILPRelaxationSolver
 /*--------------------------------------------------------------------------*/
 /** @name Methods for handling parameters
  *  @{ */
+
+ using MILPRelaxationSolver::set_par;  // restore the hidden overloaded methods
+ using MILPRelaxationSolver::get_int_par;
+ using MILPRelaxationSolver::get_dbl_par;
+ using MILPRelaxationSolver::get_str_par;
+ using MILPRelaxationSolver::get_vint_par;
+ using MILPRelaxationSolver::get_vstr_par;
 
  /// sets an integer parameter with the given value
  /** Set the "int" parameters specific of SCIPMILPSolver, together with the
@@ -607,6 +663,43 @@ class SCIPMILPSolver : public MILPRelaxationSolver
 
  int guts_of_compute( void ) override;
 
+ /// the quadratic rows are taken, and added and removed in place
+ /** A quadratic row is a quadratic nonlinear constraint of SCIP, one entry
+  * of cons as any row, and adding or removing one, or a row or a column
+  * while there are some, changes nothing else; the convexity of the
+  * problem is checked again at the next solve [see set_assume_convex()]. */
+
+ bool takes_quad_rows( void ) const override { return( true ); }
+
+ /// whether the constraint of SCIP of row \p i is a linear one
+ /** That of a quadratic row is a nonlinear one, unless its quadratic part is
+  * empty; only a linear one has the values of SCIPgetDualfarkasLinear(). */
+
+ [[nodiscard]] bool is_linear_cons( int i ) const;
+
+/*--------------------------------------------------------------------------*/
+ /// gives the back-end the limit out of the estimate of the optimal value
+ /** The limit [see MILPSolver::set_objective_limit()] becomes the objective
+  * limit of SCIP, without the constant of the objective, which SCIP lacks;
+  * since SCIP can only make it tighter once the problem is transformed, the
+  * transformed problem is freed first, and the previous limit is given back
+  * at the next solve [see f_objlimit_reset]. Returns false if a limit is set
+  * already that is not weaker. */
+
+ bool set_objective_limit( double limit ) override;
+
+ /// gives back the limit that set_objective_limit() has changed
+ void reset_objective_limit( void ) override;
+
+/*--------------------------------------------------------------------------*/
+ /// whether SCIP keeps the search of a solve [see intReoptimize]
+ /** True if reoptimization is enabled for the problem loaded and SCIP has
+  * started a run of it: the next compute() is then a new run on the same
+  * presolved problem, which only the changes of the Objective and the
+  * restrictions keep [see MILPSolver::restricts_only()]. */
+
+ [[nodiscard]] bool keeps_search( void ) const override;
+
 /*--------------------------------------------------------------------------*/
 /*-------------------- PROTECTED FIELDS OF THE CLASS -----------------------*/
 /*--------------------------------------------------------------------------*/
@@ -664,6 +757,15 @@ class SCIPMILPSolver : public MILPRelaxationSolver
  /// the mutex to ensure that SCIP threads do not overstep in the callback
  std::mutex f_callback_mutex;
 
+ /// true if set_f_cb_mutex() has lock()-ed the Block, for unset_f_cb_mutex()
+ bool f_cb_block_locked = false;
+
+ std::atomic< bool > f_cb_failed{ false };
+ ///< true if a callback has caught an exception, kept in f_cb_exception
+
+ std::exception_ptr f_cb_exception;
+ ///< the first exception caught by a callback, thrown again by compute()
+
  /// SCIP environment
  SCIP * scip{};
 
@@ -718,6 +820,114 @@ class SCIPMILPSolver : public MILPRelaxationSolver
 
  /// whether the cutoffs stop the current solve, i.e., that of a MIP
  bool f_cutoff_on;
+
+ /// the objective limit before set_objective_limit()
+ double f_saved_objlimit = 0;
+
+ /// whether f_saved_objlimit is to be given back before the next solve
+ bool f_objlimit_reset = false;
+
+ /// whether reoptimization is enabled for the problem loaded
+ bool f_reopt_on = false;
+
+ /// the linear Objective with the search kept, given to SCIP by
+ /// SCIPchgReoptObjective(); empty until first changed after a load
+ std::vector< double > f_reopt_obj;
+
+ /// whether f_reopt_obj is still to be given to SCIP
+ bool f_reopt_obj_dirty = false;
+
+ /// the bounds of the columns restricted with the search kept, by index
+ std::unordered_map< int , std::array< double , 2 > > f_reopt_bounds;
+
+ /// the sides of the rows restricted with the search kept, by index
+ std::unordered_map< int , std::array< double , 2 > > f_reopt_sides;
+
+ /// a row added to the presolved problem with the search kept
+ /** SCIP gives each run back the constraints of the first one only, and
+  * deletes the others when they are redundant in a run: the row, captured,
+  * is added again when SCIP has deleted it [see renew_reopt_rows()]. */
+ struct ReoptRow {
+  SCIP_CONS * con;               ///< the constraint in SCIP, captured
+  std::vector< SCIP_VAR * > var; ///< its columns
+  std::vector< double > val;     ///< its coefficients
+  double lhs;                    ///< its left-hand side
+  double rhs;                    ///< its right-hand side
+  int idx;                       ///< its index in cons, or -1
+  };
+
+ /// the rows added to the presolved problem with the search kept
+ std::vector< ReoptRow > f_reopt_rows;
+
+ /// the MIP starts not yet given to SCIP, which reoptimization takes
+ /// only on the transformed problem [see add_mip_starts()]
+ std::vector< std::vector< int > > f_start_idx;
+
+ /// the values of f_start_idx
+ std::vector< std::vector< double > > f_start_val;
+
+ /// whether reoptimization is to be enabled for the problem as it is
+ /** True if intReoptimize is set and the problem is a MIP solved as such
+  * with linear rows, no cone, no lazy constraints and, if \p qobj is
+  * false, a linear Objective. */
+ [[nodiscard]] bool reopt_wanted( bool qobj ) const;
+
+ /// enables or disables reoptimization as reopt_wanted() says
+ /** Done at once if SCIP has not started a run of the problem, which is
+  * then freed of its transformed form; otherwise f_reset is set, and the
+  * problem is loaded again. */
+ void sync_reopt( void );
+
+ /// gets out of a run stopped in the presolve, before the problem is freed
+ /** With reoptimization, SCIPfreeTransform() of such a run leaves the
+  * plugins of SCIP initialized, so that the next problem cannot be
+  * solved; SCIPfreeSolve() is called first. */
+ void leave_presolve( void );
+
+ /// brings SCIP to SCIP_STAGE_PRESOLVED, keeping the search
+ /** Returns false, with f_reset set, if SCIP cannot get there. */
+ bool release_search( void );
+
+ /// restricts column \p j to [ \p l , \p u ] with the search kept
+ /** By a new row of the presolved problem; f_reset is set if \p l or \p
+  * u is looser than the bound SCIP has. */
+ void restrict_column( int j , double l , double u );
+
+ /// restricts row \p i to [ \p l , \p u ] with the search kept
+ /** By a copy of the row with the new sides; f_reset is set if a side is
+  * looser than the one SCIP has, or if the row is not a linear one. */
+ void restrict_row( int i , double l , double u );
+
+ /// fills f_reopt_obj with the costs of the columns, if empty
+ void fill_reopt_objective( void );
+
+ /// gives SCIP f_reopt_obj, if it has changed
+ void flush_reopt_objective( void );
+
+ /// loads the problem again if f_reset is set
+ /** For a restart asked outside MILPSolver::process_modifications(), e.g.
+  * while the costs are written in the solver only [see
+  * MILPSolver::write_obj_coefs()], which are given back to the new problem
+  * as the Modification of the queue are dropped. */
+ void restart_if_pending( void );
+
+ /// gives SCIP the MIP starts of f_start_idx
+ void add_pending_starts( void );
+
+ /// adds to the presolved problem a linear row, kept in f_reopt_rows
+ /** The row has columns \p var, coefficients \p val and sides \p lhs and
+  * \p rhs; \p idx is its index in cons, -1 if it is not there. Returns
+  * the constraint, which f_reopt_rows holds. */
+ SCIP_CONS * add_reopt_row( const char * name ,
+                            std::vector< SCIP_VAR * > && var ,
+                            std::vector< double > && val ,
+                            double lhs , double rhs , int idx );
+
+ /// adds again the rows of f_reopt_rows that SCIP has deleted
+ void renew_reopt_rows( void );
+
+ /// releases the rows of f_reopt_rows, before the problem is freed
+ void drop_reopt_rows( void );
 
  /// whether the bounds of SCIP have reached a cutoff
  /** True if the cutoffs stop the current solve [see f_cutoff_on] and either
@@ -778,6 +988,26 @@ class SCIPMILPSolver : public MILPRelaxationSolver
  bool write_col_bounds( const ColVariable & var ) override;
 
  bool can_write_col_bounds( void ) override { return( true ); }
+
+ /// the costs are written in the solver by SCIPchgVarObj() [see
+ /// set_linear_objective()]
+ bool can_write_obj_coefs( void ) override { return( true ); }
+
+ /// the own rows and columns are written by SCIPchgCoefLinear(),
+ /// SCIPchgRhsLinear() and SCIPchgVarUb() in the original problem [see
+ /// MILPSolver::own_slots()]
+ bool can_write_own_slots( void ) override { return( true ); }
+
+ void set_own_coefs( const std::vector< int > & rows ,
+		     const std::vector< int > & cols ,
+		     const std::vector< double > & vals ) override;
+
+ void set_own_rhs( const std::vector< int > & rows ,
+		   const std::vector< double > & rhs ) override;
+
+ void set_own_col_bounds( const std::vector< int > & cols ,
+			  const std::vector< double > & lb ,
+			  const std::vector< double > & ub ) override;
 
  /// handles a function modification applied to the objective
  void objective_function_modification( const FunctionMod * mod ) override;

@@ -175,6 +175,14 @@ back-end has, and if it is still primal feasible `compute()` returns its
 solution and value at once (`HiGHSMILPSolver`, `GRBMILPSolver` and
 `CPXMILPSolver`, the others solve as usual).
 
+A sequence of MIPs that differ in the objective and in restrictions of the
+feasible region (bounds and sides tightened, variables fixed, rows added)
+keeps the search of the back-end from a solve to the next with the
+parameter `intReoptimize` (1 by default): `SCIPMILPSolver` uses the
+reoptimization of SCIP, the next solve starting from the leaves of the tree
+of the previous one, and loads the problem again at any other change (the
+other back-ends ignore it).
+
 Every back-end derives from `MILPRelaxationSolver`, which makes it a
 `RelaxationSolver` of a branch-and-bound driver such as `BranchAndXSolver`:
 named in the `BlockSolverConfig` of the driver with `intRelaxIntVars` 1 in
@@ -185,8 +193,16 @@ cannot write them there), the variable is chosen by the `BranchingRule` of
 SMS++ (the most fractional one, strong branching, a learned rule, with the
 estimates of the pseudocosts), and each node starts from the basis of its
 father [see `MILPSolverState`] with `GRBMILPSolver`, `CPXMILPSolver`,
-`DAQPMILPSolver` and, for an LP, `HiGHSMILPSolver`. A back-end that is not
-driven as a `RelaxationSolver` solves as a plain `:MILPSolver`.
+`DAQPMILPSolver` and, for an LP, `HiGHSMILPSolver`. With
+`intRoundRelaxation` (on by default) a fractional solution of a node,
+rounded, is a true solution when it is feasible within the `dblFAccSol` of
+the back-end; with `intRoundRelaxation` 2, when the rounding fails, the
+feasibility pump runs on the relaxation of the root (of every k-th level
+with `intPumpFreq`), its costs, and the columns and rows that put the
+general integer variables in its distance, written in the solver only, with
+`CPXMILPSolver`, `GRBMILPSolver`, `HiGHSMILPSolver` and `SCIPMILPSolver`
+and a linear `Objective`. A back-end that is not driven as a
+`RelaxationSolver` solves as a plain `:MILPSolver`.
 
 Recent versions of every underlying solver are supported via a mechanism
 that auto-generates the `*_defs.h` and `*_maps.h` files for the version
@@ -209,7 +225,15 @@ SMS++ lists. What follows is about building it yourself.
 - [SMS++ core library](https://gitlab.com/smspp/smspp)
 
 - for `CPXMILPSolver` you will need
-  [IBM ILOG CPLEX](https://www.ibm.com/products/ilog-cplex-optimization-studio)
+  [IBM ILOG CPLEX](https://www.ibm.com/products/ilog-cplex-optimization-studio);
+  with `MILPSolver_CPLEX_RUNTIME` CPLEX is needed only to run, not to
+  build, as Gurobi with `MILPSolver_GUROBI_RUNTIME` (see below): the
+  library of CPLEX 12.10 to 22.2 is looked for in the file of
+  `SMSpp_CPLEX_LIBRARY`, in `CPLEX_STUDIO_DIR<version>` and `CPLEX_ROOT`,
+  in `bin`, `lib` and `Library/bin` of `CONDA_PREFIX` (e.g., the package
+  `cplex` of the channel of IBM), in those of the installers of CPLEX and
+  where the system looks for libraries; the parameters are those of CPLEX
+  22.1.1
 
 - for `SCIPMILPSolver` you will need
   [SCIP](https://www.scipopt.org)
@@ -220,7 +244,22 @@ SMS++ lists. What follows is about building it yourself.
   the platform, e.g., `/opt/gurobi` with `/opt/gurobi/linux64`), and a
   license of it in `~/gurobi.lic` or wherever `GRB_LICENSE_FILE` says
   (Gurobi gives [free academic
-  licenses](https://www.gurobi.com/academia/academic-program-and-licenses/))
+  licenses](https://www.gurobi.com/academia/academic-program-and-licenses/));
+  with `MILPSolver_GUROBI_RUNTIME` Gurobi is needed only to run, not to
+  build: `GRBMILPSolver` opens the library of Gurobi 11 to 14 when the
+  first one is constructed, and the factory has it even where Gurobi is not
+  there, where `Solver::has_Solver()` answers false for it and
+  constructing it throws `std::runtime_error` saying so. The
+  library is looked for in the file of `SMSpp_GUROBI_LIBRARY`, in `lib`
+  and `bin` of `GUROBI_HOME` (the directory of the platform, as Gurobi
+  says), in those of the platform in `GUROBI_ROOT`, in `lib` and
+  `Library/bin` of `CONDA_PREFIX` (e.g., the package `gurobi` of the
+  channel of Gurobi), in those of the installers of Gurobi and in the
+  `gurobi*` of the home directory (where `tools/install_milp_backends.sh`
+  puts it when it cannot write in the system), and where the system looks
+  for libraries; the
+  parameters are those of Gurobi 14.0.0, a parameter that the version
+  found does not have being ignored with a warning
 
 - for `HiGHSMILPSolver` you will need [HiGHS](https://highs.dev) 1.8.0 or
   later
@@ -316,7 +355,11 @@ and on Windows
 SCIP, MOSEK, Gurobi and Clarabel, which vcpkg does not give, by
 `tools/install_milp_backends.ps1`; the installation scripts of the umbrella
 call them, and their headers list the back-ends, the arguments and the
-variables they write.
+variables they write. Both take `--toolchain` (`-Toolchain`), a record of
+`toolchains.tsv` of the umbrella (by default the one of the system), whose
+compilers build the back-ends and whose package manager installs what they
+need (e.g., OpenBLAS for HiGHS), as the records of `packages.tsv` of the
+umbrella say.
 
 All actual `:MILPSolver` are optional but you will need at least one of them to
 actually solve MILP/LP problems. Without any of them, you can still build a
@@ -354,8 +397,10 @@ Moreover, you can use the following configuration options:
 | Variable                  | Description    | Default value |
 | ------------------------- | -------------- | ------------- |
 | `MILPSolver_USE_CPLEX`    | Use CPLEX      | ON            |
+| `MILPSolver_CPLEX_RUNTIME` | Open CPLEX at run time, not linking it | OFF |
 | `MILPSolver_USE_SCIP`     | Use SCIP       | ON            |
 | `MILPSolver_USE_GUROBI`   | Use GUROBI     | ON            |
+| `MILPSolver_GUROBI_RUNTIME` | Open GUROBI at run time, not linking it | OFF |
 | `MILPSolver_USE_HiGHS`    | Use HiGHS      | ON            |
 | `MILPSolver_USE_PIPS`     | Use PIPS-IPM++ | ON            |
 | `MILPSolver_USE_DAQP`     | Use DAQP       | ON            |
@@ -372,6 +417,13 @@ Moreover, you can use the following configuration options:
 
 At least one of the backends must be enabled at build time for the
 library to be able to actually solve problems.
+
+An option `MILPSolver_USE_<X>` stays ON in the cache when the library of
+the backend is not found, so that a later run builds the backend once the
+library is installed; what is built is listed by the property
+`MILPSolver_BACKENDS` of the target `SMS++::MILPSolver` (e.g., `GUROBI`,
+`HiGHS`), which a module reads with the generator expression
+`$<IN_LIST:GUROBI,$<TARGET_PROPERTY:SMS++::MILPSolver,MILPSolver_BACKENDS>>`.
 
 Optionally, install the library in the system with:
 

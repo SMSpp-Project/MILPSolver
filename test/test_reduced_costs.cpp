@@ -72,6 +72,7 @@
 #include "MILPSolver.h"
 
 #include "OneVarConstraint.h"
+#include "test_common.h"
 
 /*--------------------------------------------------------------------------*/
 /*-------------------------------- USING -----------------------------------*/
@@ -105,12 +106,13 @@ static constexpr double Eps = 1e-7;
 
 static bool solve( const std::string & solver_name )
 {
- auto ab = new AbstractBlock();
- auto sb = new AbstractBlock( ab );
+ auto ab = new OwnBlock();
+ auto sb = new OwnBlock( ab );
 
  // the root Block: the dynamic y, its bound and its part of the objective
  auto y = new std::list< ColVariable >( 1 );
  ab->add_dynamic_variable( *y , "y" );
+ owned( ab->get_dynamic_variable_groups() , y );
  auto & yv = y->front();
 
  auto yb = new std::vector< BoxConstraint >( 1 );
@@ -118,6 +120,7 @@ static bool solve( const std::string & solver_name )
  (*yb)[ 0 ].set_lhs( 1 , eNoMod );
  (*yb)[ 0 ].set_rhs( Inf< double >() , eNoMod );
  ab->add_static_constraint( *yb , "y_bound" );
+ owned( ab->get_static_constraint_groups() , yb );
 
  auto aobj = new FRealObjective( ab , new LinearFunction(
                                           { std::make_pair( & yv , 3.0 ) } ) );
@@ -128,6 +131,7 @@ static bool solve( const std::string & solver_name )
  // part of the objective
  auto x = new std::vector< ColVariable >( 2 );
  sb->add_static_variable( *x , "x" );
+ owned( sb->get_static_variable_groups() , x );
 
  auto xb = new std::vector< BoxConstraint >( 2 );
  for( int i = 0 ; i < 2 ; ++i ) {
@@ -136,6 +140,7 @@ static bool solve( const std::string & solver_name )
   (*xb)[ i ].set_rhs( 1 , eNoMod );
   }
  sb->add_static_constraint( *xb , "x_bound" );
+ owned( sb->get_static_constraint_groups() , xb );
 
  auto r = new std::vector< FRowConstraint >( 1 );
  (*r)[ 0 ].set_function( new LinearFunction(
@@ -144,6 +149,7 @@ static bool solve( const std::string & solver_name )
  (*r)[ 0 ].set_lhs( -Inf< double >() , eNoMod );
  (*r)[ 0 ].set_rhs( 1.5 , eNoMod );
  sb->add_static_constraint( *r , "r" );
+ owned( sb->get_static_constraint_groups() , r );
 
  auto sobj = new FRealObjective( sb , new LinearFunction(
   { std::make_pair( & (*x)[ 0 ] , -1.0 ) ,
@@ -206,20 +212,23 @@ static bool solve( const std::string & solver_name )
 
 static bool solve_one_sided( const std::string & solver_name , double c )
 {
- auto ab = new AbstractBlock();
+ auto ab = new OwnBlock();
 
  auto x = new std::vector< ColVariable >( 1 );
  ab->add_static_variable( *x , "x" );
+ owned( ab->get_static_variable_groups() , x );
 
  auto lb = new std::vector< LBConstraint >( 1 );
  (*lb)[ 0 ].set_variable( & (*x)[ 0 ] , eNoMod );
  (*lb)[ 0 ].set_lhs( 0 , eNoMod );
  ab->add_static_constraint( *lb , "x_lb" );
+ owned( ab->get_static_constraint_groups() , lb );
 
  auto ub = new std::vector< UBConstraint >( 1 );
  (*ub)[ 0 ].set_variable( & (*x)[ 0 ] , eNoMod );
  (*ub)[ 0 ].set_rhs( 1 , eNoMod );
  ab->add_static_constraint( *ub , "x_ub" );
+ owned( ab->get_static_constraint_groups() , ub );
 
  auto obj = new FRealObjective( ab , new LinearFunction(
                                     { std::make_pair( & (*x)[ 0 ] , c ) } ) );

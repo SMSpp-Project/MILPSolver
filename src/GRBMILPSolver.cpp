@@ -34,12 +34,15 @@
 #include <map>
 #include <numeric>
 #include <thread>
+#include <utility>
 
 #include <LinearFunction.h>
 
 #include <QuadFunction.h>
 
 #include "GRBMILPSolver.h"
+
+#include "GRBMILPSolverAPI.h"
 
 #ifdef MILPSolver_DEBUG
  #define DEBUG_LOG( stuff ) std::cout << "[MILPSolver DEBUG] " << stuff
@@ -48,17 +51,16 @@
 #endif
 
 // include the proper GUROBI parameter mapping
-#include <boost/preprocessor/cat.hpp>
-#include <boost/preprocessor/stringize.hpp>
-#include BOOST_PP_STRINGIZE( BOOST_PP_CAT( BOOST_PP_CAT( BOOST_PP_CAT( \
-         BOOST_PP_CAT( GRB , GRB_VERSION_MAJOR ) , GRB_VERSION_MINOR ) , \
-         GRB_VERSION_TECHNICAL ) , _maps.h ) )
+#include BOOST_PP_STRINGIZE( BOOST_PP_CAT( GRBMILPSolver_PARS , _maps.h ) )
 
 /*--------------------------------------------------------------------------*/
 /*------------------------- NAMESPACE AND USING ----------------------------*/
 /*--------------------------------------------------------------------------*/
 
 using namespace SMSpp_di_unipi_it;
+
+// the functions and the constants of Gurobi [see GRBMILPSolverAPI.h]
+using namespace SMSpp_di_unipi_it::GRBMILPSolverAPI;
 
 /*--------------------------------------------------------------------------*/
 /*----------------------------- CONSTANTS ----------------------------------*/
@@ -141,6 +143,23 @@ int optimize( GRBmodel * model , long & iter )
   }
  }
 
+/*--------------------------------------------------------------------------*/
+/// true if the version of Gurobi has the parameter, otherwise false with a
+/// warning: the parameters of GRBMILPSolver may be those of a more recent
+/// version than the one of the library [see GRBMILPSolver_PARS]
+
+bool has_par( GRBenv * e , const std::string & name )
+{
+ if( GRBgetparamtype( e , name.c_str() ) >= 0 )
+  return( true );
+
+ std::cerr << "GRBMILPSolver::set_par: warning: this version of Gurobi has "
+              "no parameter " << name << ", which is ignored" << std::endl;
+ return( false );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 }  // end( anonymous namespace )
 
 /*--------------------------------------------------------------------------*/
@@ -148,6 +167,33 @@ int optimize( GRBmodel * model , long & iter )
 /*--------------------------------------------------------------------------*/
 
 SMSpp_insert_in_factory_cpp_0( GRBMILPSolver );
+
+/*--------------------------------------------------------------------------*/
+
+void GRBMILPSolver::static_initialization( void )
+{
+ SMSpp_set_usable( "GRBMILPSolver" , [] {
+   // whether the environment could not be started, once for the process:
+   // starting it waits for the license service as the constructor does,
+   // which is too long to be repeated at each question
+   static bool refused = false;
+
+   std::lock_guard< std::mutex > lock( f_env_mutex );
+   if( std::string error ; ! GRBMILPSolverAPI::load( error ) )
+    return( false );
+   if( f_shared_env )
+    return( true );
+   if( refused )
+    return( false );
+
+   // the environment started here is the one that the next GRBMILPSolver
+   // takes, as it would have started it [see f_env_users]
+   int status = 0;
+   f_shared_env = start_env( status );
+   refused = ! f_shared_env;
+   return( ! refused );
+   } );
+ }
 
 /*--------------------------------------------------------------------------*/
 /*----------------------------- FUNCTIONS ----------------------------------*/
@@ -161,6 +207,8 @@ int GRBMILPSolver_callback( GRBmodel * model , void * cbdata , int where ,
 					 )->callback( model , cbdata , where )
 	 );
  }
+
+thread_local GRBMILPSolver::CallbackFrame GRBMILPSolver::f_cb_frame;
 
 /*--------------------------------------------------------------------------*/
 /*------------------------- THE SHARED ENVIRONMENT -------------------------*/
@@ -316,14 +364,27 @@ bool GRBMILPSolver::move_to_new_env( double limit )
 
 int GRBMILPSolver::optimize_model( long & iter )
 {
- double limit = GRB_INFINITY;
+ // the TimeLimit of the model is dblMaxTime, the limit of the whole
+ // compute(): each solve is given what is left of it [see
+ // MILPSolver::time_left()], and the model gets its own back after (in the
+ // environment where the solve has left it)
+ double own = GRB_INFINITY;
  GRBgetdblparam( GRBgetenv( updated_model() ) , GRB_DBL_PAR_TIMELIMIT ,
-                 & limit );
+                 & own );
+ const double limit = ( own < GRB_INFINITY ) ? time_left( own ) : own;
+ if( limit < own )
+  GRBsetdblparam( GRBgetenv( model ) , GRB_DBL_PAR_TIMELIMIT , limit );
+ const auto done = [ & ]( int status ) {
+  if( limit < own )
+   GRBsetdblparam( GRBgetenv( model ) , GRB_DBL_PAR_TIMELIMIT , own );
+  return( status );
+  };
+
  const auto start = std::chrono::steady_clock::now();
  int status = timed( ePhaseSolve , [ & ] {
   return( optimize( model , iter ) ); } );
  if( ! is_license_refusal( status ) )
-  return( status );
+  return( done( status ) );
 
  // the time the first solve has left, within which the new environment is
  // started and the model optimized once more (under a TimeLimit lowered to
@@ -332,7 +393,7 @@ int GRBMILPSolver::optimize_model( long & iter )
   std::chrono::steady_clock::now() - start;
  const double left = limit - elapsed.count();
  if( ( left <= 0 ) || ( ! move_to_new_env( left ) ) )
-  return( status );
+  return( done( status ) );
 
  std::cerr << "GRBMILPSolver::compute: warning: the license service "
               "kept refusing the session [GUROBI error " << status
@@ -341,13 +402,13 @@ int GRBMILPSolver::optimize_model( long & iter )
   std::chrono::steady_clock::now() - start;
  const double rest = limit - moved.count();
  if( rest <= 0 )
-  return( status );
- const bool lowered = rest < limit;
+  return( done( status ) );
+ const bool lowered = rest < own;
  if( lowered )
   GRBsetdblparam( GRBgetenv( model ) , GRB_DBL_PAR_TIMELIMIT , rest );
  status = timed( ePhaseSolve , [ & ] { return( optimize( model , iter ) ); } );
  if( lowered )
-  GRBsetdblparam( GRBgetenv( model ) , GRB_DBL_PAR_TIMELIMIT , limit );
+  GRBsetdblparam( GRBgetenv( model ) , GRB_DBL_PAR_TIMELIMIT , own );
 
  return( status );
 
@@ -368,6 +429,10 @@ GRBMILPSolver::GRBMILPSolver( void ) :
  std::lock_guard< std::mutex > lock( f_env_mutex );
 
  if( ! f_shared_env ) {
+  // the library of Gurobi, where it is opened and not linked
+  if( std::string error ; ! GRBMILPSolverAPI::load( error ) )
+   throw( std::runtime_error( "GRBMILPSolver::GRBMILPSolver: " + error ) );
+
   int status = 0;
   f_shared_env = start_env( status );
   if( ! f_shared_env )
@@ -399,13 +464,14 @@ GRBMILPSolver::~GRBMILPSolver()
  // Free auxiliary structures
 
  // QP
- grb_quad_var_aux.clear();
- grb_quad_con_aux.clear();
- grb_idx_aux_qvar.clear();
+ grb_qcon.clear();
+ grb_qrows.clear();
+ grb_qranged.clear();
+ grb_nqcon = 0;
 
  // Ranged constraints
  map_rng_con_aux_var.clear();
- f_aux_valid = f_qskip_valid = false;
+ f_aux_valid = false;
  }
 
  /*--------------------------------------------------------------------------*/
@@ -533,8 +599,10 @@ GRBmodel * GRBMILPSolver::updated_model( void ) const
 {
  if( f_model_dirty ) {
   update_now();
-  // a changed model has no solution, the kept one included
+  // a changed model has no solution, the kept one included, and no
+  // certificate to come [see ensure_certificate()]
   f_kept.valid = false;
+  f_cert_status = 0;
   }
 
  return( model );
@@ -622,6 +690,15 @@ void GRBMILPSolver::grb_cols( int n , int * j ) const
   j[ i ] = grb_col( j[ i ] );
 
  }  // end( GRBMILPSolver::grb_cols )
+
+/*--------------------------------------------------------------------------*/
+
+char GRBMILPSolver::grb_sense( char s )
+{
+ return( ( s == 'L' ) ? GRB_LESS_EQUAL : ( s == 'G' ) ? GRB_GREATER_EQUAL :
+         ( s == 'E' ) ? GRB_EQUAL : s );
+
+ }  // end( GRBMILPSolver::grb_sense )
 
 /*--------------------------------------------------------------------------*/
 
@@ -876,12 +953,13 @@ void GRBMILPSolver::load_problem( void )
 
  int status = 0;
 
- grb_quad_var_aux.clear();
- grb_quad_con_aux.clear();
- grb_idx_aux_qvar.clear();
+ grb_qcon.clear();
+ grb_qrows.clear();
+ grb_qranged.clear();
+ grb_nqcon = 0;
 
  map_rng_con_aux_var.clear();
- f_aux_valid = f_qskip_valid = false;
+ f_aux_valid = false;
 
  if( model ) {
   GRBfreemodel( model );
@@ -927,15 +1005,22 @@ void GRBMILPSolver::load_problem( void )
  // index of the row and binds nothing
  std::vector< char > row_sense( sense );
  std::vector< double > grb_rngval( rngval );
+ // free_rows has the indices of the linear rows of GUROBI, which skip the
+ // quadratic rows, each a quadratic constraint with its linear part, as
+ // the map of the slacks has [see map_rng_con_aux_var, grb_add_qrow()]
  std::vector< int > free_rows;
- for( int i = 0 ; i < numrows ; ++i )
-  if( is_free_row( sense[ i ] , rhs[ i ] ) &&
-      ( ( ! is_qcp ) || q_part[ i ].empty() ) ) {
+ for( int i = 0 , nolin = 0 ; i < numrows ; ++i ) {
+  if( is_qcp && ( ! q_part[ i ].empty() ) ) {
+   ++nolin;
+   continue;
+   }
+  if( is_free_row( sense[ i ] , rhs[ i ] ) ) {
    row_sense[ i ] = 'R';
    grb_rhs[ i ] = 0;
    grb_rngval[ i ] = 0;
-   free_rows.push_back( i );
+   free_rows.push_back( i - nolin );
    }
+  }
 
  // creating model with only variables inside; the model copies the
  // environment, which is shared with the Solver of the other threads, and
@@ -1130,176 +1215,52 @@ void GRBMILPSolver::load_problem( void )
   }
  }
  else{
-  // In QCP models we add one constraint at time.
+  // with quadratic rows the model is built one row at a time: a linear
+  // row as such, a quadratic one as a quadratic constraint of GUROBI, with
+  // its linear part [see grb_add_qrow()]
+  grb_qcon.assign( numrows , -1 );
+  int n_ranged_con = 0;
+  int nlin = 0;  // the linear rows of GUROBI so far
+  std::vector< int > ranged_idxs;  // the linear rows that are ranged
+  std::vector< int > lind;
+  std::vector< double > lval;
 
-  // Initialize vector mapping quadratic rows into auxiliary variables and
-  // constraints with length equal to the number of rows.
-  grb_quad_var_aux.resize( numrows , -1 );
-  grb_quad_con_aux.resize( numrows , -1 );
+  for( int i = 0 ; i < numrows ; ++i ) {
+   char * name = use_custom_names ? rowname[ i ] : nullptr;
 
-  int count_quad = 0; // Counter of already inserted quadratic constraint
-  int n_ranged_con = 0; // Counter of already inserted ranged constraint
-  int num_qauxvar = 0; // Counter of already inserted auxiliary variables
+   // the matrix is by rows when there are quadratic rows
+   lind.assign( matind.begin() + matbeg[ i ] ,
+                matind.begin() + matbeg[ i ] + matcnt[ i ] );
+   lval.assign( matval.begin() + matbeg[ i ] ,
+                matval.begin() + matbeg[ i ] + matcnt[ i ] );
 
-  // Initialize vector storing the indices of ranged constraints
-  std::vector< int > ranged_idxs;
-
-  for( int i = 0 ; i < numrows ; i++ ) {
-
-    // retrieve constraint name
-    char * name = use_custom_names ? rowname[ i ] : NULL;
-    
-    if( q_part[ i ].empty() ) {
-      // Simple Linear Constraint
-      int nzcnt = matcnt[ i ];
-      int start = matbeg[ i ];
-
-      std::vector< int > rmatind;
-      rmatind.reserve( nzcnt );
-      std::vector< double > rmatval;
-      rmatval.reserve( nzcnt );
-
-      // get the coefficients to fill the matrix
-      for( int j = 0 ; j < nzcnt ; j++ ) {
-        rmatind.push_back( matind[ start + j ] );
-        rmatval.push_back( matval[ start + j ] );
-      }
-
-      if( row_sense[ i ] != 'R' )
-        GRBaddconstr( model , rmatind.size() , rmatind.data() , 
-                      rmatval.data() , row_sense[ i ] , grb_rhs[ i ] , 
-                      name );
-      else{
-        // NOTE: Gurobi does not add auxiliary variables until
-        // GRBupdatemodel() is called. Since we only call it at the end of
-        // the loading phase, we assume that all auxiliary ranged variables
-        // are located in the last columns of the Gurobi matrix.
-        ranged_idxs.push_back( i );
-        
-        if( i < static_cons)
-          last_static_rng_con = n_ranged_con;
-
-        if( grb_rngval[ i ] > 0 )
-          GRBaddrangeconstr( model , rmatind.size() , rmatind.data() , 
-                            rmatval.data() , grb_rhs[ i ] ,
-                            grb_rhs[ i ] + grb_rngval[ i ] ,
-                            name );
-        else
-          GRBaddrangeconstr( model , rmatind.size() , rmatind.data() ,
-                            rmatval.data() ,
-                            grb_rhs[ i ] + grb_rngval[ i ] , grb_rhs[ i ] ,
-                            name );
-        
-        ++n_ranged_con;
-      }
-     }
-    else{
-      // Quadratic Constraint
-      /* In GRBMILPSolver we handle quadratic constraints like 
-       * q x + x^T Q x <= q_0 by considering different scenarios:
-       *  - if q is null, then we simply add the constraint x^T Q x <= q_0
-       *
-       *  - otherwise, we build two separate constraint: q x + v <= q_0 
-       *    and v >= x^T Q x, with v being an auxiliary variable. This is 
-       *    because GUROBI does not allow to directly modify quadratic 
-       *    constraints. */
-      
-      // Retrieve number of nonzeros in the linear part of the constraint
-      
-      // Retrieve linear part of the constraint
-      int nzcnt = matcnt[ i ];
-
-      if( nzcnt == 0 ) {
-        // Case where q is null
-        
-        // Prepare coefficients for quadratic part
-        std::vector< int > qidx1;
-        std::vector< int > qidx2;
-        std::vector< double > qcoeff;
-
-        // Call specific function to generate the structures required
-        generate_qcon_matrix( qidx1 , qidx2 , qcoeff , i , true);
-
-        GRBaddqconstr( model , 0 , NULL , NULL , 
-          qidx1.size() , qidx1.data() , qidx2.data() , qcoeff.data() , 
-          sense[ i ] , grb_rhs[ i ] , name );
-      }
-      else{
-        // Case where q is not null
-
-        // Retrieve q
-        int start = matbeg[ i ];
-        std::vector< int > rmatind;
-        rmatind.reserve( nzcnt );
-        std::vector< double > rmatval;
-        rmatval.reserve( nzcnt );
-
-        // get the coefficients to fill the matrix
-        for( int j = 0 ; j < nzcnt ; j++ ) {
-          rmatind.push_back( matind[ start + j ] );
-          rmatval.push_back( matval[ start + j ] );
-        }
-
-        // Add new auxiliary variable with coeficient 1 in the row
-        std::string tmp = "quad_aux_var_" + std::to_string( num_qauxvar ); 
-
-        GRBaddvar( model , 0 , nullptr , nullptr , 0 , -GRB_INFINITY , 
-              GRB_INFINITY , 'C' , tmp.c_str() );
-
-        //status = GRBupdatemodel( model );
-
-        rmatind.push_back( numcols + num_qauxvar );
-        rmatval.push_back( 1 );
-
-        // update the Gurobi problem with q x + v <= q_0
-        GRBaddconstr( model , rmatind.size() , rmatind.data() , 
-                        rmatval.data() , sense[ i ] , grb_rhs[ i ] , 
-                        name );
-
-        // Now we have to create the auxiliary quadratic constraint
-        std::vector< int > lidx = { numcols + num_qauxvar };
-        std::vector< double > lcoeff = { 1 };
-        std::vector< int > qidx1;
-        std::vector< int > qidx2;
-        std::vector< double > qcoeff;
-        char sense_q;
-        
-        if( sense[ i ] == 'L' )
-          sense_q = 'G';
-        else if( sense[ i ] == 'G' )
-          sense_q = 'L';
-        else
-          sense_q = 'E';
-
-        // Call specific function to generate the structures required
-        generate_qcon_matrix( qidx1 , qidx2 , qcoeff , i , false );
-
-        std::string tmp_con = "quad_aux_con_" + std::to_string( num_qauxvar );
-
-        GRBaddqconstr( model , lidx.size() , lidx.data() , lcoeff.data() , 
-          qidx1.size() , qidx1.data() , qidx2.data() , qcoeff.data() , 
-          sense_q , 0 , tmp_con.c_str() );
-
-        grb_quad_var_aux[ i ] = numcols + num_qauxvar; // Index of aux var
-
-        grb_idx_aux_qvar.push_back( numcols + num_qauxvar );
-        f_aux_valid = false;
-
-        num_qauxvar++; // Update counter of auxiliary variables
-       }
-      grb_quad_con_aux[ i ] = count_quad; // Index of quad con
-      ++count_quad;
-      }
+   if( ! q_part[ i ].empty() ) {
+    grb_add_qrow( i , lind , lval , q_part[ i ] , sense[ i ] , grb_rhs[ i ] ,
+                  rngval[ i ] , name );
+    continue;
     }
 
-    // Filling map between ranged constraint and auxiliary variables built
-    // by Gurobi
-    // See GRBMILPSolver.h for further information
-    for( int i = 0 ; i < n_ranged_con ; i++ ){
-      map_rng_con_aux_var.push_back( { ranged_idxs[ i ] , 
-                                    numcols + num_qauxvar + i } );
-      f_aux_valid = false;
-      }
+   if( row_sense[ i ] != 'R' )
+    GRBaddconstr( model , int( lind.size() ) , lind.data() , lval.data() ,
+                  grb_sense( row_sense[ i ] ) , grb_rhs[ i ] , name );
+   else {
+    ranged_idxs.push_back( nlin );
+    if( i < static_cons )
+     last_static_rng_con = n_ranged_con;
+    const double lo = grb_rhs[ i ] + std::min( grb_rngval[ i ] , 0.0 );
+    GRBaddrangeconstr( model , int( lind.size() ) , lind.data() ,
+                       lval.data() , lo , lo + std::abs( grb_rngval[ i ] ) ,
+                       name );
+    ++n_ranged_con;
+    }
+   ++nlin;
+   }
+
+  // the slacks of the ranged rows, which GUROBI makes at the update after
+  // all the columns [see map_rng_con_aux_var]
+  for( int k = 0 ; k < n_ranged_con ; ++k )
+   map_rng_con_aux_var.push_back( { ranged_idxs[ k ] , numcols + k } );
+  f_aux_valid = false;
   }
 
  status = update_now();
@@ -1376,10 +1337,12 @@ int GRBMILPSolver::guts_of_compute( void )
   GRBwrite( updated_model() , output_file.c_str() );
  }
 
- // the solution kept from the previous solve is about to be replaced
+ // the solution kept from the previous solve is about to be replaced, and
+ // so is the status that awaited its certificate
  f_kept.valid = false;
  f_cert.ready = false;
  f_cert_answer = 0;  // the results are those of GUROBI
+ f_cert_status = 0;
 
  // figure out which API function is to be called - - - - - - - - - - - - - -
  bool is_qp = false;
@@ -1453,7 +1416,13 @@ int GRBMILPSolver::guts_of_compute( void )
     }
   }
 
-  if( int status = optimize_model( elapsed_iter ) ) { //error
+  int opt_status = optimize_model( elapsed_iter );
+
+  // an exception of the callback, kept there, is thrown again here
+  if( f_cb_failed.exchange( false ) )
+   std::rethrow_exception( std::exchange( f_cb_exception , nullptr ) );
+
+  if( int status = opt_status ) { //error
 
    sol_status = decode_grb_error( status );
    return( sol_status );
@@ -1539,6 +1508,51 @@ int GRBMILPSolver::guts_of_compute( void )
    }
   }
 
+ // a continuous QP that the dual simplex calls infeasible, or infeasible or
+ // unbounded, may well have a solution: the proof is a ray of the dual,
+ // which the round-off of data that span many orders of magnitude can fake
+ // from the basis of the previous solve and from scratch alike, e.g., on the
+ // master problem of a bundle method whose subgradients have components
+ // from 1e-11 to 1e+2, which the dual simplex of 13.0 calls INF_OR_UNBD
+ // after 24787 iterations, infeasible with DualReductions 0 and INF_OR_UNBD
+ // again from scratch after as many, while the primal simplex from scratch
+ // solves it in 964. Such a QP is solved again from scratch by the primal simplex, whose
+ // phase 1 finds a solution if there is one, and which tells an infeasible
+ // model from an unbounded one with DualReductions 0 if its presolve cannot;
+ // not a QCP, which the simplex does not solve, nor an LP, whose every
+ // infeasible solve (e.g., a subproblem of a decomposition that asks for a
+ // feasibility cut) would be done twice, nor a MIP, whose solve from
+ // scratch is a whole branch-and-bound. Only an answer about the model
+ // (optimal, infeasible, unbounded) replaces the first one: whatever else
+ // the primal simplex says (e.g., that it stops on numerical troubles or at
+ // the time limit), the first answer stays
+ int is_mip = 0;
+ GRBgetintattr( updated_model() , GRB_INT_ATTR_IS_MIP , & is_mip );
+ bool primal_tried = false;
+ if( ( qp == 1 ) && ( ! is_mip ) &&
+     ( ( m_status == GRB_INFEASIBLE ) || ( m_status == GRB_INF_OR_UNBD ) ) ) {
+  primal_tried = true;
+  const int first = m_status;
+  int method;
+  GRBgetintparam( GRBgetenv( model ) , GRB_INT_PAR_METHOD , & method );
+  GRBsetintparam( GRBgetenv( model ) , GRB_INT_PAR_METHOD ,
+                  GRB_METHOD_PRIMAL );
+  GRBreset( model , 0 );
+  int status = optimize_model( elapsed_iter );
+  if( ! status ) {
+   sol_int_attr( GRB_INT_ATTR_STATUS , & m_status );
+   status = settle_inf_or_unbd( m_status );
+   }
+  GRBsetintparam( GRBgetenv( model ) , GRB_INT_PAR_METHOD , method );
+  if( status ) {
+   sol_status = decode_grb_error( status );
+   return( sol_status );
+   }
+  if( ( m_status != GRB_OPTIMAL ) && ( m_status != GRB_INFEASIBLE ) &&
+      ( m_status != GRB_UNBOUNDED ) )
+   m_status = first;
+  }
+
  // a model that the presolve finds infeasible or unbounded, told apart
  if( int status = settle_inf_or_unbd( m_status ) ) {
   sol_status = decode_grb_error( status );
@@ -1548,21 +1562,16 @@ int GRBMILPSolver::guts_of_compute( void )
  // a simplex started from the basis of the previous solve may stop on
  // numerical troubles that a solve from scratch does not meet, e.g., on a
  // master of a cutting-plane method with a few hundred cuts: one more try
- // with no basis. The same holds for a continuous QP that the simplex
- // started from that basis calls infeasible, while a solve from scratch
- // finds it optimal (the dual simplex of 13.0); not for an LP, whose every
- // infeasible solve (e.g., a subproblem of a decomposition that asks for a
- // feasibility cut) would be done twice, the second time with no basis,
- // nor for a MIP, whose solve from scratch is a whole branch-and-bound.
- // Only an optimal solution overturns the first answer: whatever else the
- // solve from scratch says (e.g., that it stops on numerical troubles), the
- // model stays infeasible, as the master problem of a bundle method with t
- // so small that 1 / t is enormous
- int is_mip = 0;
- if( ( m_status == GRB_INFEASIBLE ) || ( m_status == GRB_NUMERIC ) )
-  GRBgetintattr( updated_model() , GRB_INT_ATTR_IS_MIP , & is_mip );
+ // with no basis. The same holds for a continuous QCP that the barrier
+ // calls infeasible (a QP has already been tried by the primal simplex,
+ // see above); not for an LP nor for a MIP, as above. Only an optimal
+ // solution overturns the first answer: whatever else the solve from
+ // scratch says (e.g., that it stops on numerical troubles), the model
+ // stays infeasible, as the master problem of a bundle method with t so
+ // small that 1 / t is enormous
  if( ( m_status == GRB_NUMERIC ) ||
-     ( ( m_status == GRB_INFEASIBLE ) && ( ! is_mip ) && is_qp ) ) {
+     ( ( m_status == GRB_INFEASIBLE ) && ( ! is_mip ) && is_qp &&
+       ( ! primal_tried ) ) ) {
   const int first = m_status;
   GRBreset( model , 0 );
   if( int status = optimize_model( elapsed_iter ) ) {
@@ -1612,7 +1621,7 @@ int GRBMILPSolver::guts_of_compute( void )
  // and the barrier may stop on numerical troubles on the cones that it
  // does not meet on the rows, e.g., on the SOCP of the AC network of a
  // UCBlock at some Lagrangian multipliers: one more try without presolve
- if( ( m_status == GRB_NUMERIC ) && ( ! is_mip ) && ( numquadrows > 0 ) ) {
+ if( ( m_status == GRB_NUMERIC ) && ( ! is_mip ) && ( grb_nqcon > 0 ) ) {
   int presolve = 0;
   GRBgetintparam( GRBgetenv( model ) , GRB_INT_PAR_PRESOLVE , & presolve );
   if( presolve ) {
@@ -1667,9 +1676,12 @@ int GRBMILPSolver::guts_of_compute( void )
  // the status is decided by a solve that leaves INFUNBDINFO alone, since
  // on 13.0 the dual simplex answers that a model is optimal when it is
  // unbounded and that parameter is on; the certificate, which only an
- // infeasible or an unbounded model has, comes from a solve of its own
- if( ( sol_status == kInfeasible ) || ( sol_status == kUnbounded ) )
-  compute_certificate( m_status );
+ // infeasible or an unbounded model has, comes from a solve of its own,
+ // run when it is asked for [see ensure_certificate()]
+ if( ( sol_status == kInfeasible ) || ( sol_status == kUnbounded ) ) {
+  f_cert_status = m_status;
+  f_cert_spent = time_spent();
+  }
 
  // the basis of an optimal solve is given to the next one [see
  // restore_basis()]
@@ -1693,12 +1705,13 @@ int GRBMILPSolver::guts_of_compute( void )
  // what certify_bounds() starts from at the next compute()
  keep_basis( m_status );
 
- // with intFreeWorkspace, an LP optimal or stopped by the cutoff, whose
- // solution is all in X, Pi and RC, does without the workspace of GUROBI
- // until the next solve [see free_workspace()]
+ // with intFreeWorkspace, an LP optimal, whose solution is all in X, Pi and
+ // RC, or stopped by the cutoff, which has no solution information, does
+ // without the workspace of GUROBI until the next solve [see
+ // free_workspace()]
  if( free_ws &&
      ( ( m_status == GRB_OPTIMAL ) || ( m_status == GRB_CUTOFF ) ) &&
-     ( ! is_qp ) && ( numquadrows == 0 ) )
+     ( ! is_qp ) && ( grb_nqcon == 0 ) )
   free_workspace();
 
  return( sol_status );
@@ -1735,8 +1748,7 @@ void GRBMILPSolver::keep_basis( int m_status )
  // Block of the GUROBI column g, or - i - 2 if g is the auxiliary column of
  // the row i
  const std::size_t naux = map_rng_con_aux_var.size();
- if( ( ! grb_idx_aux_qvar.empty() ) ||
-     ( std::size_t( n ) != std::size_t( numcols ) + naux ) )
+ if( std::size_t( n ) != std::size_t( numcols ) + naux )
   return;
 
  std::vector< int > blk( n , -1 );
@@ -2205,6 +2217,35 @@ void GRBMILPSolver::reset_lp_cutoff( void )
 
 /*--------------------------------------------------------------------------*/
 
+bool GRBMILPSolver::set_objective_limit( double limit )
+{
+ // the Cutoff of GUROBI, which lacks the constant of the objective
+ int sense;
+ GRBgetintattr( updated_model() , GRB_INT_ATTR_MODELSENSE , & sense );
+ auto menv = GRBgetenv( model );
+ GRBgetdblparam( menv , GRB_DBL_PAR_CUTOFF , & f_saved_est_limit );
+ // an infinite Cutoff is none, whatever its sign and the sense
+ const double lim = limit - constant_value;
+ if( ( std::abs( f_saved_est_limit ) < GRB_INFINITY ) &&
+     ( ( sense == GRB_MINIMIZE ) ? ( lim >= f_saved_est_limit )
+                                 : ( lim <= f_saved_est_limit ) ) )
+  return( false );
+ GRBsetdblparam( menv , GRB_DBL_PAR_CUTOFF , lim );
+ return( true );
+
+ }  // end( GRBMILPSolver::set_objective_limit )
+
+/*--------------------------------------------------------------------------*/
+
+void GRBMILPSolver::reset_objective_limit( void )
+{
+ GRBsetdblparam( GRBgetenv( model ) , GRB_DBL_PAR_CUTOFF ,
+                 f_saved_est_limit );
+
+ }  // end( GRBMILPSolver::reset_objective_limit )
+
+/*--------------------------------------------------------------------------*/
+
 void GRBMILPSolver::compute_certificate( int m_status )
 {
  auto menv = GRBgetenv( model );
@@ -2233,6 +2274,26 @@ void GRBMILPSolver::compute_certificate( int m_status )
  GRBsetintparam( menv , GRB_INT_PAR_METHOD , method );
 
  }  // end( GRBMILPSolver::compute_certificate )
+
+/*--------------------------------------------------------------------------*/
+
+void GRBMILPSolver::ensure_certificate( void )
+{
+ updated_model();  // a change of the model since the solve drops it
+ const int m_status = std::exchange( f_cert_status , 0 );
+ if( ! m_status )
+  return;
+
+ // the solve is given what the compute() that found the status had left
+ // of dblMaxTime [see MILPSolver::time_left()]
+ const auto start = f_compute_start;
+ f_compute_start = std::chrono::steady_clock::now() -
+  std::chrono::duration_cast< std::chrono::steady_clock::duration >(
+				std::chrono::duration< double >( f_cert_spent ) );
+ compute_certificate( m_status );
+ f_compute_start = start;
+
+ }  // end( GRBMILPSolver::ensure_certificate )
 
 /*--------------------------------------------------------------------------*/
 
@@ -2744,45 +2805,17 @@ Solver::OFValue GRBMILPSolver::get_var_value( void )
 void GRBMILPSolver::get_col_solution( std::vector< double > & x )
 {
  PhaseTimer timer( *this , ePhaseSolution );
- int n_ranged_con = map_rng_con_aux_var.size();
- int n_aux_quad_var = grb_idx_aux_qvar.size();
- int tot_grb_vars = numcols + n_ranged_con + n_aux_quad_var;
- x.assign( numcols , 0 );
- std::vector< double > x_grb( tot_grb_vars, 0 );
+ const int tot_grb_vars = numcols + int( map_rng_con_aux_var.size() );
+ std::vector< double > x_grb( tot_grb_vars , 0 );
 
  if( sol_dbl_attrarray( GRB_DBL_ATTR_X , 0 , tot_grb_vars , x_grb.data() ) )
   throw( std::runtime_error(
              "GRBMILPSolver::get_col_solution: "
              "unable to get the solution with GRB_DBL_ATTR_X" ) );
 
- if( tot_grb_vars == numcols ) { // there are no auxiliary variables in Gurobi.
-    x = x_grb;
-  }
-  else {
-   int aux_counter_rng = 0;
-   int aux_counter_quad = 0;
+ grb_to_cols( x_grb , x );
 
-   for( int j = 0; j < tot_grb_vars; ++j ) {
-
-    bool is_rng_aux =
-      (aux_counter_rng < map_rng_con_aux_var.size() &&
-        j == map_rng_con_aux_var[aux_counter_rng].second);
-
-    bool is_quad_aux =
-      (aux_counter_quad < grb_idx_aux_qvar.size() &&
-        j == grb_idx_aux_qvar[aux_counter_quad]);
-
-    if( is_rng_aux ) {
-      ++aux_counter_rng; // auxiliary variable of a ranged constraint
-    }
-    else if( is_quad_aux ) {
-      ++aux_counter_quad; // auxiliary variable of a quadratic constraint
-    }
-    else {
-      x[j - aux_counter_rng - aux_counter_quad] = x_grb[j];
-    }
-   }
-  }
+ zero_backend_cols( x );  // the columns of the back-end
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2799,6 +2832,7 @@ void GRBMILPSolver::get_var_solution( Configuration * solc )
 
 bool GRBMILPSolver::has_var_direction( void )
 {
+ ensure_certificate();  // if the last solve awaits it
  int isMIP = 1;
  GRBgetintattr( updated_model() , GRB_INT_ATTR_IS_MIP , &isMIP );
 
@@ -2824,9 +2858,7 @@ bool GRBMILPSolver::has_var_direction( void )
  int m_status;
  sol_int_attr( GRB_INT_ATTR_STATUS , &m_status );
 
- int n_ranged_con = map_rng_con_aux_var.size();
- int n_aux_quad_var = grb_idx_aux_qvar.size();
- std::vector< double > ray( numcols + n_ranged_con + n_aux_quad_var , 0 );
+ std::vector< double > ray( numcols + map_rng_con_aux_var.size() , 0 );
 
  if( ( m_status != GRB_UNBOUNDED ) ||
      GRBgetdblattrarray( updated_model() , GRB_DBL_ATTR_UNBDRAY , 0 ,
@@ -2851,11 +2883,10 @@ bool GRBMILPSolver::has_var_direction( void )
 
 void GRBMILPSolver::get_var_direction( Configuration * dirc )
 {
- int n_ranged_con = map_rng_con_aux_var.size();
- int n_aux_quad_var = grb_idx_aux_qvar.size();
- int tot_grb_vars = numcols + n_ranged_con + n_aux_quad_var;
- std::vector< double > x( numcols , 0 );
- std::vector< double > x_grb( tot_grb_vars, 0 );
+ ensure_certificate();  // if the last solve awaits it
+ const int tot_grb_vars = numcols + int( map_rng_con_aux_var.size() );
+ std::vector< double > x;
+ std::vector< double > x_grb( tot_grb_vars , 0 );
  
  if( GRBgetdblattrarray( updated_model() , GRB_DBL_ATTR_UNBDRAY , 0 ,
                          tot_grb_vars , x_grb.data() ) )
@@ -2864,35 +2895,8 @@ void GRBMILPSolver::get_var_direction( Configuration * dirc )
              "unable to get the unbounded direction "
              "with GRB_DBL_ATTR_UNBDRAY" ) );
  
- if( tot_grb_vars == numcols ) { // there are no auxiliary variables in Gurobi.
-    x = x_grb;
-  }
-  else {
-   int aux_counter_rng = 0;
-   int aux_counter_quad = 0;
+ grb_to_cols( x_grb , x );
 
-   for( int j = 0; j < tot_grb_vars; ++j ) {
-
-    bool is_rng_aux =
-      (aux_counter_rng < map_rng_con_aux_var.size() &&
-        j == map_rng_con_aux_var[aux_counter_rng].second);
-
-    bool is_quad_aux =
-      (aux_counter_quad < grb_idx_aux_qvar.size() &&
-        j == grb_idx_aux_qvar[aux_counter_quad]);
-
-    if( is_rng_aux ) {
-      ++aux_counter_rng; // auxiliary variable of a ranged constraint
-    }
-    else if( is_quad_aux ) {
-      ++aux_counter_quad; // auxiliary variable of a quadratic constraint
-    }
-    else {
-      x[j - aux_counter_rng - aux_counter_quad] = x_grb[j];
-    }
-   }
-  }
- 
  MILPSolver::write_var_solution( x , dirc );
 }
 
@@ -2944,7 +2948,7 @@ bool GRBMILPSolver::has_dual_solution( void )
     return( false );
  }
 
- if( numquadrows > 0 ) {
+ if( grb_nqcon > 0 ) {
   int qcp_dual;
   GRBgetintparam( GRBgetenv( model ) , GRB_INT_PAR_QCPDUAL , & qcp_dual );
   if( ! qcp_dual ) {
@@ -3008,97 +3012,46 @@ bool GRBMILPSolver::is_dual_feasible( void )
 void GRBMILPSolver::get_dual_solution( Configuration * solc )
 {
  PhaseTimer timer( *this , ePhaseSolution );
- // Number of quadratic constraints with linear part null.
- // They have been simply added like x^T Q x <= q_0 and so 
- // there is no dual value available with GRB_DBL_ATTR_PI 
- // (only for linear constraints).
- int nq_linnull = numquadrows - grb_idx_aux_qvar.size();
-
- int n_ranged_con = map_rng_con_aux_var.size();
+ // the linear rows of GUROBI are those of the problem but the quadratic
+ // ones, which are quadratic constraints only [see grb_add_qrow()]; a row
+ // of a (D)QuadFunction with no quadratic part is a linear row
+ const int nlin = numrows - int( grb_qrows.size() );
  std::vector< double > pi( numrows , 0 );
- std::vector< double > pi_grb( numrows - nq_linnull , 0 );
- std::vector< double > dj( numcols , 0 );
- std::vector< double > dj_grb( numcols + n_ranged_con +
-                               grb_idx_aux_qvar.size(), 0 );
+ std::vector< double > pi_grb( nlin , 0 );
+ std::vector< double > dj;
+ std::vector< double > dj_grb( numcols + map_rng_con_aux_var.size() , 0 );
 
- if( numrows > 0 )
-  if( int status = sol_dbl_attrarray( GRB_DBL_ATTR_PI , 0 ,
-                                       numrows - nq_linnull ,
-                                       pi_grb.data() ) )
+ if( nlin > 0 )
+  if( sol_dbl_attrarray( GRB_DBL_ATTR_PI , 0 , nlin , pi_grb.data() ) )
    throw( std::runtime_error(
               "GRBMILPSolver::get_dual_solution: "
               "unable to get dual values querying GRB_PI" ) );
 
- if( sol_dbl_attrarray( GRB_DBL_ATTR_RC , 0 , 
-          numcols + n_ranged_con + grb_idx_aux_qvar.size() , dj_grb.data() ) )
+ if( sol_dbl_attrarray( GRB_DBL_ATTR_RC , 0 , int( dj_grb.size() ) ,
+                        dj_grb.data() ) )
   throw( std::runtime_error(
              "GRBMILPSolver::get_dual_solution: "
              "unable to get reduced costs querying GRB_RC" ) );
 
+ grb_to_cols( dj_grb , dj );
 
- /* Retrieve dual value for initial variables (avoid auxiliary) */
- if( ( n_ranged_con == 0 ) && ( grb_idx_aux_qvar.size() == 0 ) )
-  // there are neither ranged constraint or auxiliary variables for
-  // quadratic constraint
-  dj = dj_grb;
- else{
-  int rng_counter = 0;
-  int q_counter = 0;
+ std::vector< double > pi_quad( grb_nqcon , 0 );
+ if( grb_nqcon &&
+     GRBgetdblattrarray( updated_model() , GRB_DBL_ATTR_QCPI , 0 ,
+                         grb_nqcon , pi_quad.data() ) )
+  throw( std::runtime_error(
+             "GRBMILPSolver::get_dual_solution: "
+             "unable to get quadratic dual values querying GRB_QCPI" ) );
 
-  for (int j = 0 ; j < dj_grb.size() ; ++j ) {
-   const bool is_rng_aux =
-    (rng_counter < map_rng_con_aux_var.size() &&
-      j == map_rng_con_aux_var[rng_counter].second);
-
-   const bool is_q_aux =
-    (q_counter < grb_idx_aux_qvar.size() &&
-      j == grb_idx_aux_qvar[q_counter]);
-
-   if (is_rng_aux) {
-    ++rng_counter;
+ // a ranged quadratic row has the sum of the duals of its two sides
+ for( int i = 0 , l = 0 ; i < numrows ; ++i )
+  if( ! is_quad_row( i ) )
+   pi[ i ] = pi_grb[ l++ ];
+  else {
+   pi[ i ] = pi_quad[ grb_qcon[ i ] ];
+   if( std::binary_search( grb_qranged.begin() , grb_qranged.end() , i ) )
+    pi[ i ] += pi_quad[ grb_qcon[ i ] + 1 ];
    }
-   else if (is_q_aux) {
-    ++q_counter;
-   }
-   else {
-    dj[ j - rng_counter - q_counter ] = dj_grb[ j ];
-   }
-  }
- }
-
- /* Retrieve dual values for initial constraints (also quadratic) */
- int count_pi = 0;
- if( numquadrows == 0 ) {
-  // Simple linear model
-  pi = pi_grb;
- }
- else{
-  std::vector< double > pi_quad( numquadrows , 0 );
-  if( GRBgetdblattrarray( updated_model() , GRB_DBL_ATTR_QCPI , 0 ,
-                          numquadrows , pi_quad.data() ) )
-    throw( std::runtime_error(
-               "GRBMILPSolver::get_dual_solution: "
-               "unable to get quadratic dual values querying GRB_QCPI" ) );
-  
-  for( int i = 0 ; i < numrows ; ++i ) {
-    if( ! is_quad_row( i ) ) {
-      // Simple Linear Constraint
-      pi[ i ] = pi_grb[ count_pi ];
-      count_pi++;
-    }
-    else{
-      // Quadratic Constraint: with a linear part it is the linear row
-      // a x + v <= rhs plus the quadratic one v >= x' Q x, of opposite
-      // sense, whose multipliers are the same up to the sign, and the dual
-      // of the row is that of the linear row; without, the dual of the
-      // quadratic constraint
-      if( grb_quad_var_aux[ i ] != -1 )
-        pi[ i ] = pi_grb[ count_pi++ ];
-      else
-        pi[ i ] = pi_quad[ grb_quad_con_aux[ i ] ];
-    }   
-  }
- }
 
  // Call the method of the base class
  MILPSolver::write_dual_solution( pi , dj , solc );
@@ -3108,6 +3061,7 @@ void GRBMILPSolver::get_dual_solution( Configuration * solc )
 
 bool GRBMILPSolver::has_dual_direction( void )
 {
+ ensure_certificate();  // if the last solve awaits it
  double proof;
  std::vector< double > y( numrows , 0 );
 
@@ -3155,19 +3109,19 @@ bool GRBMILPSolver::has_dual_direction( void )
 
 void GRBMILPSolver::get_dual_direction( Configuration * dirc )
 {
- int n_ranged_con = map_rng_con_aux_var.size();
- int n_quad_aux_var = grb_idx_aux_qvar.size();
- int tot_grb_vars = numcols + n_ranged_con + n_quad_aux_var;
+ ensure_certificate();  // if the last solve awaits it
+ const int tot_grb_vars = numcols + int( map_rng_con_aux_var.size() );
  std::vector< double > y( numrows , 0 );
- std::vector< double > dj( numcols , 0 );
+ std::vector< double > dj;
  std::vector< double > dj_grb( tot_grb_vars , 0 );
 
  double proof;
 
- // FARKASPROOF and FARKASDUAL gives a Farkas certificate y so that:
- // y' * A * x >= y' * b
- //   If it is a <= constraint then y[ i ] <= 0 holds;
- //   If it is a >= constraint then y[ i ] >= 0 holds.
+ // FARKASDUAL gives a Farkas certificate y such that y' * A * x <= y' * b
+ // holds for no x within the bounds, with y[ i ] >= 0 on a <= constraint
+ // and y[ i ] <= 0 on a >= one, FARKASPROOF being by how much it is
+ // violated; flipped below, it gives y' * A * x >= y' * b, with
+ // y[ i ] <= 0 on a <= constraint and y[ i ] >= 0 on a >= one
 
  int status_proof = GRBgetdblattr( updated_model() ,
                                    GRB_DBL_ATTR_FARKASPROOF , & proof );
@@ -3261,32 +3215,7 @@ void GRBMILPSolver::get_dual_direction( Configuration * dirc )
    }
   }
 
- if( tot_grb_vars == numcols ) // there are no auxiliary variables in Gurobi
-  dj = dj_grb;
- else{
-  int rng_counter = 0;
-  int q_counter = 0;
-
-  for (int j = 0 ; j < dj_grb.size() ; ++j ) {
-   const bool is_rng_aux =
-    (rng_counter < map_rng_con_aux_var.size() &&
-      j == map_rng_con_aux_var[rng_counter].second);
-
-   const bool is_q_aux =
-    (q_counter < grb_idx_aux_qvar.size() &&
-      j == grb_idx_aux_qvar[q_counter]);
-
-   if (is_rng_aux) {
-    ++rng_counter;
-   }
-   else if (is_q_aux) {
-    ++q_counter;
-   }
-   else {
-    dj[ j - rng_counter - q_counter ] = dj_grb[ j ];
-   }
-  }
- }
+ grb_to_cols( dj_grb , dj );
 
  // Call the method of the base class
  MILPSolver::write_dual_solution( y , dj , dirc );
@@ -3328,25 +3257,17 @@ int GRBMILPSolver::grb_index_of_variable( int old_idx ) const
              "GRBMILPSolver::grb_index_of_variable: "
              "index is out of range" ) );
 
- if( map_rng_con_aux_var.empty() && grb_idx_aux_qvar.empty() )
+ if( map_rng_con_aux_var.empty() )
   return( old_idx );
 
- // with a_0 < a_1 < ... the GUROBI columns of the auxiliary variables, the
- // column of old_idx is old_idx + j, j being the number of i such that
- // a_i - i <= old_idx, as a_i - i is nondecreasing [see f_aux_shift]
+ // with a_0 < a_1 < ... the GUROBI columns of the slacks of the ranged
+ // rows, the column of old_idx is old_idx + j, j being the number of i
+ // such that a_i - i <= old_idx, as a_i - i is nondecreasing [see
+ // f_aux_shift]
  if( ! f_aux_valid ) {
-  f_aux_shift.resize( map_rng_con_aux_var.size() + grb_idx_aux_qvar.size() );
-  auto rit = map_rng_con_aux_var.begin();
-  auto qit = grb_idx_aux_qvar.begin();
-  for( int i = 0 ; i < int( f_aux_shift.size() ) ; ++i ) {
-   int a;
-   if( ( qit == grb_idx_aux_qvar.end() ) ||
-       ( ( rit != map_rng_con_aux_var.end() ) && ( rit->second <= *qit ) ) )
-    a = ( rit++ )->second;
-   else
-    a = *( qit++ );
-   f_aux_shift[ i ] = a - i;
-   }
+  f_aux_shift.resize( map_rng_con_aux_var.size() );
+  for( int i = 0 ; i < int( f_aux_shift.size() ) ; ++i )
+   f_aux_shift[ i ] = map_rng_con_aux_var[ i ].second - i;
   f_aux_valid = true;
   }
 
@@ -3385,40 +3306,13 @@ int GRBMILPSolver::grb_index_of_dynamic_variable( const ColVariable * var )
  if( idx == Inf< int >() )
   return( idx );
 
- bool is_qcp = ( numquadrows > 0 );
+ // the quadratic rows have no linear row in GUROBI [see grb_add_qrow()]
+ if( is_quad_row( idx ) )
+  throw( std::runtime_error(
+             "GRBMILPSolver::grb_index_of_linear_constraint: "
+             "the row is quadratic" ) );
 
- if( ! is_qcp ) {
-  // Simple Linear Problem
-  return( idx );
- }
- else{
-  // Check if we are actually asking the index of a linear constraint
-  if( is_quad_row( idx ) )
-    throw( std::runtime_error(
-               "GRBMILPSolver::grb_index_of_linear_constraint: "
-               "tried to retrieve index of quadratic constraint "
-               "with grb_index_of_linear_constraint()" ) );
-
-  // Simply "jump" quadratic constraints 
-  // NOTE: if the quadratic constraint has a linear part (see
-  // GRBMILPSolver.h:660) we are building also linear constraint. Thus, to
-  // retrieve the Gurobi index of the linear constraint, we will need to
-  // "jump" only quadratic constraint without a linear part, i.e. for which
-  // an linear constraint has not been built. This is beacuse Gurobi keeps
-  // separate index sets for both linear and quadratic constraints.
-  // the quadratic rows are all static, so the number of them with no
-  // linear part before each row is counted once [see f_qskip]
-  if( ! f_qskip_valid ) {
-   f_qskip.assign( 1 , 0 );
-   f_qskip.reserve( static_cons + 1 );
-   for( int j = 0 ; j < static_cons ; ++j )
-    f_qskip.push_back( f_qskip.back() +
-                       ( ( is_quad_row( j ) &&
-                           ( grb_quad_var_aux[ j ] == -1 ) ) ? 1 : 0 ) );
-   f_qskip_valid = true;
-   }
-  return( idx - f_qskip[ std::min( idx , static_cons ) ] );
-  }
+ return( grb_linear_row( idx ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -3816,32 +3710,27 @@ void GRBMILPSolver::objective_function_modification( const FunctionMod * mod )
    return;
   }
 
-  if( auto qf = memo_cast< const DQuadFunction * >( f ) ) {
+  if( memo_cast< const DQuadFunction * >( f ) ) {
    // quadratic objective function
 
-   Subset idxs;
-   if( auto modlr = memo_cast< const C05FunctionModLinRngd * >( modl ) )
-    idxs = qf->map_index( modl->vars() , modlr->range() );
-   else
-    if( auto modls = memo_cast< const C05FunctionModLinSbst * >( modl ) )
-     idxs = qf->map_index( modl->vars() , modls->subset() );
-    else
-     throw( std::logic_error(
+   if( ( ! memo_cast< const C05FunctionModLinRngd * >( modl ) ) &&
+       ( ! memo_cast< const C05FunctionModLinSbst * >( modl ) ) )
+    throw( std::logic_error(
                 "GRBMILPSolver: unknown type of C05FunctionModLinRngd" ) );
 
    std::vector< int > cidx;
    std::vector< double > delta;
-   cidx.reserve( idxs.size() );
-   delta.reserve( idxs.size() );
-   auto idxit = idxs.begin();
+   cidx.reserve( modl->vars().size() );
+   delta.reserve( modl->vars().size() );
 
-   // see the linear case above for why the delta() vector is used, and
-   // get_obj_coefficients() for why the old values are read in one call
+   // see the linear case above for why the delta() vector is used, applied
+   // in queue order, and get_obj_coefficients() for why the old values are
+   // read in one call
    for( Block::Index i = 0 ; i < modl->vars().size() ; ++i ) {
     auto var = static_cast< const ColVariable * >( modl->vars()[ i ] );
 
-    if( auto idx = *(idxit++) ; idx < Inf< Index >() ) {
-     cidx.push_back( grb_index_of_variable( var ) );
+    if( auto col = grb_index_of_variable( var ) ; col < Inf< int >() ) {
+     cidx.push_back( col );
      delta.push_back( w * modl->delta()[ i ] );
      }
    }
@@ -3900,23 +3789,25 @@ void GRBMILPSolver::objective_function_modification( const FunctionMod * mod )
    // to recompute them: since they are (potentially) a sum of terms,
    // recomputing them would require fetching back all the terms, while the
    // delta() can just be applied to the sum
-   Subset idxs = fqf->map_index( modlr->vars() , modlr->range() );
    c_Vec_p_Var * vars = & modlr->vars();
    c_v_coeff_pair * delta_coeff = & modlr->delta();
 
    std::vector< int > cidxs;
    std::vector< double > ldelta;
    std::vector< double > qdelta;
-   cidxs.reserve( idxs.size() );
-   ldelta.reserve( idxs.size() );
-   qdelta.reserve( idxs.size() );
-   auto idxit = idxs.begin();
+   cidxs.reserve( vars->size() );
+   ldelta.reserve( vars->size() );
+   qdelta.reserve( vars->size() );
    auto dcoeffit = delta_coeff->begin();
 
+   // every delta is applied in queue order, also that of a Variable that a
+   // later Modification still in the queue has removed from the Function:
+   // its removal takes away the coefficients it has then
    for( auto v : *vars ) {
-    if( auto idx = *(idxit++) ; idx < Inf< Index >() ) {
-     cidxs.push_back( grb_index_of_variable(
-                                 static_cast< const ColVariable * >( v ) ) );
+    if( auto col = grb_index_of_variable(
+                               static_cast< const ColVariable * >( v ) ) ;
+        col < Inf< int >() ) {
+     cidxs.push_back( col );
      ldelta.push_back( w * std::get< 0 >( *dcoeffit ) );
      qdelta.push_back( w * std::get< 1 >( *dcoeffit ) );
      }
@@ -3947,23 +3838,23 @@ void GRBMILPSolver::objective_function_modification( const FunctionMod * mod )
    // to recompute them: since they are (potentially) a sum of terms,
    // recomputing them would require fetching back all the terms, while the
    // delta() can just be applied to the sum
-   Subset idxs = fqf->map_index( modls->vars() , modls->subset() );
    c_Vec_p_Var * vars = & modls->vars();
    c_v_coeff_pair * delta_coeff = & modls->delta();
 
    std::vector< int > cidx;
    std::vector< double > ldelta;
    std::vector< double > qdelta;
-   cidx.reserve( idxs.size() );
-   ldelta.reserve( idxs.size() );
-   qdelta.reserve( idxs.size() );
-   auto idxit = idxs.begin();
+   cidx.reserve( vars->size() );
+   ldelta.reserve( vars->size() );
+   qdelta.reserve( vars->size() );
    auto dcoeffit = delta_coeff->begin();
 
+   // as in the case above, every delta is applied in queue order
    for( auto v : *vars ) {
-    if( auto idx = *(idxit++) ; idx < Inf< Index >() ) {
-     cidx.push_back( grb_index_of_variable(
-                                     memo_cast< ColVariable * >( v ) ) );
+    if( auto col = grb_index_of_variable(
+                               static_cast< const ColVariable * >( v ) ) ;
+        col < Inf< int >() ) {
+     cidx.push_back( col );
      ldelta.push_back( w * std::get< 0 >( *dcoeffit ) );
      qdelta.push_back( w * std::get< 1 >( *dcoeffit ) );
      }
@@ -4029,9 +3920,96 @@ void GRBMILPSolver::set_linear_objective( const std::vector< double > & obj )
 {
  if( obj.empty() )
   return;
+ // the column j of the base is not that of GUROBI once a dynamic column
+ // comes after the slack of a ranged or free row [see
+ // grb_index_of_variable()]
  std::vector< int > idxs( obj.size() );
- std::iota( idxs.begin() , idxs.end() , 0 );
+ for( int j = 0 ; j < int( obj.size() ) ; ++j )
+  idxs[ j ] = grb_index_of_variable( j );
  set_obj_coefficients( int( obj.size() ) , idxs.data() , obj.data() );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void GRBMILPSolver::set_own_coefs( const std::vector< int > & rows ,
+				   const std::vector< int > & cols ,
+				   const std::vector< double > & vals )
+{
+ std::vector< int > r( rows.size() ) , c( cols.size() );
+ for( std::size_t k = 0 ; k < rows.size() ; ++k ) {
+  r[ k ] = grb_linear_row( rows[ k ] );
+  c[ k ] = grb_col( grb_index_of_variable( cols[ k ] ) );
+  }
+ if( int status = GRBchgcoeffs( model , int( r.size() ) , r.data() ,
+				c.data() , const_cast< double * >(
+						      vals.data() ) ) )
+  throw( std::runtime_error( "GRBMILPSolver::set_own_coefs: "
+			     "GRBchgcoeffs returned with status " +
+			     std::to_string( status ) ) );
+ f_model_dirty = f_lin_changed = true;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void GRBMILPSolver::set_own_rhs( const std::vector< int > & rows ,
+				 const std::vector< double > & rhs )
+{
+ // an own row is born free, i.e., a'x + s = 0 with the free slack s of
+ // make_free_row(); with a finite rhs b it is a'x <= b, the slack fixed at
+ // 0, as const_modification() does with a free row that gets a side
+ std::unordered_map< int , int > aux;
+ for( auto i : rows )
+  aux.emplace( grb_linear_row( i ) , -1 );
+ for( const auto & [ row , col ] : map_rng_con_aux_var )
+  if( auto it = aux.find( row ) ; it != aux.end() )
+   it->second = col;
+
+ const auto n = rows.size();
+ std::vector< int > r( n ) , s( n );
+ std::vector< char > sense( n );
+ std::vector< double > b( n ) , lo( n ) , up( n );
+ for( std::size_t k = 0 ; k < n ; ++k ) {
+  r[ k ] = grb_linear_row( rows[ k ] );
+  const int col = aux[ r[ k ] ];
+  if( col < 0 )
+   throw( std::logic_error( "GRBMILPSolver::set_own_rhs: an own row "
+			    "with no slack" ) );
+  s[ k ] = grb_col( col );
+  const bool free = ( rhs[ k ] == Inf< double >() );
+  sense[ k ] = free ? GRB_EQUAL : GRB_LESS_EQUAL;
+  b[ k ] = free ? 0 : rhs[ k ];
+  lo[ k ] = free ? -GRB_INFINITY : 0;
+  up[ k ] = free ? GRB_INFINITY : 0;
+  }
+ if( GRBsetcharattrlist( model , GRB_CHAR_ATTR_SENSE , int( n ) ,
+			 r.data() , sense.data() ) ||
+     GRBsetdblattrlist( model , GRB_DBL_ATTR_RHS , int( n ) , r.data() ,
+			b.data() ) ||
+     GRBsetdblattrlist( model , GRB_DBL_ATTR_LB , int( n ) , s.data() ,
+			lo.data() ) ||
+     GRBsetdblattrlist( model , GRB_DBL_ATTR_UB , int( n ) , s.data() ,
+			up.data() ) )
+  throw( std::runtime_error( "GRBMILPSolver::set_own_rhs: "
+			     "GRBsetattrlist failed" ) );
+ f_model_dirty = f_lin_changed = true;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void GRBMILPSolver::set_own_col_bounds( const std::vector< int > & cols ,
+					const std::vector< double > & lb ,
+					const std::vector< double > & ub )
+{
+ std::vector< int > c( cols.size() );
+ for( std::size_t k = 0 ; k < cols.size() ; ++k )
+  c[ k ] = grb_col( grb_index_of_variable( cols[ k ] ) );
+ if( GRBsetdblattrlist( model , GRB_DBL_ATTR_LB , int( c.size() ) ,
+			c.data() , const_cast< double * >( lb.data() ) ) ||
+     GRBsetdblattrlist( model , GRB_DBL_ATTR_UB , int( c.size() ) ,
+			c.data() , const_cast< double * >( ub.data() ) ) )
+  throw( std::runtime_error( "GRBMILPSolver::set_own_col_bounds: "
+			     "GRBsetdblattrlist failed" ) );
+ f_model_dirty = f_lin_changed = true;
  }
 
 /*--------------------------------------------------------------------------*/
@@ -4049,18 +4027,22 @@ void GRBMILPSolver::set_quadratic_objective( const std::vector< int > & cols ,
                      qv.data() ) )
   throw( std::runtime_error( "GRBMILPSolver::set_quadratic_objective: "
                              "GRBgetq failed" ) );
- std::vector< double > old( numcols , 0 );
+ // GRBgetq() gives the columns of GUROBI, among which the slacks of the
+ // ranged and free rows [see grb_index_of_variable()]
+ std::vector< double > old( num_cols() , 0 );
  for( int k = 0 ; k < nqz ; ++k )
   if( qr[ k ] == qc[ k ] )
    old[ qr[ k ] ] += qv[ k ];
 
  std::vector< int > c;
  std::vector< double > d;
- for( std::size_t i = 0 ; i < cols.size() ; ++i )
-  if( vals[ i ] != old[ cols[ i ] ] ) {
-   c.push_back( cols[ i ] );
-   d.push_back( vals[ i ] - old[ cols[ i ] ] );
+ for( std::size_t i = 0 ; i < cols.size() ; ++i ) {
+  const int g = grb_index_of_variable( cols[ i ] );
+  if( vals[ i ] != old[ g ] ) {
+   c.push_back( g );
+   d.push_back( vals[ i ] - old[ g ] );
    }
+  }
  if( c.empty() )
   return;
  grb_cols( int( c.size() ) , c.data() );
@@ -4087,7 +4069,7 @@ void GRBMILPSolver::set_matrix_coefficients(
   if( row == Inf< int >() )  // the Constraint is not (yet?) there
    continue;
   r.push_back( row );
-  c.push_back( cols[ i ] );
+  c.push_back( grb_index_of_variable( cols[ i ] ) );
   v.push_back( vals[ i ] );
   }
  if( r.empty() )
@@ -4275,58 +4257,9 @@ void GRBMILPSolver::objective_fvars_modification( const FunctionModVars *mod )
  if( auto qf = memo_cast< const QuadFunction * >( f ) ) {
   // Quadratic objective function modification
 
-  // In Gurobi to change quadratic coefficients we need to retrieve all the
-  // old coeff., and then add the difference between the new and the old
-  // ones. In this case if we want to delete a quadratic coefficient, we can
-  // just subtract its old value
-  int nqz;
-  GRBgetintattr( updated_model() , GRB_INT_ATTR_NUMQNZS , & nqz );
-
-  std::vector< int > oldind_row ( nqz );
-  std::vector< int > oldind_col ( nqz );
-  std::vector< double > oldval ( nqz );
-
-  int status = GRBgetq( updated_model() , & nqz , oldind_row.data() ,
-                       oldind_col.data() , oldval.data() );
-  if( status != 0 )
-    throw( std::runtime_error(
-               "GRBMILPSolver: error while querying quadratic "
-               "coefficients with GRBgetq" ) );
-  
   // Firstly check if we are simply removing variables
   if( ! mod->added() ) {
-    for( Block::Index i = 0 ; i < mod->vars().size() ; ++i ) {
-      auto var = static_cast< const ColVariable * >( mod->vars()[ i ] );
-
-      if( auto idx = grb_index_of_variable( var ) ; idx < Inf< int >() ) {
-        // Retrieve old quadratic coefficient
-        double oldqval = 0;
-
-        // Find old quadratic coefficient
-        auto idxit_row = std::find( oldind_row.begin() , oldind_row.end() ,
-                                    idx);
-        while( idxit_row != oldind_row.end() ) {
-          // Evaluate if we actually found the coefficient of (idx,idx) term
-          int pos = std::distance( oldind_row.begin() , idxit_row );
-          int idxcol = oldind_col[ pos ];
-          if( idxcol == idx ) {
-            // Found it
-            oldqval = -oldval[ pos ];
-            idxit_row = oldind_row.end();
-          }
-          else
-            idxit_row = std::find( idxit_row + 1 , oldind_row.end() , idx );
-        }
-        add_qp_term( grb_col( idx ) , grb_col( idx ) , oldqval );
-
-        indices.push_back( idx );
-        values.push_back( 0 );
-      }
-    // TODO: BUilt a specific Modification to include non-diagonal terms
-    // to be set to 0.
-    }
-    set_obj_coefficients( int( indices.size() ) , indices.data() ,
-                          values.data() );
+    remove_from_objective( mod );
     return;
   }
 
@@ -4370,56 +4303,9 @@ void GRBMILPSolver::objective_fvars_modification( const FunctionModVars *mod )
  if( auto dqf = memo_cast< const DQuadFunction * >( f ) ) {
   // Separable quadratic objective function modification
 
-  // In Gurobi to change quadratic coefficients we need to retrieve all the
-  // old coeff., and then add the difference between the new and the old
-  // ones. In this case if we want to delete a quadratic coefficient, we can
-  // just subtract its old value
-  int nqz;
-  GRBgetintattr( updated_model() , GRB_INT_ATTR_NUMQNZS , & nqz );
-
-  std::vector< int > oldind_row ( nqz );
-  std::vector< int > oldind_col ( nqz );
-  std::vector< double > oldval ( nqz );
-
-  int status = GRBgetq( updated_model() , & nqz , oldind_row.data() ,
-                       oldind_col.data() , oldval.data() );
-  if( status != 0 )
-    throw( std::runtime_error(
-               "GRBMILPSolver: error while querying quadratic "
-               "coefficients with GRBgetq" ) );
-
   // Firstly check if we are simply removing variables
   if( ! mod->added() ) {
-    for( Block::Index i = 0 ; i < mod->vars().size() ; ++i ) {
-      auto var = static_cast< const ColVariable * >( mod->vars()[ i ] );
-
-      if( auto idx = grb_index_of_variable( var ) ; idx < Inf< int >() ) {
-        // Retrieve old quadratic coefficient
-        double oldqval = 0;
-
-        // Find old quadratic coefficient
-        auto idxit_row = std::find( oldind_row.begin() , oldind_row.end() ,
-                                    idx);
-        while( idxit_row != oldind_row.end() ) {
-          // Evaluate if we actually found the coefficient of (idx,idx) term
-          int pos = std::distance( oldind_row.begin() , idxit_row );
-          int idxcol = oldind_col[ pos ];
-          if( idxcol == idx ) {
-            // Found it
-            oldqval = -oldval[ pos ];
-            idxit_row = oldind_row.end();
-          }
-          else
-            idxit_row = std::find( idxit_row + 1 , oldind_row.end() , idx );
-        }
-        add_qp_term( grb_col( idx ) , grb_col( idx ) , oldqval );
-
-        indices.push_back( idx );
-        values.push_back( 0 );
-      }
-    }
-    set_obj_coefficients( int( indices.size() ) , indices.data() ,
-                          values.data() );
+    remove_from_objective( mod );
     return;
   }
 
@@ -4478,6 +4364,69 @@ void GRBMILPSolver::objective_fvars_modification( const FunctionModVars *mod )
             "unknown type of Objective Function" ) );
 
  }  // end( GRBMILPSolver::objective_fvars_modification )
+
+/*--------------------------------------------------------------------------*/
+
+void GRBMILPSolver::remove_from_objective( const FunctionModVars * mod )
+{
+ // the coefficients that the other Objective give the Variable stay: those
+ // of the Function of mod are taken away [see removal_deltas()], or, when
+ // mod does not carry them, the coefficients are set to those of the
+ // objective as it is [see objective_coefficients()], the old diagonal
+ // coefficient being read from the model
+ std::vector< int > indices;
+ std::vector< std::array< double , 2 > > d;
+ std::vector< const ColVariable * > vars;
+ for( Block::Index i = 0 ; i < mod->vars().size() ; ++i ) {
+  auto var = static_cast< const ColVariable * >( mod->vars()[ i ] );
+  if( auto idx = grb_index_of_variable( var ) ; idx < Inf< int >() ) {
+   indices.push_back( idx );
+   d.push_back( removal_deltas( mod , i ) );
+   vars.push_back( var );
+   }
+  }
+ if( indices.empty() )
+  return;
+
+ std::vector< double > values;
+ get_obj_coefficients( indices , values );
+ std::vector< int > qrow , qcol;
+ std::vector< double > qval;
+ bool qread = false;
+ for( std::size_t j = 0 ; j < indices.size() ; ++j ) {
+  const int col = grb_col( indices[ j ] );
+  if( ! ( std::isnan( d[ j ][ 0 ] ) || std::isnan( d[ j ][ 1 ] ) ) ) {
+   values[ j ] += d[ j ][ 0 ];
+   if( d[ j ][ 1 ] != 0 )
+    add_qp_term( col , col , d[ j ][ 1 ] );
+   continue;
+   }
+  const auto c = objective_coefficients( * vars[ j ] );
+  values[ j ] = c[ 0 ];
+  if( ! qread ) {  // the quadratic part, read once
+   qread = true;
+   int nqz = 0;
+   GRBgetintattr( updated_model() , GRB_INT_ATTR_NUMQNZS , & nqz );
+   qrow.resize( nqz );
+   qcol.resize( nqz );
+   qval.resize( nqz );
+   if( nqz && ( GRBgetq( updated_model() , & nqz , qrow.data() ,
+			 qcol.data() , qval.data() ) != 0 ) )
+    throw( std::runtime_error( "GRBMILPSolver::remove_from_objective: "
+			       "error while querying quadratic "
+			       "coefficients with GRBgetq" ) );
+   }
+  double oldq = 0;
+  for( std::size_t k = 0 ; k < qrow.size() ; ++k )
+   if( ( qrow[ k ] == col ) && ( qcol[ k ] == col ) ) {
+    oldq = qval[ k ];
+    break;
+    }
+  add_qp_term( col , col , c[ 1 ] - oldq );
+  }
+ set_obj_coefficients( int( indices.size() ) , indices.data() ,
+		       values.data() );
+ }
 
 /*--------------------------------------------------------------------------*/
 
@@ -4568,11 +4517,24 @@ void GRBMILPSolver::add_dynamic_constraint( const FRowConstraint * con )
  // call the method of MILPSolver to update the dictionaries (only)
  MILPSolver::add_dynamic_constraint( con );
 
+ // a quadratic row is a quadratic constraint of GUROBI [see grb_add_qrow()],
+ // unless its quadratic part is empty, which makes it a linear row
  auto lf = memo_cast< const LinearFunction * >( con->get_function() );
- if( ! lf )
-  throw( std::invalid_argument(
-            "GRBMILPSolver::add_dynamic_constraint: "
-            "the FRowConstraint is not linear" ) );
+ std::vector< int > lind;
+ std::vector< double > lval;
+ if( ! lf ) {
+  if( ! is_quad_function( con->get_function() ) )
+   throw( std::invalid_argument(
+             "GRBMILPSolver::add_dynamic_constraint: the FRowConstraint is "
+             "neither linear nor quadratic" ) );
+  std::map< mat_indices , double > q;
+  read_quad_row( *con , lind , lval , q );
+  if( ! q.empty() ) {
+   const auto [ sense , rhs , rng ] = grb_quad_sides( *con );
+   grb_add_qrow( numrows - 1 , lind , lval , q , sense , rhs , rng );
+   return;
+   }
+  }
 
  // the auxiliary column of a ranged row is counted before the indices of
  // the row are taken, since new_col() may make the pending deletions
@@ -4583,18 +4545,19 @@ void GRBMILPSolver::add_dynamic_constraint( const FRowConstraint * con )
                      ( con->get_lhs() != con->get_rhs() );
  const int aux_idx = ranged ? new_col() : -1;
 
- const int nzcnt = lf->get_num_active_var();
  std::vector< int > rmatind;
- rmatind.reserve( nzcnt );
  std::vector< double > rmatval;
- rmatval.reserve( nzcnt );
-
- // gather the row in CSR form via the shared base-class helper
- scatter_lf_to_csr( lf ,
-                    [ this ]( const ColVariable * v ) {
-                     return( grb_col( grb_index_of_variable( v ) ) );
-                     } ,
-                    rmatind , rmatval );
+ if( lf )  // gather the row in CSR form via the shared base-class helper
+  scatter_lf_to_csr( lf ,
+                     [ this ]( const ColVariable * v ) {
+                      return( grb_col( grb_index_of_variable( v ) ) );
+                      } ,
+                     rmatind , rmatval );
+ else {
+  rmatval = std::move( lval );
+  for( auto j : lind )
+   rmatind.push_back( grb_col( grb_index_of_variable( j ) ) );
+  }
 
  // decode the (lhs, rhs) pair into Gurobi's sense-and-rhs format. The
  // four cases are: equality (lhs == rhs), one-sided "<=" (lhs == -Inf),
@@ -4653,7 +4616,8 @@ void GRBMILPSolver::add_dynamic_constraint( const FRowConstraint * con )
                      rmatval.data() , lhs , rhs , nullptr );
   // the new aux var has the largest column index, so the map stays sorted
   // ascending by .second when the entry is appended at the back
-  map_rng_con_aux_var.push_back( { numrows - 1 , aux_idx } );
+  map_rng_con_aux_var.push_back( { grb_index_of_linear_constraint( con ) ,
+                                   aux_idx } );
   f_aux_valid = false;
   }
 
@@ -4689,14 +4653,16 @@ void GRBMILPSolver::add_dynamic_constraints(
   if( ( con_lhs != con_rhs &&
         con_lhs > -Inf< double >() && con_rhs < Inf< double >() ) ||
       c->is_relaxed() ||
-      ( con_lhs == -Inf< double >() && con_rhs == Inf< double >() ) )
+      ( con_lhs == -Inf< double >() && con_rhs == Inf< double >() ) ||
+      ( ! memo_cast< const LinearFunction * >( c->get_function() ) ) )
    ranged.push_back( c );
   else
    batch.push_back( c );
   }
 
  // ranged and free rows take the single-row path verbatim, including the
- // map_rng_con_aux_var bookkeeping that their slacks need
+ // map_rng_con_aux_var bookkeeping that their slacks need, and so do the
+ // quadratic ones
  for( auto * c : ranged )
   add_dynamic_constraint( c );
 
@@ -4886,12 +4852,9 @@ void GRBMILPSolver::remove_dynamic_constraints(
  // delete yet [see sync_additions()]
  sync_additions();
 
- // the rows to delete, with the indices of the model as it is now, and
- // the slacks of those that are ranged, with the indices of the model
- // after the update [see grb_col()]
+ // the rows to delete, in the indices of MILPSolver
  std::vector< int > rows;
  rows.reserve( cons.size() );
- std::vector< int > cols;
  for( auto * con : cons ) {
   int index = index_of_dynamic_constraint( con );
   if( index == Inf< int >() )
@@ -4901,12 +4864,29 @@ void GRBMILPSolver::remove_dynamic_constraints(
   rows.push_back( index );
   }
  std::sort( rows.begin() , rows.end() );
+ rows.erase( std::unique( rows.begin() , rows.end() ) , rows.end() );
+
+ // what GUROBI has of them, with the indices of the model as it is now:
+ // the linear rows and the quadratic constraints [see grb_add_qrow()]
+ std::vector< int > lin , qdel;
+ lin.reserve( rows.size() );
+ for( auto i : rows )
+  if( ! is_quad_row( i ) )
+   lin.push_back( grb_linear_row( i ) );
+  else {
+   qdel.push_back( grb_qcon[ i ] );
+   if( std::binary_search( grb_qranged.begin() , grb_qranged.end() , i ) )
+    qdel.push_back( grb_qcon[ i ] + 1 );
+   }
+ std::sort( qdel.begin() , qdel.end() );
 
  // the slacks of the ranged rows among them, in one pass over the map,
  // which is not sorted by .first: a row converted to ranged at runtime has
- // a low row index and its slack at the end of the columns
+ // a low row index and its slack at the end of the columns; these are the
+ // indices of the model after the update [see grb_col()]
+ std::vector< int > cols;
  for( const auto & e : map_rng_con_aux_var )
-  if( std::binary_search( rows.begin() , rows.end() , e.first ) )
+  if( std::binary_search( lin.begin() , lin.end() , e.first ) )
    cols.push_back( e.second );
  std::sort( cols.begin() , cols.end() );
 
@@ -4917,12 +4897,12 @@ void GRBMILPSolver::remove_dynamic_constraints(
   return( int( std::lower_bound( v.begin() , v.end() , i ) - v.begin() ) );
   };
  std::erase_if( map_rng_con_aux_var ,
-                [ & rows ]( const std::pair< int , int > & e ) {
-                 return( std::binary_search( rows.begin() , rows.end() ,
+                [ & lin ]( const std::pair< int , int > & e ) {
+                 return( std::binary_search( lin.begin() , lin.end() ,
                                              e.first ) );
                  } );
  for( auto & elem : map_rng_con_aux_var ) {
-  elem.first -= below( rows , elem.first );
+  elem.first -= below( lin , elem.first );
   elem.second -= below( cols , elem.second );
   }
  f_aux_valid = false;
@@ -4931,7 +4911,10 @@ void GRBMILPSolver::remove_dynamic_constraints(
   grb_cols( int( cols.size() ) , cols.data() );
   GRBdelvars( model , int( cols.size() ) , cols.data() );
   }
- GRBdelconstrs( model , int( rows.size() ) , rows.data() );
+ if( ! lin.empty() )
+  GRBdelconstrs( model , int( lin.size() ) , lin.data() );
+ if( ! qdel.empty() )
+  GRBdelqconstrs( model , int( qdel.size() ) , qdel.data() );
  f_vbasis.clear();  // the kept basis no longer fits the model
  f_cbasis.clear();
 
@@ -4945,10 +4928,29 @@ void GRBMILPSolver::remove_dynamic_constraints(
 
  update_now();
 
- // NOTE: at the moment there is no need of checking the quadratic structures,
- // as we only allow quadratic static constraints. Hence, all the modification
- // done to dynamic constraints do not impact the quadratic constraints
- // indices.
+ // the quadratic rows that are left, renumbered
+ if( ! grb_qcon.empty() ) {
+  std::size_t w = 0;
+  for( std::size_t i = 0 , d = 0 ; i < grb_qcon.size() ; ++i ) {
+   if( ( d < rows.size() ) && ( int( i ) == rows[ d ] ) ) {
+    ++d;
+    continue;
+    }
+   int q = grb_qcon[ i ];
+   if( q != -1 )
+    q -= below( qdel , q );
+   grb_qcon[ w++ ] = q;
+   }
+  grb_qcon.resize( w );
+  for( auto * v : { & grb_qrows , & grb_qranged } ) {
+   std::size_t k = 0;
+   for( auto i : *v )
+    if( const int j = shifted_index( i , rows ) ; j >= 0 )
+     ( *v )[ k++ ] = j;
+   v->resize( k );
+   }
+  grb_nqcon -= int( qdel.size() );
+  }
 
  // call the method of MILPSolver to update the dictionaries (only)
  forget_dynamic_constraints( cons );
@@ -5017,9 +5019,7 @@ void GRBMILPSolver::remove_dynamic_variables(
  f_del_shift = std::move( del );
  f_model_dirty = f_lin_changed = true;
 
- // NOTE: at the moment there is no need of checking the quadratic structures,
- // as we only allow quadratic static constraints. Hence, all the modification
- // done to dynamic variables do not impact the quadratic indices.
+ // the quadratic rows have no column of their own [see grb_add_qrow()]
 
  // call the method of MILPSolver to update the dictionaries (only)
  forget_dynamic_variables( vars );
@@ -5140,21 +5140,21 @@ bool GRBMILPSolver::change_coefficients(
 
  // a change of the terms of a diagonal quadratic Function carries the two
  // deltas together, and only the Objective can hold one here; both are
- // scaled by the weight of the Objective, as one by one
- auto quadratic = [ & ]( c_Vec_p_Var & vars , const Subset & idxs ,
-                         c_v_coeff_pair & delta , double w ) {
+ // scaled by the weight of the Objective, as one by one, and all applied in
+ // queue order, also that of a Variable that a later Modification has
+ // removed from the Function
+ auto quadratic = [ & ]( c_Vec_p_Var & vars , c_v_coeff_pair & delta ,
+                         double w ) {
   auto dit = delta.begin();
-  for( Block::Index i = 0 ; i < vars.size() ; ++i )
-   if( idxs[ i ] < Inf< Index >() ) {
-    auto var = static_cast< const ColVariable * >( vars[ i ] );
-    if( auto col = grb_index_of_variable( var ) ; col < Inf< int >() ) {
-     ocols.push_back( col );
-     odeltas.push_back( w * std::get< 0 >( *dit ) );
-     qcols.push_back( col );
-     qdeltas.push_back( w * std::get< 1 >( *dit ) );
-     }
-    ++dit;
+  for( Block::Index i = 0 ; i < vars.size() ; ++i , ++dit ) {
+   auto var = static_cast< const ColVariable * >( vars[ i ] );
+   if( auto col = grb_index_of_variable( var ) ; col < Inf< int >() ) {
+    ocols.push_back( col );
+    odeltas.push_back( w * std::get< 0 >( *dit ) );
+    qcols.push_back( col );
+    qdeltas.push_back( w * std::get< 1 >( *dit ) );
     }
+   }
   };
 
  for( auto mod : mods ) {
@@ -5164,9 +5164,7 @@ bool GRBMILPSolver::change_coefficients(
        ( ! memo_cast< const Objective * >( qf->get_Observer() ) ) )
     return( false );
 
-   quadratic( modq->vars() ,
-              qf->map_index( modq->vars() , modq->range() ) ,
-              modq->delta() , objective_weight( qf ) );
+   quadratic( modq->vars() , modq->delta() , objective_weight( qf ) );
    continue;
    }
 
@@ -5176,9 +5174,7 @@ bool GRBMILPSolver::change_coefficients(
        ( ! memo_cast< const Objective * >( qf->get_Observer() ) ) )
     return( false );
 
-   quadratic( modq->vars() ,
-              qf->map_index( modq->vars() , modq->subset() ) ,
-              modq->delta() , objective_weight( qf ) );
+   quadratic( modq->vars() , modq->delta() , objective_weight( qf ) );
    continue;
    }
 
@@ -5567,17 +5563,39 @@ void GRBMILPSolver::remove_dynamic_bound( const OneVarConstraint * con )
 
 /*--------------------------------------------------------------------------*/
 
-int GRBMILPSolver::callback( GRBmodel *model,
-           void *cbdata,
-           int where )
+int GRBMILPSolver::callback( GRBmodel * model , void * cbdata ,
+			     int where ) noexcept
+{
+ // the data of this call are the ones of this thread, until the call
+ // ends, also by an exception, when those of an enclosing call are back
+ struct Frame {
+  CallbackFrame old;
+  explicit Frame( const CallbackFrame & now ) : old( f_cb_frame ) {
+   f_cb_frame = now;
+   }
+  ~Frame() { f_cb_frame = old; }
+  } frame( CallbackFrame{ this , cbdata , where } );
+
+ // an exception must not cross Gurobi: the first one is kept, and Gurobi
+ // is told to stop by the nonzero return value
+ try {
+  return( guts_of_callback( model , cbdata , where ) );
+  }
+ catch( ... ) {
+  if( ! f_cb_failed.exchange( true ) )
+   f_cb_exception = std::current_exception();
+  return( 1 );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+
+int GRBMILPSolver::guts_of_callback( GRBmodel * model , void * cbdata ,
+				     int where )
 {
  // main switch: depending on where - - - - - - - - - - - - - - - - - - -
  // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
  
- // Update the current pointer
- current_cbdata = cbdata;
- current_cbwhere = where;
-
  // whether the incumbent solv and the bound bndv of Gurobi have reached a
  // cutoff; the values of Gurobi lack the constant of the objective, which
  // the cutoffs have
@@ -5648,27 +5666,28 @@ int GRBMILPSolver::callback( GRBmodel *model,
 
     // this is a critical section where different GUROBI threads may compete
     // for access to the Block: ensure mutual exclusion
-    f_callback_mutex.lock();
+    std::unique_lock< std::mutex > cb_lock( f_callback_mutex );
 
     // ensure no interference from other threads (except GUROBI ones) by also
     // lock()-ing the Block
-    bool owned = f_Block->is_owned_by( f_id );
-    if( ( ! owned ) && ( ! f_Block->lock( f_id ) ) )
+    // (both are given back also if an exception comes first)
+    BlockLock lck( f_Block , f_id );
+    if( ! lck )
      throw( std::runtime_error(
                 "GRBMILPSolver: unable to lock the Block" ) );
 
     // get the solution of the relaxation: on top of the columns of the
-    // Block the model has the auxiliary variables of the ranged constraints
-    // and of the quadratic terms, and GUROBI writes all of them, so the
-    // buffer has to be as long as the model and not as the Block
-    std::vector< double > x_grb( numcols + map_rng_con_aux_var.size()
-                                 + grb_idx_aux_qvar.size() );
+    // Block the model has the slacks of the ranged constraints, and GUROBI
+    // writes all of them, so the buffer has to be as long as the model and
+    // not as the Block, and the slacks, which a column added after them
+    // follows, are taken out [see grb_to_cols()]
+    std::vector< double > x_grb( numcols + map_rng_con_aux_var.size() );
     if( GRBcbget( cbdata , where, GRB_CB_MIPNODE_REL , x_grb.data() ) )
      throw( std::runtime_error(
         "GRBMILPSolver: unable to get the solution with "
         "GRB_CB_MIPNODE_REL" ) );
-    std::vector< double > x( x_grb.begin() , x_grb.begin() + numcols );
-    // GRBcbsolution( cbdata, x.data() , nullptr);
+    std::vector< double > x;
+    grb_to_cols( x_grb , x );
 
     // write it in the Variable of the Block
     MILPSolver::write_var_solution( x );
@@ -5681,11 +5700,10 @@ int GRBMILPSolver::callback( GRBmodel *model,
     std::vector< char > sense;
     perform_separation( get_cfg( depth ? 1 : 0 ) ,
             rmatbeg , rmatind , rmatval , rhs , sense );
-    if( ! owned )
-      f_Block->unlock( f_id );  // unlock the Block
+    lck.unlock();  // unlock the Block
 
     // critical section ends here, release the mutex
-    f_callback_mutex.unlock();
+    cb_lock.unlock();
 
     // if any user cut was generated, add them
     if( ! rmatbeg.empty() ) {
@@ -5729,24 +5747,25 @@ int GRBMILPSolver::callback( GRBmodel *model,
 
    // this is a critical section where different GUROBI threads may compete
    // for access to the Block: ensure mutual exclusion
-   f_callback_mutex.lock();
+   std::unique_lock< std::mutex > cb_lock( f_callback_mutex );
 
    // ensure no interference from other threads (except GUROBI ones) by also
    // lock()-ing the Block
-   bool owned = f_Block->is_owned_by( f_id );
-   if( ( ! owned ) && ( ! f_Block->lock( f_id ) ) )
+   // (both are given back also if an exception comes first)
+   BlockLock lck( f_Block , f_id );
+   if( ! lck )
     throw( std::runtime_error(
                "GRBMILPSolver: unable to lock the Block" ) );
 
    // get the feasible solution, in a buffer as long as the model: see the
    // MIPNODE case above for why the columns of the Block are not enough
-   std::vector< double > x_grb( numcols + map_rng_con_aux_var.size()
-                                + grb_idx_aux_qvar.size() );
+   std::vector< double > x_grb( numcols + map_rng_con_aux_var.size() );
    if( GRBcbget( cbdata , where , GRB_CB_MIPSOL_SOL, x_grb.data() ) )
     throw( std::runtime_error(
        "GRBMILPSolver: unable to get the solution with "
        "GRB_CB_MIPSOL_SOL" ) );
-   std::vector< double > x( x_grb.begin() , x_grb.begin() + numcols );
+   std::vector< double > x;
+   grb_to_cols( x_grb , x );
 
    // write it in the Variable of the Block
    MILPSolver::write_var_solution( x );
@@ -5759,11 +5778,10 @@ int GRBMILPSolver::callback( GRBmodel *model,
    std::vector< char > sense;
    perform_separation( get_cfg( 2 ) ,
 		       rmatbeg , rmatind , rmatval , rhs , sense );
-   if( ! owned )
-    f_Block->unlock( f_id );  // unlock the Block
+   lck.unlock();  // unlock the Block
 
    // critical section ends here, release the mutex
-   f_callback_mutex.unlock();
+   cb_lock.unlock();
 
    // if any lazy constraint was generated, add them
    if( ! rmatbeg.empty() ) {
@@ -5800,23 +5818,23 @@ Solver::OFValue GRBMILPSolver::get_bestsol_callback( void ) {
 
   if( f_callback_set ) {
     // The callback is set
-    if( current_cbdata != nullptr ) {
-      switch( current_cbwhere ) {
+    if( cb_data() != nullptr ) {
+      switch( cb_where() ) {
         // Call the right function based on the current status of callback
         case( GRB_CB_SIMPLEX ): 
-          GRBcbget( current_cbdata , current_cbwhere , GRB_CB_SPX_OBJVAL ,
+          GRBcbget( cb_data() , cb_where() , GRB_CB_SPX_OBJVAL ,
                     & best_sol );
           break; 
         case( GRB_CB_MIP ): 
-          GRBcbget( current_cbdata , current_cbwhere , GRB_CB_MIP_OBJBST ,
+          GRBcbget( cb_data() , cb_where() , GRB_CB_MIP_OBJBST ,
                     & best_sol );
           break;
         case( GRB_CB_MIPSOL ):
-          GRBcbget( current_cbdata , current_cbwhere , GRB_CB_MIPSOL_OBJBST ,
+          GRBcbget( cb_data() , cb_where() , GRB_CB_MIPSOL_OBJBST ,
                     & best_sol );
           break;
         case( GRB_CB_MIPNODE ):
-          GRBcbget( current_cbdata , current_cbwhere , GRB_CB_MIPNODE_OBJBST ,
+          GRBcbget( cb_data() , cb_where() , GRB_CB_MIPNODE_OBJBST ,
                     & best_sol );
           break;
 
@@ -5824,7 +5842,7 @@ Solver::OFValue GRBMILPSolver::get_bestsol_callback( void ) {
           throw( std::runtime_error(
                      "GRBMILPSolver: could not access current best "
                      "objective "
-          "from callback status " + std::to_string(current_cbwhere) ) );
+          "from callback status " + std::to_string(cb_where()) ) );
       }
     }
     else
@@ -5848,19 +5866,19 @@ Solver::OFValue GRBMILPSolver::get_bestbound_callback( void ) {
 
   if( f_callback_set ) {
     // The callback is set
-    if( current_cbdata != nullptr ) {
-      switch( current_cbwhere ) {
+    if( cb_data() != nullptr ) {
+      switch( cb_where() ) {
         // Call the right function based on the current status of callback
         case( GRB_CB_MIP ): 
-          GRBcbget( current_cbdata , current_cbwhere , GRB_CB_MIP_OBJBND ,
+          GRBcbget( cb_data() , cb_where() , GRB_CB_MIP_OBJBND ,
                     & best_bnd );
           break;
         case( GRB_CB_MIPSOL ):
-          GRBcbget( current_cbdata , current_cbwhere , GRB_CB_MIPSOL_OBJBND ,
+          GRBcbget( cb_data() , cb_where() , GRB_CB_MIPSOL_OBJBND ,
                     & best_bnd );
           break;
         case( GRB_CB_MIPNODE ):
-          GRBcbget( current_cbdata , current_cbwhere , GRB_CB_MIPNODE_OBJBND ,
+          GRBcbget( cb_data() , cb_where() , GRB_CB_MIPNODE_OBJBND ,
                     & best_bnd );
           break;
 
@@ -5868,7 +5886,7 @@ Solver::OFValue GRBMILPSolver::get_bestbound_callback( void ) {
           throw( std::runtime_error(
                      "GRBMILPSolver: could not access current best "
                      "objective "
-          "bound from callback status " + std::to_string(current_cbwhere) ) );
+          "bound from callback status " + std::to_string(cb_where()) ) );
       }
     }
     else
@@ -5914,19 +5932,19 @@ int GRBMILPSolver::get_explored_nodes( void ) const
    * to retrieve the number of nodes explored so far. */
     if( f_callback_set ) {
     // The callback is set
-      if( current_cbdata != nullptr ) {
-        switch( current_cbwhere ) {
+      if( cb_data() != nullptr ) {
+        switch( cb_where() ) {
           // Call the right function based on the current status of callback
           case( GRB_CB_MIP ): 
-            GRBcbget( current_cbdata , current_cbwhere , GRB_CB_MIP_NODCNT ,
+            GRBcbget( cb_data() , cb_where() , GRB_CB_MIP_NODCNT ,
                       & n_nodes );
             break;
           case( GRB_CB_MIPSOL ):
-            GRBcbget( current_cbdata , current_cbwhere , GRB_CB_MIPSOL_NODCNT ,
+            GRBcbget( cb_data() , cb_where() , GRB_CB_MIPSOL_NODCNT ,
                       & n_nodes );
             break;
           case( GRB_CB_MIPNODE ):
-            GRBcbget( current_cbdata , current_cbwhere ,
+            GRBcbget( cb_data() , cb_where() ,
                       GRB_CB_MIPNODE_NODCNT , & n_nodes );
             break;
 
@@ -5934,7 +5952,7 @@ int GRBMILPSolver::get_explored_nodes( void ) const
             n_nodes = get_nodes();
             //throw( std::runtime_error(
             //"Could not access current best objective "
-            //"from callback status " + std::to_string(current_cbwhere) ) );
+            //"from callback status " + std::to_string(cb_where()) ) );
         }
       }
       else
@@ -5980,11 +5998,11 @@ long GRBMILPSolver::get_left_nodes( void ) const
    * to retrieve the number of nodes explored so far. */
     if( f_callback_set ) {
     // The callback is set
-      if( current_cbdata != nullptr ) {
-        switch( current_cbwhere ) {
+      if( cb_data() != nullptr ) {
+        switch( cb_where() ) {
           // Call the right function based on the current status of callback
           case( GRB_CB_MIP ): 
-            GRBcbget( current_cbdata , current_cbwhere , GRB_CB_MIP_NODLFT ,
+            GRBcbget( cb_data() , cb_where() , GRB_CB_MIP_NODLFT ,
                       & n_nodes );
             break;
 
@@ -5993,7 +6011,7 @@ long GRBMILPSolver::get_left_nodes( void ) const
                            GRB_DBL_ATTR_OPENNODECOUNT , & n_nodes );
             //throw( std::runtime_error(
             //"Could not access current best objective "
-            //"from callback status " + std::to_string(current_cbwhere) ) );
+            //"from callback status " + std::to_string(cb_where()) ) );
         }
     }
     else
@@ -6038,19 +6056,19 @@ bool GRBMILPSolver::has_feasible_sol( void )
    * to retrieve the number of nodes explored so far. */
     if( f_callback_set ) {
     // The callback is set
-      if( current_cbdata != nullptr ) {
-        switch( current_cbwhere ) {
+      if( cb_data() != nullptr ) {
+        switch( cb_where() ) {
           // Call the right function based on the current status of callback
           case( GRB_CB_SIMPLEX ):
             double priminf; // Retrieve primal infeasibility
-            GRBcbget( current_cbdata , current_cbwhere , GRB_CB_SPX_PRIMINF ,
+            GRBcbget( cb_data() , cb_where() , GRB_CB_SPX_PRIMINF ,
                       & priminf );
             if( priminf > 0 )
               feasible_sol = 0;
             else
               feasible_sol = 1;
           case( GRB_CB_MIP ):
-            GRBcbget( current_cbdata , current_cbwhere , GRB_CB_MIP_SOLCNT ,
+            GRBcbget( cb_data() , cb_where() , GRB_CB_MIP_SOLCNT ,
                       & solcnt );
             feasible_sol = bool( solcnt );
             break;
@@ -6058,7 +6076,7 @@ bool GRBMILPSolver::has_feasible_sol( void )
             feasible_sol = 1; // We are currently exploring a feasible solution
             break;
           case( GRB_CB_MIPNODE ):
-            GRBcbget( current_cbdata , current_cbwhere ,
+            GRBcbget( cb_data() , cb_where() ,
                       GRB_CB_MIPNODE_SOLCNT , & solcnt );
             feasible_sol = bool( solcnt );
             break;
@@ -6067,7 +6085,7 @@ bool GRBMILPSolver::has_feasible_sol( void )
             feasible_sol = is_var_feasible();
             //throw( std::runtime_error(
             //"Could not access current feasibility "
-            //"from callback status " + std::to_string(current_cbwhere) ) );
+            //"from callback status " + std::to_string(cb_where()) ) );
         }
     }
     else
@@ -6284,6 +6302,8 @@ void GRBMILPSolver::set_par( idx_type par , int value )
 
  std::string gp = grb_int_par_map( par );
  if( gp.size() > 0 ) {
+  if( ! has_par( env , gp ) )
+   return;
   // the environment is shared by every GRBMILPSolver, so a parameter cannot
   // be left there waiting for the model: it is remembered here and given to
   // the model when it is created [see apply_env_parameters()], and to the
@@ -6315,6 +6335,8 @@ void GRBMILPSolver::set_par( idx_type par , double value )
  gp = grb_dbl_par_map( par );
 
  if( gp.size() > 0 ) {
+  if( ! has_par( env , gp ) )
+   return;
   // a value out of the range of the parameter (an infinite or a negative
   // time limit, say) is taken as the nearest end of the range: GUROBI would
   // refuse it and keep the previous one
@@ -6348,6 +6370,8 @@ void GRBMILPSolver::set_par( idx_type par , std::string && value )
  // GUROBI parameters
  if( ( par >= strFirstGUROBIPar ) && ( par < strLastAlgParGRBS ) ) {
   std::string gurobi_par = SMSpp_to_GUROBI_str_pars[ par - strFirstGUROBIPar ];
+  if( ! has_par( env , gurobi_par ) )
+   return;
   // see the note in the int overload: it waits here and reaches the model
   f_str_pars[ gurobi_par ] = value;
   if( model )
@@ -6418,8 +6442,8 @@ Solver::idx_type GRBMILPSolver::get_num_int_par( void ) const {
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
 
 Solver::idx_type GRBMILPSolver::get_num_dbl_par( void ) const {
- return( MILPSolver::get_num_dbl_par()
-	 + dblLastAlgParGRBS - dblLastAlgParMILP );
+ return( MILPRelaxationSolver::get_num_dbl_par()
+	 + dblLastAlgParGRBS - dblLastAlgParMRS );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -6478,7 +6502,7 @@ double GRBMILPSolver::get_dflt_dbl_par( idx_type par ) const
    return( value );
   }
 
- return( MILPSolver::get_dflt_dbl_par( par ) );
+ return( MILPRelaxationSolver::get_dflt_dbl_par( par ) );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -6581,7 +6605,7 @@ double GRBMILPSolver::get_dbl_par( idx_type par ) const
    return( value );
   }
 
- return( MILPSolver::get_dbl_par( par ) );
+ return( MILPRelaxationSolver::get_dbl_par( par ) );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -6688,7 +6712,7 @@ Solver::idx_type GRBMILPSolver::dbl_par_str2idx( const std::string & name )
 {
  /* In GRBMILPSolver::*_par_str2idx() methods we check with MILPSolver first */
 
- idx_type idx = MILPSolver::dbl_par_str2idx( name );
+ idx_type idx = MILPRelaxationSolver::dbl_par_str2idx( name );
  if( idx < Inf< idx_type >() )
   return( idx );
 
@@ -6722,7 +6746,7 @@ const std::string & GRBMILPSolver::dbl_par_idx2str( idx_type idx ) const
   return( par_name );
   }
 
- return( MILPSolver::dbl_par_idx2str( idx ) );
+ return( MILPRelaxationSolver::dbl_par_idx2str( idx ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -6821,9 +6845,7 @@ void GRBMILPSolver::check_status( void )
 {
  int grb_nvars;
  GRBgetintattr( updated_model() , GRB_INT_ATTR_NUMVARS , &grb_nvars );
- int n_ranged_con = map_rng_con_aux_var.size();
- int n_aux_quad_var = grb_idx_aux_qvar.size();
- int exp_nvars = numcols + n_ranged_con + n_aux_quad_var;
+ int exp_nvars = numcols + int( map_rng_con_aux_var.size() );
  if( exp_nvars != grb_nvars )
   DEBUG_LOG( "total number of expected variable is " << exp_nvars 
              << " but GRB_INT_ATTR_NUMVARS returns " << grb_nvars
@@ -6833,10 +6855,8 @@ void GRBMILPSolver::check_status( void )
  int grb_nconstrlin;
  GRBgetintattr( updated_model() , GRB_INT_ATTR_NUMCONSTRS , &grb_nconstrlin );
 
- // Retrieve true number of linear constraint in SMS++. We have to consider
- // that for some quadratic constraints we also add an auxiliary linear
- // constraint (see GRBMILPSolver.h:660).
- int exp_nconstrlin = numrows - numquadrows + n_aux_quad_var;
+ // the quadratic rows have no linear row [see grb_add_qrow()]
+ int exp_nconstrlin = numrows - int( grb_qrows.size() );
  if( exp_nconstrlin != grb_nconstrlin  )
   DEBUG_LOG( "total number of expected linear constraint is " << exp_nconstrlin
        <<  " but GRB_INT_ATTR_NUMCONSTRS returns " << grb_nconstrlin
@@ -6847,8 +6867,8 @@ void GRBMILPSolver::check_status( void )
  GRBgetintattr( updated_model() ,
                 GRB_INT_ATTR_NUMQCONSTRS , &grb_nconstrquad );
 
- if( numquadrows != grb_nconstrquad  )
-  DEBUG_LOG( "total number of expected quadratic constraint is " << numquadrows
+ if( grb_nqcon != grb_nconstrquad  )
+  DEBUG_LOG( "total number of expected quadratic constraint is " << grb_nqcon
        <<  " but GRB_INT_ATTR_NUMQCONSTRS returns " << grb_nconstrquad
        << std::endl );
 
@@ -7036,29 +7056,105 @@ Configuration * GRBMILPSolver::get_cfg( Index ci ) const
 
 /*--------------------------------------------------------------------------*/
 
-void GRBMILPSolver::generate_qcon_matrix( std::vector< int > & qidx1 ,
-			  std::vector< int > & qidx2 ,
-			  std::vector< double > & qcoeff ,
-        Index row ,
-        bool lin_null )
+void GRBMILPSolver::grb_add_qrow( int row , const std::vector< int > & lind ,
+                                  const std::vector< double > & lval ,
+                                  const std::map< mat_indices , double > & q ,
+                                  char sense , double rhs , double rng ,
+                                  const char * name )
 {
-  auto qmat = q_part[ row ];
+ // the columns of GUROBI of those of the problem [see grb_col()]
+ const auto col = [ this ]( int j ) {
+  return( grb_col( grb_index_of_variable( j ) ) );
+  };
 
-  qidx1.resize( qmat.size() );
-  qidx2.resize( qmat.size() );
-  qcoeff.resize( qmat.size() );
-  int k_term = 0;
-  for ( auto entry : qmat ) {
-    auto idx = entry.first; // couple of indices
-    qidx1[ k_term ] = idx.first;
-    qidx2[ k_term ] = idx.second;
-    if( lin_null )
-      qcoeff[ k_term ] = entry.second;
-    else
-      qcoeff[ k_term ] = - entry.second;
-    ++k_term;
+ std::vector< int > li( lind.size() );
+ for( std::size_t k = 0 ; k < lind.size() ; ++k )
+  li[ k ] = col( lind[ k ] );
+
+ std::vector< int > qi , qj;
+ std::vector< double > qv;
+ qi.reserve( q.size() );
+ qj.reserve( q.size() );
+ qv.reserve( q.size() );
+ for( const auto & [ jk , v ] : q ) {
+  qi.push_back( col( jk.first ) );
+  qj.push_back( col( jk.second ) );
+  qv.push_back( v );
   }
-}
+
+ // a ranged row, lhs <= q x + x' Q x <= rhs, is one quadratic constraint
+ // for each side, the one of lhs first
+ const bool ranged = ( sense == 'R' );
+ const double lo = rhs + std::min( rng , 0.0 );
+ const double sd[ 2 ] = { lo , lo + std::abs( rng ) };
+ const char sn[ 2 ] = { GRB_GREATER_EQUAL , GRB_LESS_EQUAL };
+ for( int k = ranged ? 0 : 1 ; k < 2 ; ++k ) {
+  const int rc = GRBaddqconstr( model , int( li.size() ) , li.data() ,
+                                const_cast< double * >( lval.data() ) ,
+                                int( qi.size() ) , qi.data() , qj.data() ,
+                                qv.data() ,
+                                ranged ? sn[ k ] : grb_sense( sense ) ,
+                                ranged ? sd[ k ] : rhs , name );
+  if( rc )
+   refuse( "GRBMILPSolver::grb_add_qrow: GRBaddqconstr returned status " +
+           std::to_string( rc ) + " on row " + std::to_string( row ) +
+           " of sense " + std::string( 1 , sense ) );
+  }
+
+ if( int( grb_qcon.size() ) <= row )
+  grb_qcon.resize( row + 1 , -1 );
+ grb_qcon[ row ] = grb_nqcon;
+ grb_nqcon += ranged ? 2 : 1;
+ grb_qrows.insert( std::upper_bound( grb_qrows.begin() , grb_qrows.end() ,
+                                     row ) , row );
+ if( ranged )
+  grb_qranged.insert( std::upper_bound( grb_qranged.begin() ,
+                                        grb_qranged.end() , row ) , row );
+ f_model_dirty = true;
+
+ }  // end( GRBMILPSolver::grb_add_qrow )
+
+/*--------------------------------------------------------------------------*/
+
+std::tuple< char , double , double > GRBMILPSolver::grb_quad_sides(
+                                        const FRowConstraint & con ) const
+{
+ // a row with lhs > rhs is a feasible equality at rhs, and compute()
+ // answers kInfeasible while it stays so [see
+ // MILPSolver::track_inverted_row()]; a relaxed one, or one with no finite
+ // side, binds nothing
+ const double l = con.get_lhs();
+ const double r = con.get_rhs();
+ if( con.is_relaxed() || ( ( l == -Inf< double >() ) &&
+                           ( r == Inf< double >() ) ) )
+  return( std::make_tuple( 'L' , double( GRB_INFINITY ) , 0.0 ) );
+ if( l >= r )
+  return( std::make_tuple( 'E' , r , 0.0 ) );
+ if( l == -Inf< double >() )
+  return( std::make_tuple( 'L' , r , 0.0 ) );
+ if( r == Inf< double >() )
+  return( std::make_tuple( 'G' , l , 0.0 ) );
+ return( std::make_tuple( 'R' , l , r - l ) );
+
+ }  // end( GRBMILPSolver::grb_quad_sides )
+
+/*--------------------------------------------------------------------------*/
+
+void GRBMILPSolver::grb_to_cols( const std::vector< double > & xg ,
+                                 std::vector< double > & x ) const
+{
+ x.assign( numcols , 0 );
+ auto it = map_rng_con_aux_var.begin();
+ for( int j = 0 , k = 0 ; j < int( xg.size() ) ; ++j )
+  if( ( it != map_rng_con_aux_var.end() ) && ( j == it->second ) )
+   ++it;
+  else
+   if( k < numcols )
+    x[ k++ ] = xg[ j ];
+
+ }  // end( GRBMILPSolver::grb_to_cols )
+
+/*--------------------------------------------------------------------------*/
 
 /*--------------------------------------------------------------------------*/
 /*--------------------- End File GRBMILPSolver.cpp -------------------------*/

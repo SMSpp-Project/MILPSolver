@@ -47,9 +47,10 @@ function(smspp_derive_version out_var)
         endif()
     endif()
 
-    # 2) tarball: the VERSION.txt file filled in by `git archive` (export-subst);
-    #    in a non-archived copy it still holds the literal "$Format:...$", which
-    #    just fails the numeric match below and falls through to the sentinel
+    # 2) tarball: the VERSION.txt file filled in by `git archive`
+    #    (export-subst); in a non-archived copy it still holds the literal
+    #    "$Format:...$", which just fails the numeric match below and falls
+    #    through to the sentinel
     if(NOT _raw AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION.txt")
         file(READ "${CMAKE_CURRENT_SOURCE_DIR}/VERSION.txt" _raw)
         string(STRIP "${_raw}" _raw)
