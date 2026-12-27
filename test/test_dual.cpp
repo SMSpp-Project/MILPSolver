@@ -501,19 +501,19 @@ int test_no_duals( void ) {
   const auto name = bsc->get_SolverName( i );
   if( infeasible && ( name != "HiGHSMILPSolver" ) )
    continue;
-  auto mip = new OwnBlock;
+   auto mip = new OwnBlock;
 
   auto x = new ColVariable;
   x->set_type( ColVariable::kInteger );
   mip->add_static_variable( *x , "x" );
-  owned( mip->get_static_variable_groups() , x );
+   owned( mip->get_static_variable_groups() , x );
 
   auto box = new BoxConstraint;
   box->set_variable( x );
   box->set_lhs( infeasible ? 2.6 : 0 );
   box->set_rhs( infeasible ? 2.9 : 3 );
   mip->add_static_constraint( *box , "box" );
-  owned( mip->get_static_constraint_groups() , box );
+   owned( mip->get_static_constraint_groups() , box );
 
   auto row = new FRowConstraint;
   auto rf = new LinearFunction();
@@ -522,7 +522,7 @@ int test_no_duals( void ) {
   row->set_lhs( - Inf< double >() );
   row->set_rhs( 2.5 );
   mip->add_static_constraint( *row , "row" );
-  owned( mip->get_static_constraint_groups() , row );
+   owned( mip->get_static_constraint_groups() , row );
 
   auto of = new LinearFunction();
   of->add_variable( x , - 1.0 );
