@@ -103,9 +103,10 @@ int main( void )
   std::uint64_t seed = 20261212;
 
   // the LP- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
-  auto lp = new AbstractBlock;
+  auto lp = new OwnBlock;
   auto & x = * new std::vector< ColVariable >( NCols );
   lp->add_static_variable( x , "x" );
+  owned( lp->get_static_variable_groups() , & x );
 
   std::vector< double > cost( NCols );
   for( auto & c : cost )
@@ -118,6 +119,7 @@ int main( void )
    box[ j ].set_rhs( 10 );
    }
   lp->add_static_constraint( box , "box" );
+  owned( lp->get_static_constraint_groups() , & box );
 
   std::vector< std::vector< double > > a( NRows ,
                                           std::vector< double >( NCols , 0 ) );
@@ -135,6 +137,7 @@ int main( void )
    row[ i ].set_rhs( ( i % 2 ) ? b + 3 : Inf< double >() );
    }
   lp->add_static_constraint( row , "row" );
+  owned( lp->get_static_constraint_groups() , & row );
 
   LinearFunction::v_coeff_pair obj;
   for( int j = 0 ; j < NCols ; ++j )

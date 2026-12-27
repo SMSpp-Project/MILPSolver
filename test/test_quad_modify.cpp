@@ -50,6 +50,7 @@
 #include "QuadFunction.h"
 
 #include "Solver.h"
+#include "test_common.h"
 
 /*--------------------------------------------------------------------------*/
 
@@ -64,10 +65,11 @@ struct Problem {
 
 static Problem make_problem( double a , double b )
 {
- auto block = new AbstractBlock;
+ auto block = new OwnBlock;
 
  std::vector< ColVariable > & x = * new std::vector< ColVariable >( 3 );
  block->add_static_variable( x , "x" );
+ owned( block->get_static_variable_groups() , & x );
 
  auto & box = * new std::vector< BoxConstraint >( 3 );
  for( int i = 0 ; i < 3 ; ++i ) {
@@ -76,6 +78,7 @@ static Problem make_problem( double a , double b )
   box[ i ].set_rhs( 10 );
   }
  block->add_static_constraint( box , "box" );
+ owned( block->get_static_constraint_groups() , & box );
 
  QuadFunction::v_coeff_triple diag;
  for( int i = 0 ; i < 3 ; ++i )
@@ -138,6 +141,9 @@ int main( void )
   if( ! solve( s , before ) ) {
    std::cout << name << ": the first solve failed" << std::endl;
    ++failures;
+   p.block->unregister_Solver( s );
+   delete s;
+   delete p.block;
    continue;
    }
 
@@ -195,6 +201,8 @@ int main( void )
   q.block->unregister_Solver( s2 );
   delete s;
   delete s2;
+  delete p.block;
+  delete q.block;
   }
 
  return( failures ? 1 : 0 );

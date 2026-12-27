@@ -44,6 +44,7 @@
 #include "QuadFunction.h"
 
 #include "Solver.h"
+#include "test_common.h"
 
 /*--------------------------------------------------------------------------*/
 
@@ -53,10 +54,11 @@ using namespace SMSpp_di_unipi_it;
 
 static AbstractBlock * make_problem( bool min )
 {
- auto block = new AbstractBlock;
+ auto block = new OwnBlock;
 
  std::vector< ColVariable > & x = * new std::vector< ColVariable >( 3 );
  block->add_static_variable( x , "x" );
+ owned( block->get_static_variable_groups() , & x );
 
  auto & box = * new std::vector< BoxConstraint >( 3 );
  for( int i = 0 ; i < 3 ; ++i ) {
@@ -65,6 +67,7 @@ static AbstractBlock * make_problem( bool min )
   box[ i ].set_rhs( 10 );
   }
  block->add_static_constraint( box , "box" );
+ owned( block->get_static_constraint_groups() , & box );
 
  QuadFunction::v_coeff_triple diag;
  for( int i = 0 ; i < 3 ; ++i )
@@ -144,6 +147,7 @@ int main( void )
 
    b->unregister_Solver( s );
    delete s;
+   delete b;
 
    std::cout << what << ( ok ? " -> OK" : " -> KO" ) << std::endl;
    if( ! ok )

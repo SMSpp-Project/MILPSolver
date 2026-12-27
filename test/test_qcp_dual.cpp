@@ -108,12 +108,13 @@ static constexpr double ValStar = -26;
 static Problem make_problem( bool zeroq )
 {
  Problem pb;
- pb.block = new AbstractBlock;
+ pb.block = new OwnBlock;
  pb.vars = new std::vector< ColVariable >( 7 );
  auto & x = * pb.vars;
  for( auto & xi : x )
   xi.set_type( ColVariable::kContinuous );
  pb.block->add_static_variable( x , "x" );
+ owned( pb.block->get_static_variable_groups() , pb.vars );
 
  auto bounds = new std::vector< BoxConstraint >( 7 );
  for( int i = 0 ; i < 7 ; ++i ) {
@@ -122,6 +123,7 @@ static Problem make_problem( bool zeroq )
   ( * bounds )[ i ].set_rhs( 10 );
   }
  pb.block->add_static_constraint( * bounds , "bounds" );
+ owned( pb.block->get_static_constraint_groups() , bounds );
 
  pb.rows = new std::vector< FRowConstraint >( 5 );
  auto & r = * pb.rows;
@@ -146,6 +148,7 @@ static Problem make_problem( bool zeroq )
   }
  r[ 4 ].set_lhs( -1 );
  pb.block->add_static_constraint( r , "rows" );
+ owned( pb.block->get_static_constraint_groups() , pb.rows );
 
  auto of = new FRealObjective( pb.block , new LinearFunction(
   LinearFunction::v_coeff_pair{ { & x[ 0 ] , -1.0 } , { & x[ 1 ] , 1.0 } ,

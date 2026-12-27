@@ -77,8 +77,8 @@ struct Problem {
 static Problem make_problem( bool in_father )
 {
  Problem pb;
- pb.father = new AbstractBlock;
- pb.child = new AbstractBlock( pb.father );
+ pb.father = new OwnBlock;
+ pb.child = new OwnBlock( pb.father );
  pb.father->add_nested_Block( pb.child );
  pb.mine = in_father ? pb.father : pb.child;
  auto theirs = in_father ? pb.child : pb.father;
@@ -86,6 +86,7 @@ static Problem make_problem( bool in_father )
  auto & x = * new std::vector< ColVariable >( 1 );
  x[ 0 ].set_type( ColVariable::kNonNegative , eNoMod );
  pb.mine->add_static_variable( x , "x" );
+ owned( pb.mine->get_static_variable_groups() , & x );
  pb.x = & x[ 0 ];
 
  auto & box = * new std::vector< BoxConstraint >( 1 );
@@ -93,6 +94,7 @@ static Problem make_problem( bool in_father )
  box[ 0 ].set_lhs( 0 , eNoMod );
  box[ 0 ].set_rhs( 10 , eNoMod );
  pb.mine->add_static_constraint( box , "box" );
+ owned( pb.mine->get_static_constraint_groups() , & box );
 
  auto & row = * new std::vector< FRowConstraint >( 1 );
  row[ 0 ].set_function( new LinearFunction(
@@ -100,6 +102,7 @@ static Problem make_problem( bool in_father )
  row[ 0 ].set_lhs( 1 , eNoMod );
  row[ 0 ].set_rhs( Inf< double >() , eNoMod );
  pb.mine->add_static_constraint( row , "row" );
+ owned( pb.mine->get_static_constraint_groups() , & row );
 
  auto obj = new FRealObjective( pb.mine , new LinearFunction(
 			    { std::make_pair( pb.x , -1.0 ) } ) );
@@ -112,6 +115,7 @@ static Problem make_problem( bool in_father )
  other[ 0 ].set_rhs( 4 , eNoMod );
  other[ 0 ].set_dual( 42 );
  theirs->add_static_constraint( other , "other" );
+ owned( theirs->get_static_constraint_groups() , & other );
  pb.other = & other[ 0 ];
 
  return( pb );

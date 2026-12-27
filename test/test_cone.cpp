@@ -60,6 +60,7 @@
 #include "LinearFunction.h"
 
 #include "MILPSolver.h"
+#include "test_common.h"
 
 /*--------------------------------------------------------------------------*/
 /*-------------------------------- USING -----------------------------------*/
@@ -174,11 +175,12 @@ static bool solve( bool dynamic , bool max , const std::string & solver_name )
  const bool takes = ps->supports_cone( probe );
  delete ps;
 
- auto ab = new AbstractBlock();
+ auto ab = new OwnBlock();
 
  // x0 , x1 , t
  auto v = new std::vector< ColVariable >( 3 );
  ab->add_static_variable( *v , "x" );
+ owned( ab->get_static_variable_groups() , v );
  ColVariable * x = v->data();
  ColVariable & t = ( *v )[ 2 ];
  t.set_type( ColVariable::kNonNegative , eNoMod );
@@ -190,6 +192,7 @@ static bool solve( bool dynamic , bool max , const std::string & solver_name )
  ( *r )[ 0 ].set_lhs( 2 , eNoMod );
  ( *r )[ 0 ].set_rhs( Inf< double >() , eNoMod );
  ab->add_static_constraint( *r , "r" );
+ owned( ab->get_static_constraint_groups() , r );
 
  // the cone ( t , x0 , x1 ), in a static group or in an empty dynamic one
  auto set_cone = [ & ]( SOConeConstraint & c ) {
@@ -202,12 +205,14 @@ static bool solve( bool dynamic , bool max , const std::string & solver_name )
  if( dynamic ) {
   dyn = new std::list< SOConeConstraint >();
   ab->add_dynamic_constraint( *dyn , "cone" );
+  owned( ab->get_dynamic_constraint_groups() , dyn );
   }
  else {
   auto sv = new std::vector< SOConeConstraint >( 1 );
   st = & sv->front();
   set_cone( *st );
   ab->add_static_constraint( *sv , "cone" );
+  owned( ab->get_static_constraint_groups() , sv );
   }
 
  auto obj = new FRealObjective( ab , new LinearFunction(
@@ -314,9 +319,10 @@ static bool solve_quadratic( bool max , const std::string & solver_name )
  const bool takes = ps->supports_cone( probe );
  delete ps;
 
- auto ab = new AbstractBlock();
+ auto ab = new OwnBlock();
  auto v = new std::vector< ColVariable >( 3 );
  ab->add_static_variable( *v , "x" );
+ owned( ab->get_static_variable_groups() , v );
  ColVariable * x = v->data();
  ColVariable & t = ( *v )[ 2 ];
  t.set_type( ColVariable::kNonNegative , eNoMod );
@@ -328,6 +334,7 @@ static bool solve_quadratic( bool max , const std::string & solver_name )
  ( *r )[ 0 ].set_lhs( 2 , eNoMod );
  ( *r )[ 0 ].set_rhs( Inf< double >() , eNoMod );
  ab->add_static_constraint( *r , "r" );
+ owned( ab->get_static_constraint_groups() , r );
 
  auto sv = new std::vector< SOConeConstraint >( 1 );
  SOConeConstraint * cone = & sv->front();
@@ -335,6 +342,7 @@ static bool solve_quadratic( bool max , const std::string & solver_name )
 		       { { 0 , 0 , 1 } , { 1 , 1 , 1 } , { 2 , 2 , 1 } } , 3 ,
 		       {} , eNoMod );
  ab->add_static_constraint( *sv , "cone" );
+ owned( ab->get_static_constraint_groups() , sv );
 
  // the maximization has the Objective negated
  const double s = max ? -1 : 1;
@@ -415,9 +423,10 @@ static bool solve_infeasible( const std::string & solver_name )
  if( ! takes )  // the refusal is checked by solve()
   return( true );
 
- auto ab = new AbstractBlock();
+ auto ab = new OwnBlock();
  auto v = new std::vector< ColVariable >( 3 );
  ab->add_static_variable( *v , "x" );
+ owned( ab->get_static_variable_groups() , v );
  ColVariable * x = v->data();
  ColVariable & t = ( *v )[ 2 ];
  t.set_type( ColVariable::kNonNegative , eNoMod );
@@ -433,6 +442,7 @@ static bool solve_infeasible( const std::string & solver_name )
  ( *r )[ 1 ].set_lhs( - Inf< double >() , eNoMod );
  ( *r )[ 1 ].set_rhs( 1 , eNoMod );
  ab->add_static_constraint( *r , "r" );
+ owned( ab->get_static_constraint_groups() , r );
 
  auto sv = new std::vector< SOConeConstraint >( 1 );
  SOConeConstraint * cone = & sv->front();
@@ -440,6 +450,7 @@ static bool solve_infeasible( const std::string & solver_name )
 		       { { 0 , 0 , 1 } , { 1 , 1 , 1 } , { 2 , 2 , 1 } } , 3 ,
 		       {} , eNoMod );
  ab->add_static_constraint( *sv , "cone" );
+ owned( ab->get_static_constraint_groups() , sv );
 
  auto obj = new FRealObjective( ab , new LinearFunction(
 					   { std::make_pair( & t , 1.0 ) } ) );
@@ -510,9 +521,10 @@ static const char * const KindNames[] =
 
 static bool solve_kind( Kind kind , const std::string & solver_name )
 {
- auto ab = new AbstractBlock();
+ auto ab = new OwnBlock();
  auto v = new std::vector< ColVariable >( 2 );
  ab->add_static_variable( *v , "x" );
+ owned( ab->get_static_variable_groups() , v );
  ColVariable * x = v->data();
  for( int i = 0 ; i < 2 ; ++i )
   x[ i ].set_type( ColVariable::kNonNegative , eNoMod );
@@ -526,6 +538,7 @@ static bool solve_kind( Kind kind , const std::string & solver_name )
 			      { { 0 , 0 , 1 } , { 1 , 1 , 1 } } , 3 ,
 			      { 0 , 0 , 1 } , eNoMod );
    ab->add_static_constraint( *c , "cone" );
+   owned( ab->get_static_constraint_groups() , c );
    cone = & c->front();
    opt = std::sqrt( 2.0 );
    break;
@@ -536,6 +549,7 @@ static bool solve_kind( Kind kind , const std::string & solver_name )
 			      { { 0 , 0 , 1 } , { 2 , 1 , 1 } } , 3 ,
 			      { 0 , 1 , 0 } , eNoMod );
    ab->add_static_constraint( *c , "cone" );
+   owned( ab->get_static_constraint_groups() , c );
    cone = & c->front();
    auto lb = new std::vector< FRowConstraint >( 1 );
    lb->front().set_function( new LinearFunction(
@@ -543,6 +557,7 @@ static bool solve_kind( Kind kind , const std::string & solver_name )
    lb->front().set_lhs( 1 , eNoMod );
    lb->front().set_rhs( Inf< double >() , eNoMod );
    ab->add_static_constraint( *lb , "lb" );
+   owned( ab->get_static_constraint_groups() , lb );
    opt = std::exp( 1.0 ) + 1;
    break;
    }
@@ -557,6 +572,7 @@ static bool solve_kind( Kind kind , const std::string & solver_name )
 			      { { 0 , 0 , 1 } , { 1 , 1 , 1 } } , k ,
 			      std::move( g ) , eNoMod );
    ab->add_static_constraint( *c , "cone" );
+   owned( ab->get_static_constraint_groups() , c );
    cone = & c->front();
    opt = std::pow( alpha , - alpha ) * std::pow( 1 - alpha , alpha - 1 );
    }

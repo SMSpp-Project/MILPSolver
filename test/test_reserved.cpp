@@ -322,15 +322,17 @@ static int cone_program( void )
  if( ! bsc )
   return( -1 );
 
- auto ab = new AbstractBlock();
+ auto ab = new OwnBlock();
  auto v = new std::vector< ColVariable >( 3 );
  ab->add_static_variable( *v , "x" );
+ owned( ab->get_static_variable_groups() , v );
  ColVariable * x = v->data();
  ColVariable & t = ( *v )[ 2 ];
  t.set_type( ColVariable::kNonNegative , eNoMod );
 
  auto y = new std::list< ColVariable >();
  ab->add_dynamic_variable( *y , "y" );
+ owned( ab->get_dynamic_variable_groups() , y );
 
  auto r = new std::vector< FRowConstraint >( 1 );
  auto lf = new LinearFunction(
@@ -339,12 +341,14 @@ static int cone_program( void )
  ( *r )[ 0 ].set_lhs( 2 , eNoMod );
  ( *r )[ 0 ].set_rhs( Inf< double >() , eNoMod );
  ab->add_static_constraint( *r , "r" );
+ owned( ab->get_static_constraint_groups() , r );
 
  auto sv = new std::list< SOConeConstraint >( 1 );
  sv->front().set_affine_map( { & t , & x[ 0 ] , & x[ 1 ] } ,
 		       { { 0 , 0 , 1 } , { 1 , 1 , 1 } , { 2 , 2 , 1 } } , 3 ,
 		       {} , eNoMod );
  ab->add_dynamic_constraint( *sv , "cone" );
+ owned( ab->get_dynamic_constraint_groups() , sv );
 
  auto f = new DQuadFunction( { { & x[ 0 ] , 0.0 , 1.0 } ,
 			       { & x[ 1 ] , 0.0 , 1.0 } , { & t , 1.0 , 0.0 } } );
@@ -456,12 +460,13 @@ static int qcp_program( void )
  if( ! bsc )
   return( -1 );
 
- auto ab = new AbstractBlock;
+ auto ab = new OwnBlock;
  auto vars = new std::vector< ColVariable >( 7 );
  auto & x = *vars;
  for( auto & xi : x )
   xi.set_type( ColVariable::kContinuous );
  ab->add_static_variable( x , "x" );
+ owned( ab->get_static_variable_groups() , vars );
 
  auto bounds = new std::vector< BoxConstraint >( 7 );
  for( int i = 0 ; i < 7 ; ++i ) {
@@ -470,9 +475,11 @@ static int qcp_program( void )
   ( *bounds )[ i ].set_rhs( 10 );
   }
  ab->add_static_constraint( *bounds , "bounds" );
+ owned( ab->get_static_constraint_groups() , bounds );
 
  auto y = new std::list< ColVariable >();
  ab->add_dynamic_variable( *y , "y" );
+ owned( ab->get_dynamic_variable_groups() , y );
 
  auto rows = new std::vector< FRowConstraint >( 5 );
  auto & r = *rows;
@@ -493,6 +500,7 @@ static int qcp_program( void )
   r[ i ].set_rhs( rhs[ i ] );
   }
  ab->add_static_constraint( r , "rows" );
+ owned( ab->get_static_constraint_groups() , rows );
 
  // the dynamic quadratic rows: q x + sum_j q_j x_j^2 <= rhs
  auto dr = new std::list< FRowConstraint >();
@@ -507,6 +515,7 @@ static int qcp_program( void )
  auto d0 = qrow( *dr ,
 		 { { & x[ 5 ] , 1.0 , 0.0 } , { & x[ 0 ] , 0.0 , 1.0 } } , 100 );
  ab->add_dynamic_constraint( *dr , "qrows" );
+ owned( ab->get_dynamic_constraint_groups() , dr );
 
  auto of = new LinearFunction(
   LinearFunction::v_coeff_pair{ { & x[ 0 ] , -1.0 } , { & x[ 1 ] , 1.0 } ,
@@ -790,9 +799,10 @@ static int farkas_program( void )
  if( ! bsc )
   return( -1 );
 
- auto ab = new AbstractBlock();
+ auto ab = new OwnBlock();
  auto v = new std::vector< ColVariable >( 3 );
  ab->add_static_variable( *v , "x" );
+ owned( ab->get_static_variable_groups() , v );
  ColVariable * x = v->data();
  ColVariable & t = ( *v )[ 2 ];
 
@@ -803,6 +813,7 @@ static int farkas_program( void )
   ( *bx )[ i ].set_rhs( Inf< double >() );
   }
  ab->add_static_constraint( *bx , "bounds" );
+ owned( ab->get_static_constraint_groups() , bx );
 
  // 2 x0 + x1 >= 3 , x0 + 2 x1 >= 3 , x0 + x1 <= 7 / 5
  const double a[ 3 ][ 2 ] = { { 2 , 1 } , { 1 , 2 } , { 1 , 1 } };
@@ -817,12 +828,14 @@ static int farkas_program( void )
   ( *r )[ i ].set_rhs( rhs[ i ] , eNoMod );
   }
  ab->add_static_constraint( *r , "r" );
+ owned( ab->get_static_constraint_groups() , r );
 
  auto sv = new std::vector< SOConeConstraint >( 1 );
  sv->front().set_affine_map( { & t , & x[ 0 ] , & x[ 1 ] } ,
 		       { { 0 , 0 , 1 } , { 1 , 1 , 1 } , { 2 , 2 , 1 } } , 3 ,
 		       {} , eNoMod );
  ab->add_static_constraint( *sv , "cone" );
+ owned( ab->get_static_constraint_groups() , sv );
 
  auto f = new DQuadFunction( { { & x[ 0 ] , 0.0 , 1.0 } ,
 			       { & x[ 1 ] , 0.0 , 1.0 } , { & t , 1.0 , 0.0 } } );

@@ -62,20 +62,23 @@ using namespace SMSpp_di_unipi_it;
 
 static AbstractBlock * make_problem( void )
 {
- auto block = new AbstractBlock;
+ auto block = new OwnBlock;
 
  auto & x = * new std::vector< ColVariable >( 1 );
  x[ 0 ].set_type( ColVariable::kNonNegative , eNoMod );
  block->add_static_variable( x , "x" );
+ owned( block->get_static_variable_groups() , & x );
 
  auto & y = * new std::vector< ColVariable >( 1 );
  block->add_static_variable( y , "y" );
+ owned( block->get_static_variable_groups() , & y );
 
  auto & box = * new std::vector< BoxConstraint >( 1 );
  box[ 0 ].set_variable( & x[ 0 ] , eNoMod );
  box[ 0 ].set_lhs( - Inf< double >() , eNoMod );
  box[ 0 ].set_rhs( 5 , eNoMod );
  block->add_static_constraint( box , "box" );
+ owned( block->get_static_constraint_groups() , & box );
 
  auto & row = * new std::vector< FRowConstraint >( 1 );
  row[ 0 ].set_function( new LinearFunction(
@@ -83,6 +86,7 @@ static AbstractBlock * make_problem( void )
  row[ 0 ].set_lhs( 2 , eNoMod );
  row[ 0 ].set_rhs( Inf< double >() , eNoMod );
  block->add_static_constraint( row , "row" );
+ owned( block->get_static_constraint_groups() , & row );
 
  auto obj = new FRealObjective( block , new LinearFunction(
 			  { std::make_pair( & x[ 0 ] , 1.0 ) ,

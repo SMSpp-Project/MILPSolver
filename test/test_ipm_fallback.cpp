@@ -48,6 +48,7 @@
 #include "MILPSolver.h"
 
 #include "OneVarConstraint.h"
+#include "test_common.h"
 
 /*--------------------------------------------------------------------------*/
 /*-------------------------------- USING -----------------------------------*/
@@ -96,10 +97,11 @@ static AbstractBlock * build( std::vector< ColVariable > * & x ,
  static const double supply[ Supplies ] = { 30 , 25 , 35 , 20 };
  static const double demand[ Demands ] = { 15 , 20 , 10 , 25 , 30 , 10 };
 
- auto ab = new AbstractBlock();
+ auto ab = new OwnBlock();
 
  x = new std::vector< ColVariable >( Supplies * Demands );
  ab->add_static_variable( *x , "x" );
+ owned( ab->get_static_variable_groups() , x );
 
  auto xb = new std::vector< BoxConstraint >( x->size() );
  for( std::size_t k = 0 ; k < x->size() ; ++k ) {
@@ -108,6 +110,7 @@ static AbstractBlock * build( std::vector< ColVariable > * & x ,
   (*xb)[ k ].set_rhs( Inf< double >() , eNoMod );
   }
  ab->add_static_constraint( *xb , "x_bound" );
+ owned( ab->get_static_constraint_groups() , xb );
 
  auto rows = new std::vector< FRowConstraint >( Supplies + Demands );
  for( int i = 0 ; i < Supplies ; ++i ) {
@@ -127,6 +130,7 @@ static AbstractBlock * build( std::vector< ColVariable > * & x ,
   (*rows)[ Supplies + j ].set_both( demand[ j ] , eNoMod );
   }
  ab->add_static_constraint( *rows , "rows" );
+ owned( ab->get_static_constraint_groups() , rows );
 
  unsigned int seed = 1;
  LinearFunction::v_coeff_pair terms;

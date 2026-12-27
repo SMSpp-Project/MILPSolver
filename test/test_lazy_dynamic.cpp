@@ -64,18 +64,20 @@ using namespace SMSpp_di_unipi_it;
 /*--------------------------------------------------------------------------*/
 /// the Block of the file comment, separating y <= 2
 
-class LazyBlock : public AbstractBlock
+class LazyBlock : public OwnBlock
 {
  public:
 
- // the containers are the Block's, which deletes them
- LazyBlock( void ) : AbstractBlock() {
+ // the containers and the Objective are the Block's, which deletes them
+ LazyBlock( void ) : OwnBlock() {
   auto & x = * new std::vector< ColVariable >( 2 );
   for( auto & xi : x )
    xi.set_type( ColVariable::kNatural , eNoMod );
   add_static_variable( x , "x" );
+  owned( get_static_variable_groups() , & x );
   y = new std::list< ColVariable >();
   add_dynamic_variable( * y , "y" );
+  owned( get_dynamic_variable_groups() , y );
 
   auto & rows = * new std::vector< FRowConstraint >( 2 );
   for( auto & r : rows ) {
@@ -88,8 +90,10 @@ class LazyBlock : public AbstractBlock
   rows[ 1 ].set_lhs( - Inf< double >() , eNoMod );
   rows[ 1 ].set_rhs( 13 , eNoMod );
   add_static_constraint( rows , "rows" );
+  owned( get_static_constraint_groups() , & rows );
   cuts = new std::list< FRowConstraint >();
   add_dynamic_constraint( * cuts , "cuts" );
+  owned( get_dynamic_constraint_groups() , cuts );
 
   obj = new LinearFunction( LinearFunction::v_coeff_pair{
 				  { & x[ 0 ] , 1.0 } , { & x[ 1 ] , 1.0 } } );

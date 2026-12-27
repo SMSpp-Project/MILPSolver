@@ -54,7 +54,7 @@ using namespace SMSpp_di_unipi_it;
 
 static AbstractBlock * make( void )
 {
- auto b = new AbstractBlock;
+ auto b = new OwnBlock;
  auto & x = * new std::vector< ColVariable >( 2 );
  auto & box = * new std::vector< BoxConstraint >( 2 );
  for( int i = 0 ; i < 2 ; ++i ) {
@@ -64,13 +64,16 @@ static AbstractBlock * make( void )
   box[ i ].set_rhs( 1 );
   }
  b->add_static_variable( x , "v" );
+ owned( b->get_static_variable_groups() , & x );
  b->add_static_constraint( box , "box" );
+ owned( b->get_static_constraint_groups() , & box );
 
  auto & row = * new std::vector< FRowConstraint >( 1 );
  row[ 0 ].set_function( new LinearFunction( LinearFunction::v_coeff_pair{
 				    { & x[ 0 ] , 1 } , { & x[ 1 ] , 1 } } ) );
  row[ 0 ].set_both( 1.5 );
  b->add_static_constraint( row , "row" );
+ owned( b->get_static_constraint_groups() , & row );
 
  b->set_objective( new FRealObjective( b , new LinearFunction(
 			  LinearFunction::v_coeff_pair{ { & x[ 0 ] , -1 } ,

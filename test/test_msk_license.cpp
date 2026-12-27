@@ -39,6 +39,7 @@
 #include "OneVarConstraint.h"
 
 #include "Solver.h"
+#include "test_common.h"
 
 /*--------------------------------------------------------------------------*/
 
@@ -70,11 +71,13 @@ int main( void )
  auto block = new AbstractBlock;
  auto & x = * new std::vector< ColVariable >( 1 );
  block->add_static_variable( x , "x" );
+ owned( block->get_static_variable_groups() , & x );
  auto & box = * new std::vector< BoxConstraint >( 1 );
  box[ 0 ].set_variable( & x[ 0 ] );
  box[ 0 ].set_lhs( 1 );
  box[ 0 ].set_rhs( 2 );
  block->add_static_constraint( box , "box" );
+ owned( block->get_static_constraint_groups() , & box );
  LinearFunction::v_coeff_pair cost = { { & x[ 0 ] , 1 } };
  auto o = new FRealObjective( block ,
 			      new LinearFunction( std::move( cost ) ) );

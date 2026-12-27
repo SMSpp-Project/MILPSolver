@@ -122,6 +122,7 @@
 #include "BlockSolverConfig.h"
 
 #include "MILPSolver.h"
+#include "test_common.h"
 
 /*--------------------------------------------------------------------------*/
 /*-------------------------------- USING -----------------------------------*/
@@ -165,7 +166,7 @@ static constexpr double Eps = 1e-9;
 static AbstractBlock * build( double u ,
                               std::vector< FRowConstraint > * & rows )
 {
- auto ab = new AbstractBlock();
+ auto ab = new OwnBlock();
 
  auto x = new std::vector< ColVariable >( 2 );
  for( auto & v : *x ) {
@@ -173,6 +174,7 @@ static AbstractBlock * build( double u ,
   v.is_positive( true );
   }
  ab->add_static_variable( *x , "x" );
+ owned( ab->get_static_variable_groups() , x );
 
  rows = new std::vector< FRowConstraint >( 3 );
 
@@ -201,6 +203,7 @@ static AbstractBlock * build( double u ,
   c.set_Block( ab );
 
  ab->add_static_constraint( *rows , "rows" );
+ owned( ab->get_static_constraint_groups() , rows );
 
  auto obj = new FRealObjective( ab , new LinearFunction(
   { std::make_pair( &(*x)[ 0 ] , 1.0 ) ,
@@ -232,12 +235,13 @@ static AbstractBlock * build_boxed( double u , double cost ,
                                     std::vector< FRowConstraint > * & rows ,
                                     std::vector< BoxConstraint > * & bounds )
 {
- auto ab = new AbstractBlock();
+ auto ab = new OwnBlock();
 
  auto x = new std::vector< ColVariable >( 2 );
  for( auto & v : *x )
   v.set_type( ColVariable::kContinuous );
  ab->add_static_variable( *x , "x" );
+ owned( ab->get_static_variable_groups() , x );
 
  bounds = new std::vector< BoxConstraint >( 2 );
  for( unsigned int j = 0 ; j < 2 ; ++j ) {
@@ -247,6 +251,7 @@ static AbstractBlock * build_boxed( double u , double cost ,
   (*bounds)[ j ].set_Block( ab );
   }
  ab->add_static_constraint( *bounds , "bounds" );
+ owned( ab->get_static_constraint_groups() , bounds );
 
  rows = new std::vector< FRowConstraint >( 3 );
 
@@ -275,6 +280,7 @@ static AbstractBlock * build_boxed( double u , double cost ,
   c.set_Block( ab );
 
  ab->add_static_constraint( *rows , "rows" );
+ owned( ab->get_static_constraint_groups() , rows );
 
  auto obj = new FRealObjective( ab , new LinearFunction(
   { std::make_pair( &(*x)[ 0 ] , cost ) ,
@@ -295,7 +301,7 @@ static AbstractBlock * build_boxed( double u , double cost ,
 
 static AbstractBlock * build_unbounded( std::vector< ColVariable > * & x )
 {
- auto ab = new AbstractBlock();
+ auto ab = new OwnBlock();
 
  x = new std::vector< ColVariable >( 2 );
  for( auto & v : *x ) {
@@ -303,6 +309,7 @@ static AbstractBlock * build_unbounded( std::vector< ColVariable > * & x )
   v.is_positive( true );
   }
  ab->add_static_variable( *x , "x" );
+ owned( ab->get_static_variable_groups() , x );
 
  // x + y >= 1
  auto rows = new std::vector< FRowConstraint >( 1 );
@@ -313,6 +320,7 @@ static AbstractBlock * build_unbounded( std::vector< ColVariable > * & x )
  (*rows)[ 0 ].set_rhs( Inf< double >() );
  (*rows)[ 0 ].set_Block( ab );
  ab->add_static_constraint( *rows , "rows" );
+ owned( ab->get_static_constraint_groups() , rows );
 
  // x^2 + y^2 - 2xy - x - y
  QuadFunction::v_coeff_triple diag = { { &(*x)[ 0 ] , -1 , 1 } ,

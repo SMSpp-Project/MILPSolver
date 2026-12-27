@@ -200,7 +200,9 @@ static void add_vars( AbstractBlock * b , Vars & v , int n , int ni ,
   v.push_back( & x[ i ] );
   }
  b->add_static_variable( x , "v" );
+ owned( b->get_static_variable_groups() , & x );
  b->add_static_constraint( box , "box" );
+ owned( b->get_static_constraint_groups() , & box );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -214,6 +216,7 @@ static void add_row( AbstractBlock * b , LinearFunction::v_coeff_pair && a ,
  rows[ 0 ].set_lhs( l );
  rows[ 0 ].set_rhs( u );
  b->add_static_constraint( rows , "row" );
+ owned( b->get_static_constraint_groups() , & rows );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -232,7 +235,7 @@ static void set_obj( AbstractBlock * b , Function * f , bool max )
 
 static AbstractBlock * first( Vars & v , bool eq , bool max )
 {
- auto b = new AbstractBlock;
+ auto b = new OwnBlock;
  add_vars( b , v , 2 , 1 , {} , { 10 , eq ? 0.5 : 10 } );
  add_row( b , { { v[ 0 ] , 2 } , { v[ 1 ] , 1 } } , 3.4 ,
 	  eq ? 3.4 : Inf< double >() );
@@ -273,7 +276,7 @@ static std::vector< Case > cases( void )
 
  c.push_back( { "bounds" , cfg , false , true , -1.7 ,
 		[]( Vars & v ) {
-		 auto b = new AbstractBlock;
+		 auto b = new OwnBlock;
 		 add_vars( b , v , 2 , 1 , {} , { 1.6 , 10 } );
 		 add_row( b , { { v[ 0 ] , 1 } , { v[ 1 ] , 1 } } ,
 			  - Inf< double >() , 3 );
@@ -287,8 +290,8 @@ static std::vector< Case > cases( void )
 
  c.push_back( { "weights" , cfg , false , true , 17 ,
 		[]( Vars & v ) {
-		 auto b = new AbstractBlock;
-		 auto sub = new AbstractBlock( b );
+		 auto b = new OwnBlock;
+		 auto sub = new OwnBlock( b );
 		 b->add_nested_Block( sub );
 		 add_vars( sub , v , 1 , 1 );
 		 add_vars( b , v , 1 , 0 );
@@ -312,13 +315,13 @@ static std::vector< Case > cases( void )
 
  c.push_back( { "quadratic" , cfg , false , true , 9.125 ,
 		[]( Vars & v ) {
-		 auto b = new AbstractBlock;
+		 auto b = new OwnBlock;
 		 add_vars( b , v , 2 , 1 , { 0 , 0.5 } );
 		 add_row( b , { { v[ 0 ] , 2 } , { v[ 1 ] , 1 } } , 3.9 ,
 			  Inf< double >() );
 		 set_obj( b , new QuadFunction( QuadFunction::v_coeff_triple{
 			   { v[ 0 ] , 3 , 0.25 } , { v[ 1 ] , 4 , 0.1 } } ,
-			   QuadFunction::v_off_diag_term{ { 0 , 1 , 0.1 } } ) ,
+			   QuadFunction::v_off_diag_term{ { 1 , 0 , 0.1 } } ) ,
 			  false );
 		 return( b ); } ,
 		[]( const Vars & v ) {
@@ -330,7 +333,7 @@ static std::vector< Case > cases( void )
 
  c.push_back( { "branching" , cfg , false , true , 6.1 ,
 		[]( Vars & v ) {
-		 auto b = new AbstractBlock;
+		 auto b = new OwnBlock;
 		 add_vars( b , v , 3 , 2 );
 		 add_row( b , { { v[ 0 ] , 2 } , { v[ 1 ] , 2 } ,
 				{ v[ 2 ] , 1 } } , 3.4 , Inf< double >() );
@@ -346,7 +349,7 @@ static std::vector< Case > cases( void )
 
  c.push_back( { "bound" , cfg , false , false , 0 ,
 		[]( Vars & v ) {
-		 auto b = new AbstractBlock;
+		 auto b = new OwnBlock;
 		 add_vars( b , v , 2 , 2 );
 		 add_row( b , { { v[ 0 ] , 1 } } , 1 + 5e-8 ,
 			  Inf< double >() );
@@ -361,7 +364,7 @@ static std::vector< Case > cases( void )
 
  c.push_back( { "cone" , "MILPPar-round-cone.txt" , false , false , 0 ,
 		[]( Vars & v ) {
-		 auto b = new AbstractBlock;
+		 auto b = new OwnBlock;
 		 add_vars( b , v , 3 , 1 , {} , { 10 , 10 , 0 } );
 		 add_row( b , { { v[ 0 ] , 2 } } , 3.4 , Inf< double >() );
 		 auto & cone = * new std::vector< SOConeConstraint >( 1 );
@@ -370,6 +373,7 @@ static std::vector< Case > cases( void )
 					     { 2 , 2 , 1 } } , 3 , {} ,
 					   eNoMod );
 		 b->add_static_constraint( cone , "cone" );
+		 owned( b->get_static_constraint_groups() , & cone );
 		 set_obj( b , new LinearFunction( LinearFunction::v_coeff_pair{
 			    { v[ 0 ] , 3 } , { v[ 1 ] , 1 } } ) , false );
 		 return( b ); } ,
@@ -383,7 +387,7 @@ static std::vector< Case > cases( void )
   c.push_back( { max ? "pump, maximization" : "pump" , cfg , max , false ,
 		 - s ,
 		 [ max , s ]( Vars & v ) {
-		  auto b = new AbstractBlock;
+		  auto b = new OwnBlock;
 		  add_vars( b , v , 2 , 2 , {} , { 1 , 1 } );
 		  add_row( b , { { v[ 0 ] , 1 } , { v[ 1 ] , 1 } } ,
 			   - Inf< double >() , 1.5 );

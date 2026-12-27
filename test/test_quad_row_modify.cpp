@@ -103,6 +103,7 @@
 #include "OneVarConstraint.h"
 
 #include "Solver.h"
+#include "test_common.h"
 
 /*--------------------------------------------------------------------------*/
 
@@ -138,10 +139,11 @@ static DQuadFunction * row_function( const Data & d ,
 
 static Problem make_problem( const Data & d )
 {
- auto block = new AbstractBlock;
+ auto block = new OwnBlock;
 
  auto x = new std::vector< ColVariable >( 2 );
  block->add_static_variable( * x , "x" );
+ owned( block->get_static_variable_groups() , x );
 
  auto & box = * new std::vector< BoxConstraint >( 2 );
  for( int i = 0 ; i < 2 ; ++i ) {
@@ -150,6 +152,7 @@ static Problem make_problem( const Data & d )
   box[ i ].set_rhs( 10 );
   }
  block->add_static_constraint( box , "box" );
+ owned( block->get_static_constraint_groups() , & box );
 
  if( d.int0 )
   ( * x )[ 0 ].set_type( ColVariable::kInteger , eNoMod );
@@ -163,6 +166,7 @@ static Problem make_problem( const Data & d )
   row->set_lhs( - Inf< double >() );
   row->set_rhs( d.r );
   block->add_static_constraint( * row , "row" );
+  owned( block->get_static_constraint_groups() , row );
   }
 
  auto obj = new FRealObjective( block , new LinearFunction(
@@ -203,6 +207,7 @@ static bool fresh_value( const std::string & name , const Data & d ,
  const bool ok = solve( s , value );
  q.block->unregister_Solver( s );
  delete s;
+ delete q.block;
  return( ok );
  }
 
@@ -221,9 +226,10 @@ static bool in_place( const std::string & name )
 static int dynamic_row( const std::string & name )
 {
  Data d{ 1 , 1 , 1 , 4 , true , false };
- auto block = new AbstractBlock;
+ auto block = new OwnBlock;
  auto x = new std::vector< ColVariable >( 2 );
  block->add_static_variable( * x , "x" );
+ owned( block->get_static_variable_groups() , x );
  auto & box = * new std::vector< BoxConstraint >( 2 );
  for( int i = 0 ; i < 2 ; ++i ) {
   box[ i ].set_variable( & ( * x )[ i ] );
@@ -231,8 +237,10 @@ static int dynamic_row( const std::string & name )
   box[ i ].set_rhs( 10 );
   }
  block->add_static_constraint( box , "box" );
+ owned( block->get_static_constraint_groups() , & box );
  auto rows = new std::list< FRowConstraint >();
  block->add_dynamic_constraint( * rows , "row" );
+ owned( block->get_dynamic_constraint_groups() , rows );
  auto obj = new FRealObjective( block , new LinearFunction(
 		     { { & ( * x )[ 0 ] , -1.0 } , { & ( * x )[ 1 ] , -2.0 } } ) );
  obj->set_sense( Objective::eMin , eNoMod );
@@ -325,9 +333,10 @@ static int dynamic_row( const std::string & name )
 
 static int ranged_row( const std::string & name , bool lin , bool dyn )
 {
- auto block = new AbstractBlock;
+ auto block = new OwnBlock;
  auto x = new std::vector< ColVariable >( 2 );
  block->add_static_variable( * x , "x" );
+ owned( block->get_static_variable_groups() , x );
  auto & box = * new std::vector< BoxConstraint >( 2 );
  const double ub[ 2 ] = { 0.5 , 10 };
  for( int i = 0 ; i < 2 ; ++i ) {
@@ -336,6 +345,7 @@ static int ranged_row( const std::string & name , bool lin , bool dyn )
   box[ i ].set_rhs( ub[ i ] );
   }
  block->add_static_constraint( box , "box" );
+ owned( block->get_static_constraint_groups() , & box );
  // the row, given to the Block at once if static, else kept in rows
  std::list< FRowConstraint > rows( 1 );
  auto & row = dyn ? rows.front() : * new FRowConstraint;
@@ -344,11 +354,15 @@ static int ranged_row( const std::string & name , bool lin , bool dyn )
 	     { & ( * x )[ 1 ] , lin ? 1.0 : 0.0 , 1.0 } } ) );
  row.set_lhs( 1 );
  row.set_rhs( lin ? 6 : 4 );
- auto dr = new std::list< FRowConstraint >();
- if( dyn )
+ auto dr = dyn ? new std::list< FRowConstraint >() : nullptr;
+ if( dyn ) {
   block->add_dynamic_constraint( * dr , "row" );
- else
+  owned( block->get_dynamic_constraint_groups() , dr );
+  }
+ else {
   block->add_static_constraint( row , "row" );
+  owned( block->get_static_constraint_groups() , & row );
+  }
  auto obj = new FRealObjective( block , new LinearFunction(
 			     { { & ( * x )[ 1 ] , 1.0 } } ) );
  obj->set_sense( Objective::eMin , eNoMod );
@@ -440,9 +454,10 @@ static int cone_refusal( void )
   return( 0 );
 
  // min t with t >= || ( x_1 , x_2 ) ||, x_1 = 3, x_2 = 4: t = 5
- auto block = new AbstractBlock;
+ auto block = new OwnBlock;
  auto x = new std::vector< ColVariable >( 3 );
  block->add_static_variable( * x , "x" );
+ owned( block->get_static_variable_groups() , x );
  auto & box = * new std::vector< BoxConstraint >( 2 );
  for( int i = 0 ; i < 2 ; ++i ) {
   box[ i ].set_variable( & ( * x )[ i + 1 ] );
@@ -450,14 +465,17 @@ static int cone_refusal( void )
   box[ i ].set_rhs( 3 + i );
   }
  block->add_static_constraint( box , "box" );
+ owned( block->get_static_constraint_groups() , & box );
  auto sv = new std::vector< SOConeConstraint >( 1 );
  sv->front().set_affine_map( { & ( * x )[ 0 ] , & ( * x )[ 1 ] ,
 			       & ( * x )[ 2 ] } ,
 			     { { 0 , 0 , 1 } , { 1 , 1 , 1 } , { 2 , 2 , 1 } } ,
 			     3 , {} , eNoMod );
  block->add_static_constraint( * sv , "cone" );
+ owned( block->get_static_constraint_groups() , sv );
  auto dr = new std::list< FRowConstraint >();
  block->add_dynamic_constraint( * dr , "row" );
+ owned( block->get_dynamic_constraint_groups() , dr );
  auto obj = new FRealObjective( block , new LinearFunction(
 			     { { & ( * x )[ 0 ] , 1.0 } } ) );
  obj->set_sense( Objective::eMin , eNoMod );
@@ -514,19 +532,23 @@ static int cone_refusal( void )
 static int outside_refusal( const std::string & name , int step )
 {
  // min y with y >= 0 in a sub-Block, with x = 2 of the father: y = 0
- auto father = new AbstractBlock;
- auto child = new AbstractBlock( father );
+ auto father = new OwnBlock;
+ auto child = new OwnBlock( father );
  father->add_nested_Block( child );
  auto x = new std::vector< ColVariable >( 1 );
  father->add_static_variable( * x , "x" );
+ owned( father->get_static_variable_groups() , x );
  ( * x )[ 0 ].set_value( 2 );
  auto y = new std::vector< ColVariable >( 1 );
  ( * y )[ 0 ].set_type( ColVariable::kNonNegative , eNoMod );
  child->add_static_variable( * y , "y" );
+ owned( child->get_static_variable_groups() , y );
  auto dr = new std::list< FRowConstraint >();
  child->add_dynamic_constraint( * dr , "row" );
+ owned( child->get_dynamic_constraint_groups() , dr );
  auto dc = new std::list< SOConeConstraint >();
  child->add_dynamic_constraint( * dc , "cone" );
+ owned( child->get_dynamic_constraint_groups() , dc );
  auto obj = new FRealObjective( child , new LinearFunction(
 			     { { & ( * y )[ 0 ] , 1.0 } } ) );
  obj->set_sense( Objective::eMin , eNoMod );
@@ -573,6 +595,8 @@ static int outside_refusal( const std::string & name , int step )
    std::cout << what << ": does not solve the LP, skipped" << std::endl;
    child->unregister_Solver( s );
    delete s;
+   row.clear();   // what is not given to the Block is over its x
+   cone.clear();
    delete father;
    return( 0 );
    }
@@ -611,6 +635,8 @@ static int outside_refusal( const std::string & name , int step )
 
  child->unregister_Solver( s );
  delete s;
+ row.clear();   // what is not given to the Block is over its x
+ cone.clear();
  delete father;
  return( failures );
  }
@@ -660,9 +686,10 @@ static int load_refusal( const std::string & name )
 static int refusal( const std::string & name )
 {
  // min - x_1 - x_2 with x in [ 0 , 10 ]: - 20
- auto block = new AbstractBlock;
+ auto block = new OwnBlock;
  auto x = new std::vector< ColVariable >( 2 );
  block->add_static_variable( * x , "x" );
+ owned( block->get_static_variable_groups() , x );
  auto & box = * new std::vector< BoxConstraint >( 2 );
  for( int i = 0 ; i < 2 ; ++i ) {
   box[ i ].set_variable( & ( * x )[ i ] );
@@ -670,8 +697,10 @@ static int refusal( const std::string & name )
   box[ i ].set_rhs( 10 );
   }
  block->add_static_constraint( box , "box" );
+ owned( block->get_static_constraint_groups() , & box );
  auto dr = new std::list< FRowConstraint >();
  block->add_dynamic_constraint( * dr , "row" );
+ owned( block->get_dynamic_constraint_groups() , dr );
  auto obj = new FRealObjective( block , new LinearFunction(
 	     { { & ( * x )[ 0 ] , -1.0 } , { & ( * x )[ 1 ] , -1.0 } } ) );
  obj->set_sense( Objective::eMin , eNoMod );
@@ -827,6 +856,7 @@ int main( void )
 
   p.block->unregister_Solver( s );
   delete s;
+  delete p.block;
 
   failures += dynamic_row( name );
   for( bool dyn : { false , true } ) {

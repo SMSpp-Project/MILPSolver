@@ -53,12 +53,13 @@ using namespace SMSpp_di_unipi_it;
 
 static AbstractBlock * build( void )
 {
- auto ab = new AbstractBlock();
+ auto ab = new OwnBlock();
 
  auto x = new std::vector< ColVariable >( 2 );
  for( auto & v : *x )
   v.is_positive( true );
  ab->add_static_variable( *x , "x" );
+ owned( ab->get_static_variable_groups() , x );
 
  auto rows = new std::vector< FRowConstraint >( 3 );
  const double a[ 3 ][ 2 ] = { { 2 , 1 } , { 1 , 2 } , { 1 , 1 } };
@@ -70,6 +71,7 @@ static AbstractBlock * build( void )
   (*rows)[ i ].set_rhs( i < 2 ? Inf< double >() : 1.4 );
   }
  ab->add_static_constraint( *rows , "rows" );
+ owned( ab->get_static_constraint_groups() , rows );
 
  ab->set_objective( new FRealObjective( ab , new LinearFunction( {
 			   std::make_pair( &(*x)[ 0 ] , 1.0 ) ,

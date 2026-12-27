@@ -43,6 +43,7 @@
 #include "HiGHSMILPSolver.h"
 
 #include "LinearFunction.h"
+#include "test_common.h"
 
 /*--------------------------------------------------------------------------*/
 
@@ -95,11 +96,12 @@ static void check( bool ok , const std::string & what )
 
 static AbstractBlock * make_problem( bool quad )
 {
- auto blk = new AbstractBlock;
+ auto blk = new OwnBlock;
  auto x = new std::vector< ColVariable >( 1 );
  if( ! quad )
   x->front().set_type( ColVariable::kPosUnitary , eNoMod );
  blk->add_static_variable( *x , "x" );
+ owned( blk->get_static_variable_groups() , x );
 
  auto cap = new std::vector< FRowConstraint >( 1 );
  cap->front().set_function( new LinearFunction(
@@ -108,6 +110,7 @@ static AbstractBlock * make_problem( bool quad )
  cap->front().set_lhs( - Inf< double >() );
  cap->front().set_rhs( 5 );
  blk->add_static_constraint( *cap , "cap" );
+ owned( blk->get_static_constraint_groups() , cap );
 
  Function * f;
  if( quad )

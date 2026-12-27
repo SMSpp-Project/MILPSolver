@@ -67,6 +67,7 @@
 #include "OneVarConstraint.h"
 
 #include "Solver.h"
+#include "test_common.h"
 
 /*--------------------------------------------------------------------------*/
 
@@ -92,7 +93,7 @@ struct Problem {
 static Problem make_problem( void )
 {
  Problem pb;
- pb.block = new AbstractBlock;
+ pb.block = new OwnBlock;
  auto b = pb.block;
 
  pb.g = new std::vector< ColVariable >( T );
@@ -100,9 +101,13 @@ static Problem make_problem( void )
  auto p = new std::vector< ColVariable >( T );
  auto v = new std::vector< ColVariable >( T );
  b->add_static_variable( * pb.g , "g" );
+ owned( b->get_static_variable_groups() , pb.g );
  b->add_static_variable( * y , "y" );
+ owned( b->get_static_variable_groups() , y );
  b->add_static_variable( * p , "p" );
+ owned( b->get_static_variable_groups() , p );
  b->add_static_variable( * v , "v" );
+ owned( b->get_static_variable_groups() , v );
 
  auto gb = new std::vector< BoxConstraint >( T );
  auto yb = new std::vector< BoxConstraint >( T );
@@ -124,9 +129,13 @@ static Problem make_problem( void )
   ( * cap )[ t ].relax( true , eNoMod );
   }
  b->add_static_constraint( * gb , "g_bounds" );
+ owned( b->get_static_constraint_groups() , gb );
  b->add_static_constraint( * yb , "y_bounds" );
+ owned( b->get_static_constraint_groups() , yb );
  b->add_static_constraint( * vb , "v_bounds" );
+ owned( b->get_static_constraint_groups() , vb );
  b->add_static_constraint( * cap , "v_cap" );
+ owned( b->get_static_constraint_groups() , cap );
 
  const double d[ T ] = { 40 , 40 , 160 , 160 };
  pb.balance = new std::vector< FRowConstraint >( T );
@@ -158,8 +167,11 @@ static Problem make_problem( void )
    }
   }
  b->add_static_constraint( * pb.balance , "balance" );
+ owned( b->get_static_constraint_groups() , pb.balance );
  b->add_static_constraint( * pb.storage , "storage" );
+ owned( b->get_static_constraint_groups() , pb.storage );
  b->add_static_constraint( * pb.open , "free" );
+ owned( b->get_static_constraint_groups() , pb.open );
 
  LinearFunction::v_coeff_pair obj;
  for( int t = 0 ; t < T ; ++t )

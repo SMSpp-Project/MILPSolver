@@ -36,6 +36,7 @@
 #include "LinearFunction.h"
 
 #include "MILPSolver.h"
+#include "test_common.h"
 
 /*--------------------------------------------------------------------------*/
 
@@ -45,15 +46,16 @@ using namespace SMSpp_di_unipi_it;
 
 int main( void )
 {
- auto father = new AbstractBlock;
+ auto father = new OwnBlock;
  auto & x = * new std::vector< ColVariable >( 1 );
  x[ 0 ].set_type( ColVariable::kNonNegative , eNoMod );
  father->add_static_variable( x , "x" );
+ owned( father->get_static_variable_groups() , & x );
 
  LinearFunction * lf[ 2 ];
  const double c[ 2 ] = { 2 , 3 };
  for( int k = 0 ; k < 2 ; ++k ) {
-  auto sub = new AbstractBlock( father );
+  auto sub = new OwnBlock( father );
   father->add_nested_Block( sub );
   lf[ k ] = new LinearFunction( { std::make_pair( & x[ 0 ] , c[ k ] ) } );
   auto obj = new FRealObjective( sub , lf[ k ] );

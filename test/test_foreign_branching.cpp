@@ -91,8 +91,8 @@ struct Problem {
 static Problem make_problem( bool undo , Where where )
 {
  Problem pb;
- pb.father = new AbstractBlock;
- pb.child = new AbstractBlock( pb.father );
+ pb.father = new OwnBlock;
+ pb.child = new OwnBlock( pb.father );
  pb.father->add_nested_Block( pb.child );
  pb.mine = ( where == kExcluded ) ? pb.father : pb.child;
  auto theirs = ( where == kRelaxed ) ? pb.mine :
@@ -101,6 +101,7 @@ static Problem make_problem( bool undo , Where where )
  auto & x = * new std::vector< ColVariable >( 1 );
  x[ 0 ].set_type( ColVariable::kNatural , eNoMod );
  pb.mine->add_static_variable( x , "x" );
+ owned( pb.mine->get_static_variable_groups() , & x );
  pb.x = & x[ 0 ];
 
  // the other OneVarConstraint, first among the active stuff of x, which
@@ -116,6 +117,7 @@ static Problem make_problem( bool undo , Where where )
   other[ 0 ].set_lhs( - Inf< double >() , eNoMod );
   other[ 0 ].set_rhs( 4 , eNoMod );
   theirs->add_static_constraint( other , "other" );
+  owned( theirs->get_static_constraint_groups() , & other );
   if( where == kRelaxed )
    other[ 0 ].relax( true , eNoMod );
 
@@ -124,12 +126,14 @@ static Problem make_problem( bool undo , Where where )
   box[ 0 ].set_lhs( 0 , eNoMod );
   box[ 0 ].set_rhs( 10 , eNoMod );
   pb.mine->add_static_constraint( box , "box" );
+  owned( pb.mine->get_static_constraint_groups() , & box );
   }
  else {
   auto & other = * new std::vector< LBConstraint >( 1 );
   other[ 0 ].set_variable( pb.x , eNoMod );
   other[ 0 ].set_lhs( 2 , eNoMod );
   theirs->add_static_constraint( other , "other" );
+  owned( theirs->get_static_constraint_groups() , & other );
   if( where == kRelaxed )
    other[ 0 ].relax( true , eNoMod );
   }
@@ -140,6 +144,7 @@ static Problem make_problem( bool undo , Where where )
  row[ 0 ].set_lhs( - Inf< double >() , eNoMod );
  row[ 0 ].set_rhs( undo ? 6.5 : 2.5 , eNoMod );
  pb.mine->add_static_constraint( row , "row" );
+ owned( pb.mine->get_static_constraint_groups() , & row );
 
  auto obj = new FRealObjective( pb.mine , new LinearFunction(
 			    { std::make_pair( pb.x , 1.0 ) } ) );

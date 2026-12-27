@@ -68,16 +68,18 @@ struct Problem {
 static Problem make_problem( void )
 {
  Problem pb;
- pb.father = new AbstractBlock;
- auto son = new AbstractBlock( pb.father );
+ pb.father = new OwnBlock;
+ auto son = new OwnBlock( pb.father );
 
  auto & x = * new std::vector< ColVariable >( 1 );
  son->add_static_variable( x , "x" );
+ owned( son->get_static_variable_groups() , & x );
  auto & xb = * new std::vector< BoxConstraint >( 1 );
  xb[ 0 ].set_variable( & x[ 0 ] , eNoMod );
  xb[ 0 ].set_lhs( -10 , eNoMod );
  xb[ 0 ].set_rhs( 10 , eNoMod );
  son->add_static_constraint( xb , "x_bound" );
+ owned( son->get_static_constraint_groups() , & xb );
  auto so = new FRealObjective( son , new DQuadFunction(
 		   DQuadFunction::v_coeff_triple{ { & x[ 0 ] , -4 , 1 } } ) );
  so->set_sense( Objective::eMin , eNoMod );
@@ -85,11 +87,13 @@ static Problem make_problem( void )
 
  auto & y = * new std::vector< ColVariable >( 1 );
  pb.father->add_static_variable( y , "y" );
+ owned( pb.father->get_static_variable_groups() , & y );
  auto & yb = * new std::vector< BoxConstraint >( 1 );
  yb[ 0 ].set_variable( & y[ 0 ] , eNoMod );
  yb[ 0 ].set_lhs( -10 , eNoMod );
  yb[ 0 ].set_rhs( 10 , eNoMod );
  pb.father->add_static_constraint( yb , "y_bound" );
+ owned( pb.father->get_static_constraint_groups() , & yb );
  pb.f = new DQuadFunction( DQuadFunction::v_coeff_triple{
 			   { & x[ 0 ] , -2 , 1 } , { & y[ 0 ] , -2 , 1 } } );
  auto fo = new FRealObjective( pb.father , pb.f );

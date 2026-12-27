@@ -706,6 +706,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- the tests delete the `Objective` and the containers they give to an
+  `AbstractBlock` (`OwnBlock` and `owned()` of `test/test_common.h`),
+  neither of which an `AbstractBlock` deletes, and the `Block` they left
+  undeleted; `test_rounding` writes its off-diagonal term in the lower
+  triangle, which a `QuadFunction` asks for and the Debug build checks
+
 - `MILPRelaxationSolver::compute()` holds the mutex of the `Solver` also
   after `MILPSolver::compute()`, while it records the pseudocosts and runs
   the feasibility pump [see `Solver::compute()`]

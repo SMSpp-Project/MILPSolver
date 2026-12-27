@@ -65,6 +65,7 @@
 #include "MILPSolver.h"
 
 #include "OneVarConstraint.h"
+#include "test_common.h"
 
 /*--------------------------------------------------------------------------*/
 /*-------------------------------- USING -----------------------------------*/
@@ -98,12 +99,14 @@ static constexpr double Eps = 1e-7;
 
 static bool run( const std::string & solver_name )
 {
- auto ab = new AbstractBlock();
+ auto ab = new OwnBlock();
 
  auto v = new std::vector< ColVariable >( 2 );
  auto b = new std::vector< BoxConstraint >( 2 );
  ab->add_static_variable( *v , "v" );
+ owned( ab->get_static_variable_groups() , v );
  ab->add_static_constraint( *b , "b" );
+ owned( ab->get_static_constraint_groups() , b );
 
  ColVariable * x = & (*v)[ 0 ];
  BoxConstraint * bx = & (*b)[ 0 ];

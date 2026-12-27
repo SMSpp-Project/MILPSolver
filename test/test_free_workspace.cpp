@@ -83,7 +83,7 @@ struct Problem {
 static Problem make_problem( void )
 {
  Problem pb;
- pb.block = new AbstractBlock;
+ pb.block = new OwnBlock;
  auto b = pb.block;
 
  // g_t , y_t in this order
@@ -91,6 +91,7 @@ static Problem make_problem( void )
  auto g = [ & ]( int t ) { return( & ( * pb.vars )[ t ] ); };
  auto y = [ & ]( int t ) { return( & ( * pb.vars )[ T + t ] ); };
  b->add_static_variable( * pb.vars , "x" );
+ owned( b->get_static_variable_groups() , pb.vars );
 
  // the bounds of g_t , y_t in this order
  pb.bounds = new std::vector< BoxConstraint >( 2 * T );
@@ -103,6 +104,7 @@ static Problem make_problem( void )
   ( * pb.bounds )[ T + t ].set_rhs( 1000 );
   }
  b->add_static_constraint( * pb.bounds , "bounds" );
+ owned( b->get_static_constraint_groups() , pb.bounds );
 
  // the balance rows
  const double d[ T ] = { 40 , 40 , 160 , 160 };
@@ -114,6 +116,7 @@ static Problem make_problem( void )
   bal.set_both( d[ t ] );
   }
  b->add_static_constraint( * pb.rows , "rows" );
+ owned( b->get_static_constraint_groups() , pb.rows );
 
  LinearFunction::v_coeff_pair obj;
  for( int t = 0 ; t < T ; ++t ) {

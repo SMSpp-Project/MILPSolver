@@ -108,19 +108,22 @@ static void make_row( Problem & pb , FRowConstraint & row , const Terms & a ,
 static Problem make_problem( void )
 {
  Problem pb;
- pb.block = new AbstractBlock;
+ pb.block = new OwnBlock;
  auto b = pb.block;
 
  pb.x = new std::vector< ColVariable >( N );
  b->add_static_variable( * pb.x , "x" );
+ owned( b->get_static_variable_groups() , pb.x );
 
  pb.rows = new std::vector< FRowConstraint >( 2 );
  make_row( pb , ( * pb.rows )[ 0 ] , { { 0 , 1 } , { 1 , 1 } } , 3 );
  make_row( pb , ( * pb.rows )[ 1 ] , { { 2 , 1 } } , 10 );
  b->add_static_constraint( * pb.rows , "rows" );
+ owned( b->get_static_constraint_groups() , pb.rows );
 
  pb.dyn = new std::list< FRowConstraint >;
  b->add_dynamic_constraint( * pb.dyn , "dyn" );
+ owned( b->get_dynamic_constraint_groups() , pb.dyn );
 
  DQuadFunction::v_coeff_triple terms;
  for( auto & x : * pb.x )

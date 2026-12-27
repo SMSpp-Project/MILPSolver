@@ -117,11 +117,12 @@ static constexpr double First = 1000; // the worst solution, x = 0
 
 static AbstractBlock * knapsack( bool max )
 {
- auto block = new AbstractBlock;
+ auto block = new OwnBlock;
  auto & x = * new std::vector< ColVariable >( N );
  for( auto & xi : x )
   xi.set_type( ColVariable::kBinary , eNoMod );
  block->add_static_variable( x , "x" );
+ owned( block->get_static_variable_groups() , & x );
 
  const double s = max ? 1 : -1;
  LinearFunction::v_coeff_pair wx , px;
@@ -136,6 +137,7 @@ static AbstractBlock * knapsack( bool max )
  cap.set_lhs( - Inf< double >() );
  cap.set_rhs( 157 );
  block->add_static_constraint( cap , "capacity" );
+ owned( block->get_static_constraint_groups() , & cap );
 
  auto obj = new FRealObjective( block ,
                                 new LinearFunction( std::move( px ) ,
@@ -160,11 +162,12 @@ static double lp_a( int i , int j ) {
 
 static AbstractBlock * lp( bool max , std::vector< FRowConstraint > * & rows )
 {
- auto block = new AbstractBlock;
+ auto block = new OwnBlock;
  auto & x = * new std::vector< ColVariable >( LN );
  for( auto & xj : x )
   xj.is_positive( true , eNoMod );
  block->add_static_variable( x , "x" );
+ owned( block->get_static_variable_groups() , & x );
 
  rows = new std::vector< FRowConstraint >( LM );
  for( int i = 0 ; i < LM ; ++i ) {
@@ -177,6 +180,7 @@ static AbstractBlock * lp( bool max , std::vector< FRowConstraint > * & rows )
   ( * rows )[ i ].set_rhs( Inf< double >() );
   }
  block->add_static_constraint( * rows , "rows" );
+ owned( block->get_static_constraint_groups() , rows );
 
  const double s = max ? -1 : 1;
  LinearFunction::v_coeff_pair cx;

@@ -81,18 +81,20 @@ struct Problem {
 static Problem make_problem( bool in_father )
 {
  Problem pb;
- pb.father = new AbstractBlock;
- pb.child = new AbstractBlock( pb.father );
+ pb.father = new OwnBlock;
+ pb.child = new OwnBlock( pb.father );
  pb.father->add_nested_Block( pb.child );
 
  auto & x = * new std::vector< ColVariable >( 1 );
  x[ 0 ].set_type( ColVariable::kNonNegative , eNoMod );
  pb.father->add_static_variable( x , "x" );
+ owned( pb.father->get_static_variable_groups() , & x );
  pb.x = & x[ 0 ];
 
  auto & y = * new std::vector< ColVariable >( 1 );
  y[ 0 ].set_type( ColVariable::kNonNegative , eNoMod );
  pb.child->add_static_variable( y , "y" );
+ owned( pb.child->get_static_variable_groups() , & y );
  pb.y = & y[ 0 ];
 
  auto & row = * new std::vector< FRowConstraint >( 1 );
@@ -104,6 +106,7 @@ static Problem make_problem( bool in_father )
   box[ 0 ].set_lhs( 0 , eNoMod );
   box[ 0 ].set_rhs( 10 , eNoMod );
   b->add_static_constraint( box , "box" );
+  owned( b->get_static_constraint_groups() , & box );
 
   row[ 0 ].set_function( new LinearFunction(
 			  { std::make_pair( pb.x , 1.0 ) ,
@@ -118,6 +121,7 @@ static Problem make_problem( bool in_father )
   }
  row[ 0 ].set_rhs( Inf< double >() , eNoMod );
  b->add_static_constraint( row , "row" );
+ owned( b->get_static_constraint_groups() , & row );
 
  auto obj = new FRealObjective( b , new LinearFunction(
 			  { std::make_pair( pb.x , in_father ? 1.0 : 3.0 ) ,

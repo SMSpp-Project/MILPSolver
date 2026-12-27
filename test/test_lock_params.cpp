@@ -56,6 +56,7 @@
 #include "LinearFunction.h"
 
 #include "Solver.h"
+#include "test_common.h"
 
 /*--------------------------------------------------------------------------*/
 
@@ -120,11 +121,12 @@ static AbstractBlock * make_problem( const std::vector< double > & c ,
 				     double b , ColVariable::var_type t ,
 				     std::vector< ColVariable > * & x )
 {
- auto blk = new AbstractBlock;
+ auto blk = new OwnBlock;
  x = new std::vector< ColVariable >( c.size() );
  for( auto & xi : *x )
   xi.set_type( t , eNoMod );
  blk->add_static_variable( *x , "x" );
+ owned( blk->get_static_variable_groups() , x );
 
  LinearFunction::v_coeff_pair row , obj;
  for( std::size_t i = 0 ; i < c.size() ; ++i ) {
@@ -136,6 +138,7 @@ static AbstractBlock * make_problem( const std::vector< double > & c ,
  cap->front().set_lhs( - Inf< double >() );
  cap->front().set_rhs( b );
  blk->add_static_constraint( *cap , "cap" );
+ owned( blk->get_static_constraint_groups() , cap );
 
  auto o = new FRealObjective( blk , new LinearFunction( std::move( obj ) ) );
  o->set_sense( Objective::eMin , eNoMod );

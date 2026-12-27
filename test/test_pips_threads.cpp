@@ -41,6 +41,7 @@
 #include "LinearFunction.h"
 
 #include "Solver.h"
+#include "test_common.h"
 
 /*--------------------------------------------------------------------------*/
 
@@ -57,11 +58,12 @@ int main( void )
   return( 77 );
   }
 
- auto block = new AbstractBlock;
- auto sub = new AbstractBlock( block );
+ auto block = new OwnBlock;
+ auto sub = new OwnBlock( block );
  auto x = new std::vector< ColVariable >( 1 );
  x->front().set_type( ColVariable::kNonNegative , eNoMod );
  sub->add_static_variable( * x , "x" );
+ owned( sub->get_static_variable_groups() , x );
  auto row = new std::vector< FRowConstraint >( 1 );
  row->front().set_function( new LinearFunction(
 		     LinearFunction::v_coeff_pair{ { & x->front() , 1.0 } } ) ,
@@ -69,6 +71,7 @@ int main( void )
  row->front().set_lhs( - Inf< double >() , eNoMod );
  row->front().set_rhs( 5 , eNoMod );
  sub->add_static_constraint( * row , "row" );
+ owned( sub->get_static_constraint_groups() , row );
  auto obj = new FRealObjective( sub , new LinearFunction(
 		    LinearFunction::v_coeff_pair{ { & x->front() , -1.0 } } ) );
  obj->set_sense( Objective::eMin , eNoMod );
