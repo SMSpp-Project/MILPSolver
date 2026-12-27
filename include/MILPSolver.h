@@ -1439,7 +1439,7 @@ class MILPSolver : public CDASolver
   * the back-end has made with the limit on the value of the solutions that
   * comes from the estimate of set_value_estimate() [see compute()]. */
 
- [[nodiscard]] long get_num_estimate_limits( void ) const {
+ [[nodiscard]] long get_num_estimate_limits( void ) const override {
   return( f_num_est_limits );
   }
 
@@ -1449,7 +1449,7 @@ class MILPSolver : public CDASolver
   * whose solve with the limit has found no solution, and that have then
   * solved the problem again without it [see compute()]. */
 
- [[nodiscard]] long get_num_estimate_retries( void ) const {
+ [[nodiscard]] long get_num_estimate_retries( void ) const override {
   return( f_num_est_retries );
   }
 

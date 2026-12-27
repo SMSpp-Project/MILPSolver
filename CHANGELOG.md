@@ -459,6 +459,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `get_num_estimate_limits()` and `get_num_estimate_retries()` override
+  the virtual methods of the same name of `Solver` (SMS++), so that a
+  caller reads them out of any `Solver`
+
 - the double parameters of each back-end of `MILPSolver` come after those
   of `MILPRelaxationSolver` (`dblLastAlgParMRS`), which has
   `dblPumpAlpha` and `dblPumpAlphaDecay`, as the int ones already did
