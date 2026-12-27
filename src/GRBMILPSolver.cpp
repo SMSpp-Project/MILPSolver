@@ -1963,7 +1963,7 @@ double GRBMILPSolver::logical_sign( char sense , int i , int k )
  std::vector< int > ind( r );
  std::vector< double > val( r );
  GRBsvec x = { 0 , ind.data() , val.data() };
- if( GRBBSolve( model , & b , & x ) )
+ if( GRBFSolve( model , & b , & x ) )
   return( 0 );
 
  double p = 0;
@@ -2056,7 +2056,7 @@ int GRBMILPSolver::certify_bounds( void )
   std::vector< int > xind( r );
   std::vector< double > xval( r );
   GRBsvec x = { 0 , xind.data() , xval.data() };
-  if( GRBBSolve( m , & b , & x ) )
+  if( GRBFSolve( m , & b , & x ) )
    return( false );
   for( int t = 0 ; t < x.len ; ++t ) {
    if( ( x.ind[ t ] < 0 ) || ( x.ind[ t ] >= r ) )

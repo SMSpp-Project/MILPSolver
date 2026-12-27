@@ -64,7 +64,6 @@
  X( int , GRBaddvars , ( GRBmodel * , int , int , int * , int * , \
 			double * , double * , double * , double * , char * , \
 			char ** ) ) \
- X( int , GRBBSolve , ( GRBmodel * , GRBsvec * , GRBsvec * ) ) \
  X( int , GRBcbcut , ( void * , int , const int * , const double * , char , \
 		      double ) ) \
  X( int , GRBcbget , ( void * , int , int , void * ) ) \
@@ -79,6 +78,7 @@
  X( int , GRBdelvars , ( GRBmodel * , int , int * ) ) \
  X( void , GRBfreeenv , ( GRBenv * ) ) \
  X( int , GRBfreemodel , ( GRBmodel * ) ) \
+ X( int , GRBFSolve , ( GRBmodel * , GRBsvec * , GRBsvec * ) ) \
  X( int , GRBgetBasisHead , ( GRBmodel * , int * ) ) \
  X( int , GRBgetcharattrarray , ( GRBmodel * , const char * , int , int , \
 				 char * ) ) \
@@ -330,7 +330,7 @@
 typedef struct _GRBenv GRBenv;
 typedef struct _GRBmodel GRBmodel;
 
-/* the sparse vector of GRBBSolve(), as the header of Gurobi has it */
+/* the sparse vector of GRBFSolve(), as the header of Gurobi has it */
 typedef struct SVector {
  int len;
  int * ind;

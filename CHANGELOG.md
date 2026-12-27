@@ -462,14 +462,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   both answers against a solve from scratch
 
 - `intCertifyBasis` in `GRBMILPSolver` and `CPXMILPSolver`, with one
-  `GRBBSolve()` or `CPXftran()` on the factorization of the back-end and
+  `GRBFSolve()` or `CPXftran()` on the factorization of the back-end and
   the answer kept as the solution is after `intFreeWorkspace`, with which
   they answer nothing; the logic is shared by the three back-ends in
   `MILPSolver::move_basis()`, which works on the rows by their activity,
   and `test_certify_basis` requires the three to answer some steps;
   `GRBMILPSolver` takes the new bounds from `MILPSolver::problem_bounds()`,
   which reads them in the `Block`, and digests them in its model only
-  after `GRBBSolve()`, since `GRBupdatemodel()` discards the
+  after `GRBFSolve()`, since `GRBupdatemodel()` discards the
   factorization, and keeps the basis only where the bounds of its model
   are those of the `Block`; the basis is kept in the space of the columns
   and the rows of the `Block`, a ranged row, which GUROBI writes as an

@@ -654,12 +654,12 @@ void add_mip_starts(
  /// answers compute() from the optimal basis of the last solve, if it can
  /** The last solve of an LP that has ended optimal has left its solution,
   * its basis and the bounds it was solved with [see keep_basis()], which
-  * MILPSolver::move_basis() moves to the bounds now, with one GRBBSolve()
+  * MILPSolver::move_basis() moves to the bounds now, with one GRBFSolve()
   * on the factorization GUROBI has and the tolerances FeasibilityTol and
   * OptimalityTol [see intCertifyBasis]. Since GRBupdatemodel() discards
   * the factorization, the new bounds are those of
   * MILPSolver::problem_bounds(), and the model digests them only after
-  * GRBBSolve(); keep_basis() keeps a basis only if the bounds of the model
+  * GRBFSolve(); keep_basis() keeps a basis only if the bounds of the model
   * are those, and in the space of the columns and the rows of the Block,
   * the auxiliary column of a ranged row standing for the row. A
   * Modification that adds an auxiliary column (a row that becomes ranged
@@ -1308,7 +1308,7 @@ void add_mip_starts(
 
 /*--------------------------------------------------------------------------*/
  /// the sign of the column of the slack of rows of the given sense
- /** The column that GRBBSolve() has for the slack of a row of sense
+ /** The column that GRBFSolve() has for the slack of a row of sense
   * \p sense is \f$ \tau e_i \f$: \f$ \tau \f$ is found once per sense,
   * as the entry of \f$ B^{-1} e_i \f$ on the position \p k of the slack of
   * the basic row \p i, and kept [see f_logical_sign]. Returns 0 if it is
