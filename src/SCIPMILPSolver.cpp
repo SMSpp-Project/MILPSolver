@@ -138,7 +138,10 @@ class SMSpp_di_unipi_it::SCIPMILPSolver_CutOff : public scip::ObjEventhdlr
    f_solver->keep_cb_exception();
    return( SCIP_OKAY );
    }
-  if( stop )
+  // with reoptimization a run interrupted in the presolve cannot be
+  // resumed nor freed by SCIP, hence it is interrupted at the next node
+  if( stop && ( ( ! f_solver->f_reopt_on ) ||
+                ( SCIPgetStage( scip ) >= SCIP_STAGE_SOLVING ) ) )
    SCIP_CALL( SCIPinterruptSolve( scip ) );
   return( SCIP_OKAY );
   }
@@ -185,6 +188,8 @@ SCIPMILPSolver::~SCIPMILPSolver()
  for( auto el : v_ConfigDB )
   delete el;
 
+ drop_reopt_rows();
+ leave_presolve();
  SCIPfree( & scip );
 
  // Free auxiliary structures
@@ -201,6 +206,8 @@ void SCIPMILPSolver::clear_problem( unsigned int what )
 {
  MILPSolver::clear_problem( what );
 
+ drop_reopt_rows();
+ leave_presolve();
  SCIP_CALL_ABORT( SCIPfreeProb( scip ) );
  f_kept = KeptSolution();
  }
@@ -224,8 +231,23 @@ void SCIPMILPSolver::load_problem( void )
  // the constraint of the separation goes with the problem
  f_callback_set = false;
 
+ drop_reopt_rows();
+ leave_presolve();
  SCIP_CALL_ABORT( SCIPfreeProb( scip ) );
  SCIP_CALL_ABORT( SCIPcreateProbBasic( scip , prob_name.c_str() ) );
+
+ // reoptimization is enabled, or disabled, before the problem is built,
+ // only on the problems that it is meant for [see intReoptimize]
+ f_reopt_on = reopt_wanted(
+  std::any_of( q_objective.begin() , q_objective.end() ,
+               []( double d ) { return( d != 0 ); } ) ||
+  std::any_of( ndq_objective.begin() , ndq_objective.end() ,
+               []( double d ) { return( d != 0 ); } ) );
+ SCIP_CALL_ABORT( SCIPenableReoptimization( scip , f_reopt_on ) );
+ f_reopt_obj.clear();
+ f_reopt_obj_dirty = false;
+ f_reopt_bounds.clear();
+ f_reopt_sides.clear();
 
  // Set objective sense
  if( objsense == 1 )
@@ -503,8 +525,16 @@ bool SCIPMILPSolver::set_objective_limit( double limit )
  // the objective limit of SCIP, which lacks the constant of the objective;
  // SCIP only lets it be tightened once the problem is transformed, hence
  // the transformed problem is freed, and the limit of before is given back
- // first if it is still to be [see f_objlimit_reset]
- if( SCIPisTransformed( scip ) )
+ // first if it is still to be [see f_objlimit_reset]; with the search kept
+ // it may be moved either way in SCIP_STAGE_PRESOLVED, once the Objective
+ // of the next solve is there
+ restart_if_pending();
+ if( keeps_search() ) {
+  if( release_search() )
+   flush_reopt_objective();
+  restart_if_pending();
+  }
+ if( ( ! keeps_search() ) && SCIPisTransformed( scip ) )
   SCIP_CALL_ABORT( SCIPfreeTransform( scip ) );
  if( f_objlimit_reset ) {
   SCIP_CALL_ABORT( SCIPsetObjlimit( scip , f_saved_objlimit ) );
@@ -533,20 +563,351 @@ void SCIPMILPSolver::reset_objective_limit( void )
 
 /*--------------------------------------------------------------------------*/
 
+bool SCIPMILPSolver::keeps_search( void ) const
+{
+ return( f_reopt_on && ( SCIPgetStage( scip ) != SCIP_STAGE_INIT ) &&
+         ( SCIPgetNReoptRuns( scip ) > 0 ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+bool SCIPMILPSolver::reopt_wanted( bool qobj ) const
+{
+ return( reoptimize && ( int_vars > 0 ) && ( relax_int_vars == 0 ) &&
+         ( numquadrows == 0 ) && ( ! qobj ) && ( ! has_cones() ) &&
+         ( ! ( CutSepPar & 4 ) ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void SCIPMILPSolver::sync_reopt( void )
+{
+ if( SCIPgetStage( scip ) == SCIP_STAGE_INIT )  // the load decides
+  return;
+
+ const bool want = reopt_wanted( obj_aux_con != nullptr );
+ if( want == f_reopt_on )
+  return;
+
+ // a run of SCIP is kept by a new problem only [see the class]
+ if( keeps_search() ) {
+  f_reset = true;
+  return;
+  }
+
+ if( SCIPisTransformed( scip ) )
+  SCIP_CALL_ABORT( SCIPfreeTransform( scip ) );
+ SCIP_CALL_ABORT( SCIPenableReoptimization( scip , want ) );
+ f_reopt_on = want;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void SCIPMILPSolver::leave_presolve( void )
+{
+ // SCIPfreeTransform() of a run stopped in the presolve with
+ // reoptimization leaves the plugins of SCIP initialized, and the next
+ // problem cannot be solved: SCIPfreeSolve() first gets it to
+ // SCIP_STAGE_TRANSFORMED, which SCIPfreeTransform() leaves properly
+ if( f_reopt_on && ( SCIPgetStage( scip ) == SCIP_STAGE_PRESOLVING ) )
+  SCIP_CALL_ABORT( SCIPfreeSolve( scip , FALSE ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+bool SCIPMILPSolver::release_search( void )
+{
+ // a run stopped in the presolve cannot be resumed [see leave_presolve()]
+ const auto stage = SCIPgetStage( scip );
+ if( stage == SCIP_STAGE_PRESOLVING ) {
+  f_reset = true;
+  return( false );
+  }
+ if( ( stage == SCIP_STAGE_SOLVING ) || ( stage == SCIP_STAGE_SOLVED ) )
+  SCIP_CALL_ABORT( SCIPfreeReoptSolve( scip ) );
+
+ if( SCIPgetStage( scip ) == SCIP_STAGE_PRESOLVED )
+  return( true );
+
+ f_reset = true;
+ return( false );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void SCIPMILPSolver::restrict_column( int j , double l , double u )
+{
+ if( f_reset )  // the problem is loaded again anyway
+  return;
+
+ // the bounds that SCIP has, those of the original problem unless a row
+ // has restricted them since; a binary column is within [ 0 , 1 ]
+ std::array< double , 2 > cur;
+ if( auto it = f_reopt_bounds.find( j ) ; it != f_reopt_bounds.end() )
+  cur = it->second;
+ else
+  cur = { SCIPvarGetLbOriginal( vars[ j ] ) ,
+          SCIPvarGetUbOriginal( vars[ j ] ) };
+ if( SCIPvarGetType( vars[ j ] ) == SCIP_VARTYPE_BINARY ) {
+  l = std::max( l , 0.0 );
+  u = std::min( u , 1.0 );
+  }
+
+ if( ( l < cur[ 0 ] ) || ( u > cur[ 1 ] ) ) {
+  f_reset = true;
+  return;
+  }
+ if( ( l == cur[ 0 ] ) && ( u == cur[ 1 ] ) )
+  return;
+ if( ! release_search() )
+  return;
+
+ // the global bounds of the columns are those of the first run in all the
+ // following ones [see the class], hence a row
+ char name[ 32 ];
+ std::snprintf( name , sizeof( name ) , "reopt_x%d" , j );
+ add_reopt_row( name , { vars[ j ] } , { 1.0 } , l , u , -1 );
+ f_reopt_bounds[ j ] = { l , u };
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void SCIPMILPSolver::restrict_row( int i , double l , double u )
+{
+ if( f_reset )  // the problem is loaded again anyway
+  return;
+
+ SCIP_CONS * row = cons[ i ];
+ if( std::strcmp( SCIPconshdlrGetName( SCIPconsGetHdlr( row ) ) ,
+                  "linear" ) ) {
+  f_reset = true;
+  return;
+  }
+
+ std::array< double , 2 > cur;
+ if( auto it = f_reopt_sides.find( i ) ; it != f_reopt_sides.end() )
+  cur = it->second;
+ else
+  cur = { SCIPgetLhsLinear( scip , row ) , SCIPgetRhsLinear( scip , row ) };
+
+ if( ( l < cur[ 0 ] ) || ( u > cur[ 1 ] ) ) {
+  f_reset = true;
+  return;
+  }
+ if( ( l == cur[ 0 ] ) && ( u == cur[ 1 ] ) )
+  return;
+ if( ! release_search() )
+  return;
+
+ // the row is there with its old sides, which the copy makes tighter
+ char name[ 32 ];
+ std::snprintf( name , sizeof( name ) , "reopt_r%d" , i );
+ const int n = SCIPgetNVarsLinear( scip , row );
+ std::vector< SCIP_VAR * > var( SCIPgetVarsLinear( scip , row ) ,
+                                SCIPgetVarsLinear( scip , row ) + n );
+ std::vector< double > val( SCIPgetValsLinear( scip , row ) ,
+                            SCIPgetValsLinear( scip , row ) + n );
+ add_reopt_row( name , std::move( var ) , std::move( val ) , l , u , -1 );
+ f_reopt_sides[ i ] = { l , u };
+ }
+
+/*--------------------------------------------------------------------------*/
+
+SCIP_CONS * SCIPMILPSolver::add_reopt_row( const char * name ,
+                                           std::vector< SCIP_VAR * > && var ,
+                                           std::vector< double > && val ,
+                                           double lhs , double rhs , int idx )
+{
+ SCIP_CONS * con = nullptr;
+ SCIP_CALL_ABORT( SCIPcreateConsBasicLinear( scip , & con , name ,
+                                             int( var.size() ) , var.data() ,
+                                             val.data() , lhs , rhs ) );
+ SCIP_CALL_ABORT( SCIPaddCons( scip , con ) );
+ f_reopt_rows.push_back( { con , std::move( var ) , std::move( val ) , lhs ,
+                           rhs , idx } );  // the reference of the creation
+ return( con );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void SCIPMILPSolver::renew_reopt_rows( void )
+{
+ if( SCIPgetStage( scip ) != SCIP_STAGE_PRESOLVED )
+  return;
+
+ for( auto & r : f_reopt_rows )
+  if( SCIPconsIsDeleted( r.con ) || ( ! SCIPconsIsActive( r.con ) ) ) {
+   SCIP_CONS * con = nullptr;
+   SCIP_CALL_ABORT( SCIPcreateConsBasicLinear( scip , & con ,
+                                               SCIPconsGetName( r.con ) ,
+                                               int( r.var.size() ) ,
+                                               r.var.data() , r.val.data() ,
+                                               r.lhs , r.rhs ) );
+   SCIP_CALL_ABORT( SCIPaddCons( scip , con ) );
+   SCIP_CALL_ABORT( SCIPreleaseCons( scip , & r.con ) );
+   r.con = con;
+   if( r.idx >= 0 )
+    cons[ r.idx ] = con;
+   }
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void SCIPMILPSolver::drop_reopt_rows( void )
+{
+ for( auto & r : f_reopt_rows )
+  SCIP_CALL_ABORT( SCIPreleaseCons( scip , & r.con ) );
+ f_reopt_rows.clear();
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void SCIPMILPSolver::fill_reopt_objective( void )
+{
+ if( f_reopt_obj.size() == vars.size() )
+  return;
+ f_reopt_obj.resize( vars.size() );
+ for( std::size_t j = 0 ; j < vars.size() ; ++j )
+  f_reopt_obj[ j ] = SCIPvarGetObj( vars[ j ] );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void SCIPMILPSolver::flush_reopt_objective( void )
+{
+ if( ( ! f_reopt_obj_dirty ) || f_reset )
+  return;
+ if( ! release_search() )
+  return;
+
+ SCIP_CALL_ABORT( SCIPchgReoptObjective( scip ,
+                                         ( objsense == -1 ) ?
+                                         SCIP_OBJSENSE_MAXIMIZE :
+                                         SCIP_OBJSENSE_MINIMIZE ,
+                                         vars.data() , f_reopt_obj.data() ,
+                                         int( vars.size() ) ) );
+ f_reopt_obj_dirty = false;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void SCIPMILPSolver::restart_if_pending( void )
+{
+ if( ! f_reset )
+  return;
+ f_reset = false;
+
+ // the costs written in the solver only are not those of the Block, which
+ // the load reads [see MILPSolver::write_obj_coefs()]
+ std::vector< double > obj;
+ if( f_obj_written ) {
+  fill_reopt_objective();
+  obj = f_reopt_obj;
+  }
+
+ load_problem();
+
+ if( f_obj_written ) {
+  mod_clear();  // what they say is in the problem loaded
+  set_linear_objective( obj );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void SCIPMILPSolver::add_pending_starts( void )
+{
+ if( f_start_idx.empty() )
+  return;
+
+ auto idxs = std::move( f_start_idx );
+ auto vals = std::move( f_start_val );
+ f_start_idx.clear();
+ f_start_val.clear();
+
+ // a start that gives every column is a solution, which SCIP checks before
+ // the search; a partial one is completed by a heuristic of SCIP, and is
+ // only taken by the original problem, as a full one is without
+ // reoptimization, while with it a full one is only taken by the
+ // transformed problem: the partial ones go first
+ std::vector< char > full( idxs.size() );
+ for( std::size_t i = 0 ; i < idxs.size() ; ++i ) {
+  std::vector< int > given( idxs[ i ] );
+  std::sort( given.begin() , given.end() );
+  given.erase( std::unique( given.begin() , given.end() ) , given.end() );
+  full[ i ] = ( int( given.size() ) == numcols );
+  }
+
+ const auto add = [ & ]( std::size_t i ) {
+  SCIP_SOL * newsol;
+  if( full[ i ] )
+   SCIP_CALL_ABORT( SCIPcreateOrigSol( scip , & newsol , nullptr ) );
+  else
+   SCIP_CALL_ABORT( SCIPcreatePartialSol( scip , & newsol , nullptr ) );
+  for( std::size_t j = 0 ; j < idxs[ i ].size() ; ++j )
+   SCIP_CALL_ABORT( SCIPsetSolVal( scip , newsol , vars[ idxs[ i ][ j ] ] ,
+                                   vals[ i ][ j ] ) );
+  SCIP_Bool stored;
+  SCIP_CALL_ABORT( SCIPaddSolFree( scip , & newsol , & stored ) );
+  };
+
+ for( std::size_t i = 0 ; i < idxs.size() ; ++i )
+  if( ! full[ i ] ) {
+   if( keeps_search() )  // not taken: add_mip_starts() has asked a load
+    continue;
+   if( SCIPisTransformed( scip ) )
+    SCIP_CALL_ABORT( SCIPfreeTransform( scip ) );
+   add( i );
+   }
+
+ for( std::size_t i = 0 ; i < idxs.size() ; ++i )
+  if( full[ i ] ) {
+   if( f_reopt_on ) {
+    if( keeps_search() ) {
+     if( ! release_search() )
+      return;
+     }
+    else
+     if( ! SCIPisTransformed( scip ) )
+      SCIP_CALL_ABORT( SCIPtransformProb( scip ) );
+    }
+   else
+    if( SCIPisTransformed( scip ) )
+     SCIP_CALL_ABORT( SCIPfreeTransform( scip ) );
+   add( i );
+   }
+ }
+
+/*--------------------------------------------------------------------------*/
+
 int SCIPMILPSolver::guts_of_compute( void )
 {
  // Note: locking, process_modifications() and the LP cut separation loop
  // (when intRelaxIntVars == 2) are all handled by MILPSolver::compute().
  // This method is only responsible for the actual SCIP call.
 
+ // a load asked outside process_modifications(), and the reoptimization
+ // that the problem as it is now wants, as long as no run is kept
+ restart_if_pending();
+ if( ! keeps_search() )
+  sync_reopt();
+
  // the objective limit that set_objective_limit() gave to the previous
- // solve is given back, which needs the transformed problem gone
+ // solve is given back, which needs the transformed problem gone, or, with
+ // the search kept, SCIP_STAGE_PRESOLVED
  if( f_objlimit_reset ) {
-  if( SCIPisTransformed( scip ) )
-   SCIP_CALL_ABORT( SCIPfreeTransform( scip ) );
-  SCIP_CALL_ABORT( SCIPsetObjlimit( scip , f_saved_objlimit ) );
+  if( keeps_search() ) {
+   if( release_search() )
+    SCIP_CALL_ABORT( SCIPsetObjlimit( scip , f_saved_objlimit ) );
+   }
+  else {
+   if( SCIPisTransformed( scip ) )
+    SCIP_CALL_ABORT( SCIPfreeTransform( scip ) );
+   SCIP_CALL_ABORT( SCIPsetObjlimit( scip , f_saved_objlimit ) );
+   }
   f_objlimit_reset = false;
   }
+ restart_if_pending();
 
  // if required, write the problem to file- - - - - - - - - - - - - - - - - -
  if( ! output_file.empty() ) {
@@ -560,6 +921,10 @@ int SCIPMILPSolver::guts_of_compute( void )
                                            NULL , FALSE ) );
   }
   else
+   if( keeps_search() )  // the original problem lacks the restrictions
+    SCIP_CALL_ABORT( SCIPwriteTransProblem( scip , output_file.c_str() ,
+                                            NULL , FALSE ) );
+   else
     SCIP_CALL_ABORT( SCIPwriteOrigProblem( scip , output_file.c_str() , NULL ,
 					 FALSE ) );
  }
@@ -580,7 +945,12 @@ int SCIPMILPSolver::guts_of_compute( void )
 
  if( mip && ( CutSepPar & 7 ) && ( ! f_callback_set ) ) {
   // the constraint handler of the separation has to be set; a constraint
-  // is added to the original problem, which needs the transformed one gone
+  // is added to the original problem, which needs the transformed one gone,
+  // and a new problem if a run is kept [see the class]
+  if( keeps_search() ) {
+   f_reset = true;
+   restart_if_pending();
+   }
   if( SCIPisTransformed( scip ) )
    SCIP_CALL_ABORT( SCIPfreeTransform( scip ) );
 
@@ -629,6 +999,15 @@ int SCIPMILPSolver::guts_of_compute( void )
   f_check_convex = false;
   }
 
+ // the Objective of a kept search, the rows that SCIP has deleted in the
+ // last run, and the MIP starts
+ if( keeps_search() ) {
+  flush_reopt_objective();
+  restart_if_pending();
+  renew_reopt_rows();
+  }
+ add_pending_starts();
+
  // what free_workspace() kept is the solution of the previous solve
  f_kept.valid = false;
 
@@ -647,9 +1026,23 @@ int SCIPMILPSolver::guts_of_compute( void )
  if( lower )
   SCIP_CALL_ABORT( SCIPsetRealParam( scip , "limits/time" , own ) );
 
+ // a run that has failed, or that has not reached the tree (solved or
+ // stopped in the presolve), cannot be resumed by reoptimization, whose
+ // data SCIP has only in part: the next compute() has a new problem
+ if( f_reopt_on && ( ( st != SCIP_OKAY ) ||
+		     ( ( SCIPgetStage( scip ) != SCIP_STAGE_SOLVING ) &&
+		       ( SCIPgetStage( scip ) != SCIP_STAGE_SOLVED ) ) ||
+		     ( SCIPgetNNodes( scip ) == 0 ) ) )
+  f_reset = true;
+
  // an exception of a callback, kept there, is thrown again here; the
- // interrupted solve is not to be resumed by the next one
+ // interrupted solve is not to be resumed by the next one, which with a
+ // kept search needs a new problem [see the class]
  if( f_cb_failed.exchange( false ) ) {
+  if( keeps_search() )
+   f_reset = true;
+  drop_reopt_rows();
+  leave_presolve();
   SCIPfreeTransform( scip );
   std::rethrow_exception( std::exchange( f_cb_exception , nullptr ) );
   }
@@ -979,6 +1372,10 @@ bool SCIPMILPSolver::has_dual_solution( void )
  if( verb > 4 )
   print = TRUE;
 
+ // a MIP solved as such has no dual solution, whatever intComputeDuals is
+ if( ( int_vars > 0 ) && ( relax_int_vars == 0 ) )
+  return( false );
+
  if( ComputeDuals == 0 )
   throw( std::runtime_error(
              "SCIPMILPSolver::has_dual_solution: "
@@ -1131,11 +1528,30 @@ void SCIPMILPSolver::var_modification( const VariableMod * mod )
  // call the method of MILPSolver to update dictionaries (and nothing else)
  MILPSolver::var_modification( mod );
 
+ auto var = static_cast< ColVariable * >( mod->variable() );
+ int idx = index_of_variable( var );
+
+ // with the search kept, a fixing and a tighter bound are rows, anything
+ // else a new problem [see the class]
+ if( keeps_search() ) {
+  if( ColVariable::is_integer( mod->old_state() ) !=
+      ColVariable::is_integer( mod->new_state() ) )
+   f_reset = true;
+  else
+   if( idx < Inf< int >() ) {
+    if( var->is_fixed() )
+     restrict_column( idx , var->get_value() , var->get_value() );
+    else {
+     const auto bd = SCIPMILPSolver::get_problem_bounds( *var );
+     restrict_column( idx , bd[ 0 ] , bd[ 1 ] );
+     }
+    }
+  return;
+  }
+
  if( SCIPisTransformed( scip ) )
   SCIP_CALL_ABORT( SCIPfreeTransform( scip ) );
 
- auto var = static_cast< ColVariable * >( mod->variable() );
- int idx = index_of_variable( var );
  if( idx == Inf< int >() )  // the variable is no longer there (?)
   return;
 
@@ -1189,12 +1605,29 @@ void SCIPMILPSolver::objective_modification( const ObjectiveMod * mod )
  // call the method of MILPSolver to update sense direction
  MILPSolver::objective_modification( mod );
 
- if( SCIPisTransformed( scip ) )
-  SCIP_CALL_ABORT( SCIPfreeTransform( scip ) );
-
  /* ObjectiveMod class does not include any modification types except
   * for eSetMin and eSetMax.
   * To change OF coefficients, a FunctionMod must be used. */
+
+ if( ( mod->type() != ObjectiveMod::eSetMin ) &&
+     ( mod->type() != ObjectiveMod::eSetMax ) )
+  throw( std::invalid_argument(
+              "SCIPMILPSolver: invalid type of ObjectiveMod" ) );
+
+ // with the search kept, the sense goes with the Objective of the next
+ // solve [see flush_reopt_objective()]
+ if( keeps_search() ) {
+  if( obj_aux_con )
+   f_reset = true;
+  else {
+   fill_reopt_objective();
+   f_reopt_obj_dirty = true;
+   }
+  return;
+  }
+
+ if( SCIPisTransformed( scip ) )
+  SCIP_CALL_ABORT( SCIPfreeTransform( scip ) );
 
  switch( mod->type() ) {
   case( ObjectiveMod::eSetMin ):
@@ -1236,9 +1669,6 @@ void SCIPMILPSolver::const_modification( const ConstraintMod * mod )
  // no point in calling the method of MILPSolver, as it does nothing
  // MILPSolver::const_modification( mod );
 
- if( SCIPisTransformed( scip ) )
-  SCIP_CALL_ABORT( SCIPfreeTransform( scip ) );
-
  auto con = memo_cast< const FRowConstraint * >(mod->constraint());
  if( ! con )  // this should not happen
   return;     // but in case, nothing to do
@@ -1247,6 +1677,24 @@ void SCIPMILPSolver::const_modification( const ConstraintMod * mod )
  RowConstraint::RHSValue con_rhs = NAN;
 
  auto idx = index_of_constraint( con );
+
+ // with the search kept, tighter sides are a copy of the row, a relaxed
+ // row a new problem [see the class]
+ if( keeps_search() ) {
+  if( mod->type() == ConstraintMod::eRelaxConst )
+   f_reset = true;
+  else
+   if( idx < Inf< int >() )
+    restrict_row( idx , con->get_lhs() == -Inf< double >() ?
+                        -SCIPinfinity( scip ) : con->get_lhs() ,
+                  con->get_rhs() == Inf< double >() ?
+                  SCIPinfinity( scip ) : con->get_rhs() );
+  return;
+  }
+
+ if( SCIPisTransformed( scip ) )
+  SCIP_CALL_ABORT( SCIPfreeTransform( scip ) );
+
  if( idx == Inf< int >() )  // the Constraint is no longer there (?)
   return;                   // nothing to do
  
@@ -1298,9 +1746,6 @@ void SCIPMILPSolver::bound_modification( const OneVarConstraintMod * mod )
   * so each time we modify one of them we have to check if LHS and RHS
   * of the Variable change. */
 
- if( SCIPisTransformed( scip ) )
-  SCIP_CALL_ABORT( SCIPfreeTransform( scip ) );
-
  auto con = static_cast< OneVarConstraint * >( mod->constraint() );
  auto var = static_cast< ColVariable * >( con->get_active_var( 0 ) );
  if( ! var )  // this should never happen
@@ -1315,6 +1760,16 @@ void SCIPMILPSolver::bound_modification( const OneVarConstraintMod * mod )
  auto idx = index_of_variable( var );
  if( idx == Inf< int >() )  // the ColVariable has been removed
   return;                   // is strange, but there is nothing to do
+
+ // with the search kept, tighter bounds are a row [see the class]
+ if( keeps_search() ) {
+  const auto bd = SCIPMILPSolver::get_problem_bounds( *var );
+  restrict_column( idx , bd[ 0 ] , bd[ 1 ] );
+  return;
+  }
+
+ if( SCIPisTransformed( scip ) )
+  SCIP_CALL_ABORT( SCIPfreeTransform( scip ) );
 
  auto scip_var = vars[ idx ];
 
@@ -1392,10 +1847,14 @@ bool SCIPMILPSolver::write_col_bounds( const ColVariable & var )
   return( false );
  if( var.is_fixed() )  // the fixed value wins [see var_modification()]
   return( true );
+ auto bd = SCIPMILPSolver::get_problem_bounds( var );
+ if( keeps_search() ) {  // a row, or a new problem [see the class]
+  restrict_column( idx , bd[ 0 ] , bd[ 1 ] );
+  return( true );
+  }
  if( SCIPisTransformed( scip ) )
   SCIP_CALL_ABORT( SCIPfreeTransform( scip ) );
  auto scip_var = vars[ idx ];
- auto bd = SCIPMILPSolver::get_problem_bounds( var );
  // a column that SCIP has made binary is integer again if the bounds are
  // not { 0 , 1 } [see bound_modification()]
  if( ( SCIPvarGetType( scip_var ) == SCIP_VARTYPE_BINARY ) &&
@@ -1418,6 +1877,35 @@ void SCIPMILPSolver::objective_function_modification( const FunctionMod * mod )
 
  auto f = mod->function();
  const double w = objective_weight( f );
+
+ // with the search kept, the linear costs go with the Objective of the next
+ // solve [see flush_reopt_objective()] and the constant stays here, anything
+ // else is a new problem [see the class]
+ if( keeps_search() ) {
+  auto modl = memo_cast< const C05FunctionModLin * >( mod );
+  auto modc = memo_cast< const C05FunctionMod * >( mod );
+  if( modl && ( memo_cast< const LinearFunction * >( f ) ||
+                memo_cast< const DQuadFunction * >( f ) ) &&
+      ( memo_cast< const C05FunctionModLinRngd * >( modl ) ||
+        memo_cast< const C05FunctionModLinSbst * >( modl ) ) ) {
+   fill_reopt_objective();
+   for( Block::Index i = 0 ; i < modl->vars().size() ; ++i ) {
+    auto var = static_cast< const ColVariable * >( modl->vars()[ i ] );
+    if( auto vidx = index_of_variable( var ) ; vidx < Inf< int >() )
+     f_reopt_obj[ vidx ] += w * modl->delta()[ i ];
+    }
+   f_reopt_obj_dirty = true;
+   }
+  else
+   if( modc && ( ! modl ) &&
+       ( modc->type() == C05FunctionMod::NothingChanged ) &&
+       std::isfinite( modc->shift() ) &&
+       ( std::abs( modc->shift() ) < FunctionMod::INFshift ) )
+    constant_value += w * modc->shift();
+   else
+    f_reset = true;
+  return;
+  }
 
  if( SCIPisTransformed( scip ) )
   SCIP_CALL_ABORT( SCIPfreeTransform( scip ) );
@@ -1614,6 +2102,15 @@ void SCIPMILPSolver::objective_function_modification( const FunctionMod * mod )
 
 void SCIPMILPSolver::set_linear_objective( const std::vector< double > & obj )
 {
+ // with the search kept, the costs go with the Objective of the next solve
+ if( keeps_search() ) {
+  fill_reopt_objective();
+  for( std::size_t j = 0 ; j < obj.size() ; ++j )
+   f_reopt_obj[ j ] = obj[ j ];
+  f_reopt_obj_dirty = true;
+  return;
+  }
+
  if( SCIPisTransformed( scip ) )
   SCIP_CALL_ABORT( SCIPfreeTransform( scip ) );
 
@@ -1673,6 +2170,14 @@ void SCIPMILPSolver::set_own_col_bounds( const std::vector< int > & cols ,
 void SCIPMILPSolver::set_quadratic_objective( const std::vector< int > & cols ,
                                      const std::vector< double > & vals )
 {
+ // with the search kept, a quadratic Objective is a new problem
+ if( keeps_search() ) {
+  if( std::any_of( vals.begin() , vals.end() ,
+                   []( double v ) { return( v != 0 ); } ) )
+   f_reset = true;
+  return;
+  }
+
  if( SCIPisTransformed( scip ) )
   SCIP_CALL_ABORT( SCIPfreeTransform( scip ) );
 
@@ -1706,6 +2211,11 @@ void SCIPMILPSolver::set_matrix_coefficients(
 		       const std::vector< int > & cols ,
 		       const std::vector< double > & vals )
 {
+ if( keeps_search() ) {  // a new problem [see the class]
+  f_reset = true;
+  return;
+  }
+
  if( SCIPisTransformed( scip ) )
   SCIP_CALL_ABORT( SCIPfreeTransform( scip ) );
 
@@ -1725,6 +2235,11 @@ void SCIPMILPSolver::constraint_function_modification(
 {
  // no point in calling the method of MILPSolver, as it does nothing
  // MILPSolver::constraint_function_modification( mod );
+
+ if( keeps_search() ) {  // a new problem [see the class]
+  f_reset = true;
+  return;
+  }
 
  if( SCIPisTransformed( scip ) )
   SCIP_CALL_ABORT( SCIPfreeTransform( scip ) );
@@ -1822,6 +2337,10 @@ void SCIPMILPSolver::objective_fvars_modification(
  // strictly in arrival order, they may no longer exist in the model;
  // more to the point, they may no longer be active in the LinearFunction
  
+ if( keeps_search() ) {  // a new problem [see the class]
+  f_reset = true;
+  return;
+  }
  if( SCIPisTransformed( scip ) )
   SCIP_CALL_ABORT( SCIPfreeTransform( scip ) );
 
@@ -2027,6 +2546,10 @@ void SCIPMILPSolver::constraint_fvars_modification(
 
  SCIP_CONS * scip_con = cons[ cidx ];
 
+ if( keeps_search() ) {  // a new problem [see the class]
+  f_reset = true;
+  return;
+  }
  if( SCIPisTransformed( scip ) )
   SCIP_CALL_ABORT( SCIPfreeTransform( scip ) );
 
@@ -2085,9 +2608,21 @@ void SCIPMILPSolver::add_dynamic_constraints(
 
  // SCIP wants a freshly-transformed problem before any structural
  // change; if the model has already been transformed, release the
- // transformed copy first
- if( SCIPisTransformed( scip ) )
-  SCIP_CALL_ABORT( SCIPfreeTransform( scip ) );
+ // transformed copy first; with the search kept, the rows go to the
+ // presolved problem instead, a quadratic one being a new problem [see the
+ // class]
+ if( keeps_search() ) {
+  for( auto * con : rows )
+   if( con->get_function() && is_quad_function( con->get_function() ) ) {
+    f_reset = true;
+    return;
+    }
+  if( ! release_search() )
+   return;
+  }
+ else
+  if( SCIPisTransformed( scip ) )
+   SCIP_CALL_ABORT( SCIPfreeTransform( scip ) );
 
  // each row is created with all its coefficients, an empty one if it has
  // no Function, so that cons keeps one entry for each row; a quadratic row
@@ -2153,6 +2688,15 @@ void SCIPMILPSolver::add_dynamic_constraints(
    #endif
    f_check_convex = true;  // the problem may no longer be convex
    }
+  // with the search kept, the row is one that SCIP may delete [see
+  // f_reopt_rows]
+  if( keeps_search() && qval.empty() ) {
+   SCIP_CALL_ABORT( SCIPreleaseCons( scip , & scip_con ) );
+   cons.push_back( add_reopt_row( name , std::move( rvar ) ,
+                                  std::move( rval ) , con_lhs , con_rhs ,
+                                  int( cons.size() ) ) );
+   continue;
+   }
   SCIP_CALL_ABORT( SCIPaddCons( scip , scip_con ) );
   cons.push_back( scip_con );
   SCIP_CALL_ABORT( SCIPreleaseCons( scip , & scip_con ) );
@@ -2178,6 +2722,10 @@ void SCIPMILPSolver::add_dynamic_variables(
  // all the columns at once
  register_dynamic_variables( cols );
 
+ if( keeps_search() ) {  // a new problem [see the class]
+  f_reset = true;
+  return;
+  }
  if( SCIPisTransformed( scip ) )
   SCIP_CALL_ABORT( SCIPfreeTransform( scip ) );
 
@@ -2213,9 +2761,6 @@ void SCIPMILPSolver::add_dynamic_bound( const OneVarConstraint * con )
  // no point in calling the method of MILPSolver, as it does nothing
  // MILPSolver::add_dynamic_bound( con );
 
- if( SCIPisTransformed( scip ) )
-  SCIP_CALL_ABORT( SCIPfreeTransform( scip ) );
-
  auto var = static_cast< ColVariable * >( con->get_active_var( 0 ) );
  if( ! var )
   throw( std::logic_error(
@@ -2229,9 +2774,16 @@ void SCIPMILPSolver::add_dynamic_bound( const OneVarConstraint * con )
              "added a bound on unknown Variable"
 			   ) );
 
- SCIP_VAR * scip_var = vars[ idx ];
-
  auto bd = SCIPMILPSolver::get_problem_bounds( *var );
+ if( keeps_search() ) {  // a row [see the class]
+  restrict_column( idx , bd[ 0 ] , bd[ 1 ] );
+  return;
+  }
+
+ if( SCIPisTransformed( scip ) )
+  SCIP_CALL_ABORT( SCIPfreeTransform( scip ) );
+
+ SCIP_VAR * scip_var = vars[ idx ];
  SCIP_CALL_ABORT( SCIPchgVarLb( scip , scip_var , bd[ 0 ] ) );
  SCIP_CALL_ABORT( SCIPchgVarUb( scip , scip_var , bd[ 1 ] ) );
  }
@@ -2265,6 +2817,10 @@ void SCIPMILPSolver::remove_dynamic_constraints(
  std::sort( del.begin() , del.end() );
  del.erase( std::unique( del.begin() , del.end() ) , del.end() );
 
+ if( keeps_search() ) {  // a new problem [see the class]
+  f_reset = true;
+  return;
+  }
  if( SCIPisTransformed( scip ) )
   SCIP_CALL_ABORT( SCIPfreeTransform( scip ) );
 
@@ -2312,6 +2868,10 @@ void SCIPMILPSolver::remove_dynamic_variables(
  std::sort( del.begin() , del.end() );
  del.erase( std::unique( del.begin() , del.end() ) , del.end() );
 
+ if( keeps_search() ) {  // a new problem [see the class]
+  f_reset = true;
+  return;
+  }
  if( SCIPisTransformed( scip ) )
   SCIP_CALL_ABORT( SCIPfreeTransform( scip ) );
 
@@ -2349,6 +2909,10 @@ void SCIPMILPSolver::remove_dynamic_bound( const OneVarConstraint * con )
  // no point in calling the method of MILPSolver, as it does nothing
  // MILPSolver::remove_dynamic_bound( con );
 
+ if( keeps_search() ) {  // a new problem [see the class]
+  f_reset = true;
+  return;
+  }
  if( SCIPisTransformed( scip ) )
   SCIP_CALL_ABORT( SCIPfreeTransform( scip ) );
 
@@ -2383,6 +2947,22 @@ void SCIPMILPSolver::add_mip_starts(
  if( ( maxorigsol == 0 ) && ( ! varidxs.empty() ) )
   throw( std::runtime_error( "SCIPMILPSolver::add_mip_starts: SCIP stores "
                              "no MIP start with intComputeDuals" ) );
+
+ // with reoptimization SCIP takes a full start only once the problem is
+ // transformed, and a partial one only on a new problem: they wait for the
+ // solve [see add_pending_starts()]
+ if( f_reopt_on ) {
+  for( std::size_t i = 0 ; i < varidxs.size() ; ++i ) {
+   std::vector< int > given( varidxs[ i ] );
+   std::sort( given.begin() , given.end() );
+   given.erase( std::unique( given.begin() , given.end() ) , given.end() );
+   if( ( int( given.size() ) != numcols ) && keeps_search() )
+    f_reset = true;
+   f_start_idx.push_back( std::move( varidxs[ i ] ) );
+   f_start_val.push_back( std::move( varvalues[ i ] ) );
+   }
+  return;
+  }
 
  // SCIP takes a solution of the original problem only before it is
  // transformed, e.g., not after a solve
@@ -2537,6 +3117,20 @@ void SCIPMILPSolver::set_par( idx_type par, int value )
  // mapping below
  if( par == intLogVerb )
   log_verbosity = value;
+
+ // reoptimization/enable is intReoptimize; this and the parameters that
+ // say whether the problem is one that reoptimization is meant for
+ // enable or disable it [see sync_reopt()]
+ if( ( par >= intFirstSCIPPar ) && ( par < intLastAlgParSCPS ) &&
+     ( SMSpp_to_SCIP_int_pars[ par - intFirstSCIPPar ] ==
+       "reoptimization/enable" ) )
+  par = intReoptimize;
+ if( ( par == intReoptimize ) || ( par == intCutSepPar ) ||
+     ( par == intRelaxIntVars ) ) {
+  MILPRelaxationSolver::set_par( par , value );
+  sync_reopt();
+  return;
+  }
 
  // Solver parameters explicitly mapped in SCIP
  switch( par ) {
@@ -2808,6 +3402,10 @@ int SCIPMILPSolver::get_int_par( idx_type par ) const
   const std::string & scip_par =
    SMSpp_to_SCIP_int_pars[ par - intFirstSCIPPar ];
 
+  // reoptimization/enable is intReoptimize [see the class]
+  if( scip_par == "reoptimization/enable" )
+   return( reoptimize );
+
   // Bool, int and long SCIP parameters are handled as SMS++ int parameters
   SCIP_PARAM * param = SCIPgetParam( scip , scip_par.c_str() );
   SCIP_PARAMTYPE type = SCIPparamGetType( param );
@@ -2952,8 +3550,10 @@ int SCIPMILPSolver::get_dflt_int_par( idx_type par ) const
   const std::string & scip_par =
    SMSpp_to_SCIP_int_pars[ par - intFirstSCIPPar ];
 
-  // the store of finite solutions is on by default [see SCIPMILPSolver()]
-  if( scip_par == "misc/finitesolutionstore" )
+  // the store of finite solutions is on by default [see SCIPMILPSolver()],
+  // and so is reoptimization, which is intReoptimize [see the class]
+  if( ( scip_par == "misc/finitesolutionstore" ) ||
+      ( scip_par == "reoptimization/enable" ) )
    return( 1 );
 
   // Bool, int and long SCIP parameters are handled as SMS++ int parameters
@@ -3597,6 +4197,10 @@ void SCIPMILPSolver::drop_qobj_cons( void )
 {
  if( obj_cut_cons.empty() && ( ! obj_eig_con ) )
   return;
+ if( keeps_search() ) {  // a new problem [see the class]
+  f_reset = true;
+  return;
+  }
  if( SCIPisTransformed( scip ) )
   SCIP_CALL_ABORT( SCIPfreeTransform( scip ) );
  for( auto con : obj_cut_cons )

@@ -9,6 +9,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- the int parameter `intReoptimize` of `MILPSolver` (default 1): a
+  back-end that can keep the search of a MIP keeps it from a `compute()`
+  to the next as long as the `Modification` since change the `Objective`
+  and restrict the feasible region only, and loads the problem again
+  otherwise; it is in force on a MIP solved as such with linear
+  `Objective` and rows and no lazy constraints. `SCIPMILPSolver`
+  implements it by the reoptimization of SCIP: a new linear `Objective` by
+  `SCIPchgReoptObjective()`, a tighter bound, a fixing or tighter sides by
+  a new row of the presolved problem, a full MIP start given to the
+  transformed problem, the next solve starting from the leaves of the tree
+  of the previous one; a run that the time stops in the presolve, which
+  SCIP cannot resume, is followed by a new problem, and the cutoffs stop
+  SCIP at the first node after the presolve; the others ignore it
+
+- `MILPSolver` has the static `restricts_only()`, true if a
+  `Modification` changes the `Objective` or restricts the region only, and
+  the protected virtual `keeps_search()`, with which a back-end says that
+  it keeps a search that only those preserve: `process_modifications()`
+  then loads the problem again at the first `Modification` that is not
+  `restricts_only()`, before the back-end sees it
+
 - `MILPSolver` numbers a buffer of columns and rows that a back-end
   reserves for itself at the load, after the static ones and before the
   dynamic ones: the new protected virtual `reserved_slots()`, called by
@@ -757,6 +778,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   being used
 
 ### Fixed
+
+- `SCIPMILPSolver::has_dual_solution()` returns false after a MIP solved as
+  such, which has no dual solution, instead of throwing when
+  `intComputeDuals` is 0, so that `get_Solution()` of a MIP works
+
+- `reoptimization/enable` set in the `ComputeConfig` of a
+  `SCIPMILPSolver` is `intReoptimize`: set to 1, SCIP read after the first
+  change of the problem the reoptimization data of the transformed problem
+  that it had freed, and setting it once the problem was transformed
+  aborted
 
 - the tests delete the `Objective` and the containers they give to an
   `AbstractBlock` (`OwnBlock` and `owned()` of `test/test_common.h`),

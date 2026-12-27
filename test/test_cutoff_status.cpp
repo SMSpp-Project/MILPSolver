@@ -67,7 +67,13 @@
  * HiGHSMILPSolver, warm started at the basis where it stopped, may solve
  * the LP. Solved again with the cutoffs of LPCfg-cutoff-far.txt,
  * which nothing reaches, each has to give the optimal value, which tells
- * that the parameters changed for the cutoff are given back. The test is
+ * that the parameters changed for the cutoff are given back.
+ *
+ * Finally, SCIPMILPSolver, which keeps the search of SCIP by default
+ * [see intReoptimize], solves the knapsack with no time
+ * (MILPCfg-time0-SCIP.txt), so that SCIP stops in the presolve of its
+ * first solve, and then twice with time enough (MILPCfg-time-SCIP.txt):
+ * neither may fail, and both have to give the optimal value. The test is
  * skipped (exit status 77) if no Solver is in the factory.
  *
  * \author Donato Meoli \n
@@ -111,6 +117,67 @@ static constexpr double C = 1000;     // the constant of the objective
 static constexpr double Opt = 1201;   // the optimal value, maximizing
 
 static constexpr double First = 1000; // the worst solution, x = 0
+
+/*--------------------------------------------------------------------------*/
+// the knapsack, maximizing or minimizing
+
+static AbstractBlock * knapsack( bool max );
+
+/*--------------------------------------------------------------------------*/
+// SCIPMILPSolver stopped by the time in the presolve of its first solve,
+// then solved twice with time enough; the number of failures
+
+static int time_in_presolve( void )
+{
+ if( ! Solver::has_Solver( "SCIPMILPSolver" ) )
+  return( 0 );
+
+ auto block = knapsack( true );
+ auto s = Solver::new_Solver( "SCIPMILPSolver" );
+ block->register_Solver( s );
+
+ int failures = 0;
+ for( const std::string fn : { "MILPCfg-time0-SCIP.txt" ,
+                               "MILPCfg-time-SCIP.txt" ,
+                               "MILPCfg-time-SCIP.txt" } ) {
+  auto cfg = dynamic_cast< ComputeConfig * >(
+                                           Configuration::deserialize( fn ) );
+  if( ! cfg ) {
+   std::cerr << "Error: " << fn << " is not a ComputeConfig" << std::endl;
+   ++failures;
+   break;
+   }
+  s->set_ComputeConfig( cfg );
+  delete cfg;
+
+  const bool stop = ( fn == "MILPCfg-time0-SCIP.txt" );
+  std::cout << "SCIPMILPSolver, " << fn << ": ";
+  bool ok;
+  try {
+   const auto st = s->compute();
+   std::cout << "status " << st;
+   if( st == Solver::kOK ) {
+    const double v = s->get_var_value();
+    std::cout << ", value " << v;
+    ok = ( std::abs( v - Opt ) <= 1e-6 * Opt );
+    }
+   else
+    ok = stop && ( st == Solver::kStopTime );
+   }
+  catch( const std::exception & e ) {
+   std::cout << "threw \"" << e.what() << "\"";
+   ok = false;
+   }
+  std::cout << ( ok ? " -> OK" : " -> KO" ) << std::endl;
+  if( ! ok )
+   ++failures;
+  }
+
+ block->unregister_Solver( s );
+ delete s;
+ delete block;
+ return( failures );
+ }
 
 /*--------------------------------------------------------------------------*/
 // the knapsack, maximizing or minimizing
@@ -445,6 +512,9 @@ int main( void )
   }
 
  delete far;
+
+ // the time in the presolve of SCIP - - - - - - - - - - - - - - - - - - - -
+ failures += time_in_presolve();
 
  return( failures ? 1 : 0 );
  }

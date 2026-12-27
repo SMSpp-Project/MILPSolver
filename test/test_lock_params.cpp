@@ -16,6 +16,9 @@
  *   they are, 1 switches them off and 0 again gives them back their
  *   defaults [see LPCfg-duals-on-SCIP.txt and LPCfg-duals-off-SCIP.txt];
  *
+ * - intReoptimize is 1 by default, and reoptimization/enable of SCIP is the
+ *   same parameter under another name [see MILPCfg-reopt-SCIP.txt];
+ *
  * - dblRelAcc does not change OUTER_BICG_TOL of PIPS, the tolerance of its
  *   BiCGStab [see LPCfg-relacc-PIPS.txt];
  *
@@ -282,6 +285,30 @@ static void test_scip_duals( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// intReoptimize is 1 by default, and reoptimization/enable is the same
+
+static void test_scip_reopt( void )
+{
+ if( ! Solver::has_Solver( "SCIPMILPSolver" ) )
+  return;
+
+ auto s = Solver::new_Solver( "SCIPMILPSolver" );
+ const auto par = s->int_par_str2idx( "intReoptimize" );
+ const auto alias = s->int_par_str2idx( "reoptimization/enable" );
+ check( ( s->int_par_idx2str( par ) == "intReoptimize" ) &&
+	( s->get_dflt_int_par( par ) == 1 ) && ( s->get_int_par( par ) == 1 ) &&
+	( s->get_dflt_int_par( alias ) == 1 ) &&
+	( s->get_int_par( alias ) == 1 ) ,
+	"SCIPMILPSolver, intReoptimize 1 by default" );
+
+ configure( s , "MILPCfg-reopt-SCIP.txt" );
+ check( ( s->get_int_par( par ) == 0 ) && ( s->get_int_par( alias ) == 0 ) ,
+	"SCIPMILPSolver, reoptimization/enable 0 is intReoptimize 0" );
+
+ delete s;
+ }
+
+/*--------------------------------------------------------------------------*/
 /// dblRelAcc does not touch OUTER_BICG_TOL of PIPS
 
 static void test_pips_relacc( void )
@@ -384,6 +411,7 @@ int main( void )
   test_lock();
   test_dual_prefix();
   test_scip_duals();
+  test_scip_reopt();
   test_pips_relacc();
   test_cplex_pool();
   }

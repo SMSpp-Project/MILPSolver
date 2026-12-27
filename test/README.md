@@ -143,7 +143,11 @@ Three testers for the `MILPSolver` module, each registered as a separate
   the first solve has to stop (`kCutOff`, with the value of its solution
   beyond the cutoff and a valid bound) at a cutoff that the first solution
   reaches and to give the optimal value otherwise, and a second solve with
-  a cutoff after a first one has to give either, and not throw.
+  a cutoff after a first one has to give either, and not throw; then
+  `SCIPMILPSolver`, which keeps its search, stopped by the time in the
+  presolve of its first solve (`MILPCfg-time0-SCIP.txt`), has to give the
+  optimal value in the two solves that follow with time enough
+  (`MILPCfg-time-SCIP.txt`).
 
 - `test_value_estimate` verifies the estimate of the optimal value of
   `set_value_estimate()` on the same MIPs, with each `:MILPSolver` of
@@ -216,9 +220,11 @@ Three testers for the `MILPSolver` module, each registered as a separate
   somebody else returns `kBlockLocked` and that the next one solves it,
   that the exceptions of `write_dual_solution()` bear its name, that
   `intComputeDuals` set to 0 leaves SCIP at its defaults and set back to
-  0 gives them back, that `dblRelAcc` does not change `OUTER_BICG_TOL` of
-  PIPS, and that `CPXMILPSolver` gives the solutions of the pool of CPLEX
-  through `new_var_solution()`, the better ones first.
+  0 gives them back, that `intReoptimize` is 1 by default and
+  `reoptimization/enable` of SCIP is the same parameter, that `dblRelAcc`
+  does not change `OUTER_BICG_TOL` of PIPS, and that `CPXMILPSolver`
+  gives the solutions of the pool of CPLEX through `new_var_solution()`,
+  the better ones first.
 
 - `test_pips_threads` verifies that `PIPSMILPSolver` sets the OpenMP
   threads of its `intMaxThread` only for the load and the solve, the

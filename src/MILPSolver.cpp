@@ -3307,6 +3307,24 @@ void MILPSolver::process_modifications( void )
    auto pmod = mod.get();   // down to regular Modification *
    if( f_bounds_only && ( ! bounds_only( pmod ) ) )
     f_bounds_only = false;  // the last basis is no longer dual feasible
+
+   // a search kept by the back-end only survives the Objective and
+   // restrictions [see keeps_search()]: anything else of this Solver
+   // reloads everything, the batches collected so far included
+   if( keeps_search() && ( ! restricts_only( pmod ) ) &&
+       ( ! is_excluded( const_cast< Block * >( pmod->get_Block() ) ) ) ) {
+    f_bfmods.clear();
+    f_bbmods.clear();
+    f_brmods.clear();
+    f_bvmods.clear();
+    f_brows.clear();
+    f_held.clear();
+    f_reset = false;
+    load_problem();
+    mod_clear();
+    break;
+    }
+
    if( auto wmod = memo_cast< const BlockWeightMod * >( pmod ) ) {
     if( ! is_excluded( const_cast< Block * >( wmod->get_Block() ) ) )
      weights.push_back( mod );
@@ -3440,6 +3458,31 @@ bool MILPSolver::bounds_only( const Modification * mod )
                                    c & ~ Modification::eModVarData ) ) ) );
 
  }  // end( MILPSolver::bounds_only )
+
+/*--------------------------------------------------------------------------*/
+
+bool MILPSolver::restricts_only( const Modification * mod )
+{
+ if( auto gm = memo_cast< const GroupModification * >( mod ) ) {
+  for( const auto & submod : gm->sub_Modifications() )
+   if( ! restricts_only( submod.get() ) )
+    return( false );
+  return( true );
+  }
+
+ // what it says it changes of the model: anything of the Objective, and
+ // of the rest what can only shrink the region and keeps the columns, the
+ // coefficients and the integrality as they are; a physical Modification
+ // is not read by this Solver, its abstract ones are
+ const auto c = mod->changes();
+ if( ( c & Modification::eModPhys ) || ( ! ( c & Modification::eModAbst ) ) )
+  return( true );
+ return( ( ! Modification::may_grow_region( c ) ) &&
+         ( ! Modification::changes_integrality( c ) ) &&
+         ( ! ( c & ( Modification::eModVarSet |
+                     Modification::eModCnsCoef ) ) ) );
+
+ }  // end( MILPSolver::restricts_only )
 
 /*--------------------------------------------------------------------------*/
 
@@ -5678,6 +5721,10 @@ void MILPSolver::set_par( idx_type par , int value )
   safe_bound = ( value != 0 );
   return;
   }
+ if( par == intReoptimize ) {
+  reoptimize = ( value != 0 );
+  return;
+  }
  if( par == intHomogeneousDirection )  // accepted, and of no effect
   return;
 
@@ -5806,6 +5853,9 @@ int MILPSolver::get_dflt_int_par( idx_type par ) const
  if( par == intSafeBound )
   return( 0 );
 
+ if( par == intReoptimize )
+  return( 1 );
+
  if( par == intHomogeneousDirection )
   return( 1 );
 
@@ -5893,6 +5943,9 @@ int MILPSolver::get_int_par( idx_type par ) const
 
  if( par == intSafeBound )
   return( safe_bound );
+
+ if( par == intReoptimize )
+  return( reoptimize );
 
  if( par == intHomogeneousDirection )
   return( 1 );
@@ -5984,6 +6037,9 @@ Solver::idx_type MILPSolver::int_par_str2idx( const std::string & name ) const
  if( name == "intSafeBound" )
   return( intSafeBound );
 
+ if( name == "intReoptimize" )
+  return( intReoptimize );
+
  return( CDASolver::int_par_str2idx( name ) );
  }
 
@@ -6003,7 +6059,8 @@ const std::string & MILPSolver::int_par_idx2str( idx_type idx ) const
   "intIPMFallback" ,
   "intFreeWorkspace" ,
   "intCertifyBasis" ,
-  "intSafeBound" };
+  "intSafeBound" ,
+  "intReoptimize" };
  if( idx == intThrowReducedCostException )
   return( pars[ 0 ] );
 
@@ -6039,6 +6096,9 @@ const std::string & MILPSolver::int_par_idx2str( idx_type idx ) const
 
  if( idx == intSafeBound )
   return( pars[ 11 ] );
+
+ if( idx == intReoptimize )
+  return( pars[ 12 ] );
 
  return( CDASolver::int_par_idx2str( idx ) );
  }

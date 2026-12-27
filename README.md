@@ -175,6 +175,14 @@ back-end has, and if it is still primal feasible `compute()` returns its
 solution and value at once (`HiGHSMILPSolver` only, the others solve as
 usual).
 
+A sequence of MIPs that differ in the objective and in restrictions of the
+feasible region (bounds and sides tightened, variables fixed, rows added)
+keeps the search of the back-end from a solve to the next with the
+parameter `intReoptimize` (1 by default): `SCIPMILPSolver` uses the
+reoptimization of SCIP, the next solve starting from the leaves of the tree
+of the previous one, and loads the problem again at any other change (the
+other back-ends ignore it).
+
 Every back-end derives from `MILPRelaxationSolver`, which makes it a
 `RelaxationSolver` of a branch-and-bound driver such as `BranchAndXSolver`:
 named in the `BlockSolverConfig` of the driver with `intRelaxIntVars` 1 in

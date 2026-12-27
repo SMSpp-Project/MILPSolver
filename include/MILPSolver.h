@@ -504,6 +504,24 @@ class MILPSolver : public CDASolver
    * The default is 0, i.e., no bound is computed and the Block is not
    * written. */
   intSafeBound ,
+  /// whether the search of a MIP is kept from a compute() to the next
+  /**< If nonzero, a back-end that can keep what a solve of a MIP has learnt
+   * (the presolved problem, the open and the pruned nodes of its tree, its
+   * solutions) keeps it for the next compute() as long as the Modification
+   * since have only changed the Objective, in any way, and restricted the
+   * feasible region, e.g., by tightening a bound or a side, fixing a
+   * Variable, enforcing or adding a Constraint [see restricts_only()]; any
+   * other Modification has the problem loaded again, and the search starts
+   * from scratch. It is in force only on a MIP that is solved as such
+   * (intRelaxIntVars == 0) with a linear Objective, linear rows and no lazy
+   * constraint [see intCutSepPar], and ignored otherwise. Keeping the
+   * search switches off in the back-end the reductions that hold for one
+   * Objective only (the dual reductions, the restarts, the
+   * multi-aggregation of the presolve), the first solve included. A change
+   * of the value takes effect at the next compute(), which loads the
+   * problem again. SCIPMILPSolver implements it [see keeps_search()], the
+   * others ignore it. The default is 1, i.e., the search is kept. */
+  intReoptimize ,
   intLastAlgParMILP  ///< 1st allowed new int parameter for derived classes
   };
 
@@ -2585,6 +2603,9 @@ class MILPSolver : public CDASolver
  /// whether the safe bound is computed (see intSafeBound)
  bool safe_bound = false;
 
+ /// whether the search of a MIP is kept (see intReoptimize)
+ bool reoptimize = true;
+
  /// the safe bound of the last compute() [see get_safe_bound()]
  double f_safe_bound = std::numeric_limits< double >::quiet_NaN();
 
@@ -2928,6 +2949,29 @@ class MILPSolver : public CDASolver
   * a physical Modification that says nothing of the model is not read by
   * this Solver, and passes. */
  static bool bounds_only( const Modification * mod );
+
+ /// whether \p mod changes nothing but the Objective and restrictions
+ /** True if what \p mod says it changes [see Modification::changes()], or
+  * each Modification of it if it is a GroupModification, does not make the
+  * feasible region grow, does not change the coefficients of a Constraint
+  * nor the integrality of a Variable, and adds or removes no Variable: the
+  * Objective may change in any way, a bound or a side be tightened, a
+  * Variable be fixed, a Constraint be enforced or added [see
+  * intReoptimize]; a physical Modification that says nothing of the model
+  * is not read by this Solver, and passes. */
+ static bool restricts_only( const Modification * mod );
+
+ /// whether the back-end keeps a search that only restrictions preserve
+ /** If this returns true, the back-end keeps across compute() something
+  * that holds as long as the Modification only change the Objective and
+  * restrict the feasible region [see restricts_only() and intReoptimize],
+  * e.g., the search tree of a MIP: process_modifications() then loads the
+  * problem again whole at the first Modification that is not
+  * restricts_only(), before the back-end sees it, as for an
+  * NBModification, so that the handlers of the back-end only get the ones
+  * it can apply to what it keeps. */
+
+ [[nodiscard]] virtual bool keeps_search( void ) const { return( false ); }
 
  /// whether a pending Modification makes the problem be loaded again whole
  /** If this returns true, process_modifications() does not change the
