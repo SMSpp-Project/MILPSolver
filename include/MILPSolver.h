@@ -276,6 +276,14 @@ class MILPSolverState : public State
  * and reducing the operations on the MILP problem) complete solution for
  * handling the Modification is obtained.
  *
+ * This class has no case for a specific derived class: what a back-end
+ * cannot do in the general way is handled by the back-end itself, by
+ * answering the virtual methods that ask for it, so that the others are not
+ * affected. For instance, a back-end that is not reliable on a problem
+ * changed in place returns true from reload_on_modification(), and
+ * process_modifications() then loads the whole problem again rather than
+ * changing it Modification by Modification.
+ *
  * Note that it is generally assumed that the "sparse matrix as a vector of
  * doubles + two vectors of int, plus vectors for costs, bounds and lhs/rhs
  * of constraints" representation of the MILP problem is only useful when
