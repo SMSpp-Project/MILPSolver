@@ -524,6 +524,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `tools/install_milp_backends.sh --backend=scip` builds SoPlex (in
+  `<prefix>/soplex`, at the version of the record `soplex` of `deps.tsv`
+  of the umbrella) and gives it to the build of SCIP when the version of
+  SCIP is 10 or later, which no longer fetches SoPlex by itself as SCIP 9
+  did; `install_milp_backends.ps1` needs nothing more, as the installer
+  of the SCIP Optimization Suite carries SoPlex
+
 - `ClarabelMILPSolver` takes `intMaxThread` as the `max_threads` of
   Clarabel, the threads of its factorization (0 all those of the machine,
   1 the caller only), which Clarabel uses only when it is built with the

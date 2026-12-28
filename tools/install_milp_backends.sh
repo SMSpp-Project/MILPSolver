@@ -15,7 +15,7 @@
 #    The backends, with their <dir> and the variable of their prefix, are:    #
 #                                                                             #
 #        highs      HiGHS       HiGHS_ROOT      release, with HiPO            #
-#        scip       scip        SCIP_ROOT       archive, with PaPILO          #
+#        scip       scip        SCIP_ROOT       archive, PaPILO, SoPlex       #
 #        mosek      mosek       MOSEK_ROOT      tools                         #
 #        gurobi     gurobi      GUROBI_ROOT     archive                       #
 #        pips       pips-ipmpp  PIPS_ROOT       release, Linux                #
@@ -768,10 +768,13 @@ install_highs() {
 
 # SCIP from the archive of its sources, built with PaPILO (its release in
 # papilo, cloned into it), TBB and OpenMP; gfortran and TBB come from the
-# manager of the toolchain [see packages.tsv]
+# manager of the toolchain [see packages.tsv]. SCIP up to 9 fetches its LP
+# solver SoPlex by itself, SCIP 10 needs it installed: from version 10 on,
+# SoPlex (its release in soplex, cloned into it) is built first
 install_scip() {
-  local release papilo
-  release="scip-${version:-$(dep_version scip)}"
+  local ver release papilo soplex=()
+  ver=${version:-$(dep_version scip)}
+  release="scip-${ver}"
   papilo=$(dep_version papilo)
   echo "Installing or updating SCIP..."
   if version_differs "$prefix" "$release"; then
@@ -786,10 +789,18 @@ install_scip() {
     git clone -q --branch "v${papilo}" https://github.com/scipopt/papilo.git
     cd papilo
     cmake_install -DCMAKE_INSTALL_PREFIX="${prefix}/papilo"
+    if [ "${ver%%.*}" -ge 10 ]; then
+      cd "$prefix"
+      git clone -q --branch "v$(dep_version soplex)" \
+          https://github.com/scipopt/soplex.git
+      cd soplex
+      cmake_install -DCMAKE_INSTALL_PREFIX="${prefix}/soplex" -DPAPILO=OFF
+      soplex=( -DSOPLEX_DIR="${prefix}/soplex/lib/cmake/soplex" )
+    fi
     cd "$prefix"
     cmake_install -DCMAKE_INSTALL_PREFIX="$prefix" -DAUTOBUILD=ON \
                   -DZIMPL=OFF -DPAPILO_DIR="${prefix}/papilo" -DTBB=ON \
-                  -DOPENMP=ON -Wno-dev
+                  -DOPENMP=ON "${soplex[@]+"${soplex[@]}"}" -Wno-dev
     ld_register "${prefix}/lib" scip
     mark_version "$prefix" "$release"
   else
