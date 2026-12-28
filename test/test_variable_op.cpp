@@ -67,7 +67,7 @@ static const std::vector< std::string > ColumnSolvers =
 static const std::vector< std::string > OtherSolvers =
  { "SCIPMILPSolver" , "DAQPMILPSolver" , "QPOASESMILPSolver" ,
    "ClarabelMILPSolver" , "ProxQPMILPSolver" , "PIQPMILPSolver" ,
-   "OSQPMILPSolver" , "HPIPMMILPSolver" };
+   "OSQPMILPSolver" , "HPIPMMILPSolver" , "PDHCGMILPSolver" };
 
 /// the tolerance of every comparison
 static constexpr double Eps = 1e-7;

@@ -757,11 +757,15 @@ function Install-Gurobi
 # CMake installs nothing, hence the headers are taken from its include
 # directory and the DLL and its import library are copied into its lib
 # directory, where SMS++ looks for them [see extlib/makefile-default-paths-win
-# of the umbrella]
+# of the umbrella]; it is built with the feature faer-sparse, whose
+# supernodal factorization runs on the threads that ClarabelMILPSolver gives
+# it, and built again where an earlier one lacks it
 function Install-Clarabel
 {
     $root = if ($Prefix) { $Prefix } else { "C:\clarabel" }
     $ver = if ($Version) { $Version } else { Get-DepVersion clarabel }
+    $features = "clarabel/faer-sparse"
+    $marker = Join-Path $root ".smspp-features"
     Write-Host "Installing or updating Clarabel..."
     if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
         Install-SysPkg rust
@@ -771,10 +775,16 @@ function Install-Clarabel
     $fresh = -not (Test-Path (Join-Path $root ".git"))
     try {
         $repo = "https://github.com/oxfordcontrol/Clarabel.cpp.git"
-        if (Update-GitAt -Url $repo -Dir $root -Ref "v$ver") {
+        $build = Update-GitAt -Url $repo -Dir $root -Ref "v$ver"
+        if ((-not $build) -and ((Get-Content $marker -ErrorAction `
+                SilentlyContinue) -ne $features)) {
+            $build = $true
+        }
+        if ($build) {
             Set-Location "$root\rust_wrapper"
-            cargo build --release
+            cargo build --release --features $features
             if ($LASTEXITCODE -ne 0) { throw "cargo could not build Clarabel" }
+            Set-Content -Path $marker -Value $features
             New-Item -ItemType Directory -Force -Path "$root\lib" | Out-Null
             Copy-Item -Force "target\release\clarabel_c.dll", `
                 "target\release\clarabel_c.dll.lib" -Destination "$root\lib"
@@ -807,7 +817,7 @@ try {
             Write-Host "On Windows, $Backend comes from vcpkg."
             exit 3
         }
-        { $_ -in "pips", "hpipm", "permon" } {
+        { $_ -in "pips", "hpipm", "permon", "pdhcg" } {
             Write-Host "$Backend is not installed on Windows."
             exit 3
         }

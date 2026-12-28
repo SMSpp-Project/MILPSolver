@@ -872,7 +872,7 @@ int main( void )
 	"ClarabelMILPSolver" , "ProxQPMILPSolver" , "PIQPMILPSolver" ,
 	"OSQPMILPSolver" , "QPMADMILPSolver" , "QuadProgMILPSolver" ,
 	"HPIPMMILPSolver" , "PERMONMILPSolver" , "PIPSMILPSolver" ,
-	"FASTQPAMILPSolver" } )
+	"PDHCGMILPSolver" , "FASTQPAMILPSolver" } )
   if( Solver::has_Solver( name ) )
    failures += load_refusal( name ) + refusal( name );
 

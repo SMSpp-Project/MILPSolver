@@ -25,8 +25,9 @@
  * whose minimum is -4. Each :MILPSolver among CPXMILPSolver, GRBMILPSolver,
  * MOSEKMILPSolver, SCIPMILPSolver, HiGHSMILPSolver, DAQPMILPSolver,
  * QPOASESMILPSolver, ClarabelMILPSolver, ProxQPMILPSolver, PIQPMILPSolver,
- * OSQPMILPSolver, QPMADMILPSolver, QuadProgMILPSolver, HPIPMMILPSolver and
- * PERMONMILPSolver that is not in the factory is skipped.
+ * OSQPMILPSolver, QPMADMILPSolver, QuadProgMILPSolver, HPIPMMILPSolver,
+ * PERMONMILPSolver and PDHCGMILPSolver that is not in the factory is
+ * skipped.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -125,7 +126,7 @@ int main( void )
 	"HiGHSMILPSolver" , "DAQPMILPSolver" , "QPOASESMILPSolver" ,
 	"ClarabelMILPSolver" , "ProxQPMILPSolver" , "PIQPMILPSolver" ,
 	"OSQPMILPSolver" , "QPMADMILPSolver" , "QuadProgMILPSolver" ,
-	"HPIPMMILPSolver" , "PERMONMILPSolver" } ) {
+	"HPIPMMILPSolver" , "PERMONMILPSolver" , "PDHCGMILPSolver" } ) {
   if( ! Solver::has_Solver( name ) ) {
    std::cout << name << ": not in the factory, skipped" << std::endl;
    continue;

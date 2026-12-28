@@ -29,6 +29,7 @@
 #        permon     permon      PERMON_ROOT     release, with PETSc           #
 #        quadprog   quadprog    quadprog_ROOT   release, under the GPL        #
 #        clarabel   clarabel    Clarabel_ROOT   release, by cargo             #
+#        pdhcg      pdhcg       PDHCG_ROOT      release, CPU and CUDA         #
 #                                                                             #
 #    Each backend is taken at its latest release (SCIP, MOSEK and Gurobi      #
 #    within the major.minor version of their cap), and at the fallback when   #
@@ -40,21 +41,22 @@
 #    builds with the compilers of the toolchain of --toolchain (by default    #
 #    that of the system), and it installs the packages that a backend needs   #
 #    (OpenBLAS for HiGHS, gfortran and TBB for SCIP, MPI and MUMPS for        #
-#    PIPS-IPM++, bzip2 for MOSEK, cargo for Clarabel) by the manager of the   #
-#    toolchain, as their records of packages.tsv of the umbrella say: those   #
-#    of the system (apt) with --system (when run as root on Linux), which     #
-#    also registers the libraries with ldconfig, and those of Homebrew and of #
-#    MSYS2 always. In a shell of MSYS2 it builds as on Linux, but for SCIP,   #
-#    MOSEK and Gurobi, whose builds of Windows install_milp_backends.ps1      #
-#    installs, which it runs in its place. It accepts the arguments common to #
-#    the installers of the modules of SMS++, and exits with 0 when the        #
-#    backend is there, 1 on failure, 2 on a wrong argument, and 3 where the   #
-#    backend is not installed (PIPS-IPM++ out of Linux, MOSEK on macOS        #
-#    x86_64, HPIPM and PERMON in MSYS2, any of them out of Linux, macOS and   #
-#    MSYS2). It writes into the --env-file the variable of the prefix, the    #
-#    directory of the libraries (LIBDIR, not for the headers-only ProxSuite   #
-#    and qpmad and for PIPS-IPM++, used from its build tree) and the one of   #
-#    the programs of HiGHS, SCIP, MOSEK and Gurobi (BINDIR).                  #
+#    PIPS-IPM++, bzip2 for MOSEK, cargo for Clarabel, OpenBLAS, zlib and the  #
+#    OpenMP of LLVM on macOS for PDHCG) by the manager of the toolchain, as   #
+#    their records of packages.tsv of the umbrella say: those of the system   #
+#    (apt) with --system (when run as root on Linux), which also registers    #
+#    the libraries with ldconfig, and those of Homebrew and of MSYS2 always.  #
+#    In a shell of MSYS2 it builds as on Linux, but for SCIP, MOSEK and       #
+#    Gurobi, whose builds of Windows install_milp_backends.ps1 installs,      #
+#    which it runs in its place. It accepts the arguments common to the       #
+#    installers of the modules of SMS++, and exits with 0 when the backend is #
+#    there, 1 on failure, 2 on a wrong argument, and 3 where the backend is   #
+#    not installed (PIPS-IPM++ out of Linux, MOSEK on macOS x86_64, HPIPM,    #
+#    PERMON and PDHCG in MSYS2, any of them out of Linux, macOS and MSYS2).   #
+#    It writes into the --env-file the variable of the prefix, the directory  #
+#    of the libraries (LIBDIR, not for the headers-only ProxSuite and qpmad   #
+#    and for PIPS-IPM++, used from its build tree) and the one of the         #
+#    programs of HiGHS, SCIP, MOSEK and Gurobi (BINDIR).                      #
 #                                                                             #
 #                                Donato Meoli                                 #
 #                         Dipartimento di Informatica                         #
@@ -677,6 +679,7 @@ case "$backend" in
   permon) dir=permon ;;
   quadprog) dir=quadprog ;;
   clarabel) dir=clarabel ;;
+  pdhcg) dir=pdhcg ;;
   "") echo "no --backend given" >&2; exit 2 ;;
   *) echo "unknown backend: $backend" >&2; exit 2 ;;
 esac
@@ -687,12 +690,12 @@ fi
 prefix=${prefix:-$HOME/$dir}
 prefix=$(tc_path "${prefix%/}")
 # in MSYS2, SCIP, MOSEK and Gurobi are their builds of Windows, which the
-# installer in PowerShell installs, and PIPS-IPM++, HPIPM and PERMON are
-# not installed
+# installer in PowerShell installs, and PIPS-IPM++, HPIPM, PERMON and PDHCG
+# are not installed
 if [ "$os" = "MSYS2" ]; then
   case "$backend" in
     scip | mosek | gurobi) run_ps1 install_milp_backends.ps1 MILPSolver ;;
-    pips | hpipm | permon)
+    pips | hpipm | permon | pdhcg)
       echo "${backend} is not installed in MSYS2." >&2
       exit 3
       ;;
@@ -1188,17 +1191,43 @@ install_quadprog() {
 # with the cargo of the manager of the toolchain (Rust on macOS), where
 # none is there; its CMake installs nothing, hence the headers are taken
 # from its include directory and the library is copied into its lib
-# directory, on macOS with its own path as its install name
+# directory, on macOS with its own path as its install name; it is built
+# with the feature faer-sparse, whose supernodal factorization runs on the
+# threads that ClarabelMILPSolver gives it (the default QDLDL is
+# sequential), and built again where an earlier one lacks it; the crates
+# of that feature need cargo 1.85 (the edition 2024 of Rust), and where the
+# cargo of the system is older (e.g., that of apt on Ubuntu 24.04) a recent
+# one is installed by rustup in the .rust directory of the prefix
 install_clarabel() {
   local ver=${version:-$(dep_version clarabel)}
+  local features=clarabel/faer-sparse build=0 cargo=cargo v
   echo "Installing or updating Clarabel..."
   if ! command -v cargo > /dev/null 2>&1; then
     sys_install rust
   fi
   if follow https://github.com/oxfordcontrol/Clarabel.cpp.git "$prefix" \
             "v${ver}"; then
+    build=1
+  elif [ -w "$prefix" ] &&
+       [ "$(cat "${prefix}/.smspp-features" 2>/dev/null)" != "$features" ]
+  then
+    build=1
+  fi
+  if [ "$build" -eq 1 ]; then
+    v=$(cargo --version 2>/dev/null | awk '{ print $2 }')
+    if [ "$(printf '%s\n' 1.85.0 "${v:-0}" | sort -V | head -n 1)" != 1.85.0 ]
+    then
+      export CARGO_HOME="${prefix}/.rust/cargo" \
+             RUSTUP_HOME="${prefix}/.rust/rustup"
+      if [ ! -x "${CARGO_HOME}/bin/cargo" ]; then
+        curl -fsSL https://sh.rustup.rs |
+          sh -s -- -y -q --no-modify-path --profile minimal
+      fi
+      cargo="${CARGO_HOME}/bin/cargo"
+    fi
     cd "${prefix}/rust_wrapper"
-    cargo build --release
+    "$cargo" build --release --features "$features"
+    echo "$features" > "${prefix}/.smspp-features"
     mkdir -p "${prefix}/lib"
     if [ "$os" = "Darwin" ]; then
       cp target/release/libclarabel_c.dylib "${prefix}/lib/"
@@ -1216,6 +1245,36 @@ install_clarabel() {
     echo "Clarabel already at ${ver}."
   fi
   env_out Clarabel_ROOT "$prefix"
+  env_out LIBDIR "${prefix}/lib"
+}
+
+# PDHCG from its release, as a shared library alone, with each device
+# whose dependencies are there (PDHCG_DEVICES=AUTO): the CPU one needs
+# OpenMP and an LP64 BLAS/LAPACK, on Linux OpenBLAS, which BLA_VENDOR makes
+# CMake take from the system, on macOS the Accelerate framework and the
+# OpenMP of LLVM (that of Homebrew), and the CUDA one the CUDA Toolkit 12.4
+# or later
+install_pdhcg() {
+  local ver=${version:-$(dep_version pdhcg)} opts=()
+  echo "Installing or updating PDHCG..."
+  sys_install openblas zlib
+  if [ "$os" = "Darwin" ]; then
+    sys_install openmp
+    opts=( -DOpenMP_ROOT="$(brew --prefix libomp)" )
+  else
+    opts=( -DBLA_VENDOR=OpenBLAS )
+  fi
+  if follow https://github.com/pdhcg/PDHCG.git "$prefix" "v${ver}"; then
+    cd "$prefix"
+    cmake_install -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" \
+                  -DPDHCG_DEVICES=AUTO -DPDHCG_BUILD_STATIC_LIB=OFF \
+                  -DPDHCG_BUILD_SHARED_LIB=ON -DPDHCG_BUILD_PYTHON=OFF \
+                  "${opts[@]}"
+    ld_register "${prefix}/lib" pdhcg
+  else
+    echo "PDHCG already at ${ver}."
+  fi
+  env_out PDHCG_ROOT "$prefix"
   env_out LIBDIR "${prefix}/lib"
 }
 

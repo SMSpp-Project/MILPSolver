@@ -8,7 +8,7 @@
 #   libraries needed by MILPSolver, i.e., core SMS++ and those of all the    #
 #   individual *MILPSolver (currently Cplex, Gurobi, SCIP, HiGHS, DAQP,      #
 #   qpOASES, Clarabel, MOSEK, ProxQP, PIQP, OSQP, qpmad, quadprog, HPIPM,    #
-#   PERMON and, on Linux, PIPS-IPM++). These are *not* copied into           #
+#   PERMON, PDHCG and, on Linux, PIPS-IPM++). These are *not* copied into    #
 #   $(MILPSINC): adding those -I directives to the compile commands will     #
 #   have to done by whatever "main" makefile is using this.                  #
 #   Analogously, any external library and the corresponding -L< libdirs >    #
@@ -53,6 +53,7 @@
 #           $(quadprog_ROOT) = the directory where quadprog is installed     #
 #           $(libHPIPMINC)  = the -I$( HPIPM and BLASFEO libraries )         #
 #           $(libPERMONINC) = the -I$( PERMON and PETSc libraries )          #
+#           $(libPDHCGINC)  = the -I$( PDHCG library )                       #
 #           $(MILPSSDR)     = the directory where the source is              #
 #                                                                            #
 #   Output: $(MILPSOBJ)     = the final object(s) / library                  #
@@ -132,6 +133,11 @@ HPIPM_PRESENT := $(wildcard \
 # case
 PERMON_PRESENT := $(wildcard \
 	$(subst $\",,$(PERMON_ROOT))/include/permonqps.h)
+
+# non-empty if and only if PDHCG is installed in $(PDHCG_ROOT), which is set
+# by extlib/makefile-libPDHCG; PDHCGMILPSolver is only built in that case
+PDHCG_PRESENT := $(wildcard \
+	$(subst $\",,$(PDHCG_ROOT))/include/pdhcg.h)
 
 # each *MILPSolver.h includes a pair of files listing the algorithmic
 # parameters of its back-end, produced by the corresponding tool in
@@ -388,6 +394,12 @@ ifneq ($(PERMON_PRESENT),)
     MILPSH += $(MILPSSDR)/include/PERMONMILPSolver.h
 endif
 
+ifneq ($(PDHCG_PRESENT),)
+    $(eval $(call SMSppSOplugin,MILPS,$(MILPSSDR),PDHCGMILPSolver, \
+	$(MILPSSDR)/obj/PDHCGMILPSolver.o,$(libPDHCGLIB)))
+    MILPSH += $(MILPSSDR)/include/PDHCGMILPSolver.h
+endif
+
 # the C++20 module smspp.milpsolver - - - - - - - - - - - - - - - - - - - - -
 # [see makefile-mod of SMS++]
 
@@ -402,7 +414,8 @@ MILPSMODD = $(addprefix -DMILPSolver_MODULE_, \
 	$(if $(MOSEK_PRESENT),MOSEK) $(if $(ProxSuite_PRESENT),ProxQP) \
 	$(if $(PIQP_PRESENT),PIQP) $(if $(OSQP_PRESENT),OSQP) \
 	$(if $(QPMAD_PRESENT),qpmad) $(if $(QUADPROG_PRESENT),quadprog) \
-	$(if $(HPIPM_PRESENT),HPIPM) $(if $(PERMON_PRESENT),PERMON))
+	$(if $(HPIPM_PRESENT),HPIPM) $(if $(PERMON_PRESENT),PERMON) \
+	$(if $(PDHCG_PRESENT),PDHCG))
 
 $(eval $(call SMSppMODrule,MILPS,$(MILPSSDR),MILPSolver,smspp.milpsolver,\
 	SMS++,$(MILPSMODD)))
@@ -629,6 +642,15 @@ $(MILPSSDR)/obj/PERMONMILPSolver.o: $(MILPSSDR)/src/PERMONMILPSolver.cpp \
 	$(MILPSSDR)/include/MILPSolver.h $(SMS++OBJ)
 	$(CC) -c $(MILPSSDR)/src/PERMONMILPSolver.cpp -o $@ \
 	-I$(MILPSSDR)/include $(SMS++INC) $(libPERMONINC) $(SW)
+endif
+
+ifneq ($(PDHCG_PRESENT),)
+$(MILPSSDR)/obj/PDHCGMILPSolver.o: $(MILPSSDR)/src/PDHCGMILPSolver.cpp \
+	$(MILPSSDR)/include/PDHCGMILPSolver.h \
+	$(MILPSSDR)/include/MILPRelaxationSolver.h \
+	$(MILPSSDR)/include/MILPSolver.h $(SMS++OBJ)
+	$(CC) -c $(MILPSSDR)/src/PDHCGMILPSolver.cpp -o $@ \
+	-I$(MILPSSDR)/include $(SMS++INC) $(libPDHCGINC) $(SW)
 endif
 
 ########################## End of makefile ###################################

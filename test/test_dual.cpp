@@ -376,7 +376,7 @@ int test_dynamic_in_wrapper( void ) {
        { "CPXMILPSolver" , "GRBMILPSolver" , "MOSEKMILPSolver" ,
          "HiGHSMILPSolver" , "DAQPMILPSolver" , "QPOASESMILPSolver" ,
          "ClarabelMILPSolver" , "ProxQPMILPSolver" , "PIQPMILPSolver" ,
-         "OSQPMILPSolver" , "HPIPMMILPSolver" } ) {
+         "OSQPMILPSolver" , "HPIPMMILPSolver" , "PDHCGMILPSolver" } ) {
   if( ! Solver::has_Solver( name ) ) {
    std::cout << name << ": not in the factory, skipped" << std::endl;
    continue;
@@ -447,10 +447,13 @@ int test_dynamic_in_wrapper( void ) {
    solver->get_var_solution();
    CDASp->get_dual_solution();
 
-   ok = ( std::abs( solver->get_var_value() + 4.0 ) <= 1e-9 ) &&
-        ( std::abs( link->front().get_dual() - 2.0 ) <= 1e-9 ) &&
-        ( std::abs( cap[ 0 ]->get_dual() - 1.0 ) <= 1e-9 ) &&
-        ( std::abs( cap[ 1 ]->get_dual() ) <= 1e-9 );
+   // PDHCG, a first-order method, stops at relative residuals and gap of
+   // 1e-8, which leave errors of a few 1e-8 here
+   const double tol = ( name == "PDHCGMILPSolver" ) ? 1e-6 : 1e-9;
+   ok = ( std::abs( solver->get_var_value() + 4.0 ) <= tol ) &&
+        ( std::abs( link->front().get_dual() - 2.0 ) <= tol ) &&
+        ( std::abs( cap[ 0 ]->get_dual() - 1.0 ) <= tol ) &&
+        ( std::abs( cap[ 1 ]->get_dual() ) <= tol );
    }
 
   std::cout << name << ": value = " << solver->get_var_value()

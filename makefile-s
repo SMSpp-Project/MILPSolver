@@ -84,6 +84,9 @@ include $(MILPSSDR)/../extlib/makefile-libHPIPM
 # include makefile for libPERMON
 include $(MILPSSDR)/../extlib/makefile-libPERMON
 
+# include makefile for libPDHCG
+include $(MILPSSDR)/../extlib/makefile-libPDHCG
+
 # include the makefile requiring all external modules in input
 include $(MILPSSDR)/makefile
 
@@ -161,6 +164,11 @@ endif
 # append the PERMON (and PETSc) flags only when it is installed
 ifneq ($(PERMON_PRESENT),)
     MILPSINC := $(MILPSINC) $(libPERMONINC)
+endif
+
+# append the PDHCG flags only when it is installed
+ifneq ($(PDHCG_PRESENT),)
+    MILPSINC := $(MILPSINC) $(libPDHCGINC)
 endif
 
 # the solvers of the back-ends, with the static libraries [see makefile]

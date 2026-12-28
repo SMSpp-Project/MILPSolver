@@ -159,6 +159,14 @@ Currently available derived classes are:
   Hessian is positive definite on the equalities, sparse, no integer
   variables)
 
+- `PDHCGMILPSolver`, providing the interface with the open-source
+  first-order solver [PDHCG](https://github.com/pdhcg/PDHCG), a
+  primal-dual hybrid conjugate gradient method that runs on the CPU (with
+  OpenMP) or on a GPU (with CUDA), for large sparse problems that need no
+  high accuracy (convex QP and LP problems with linear constraints and the
+  second-order, exponential and power cones of `ConeConstraint`, the power
+  one of dimension 3 only, sparse, no integer variables)
+
 Whatever the back-end, the solution of a continuous problem can be checked
 by `MILPSolver` itself against the optimality conditions: with the parameter
 `dblKKTTol` positive, the primal residual, the dual residual and the gap of
@@ -297,7 +305,10 @@ structures for representing quadratic `Objective` / `Constraint`.
   later, whose build needs a Rust toolchain (`cargo`): since its CMake
   installs nothing, its `include` directory and the `libclarabel_c` built by
   `cargo build --release` in `rust_wrapper` go to the `include` and `lib`
-  directories of `Clarabel_ROOT`, as `tools/install_milp_backends.sh` does
+  directories of `Clarabel_ROOT`, as `tools/install_milp_backends.sh` does,
+  which builds it with the feature `faer-sparse`, whose factorization runs
+  on the `intMaxThread` threads of `ClarabelMILPSolver` (that of a build
+  without it, QDLDL, is sequential)
 
 - for `ProxQPMILPSolver` you will need
   [ProxSuite](https://github.com/Simple-Robotics/proxsuite) 0.4 or later,
@@ -345,6 +356,12 @@ structures for representing quadratic `Objective` / `Constraint`.
   `PETSC_DIR/lib/pkgconfig`, and [PERMON](https://github.com/permon/permon)
   of the same version, built by its makefile in `PERMON_ROOT` (whose
   `include` and `lib` are searched)
+
+- for `PDHCGMILPSolver` you will need
+  [PDHCG](https://github.com/pdhcg/PDHCG) 0.4.1 or later, built with its
+  CMake and installed (`cmake --install`) in `PDHCG_ROOT`; its CPU back-end
+  needs OpenMP and an LP64 BLAS/LAPACK, its CUDA one the CUDA Toolkit 12.4
+  or later, and its shared library is used
 
 The open-source back-ends, MOSEK and Gurobi are installed, one per call,
 by `tools/install_milp_backends.sh --backend=<name>` (e.g., `highs`,
@@ -416,6 +433,7 @@ Moreover, you can use the following configuration options:
 | `MILPSolver_USE_quadprog` | Use quadprog   | ON            |
 | `MILPSolver_USE_HPIPM`    | Use HPIPM      | ON            |
 | `MILPSolver_USE_PERMON`   | Use PERMON     | ON            |
+| `MILPSolver_USE_PDHCG`    | Use PDHCG      | ON            |
 
 At least one of the backends must be enabled at build time for the
 library to be able to actually solve problems.

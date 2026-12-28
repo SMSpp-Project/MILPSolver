@@ -9,6 +9,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `PDHCGMILPSolver`, the interface with PDHCG, a first-order primal-dual
+  hybrid conjugate gradient solver for convex QPs with linear rows and
+  cones, on the CPU (OpenMP) or on a GPU (CUDA) as the new `strPDHCGDevice`
+  says: the rows with a finite side are those of PDHCG, the bounds its
+  own, whose multipliers are the reduced costs, and the `ConeConstraint`
+  (the second-order ones, the exponential one and the power one of
+  dimension 3) its affine cones, with their duals; `dblFAccSol` and
+  `dblRelAcc` are its relative tolerances on the residuals and on the gap,
+  `intMaxThread` its number of threads, `intPDHCGWarmStart` starts a solve
+  from the previous solution, and the other parameters of PDHCG are
+  `intPDHCG*` and `dblPDHCG*`; it has no own columns and rows and does not
+  write the costs in the solver only, hence `intRoundRelaxation` 2 is taken
+  as 1 with it. It is built when `MILPSolver_USE_PDHCG` is ON and
+  `FindPDHCG` finds PDHCG in `PDHCG_ROOT` (makefiles:
+  `extlib/makefile-libPDHCG`), and it is installed by
+  `tools/install_milp_backends.sh --backend=pdhcg` at 0.4.1 or later, the
+  first that solves the problems with an exponential cone (not on Windows
+  and in MSYS2, where PDHCG is not built); `test_qp`, `test_quad_modify`,
+  `test_quad_row_modify`, `test_stopped_bounds`, `test_free_rows`,
+  `test_reduced_costs`, `test_groups`, `test_batch_fix`, `test_dual`,
+  `test_variable_op` and `test_cone` run it with the other back-ends
+
 - `MILPRelaxationSolver::get_true_solution_source()`: whether its true
   solution is that of the relaxation, its rounding or a point of the
   feasibility pump (`intRoundRelaxation` 2)
@@ -501,6 +523,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Block::variable_ops_taken_whole()`], which `test_variable_op` checks
 
 ### Changed
+
+- `ClarabelMILPSolver` takes `intMaxThread` as the `max_threads` of
+  Clarabel, the threads of its factorization (0 all those of the machine,
+  1 the caller only), which Clarabel uses only when it is built with the
+  feature `faer-sparse`, as `tools/install_milp_backends.sh` and `.ps1`
+  now build it (again where an earlier build lacks it, by a cargo of
+  rustup in the prefix where that of the system is older than 1.85), its
+  default factorization QDLDL being sequential
 
 - `get_num_estimate_limits()` and `get_num_estimate_retries()` override
   the virtual methods of the same name of `Solver` (SMS++), so that a

@@ -34,10 +34,10 @@
  *
  * Every registered :MILPSolver among CPXMILPSolver, GRBMILPSolver,
  * HiGHSMILPSolver, DAQPMILPSolver, QPOASESMILPSolver, ClarabelMILPSolver,
- * ProxQPMILPSolver, PIQPMILPSolver, OSQPMILPSolver and HPIPMMILPSolver
- * solves the program, and the optimal value and the duals are checked; a
- * new one of each has also to have intThrowReducedCostException at the
- * value that get_dflt_int_par() gives.
+ * ProxQPMILPSolver, PIQPMILPSolver, OSQPMILPSolver, HPIPMMILPSolver and
+ * PDHCGMILPSolver solves the program, and the optimal value and the duals
+ * are checked; a new one of each has also to have
+ * intThrowReducedCostException at the value that get_dflt_int_par() gives.
  * SCIPMILPSolver is left out because it gives the duals only when
  * intComputeDuals is set, its presolve otherwise solving this program
  * without an LP; the reduced costs are handed to the bounds by
@@ -90,7 +90,7 @@ static const std::vector< std::string > SolverNames =
  { "CPXMILPSolver" , "GRBMILPSolver" , "MOSEKMILPSolver" , "HiGHSMILPSolver" ,
    "DAQPMILPSolver" , "QPOASESMILPSolver" , "ClarabelMILPSolver" ,
    "ProxQPMILPSolver" , "PIQPMILPSolver" , "OSQPMILPSolver" ,
-   "HPIPMMILPSolver" };
+   "HPIPMMILPSolver" , "PDHCGMILPSolver" };
 
 /// the tolerance of every comparison
 

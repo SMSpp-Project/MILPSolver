@@ -78,6 +78,7 @@ option(MILPSolver_USE_quadprog
         "Whether MILPSolver will use quadprog or not." ON)
 option(MILPSolver_USE_HPIPM "Whether MILPSolver will use HPIPM or not." ON)
 option(MILPSolver_USE_PERMON "Whether MILPSolver will use PERMON or not." ON)
+option(MILPSolver_USE_PDHCG "Whether MILPSolver will use PDHCG or not." ON)
 
 # A lot of debug prints
 #if (CMAKE_BUILD_TYPE STREQUAL "Debug")
@@ -262,6 +263,17 @@ if (MILPSolver_USE_PERMON)
     find_package(PERMON)
     if (NOT PERMON_FOUND)
         set(MILPSolver_USE_PERMON OFF)
+    endif ()
+endif ()
+
+if (MILPSolver_USE_PDHCG)
+    # Needed for PDHCGMILPSolver
+    # PDHCG installs no CMake or pkg-config file: FindPDHCG finds it in
+    # PDHCG_ROOT, and accepts 0.4.0 or later only, by the device of the
+    # parameters in its header pdhcg_types.h [see FindPDHCG.cmake]
+    find_package(PDHCG)
+    if (NOT PDHCG_FOUND)
+        set(MILPSolver_USE_PDHCG OFF)
     endif ()
 endif ()
 
@@ -521,6 +533,13 @@ if (MILPSolver_USE_PERMON)
     target_link_libraries(${_bk} PUBLIC PERMON::PERMON)
 endif ()
 
+if (MILPSolver_USE_PDHCG)
+    message(STATUS "MILPSolver: PDHCG found, configuring PDHCGMILPSolver")
+    milpsolver_backend(PDHCGMILPSolver)
+    target_sources(${_bk} PRIVATE src/PDHCGMILPSolver.cpp)
+    target_link_libraries(${_bk} PUBLIC PDHCG::PDHCG)
+endif ()
+
 # ----- Backends built ------------------------------------------------------ #
 # An option MILPSolver_USE_<X> stays ON in the cache when its library is not
 # found, so that a later run finds the library once it is installed, and
@@ -532,7 +551,7 @@ endif ()
 # umbrella configures before this one; the directories that the umbrella
 # adds after this one also see the options as they are here.
 set(_backends CPLEX SCIP GUROBI HiGHS PIPS DAQP qpOASES Clarabel MOSEK
-        ProxQP PIQP OSQP qpmad quadprog HPIPM PERMON)
+        ProxQP PIQP OSQP qpmad quadprog HPIPM PERMON PDHCG)
 set(_built "")
 foreach (backend IN LISTS _backends)
     if (MILPSolver_USE_${backend})
@@ -745,6 +764,12 @@ if (MILPSolver_USE_PERMON)
     install(DIRECTORY include/
             DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/${modNamespace}
             FILES_MATCHING PATTERN "PERMON*")
+endif ()
+
+if (MILPSolver_USE_PDHCG)
+    install(DIRECTORY include/
+            DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/${modNamespace}
+            FILES_MATCHING PATTERN "PDHCG*")
 endif ()
 
 # Install the auto-generated configuration header (see above).
