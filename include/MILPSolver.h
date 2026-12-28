@@ -1906,8 +1906,12 @@ class MILPSolver : public CDASolver
   * Block::get_constraints_weight( const Block * )] from the Block of \p
   * var up to the closest Block that also contains the Block of \p con, the
   * latter excluded; it is 1, with no computation, when no Block of the tree
-  * has a constraints weight other than 1. The back-ends multiply by it
-  * whatever coefficient of a row they take out of a Modification. */
+  * has a constraints weight other than 1. The tree is that of the problem,
+  * where the father of a Block is the one among whose sub-Block it is, that
+  * get_f_Block() may not be: the inner Block of an easy component is in the
+  * MasterProblemBlock of each BundleSolver that has it, and only one of them
+  * is its father. The back-ends multiply by it whatever coefficient of a
+  * row they take out of a Modification. */
 
  double constraints_weight( const Variable * var ,
                             const Constraint * con ) const;
@@ -2547,6 +2551,12 @@ class MILPSolver : public CDASolver
  /// true if a Block of #v_BFS below the Block of this Solver has a
  /// constraints weight other than 1 [see constraints_weight()]
  bool f_cons_weighted = false;
+
+ /// the father of each Block of #v_BFS in the problem, the Block of this
+ /// Solver excluded; it is there only if f_cons_weighted
+ /** It is the Block among whose sub-Block it is, which get_f_Block() may not
+  * be [see refresh_weights()]. */
+ std::unordered_map< const Block * , const Block * > f_BFS_father;
 
  /// the constraints weight of a Block in a Block [see
  /// constraints_weight()], by pair of Block, as it is asked

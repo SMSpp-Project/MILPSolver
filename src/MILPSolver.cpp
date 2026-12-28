@@ -2367,6 +2367,13 @@ void MILPSolver::refresh_weights( void )
                                  return( ( b != f_Block ) &&
                                    ( b->get_constraints_weight() != 1 ) );
                                  } );
+
+ // the fathers as above, for constraints_weight()
+ f_BFS_father.clear();
+ if( f_cons_weighted )
+  for( auto b : v_BFS )
+   for( auto son : b->get_nested_Blocks() )
+    f_BFS_father[ son ] = b;
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2567,7 +2574,29 @@ double MILPSolver::constraints_weight( const Variable * var ,
      it != f_cons_weight_cache.end() )
   return( it->second );
 
- const double s = vb->get_constraints_weight( cb );
+ // go up from the Block of the Variable, by the fathers in the problem
+ // [see refresh_weights()], to the closest Block that contains both; a Block
+ // that is not in the problem has only its own father
+ const auto father = [ this ]( const Block * b ) -> const Block * {
+  const auto it = f_BFS_father.find( b );
+  return( it == f_BFS_father.end() ? nullptr : it->second );
+  };
+ const auto in_problem = [ this , & father ]( const Block * b ) {
+  return( ( b == f_Block ) || father( b ) );
+  };
+
+ double s = 1;
+ if( in_problem( vb ) && in_problem( cb ) ) {
+  std::vector< const Block * > up;
+  for( auto b = cb ; b ; b = father( b ) )
+   up.push_back( b );
+  for( auto b = vb ; std::find( up.begin() , up.end() , b ) == up.end() ;
+       b = father( b ) )
+   s *= b->get_constraints_weight();
+  }
+ else
+  s = vb->get_constraints_weight( cb );
+
  f_cons_weight_cache.emplace( key , s );
  return( s );
  }

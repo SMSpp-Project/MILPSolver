@@ -837,6 +837,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `constraints_weight()` goes up by the fathers in the problem, as the
+  weights of the `Objective` do, and not by `get_f_Block()`: it threw "the
+  Block are not in the same tree" on the master problem of a `BundleSolver`
+  if that of another one has the same easy component, with a constraints
+  weight other than 1
+
 - `SCIPMILPSolver::has_dual_solution()` returns false after a MIP solved as
   such, which has no dual solution, instead of throwing when
   `intComputeDuals` is 0, so that `get_Solution()` of a MIP works
