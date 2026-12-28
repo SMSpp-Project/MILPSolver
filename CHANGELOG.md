@@ -837,6 +837,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `CPXMILPSolver::new_var_solution()` gives as the value of a solution of
+  the pool of CPLEX that of its x, computed on the objective, and leaves
+  out a solution whose x is that of one before it: in the pool of a MIQP
+  CPLEX may have the same x twice, once with the value of another point,
+  so that the solution written was not worth the value given and repeated
+  an earlier one
+
 - `constraints_weight()` goes up by the fathers in the problem, as the
   weights of the `Objective` do, and not by `get_f_Block()`: it threw "the
   Block are not in the same tree" on the master problem of a `BundleSolver`

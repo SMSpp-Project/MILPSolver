@@ -157,6 +157,7 @@
  X( int , CPXgetnumquad , ( CPXCENVptr , CPXCLPptr ) ) \
  X( int , CPXgetnumrows , ( CPXCENVptr , CPXCLPptr ) ) \
  X( int , CPXgetobj , ( CPXCENVptr , CPXCLPptr , double * , int , int ) ) \
+ X( int , CPXgetobjoffset , ( CPXCENVptr , CPXCLPptr , double * ) ) \
  X( int , CPXgetobjsen , ( CPXCENVptr , CPXCLPptr ) ) \
  X( int , CPXgetobjval , ( CPXCENVptr , CPXCLPptr , double * ) ) \
  X( int , CPXgetparamhiername , ( CPXCENVptr , int , char * ) ) \
@@ -173,14 +174,14 @@
 				 int * , double * , int , int * ) ) \
  X( int , CPXgetqpcoef , ( CPXCENVptr , CPXCLPptr , int , int , \
 			  double * ) ) \
+ X( int , CPXgetquad , ( CPXCENVptr , CPXCLPptr , int * , int * , int * , \
+			double * , int , int * , int , int ) ) \
  X( int , CPXgetray , ( CPXCENVptr , CPXCLPptr , double * ) ) \
  X( int , CPXgetrhs , ( CPXCENVptr , CPXCLPptr , double * , int , int ) ) \
  X( int , CPXgetrngval , ( CPXCENVptr , CPXCLPptr , double * , int , \
 			  int ) ) \
  X( int , CPXgetsense , ( CPXCENVptr , CPXCLPptr , char * , int , int ) ) \
  X( int , CPXgetsolnpoolnumsolns , ( CPXCENVptr , CPXCLPptr ) ) \
- X( int , CPXgetsolnpoolobjval , ( CPXCENVptr , CPXCLPptr , int , \
-				  double * ) ) \
  X( int , CPXgetsolnpoolx , ( CPXCENVptr , CPXCLPptr , int , double * , \
 			     int , int ) ) \
  X( int , CPXgetstat , ( CPXCENVptr , CPXCLPptr ) ) \

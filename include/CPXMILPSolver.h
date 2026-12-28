@@ -231,9 +231,14 @@ class CPXMILPSolver : public MILPRelaxationSolver {
   * (CPXPARAM_MIP_Pool_Capacity), the better ones first, the incumbent
   * being left out. get_var_solution() then writes it, and get_ub() (or
   * get_lb() if the problem is to be maximized) gives its value, as
-  * Solver::new_var_solution() prescribes. The order is that of the
-  * solve: the next compute() starts again from the incumbent. There is no
-  * pool after a continuous solve, nor after free_workspace(). */
+  * Solver::new_var_solution() prescribes. The value is the one of the x
+  * of the solution, computed on the objective of the problem, and not the
+  * one that CPLEX gives with it, which in the pool of a MIQP may be that
+  * of another point; a solution whose x is that of one before it, as of
+  * the incumbent, is left out, since the pool of CPLEX may have the same
+  * x twice. The order is that of the solve: the next compute() starts
+  * again from the incumbent. There is no pool after a continuous solve,
+  * nor after free_workspace(). */
  [[nodiscard]] bool new_var_solution( void ) override;
 
  /// tells whether a solution is available
@@ -969,9 +974,11 @@ class CPXMILPSolver : public MILPRelaxationSolver {
  /// incumbent [see new_var_solution()]
  int f_pool_sol = -1;
 
- /// the solutions of the pool in the order they are given, and the next
- /// one, -1 if the order is still to be made
+ /// the solutions of the pool in the order they are given, their values,
+ /// those of their x, and the next one, -1 if the order is still to be
+ /// made
  std::vector< int > f_pool_order;
+ std::vector< double > f_pool_vals;
  int f_pool_next = -1;
 
  /// the basis kept by free_workspace() or given by put_State(), until the

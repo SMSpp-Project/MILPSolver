@@ -591,6 +591,7 @@ int CPXMILPSolver::guts_of_compute( void )
  // the next solution is the incumbent of this solve, then those of its pool
  f_pool_sol = -1;
  f_pool_order.clear();
+ f_pool_vals.clear();
  f_pool_next = -1;
 
  // if required, write the problem to file- - - - - - - - - - - - - - - - - -
@@ -1178,6 +1179,7 @@ void CPXMILPSolver::free_workspace( void )
  f_kept.valid = true;
  f_pool_sol = -1;  // the copy of the problem has no pool
  f_pool_order.clear();
+ f_pool_vals.clear();
  f_pool_next = 0;
  f_cstat = std::move( cstat );
  f_rstat = std::move( rstat );
@@ -1397,8 +1399,11 @@ int CPXMILPSolver::sol_info( int * method , int * type , int * pfeas ,
 
 int CPXMILPSolver::sol_objval( double * value ) const
 {
- if( ( ! f_kept.valid ) && ( f_pool_sol >= 0 ) )
-  return( CPXgetsolnpoolobjval( env , lp , f_pool_sol , value ) );
+ if( ( ! f_kept.valid ) && ( f_pool_sol >= 0 ) ) {
+  // that of its x [see new_var_solution()]
+  *value = f_pool_vals[ f_pool_next - 1 ];
+  return( 0 );
+  }
 
  if( ! f_kept.valid )
   return( CPXgetobjval( env , lp , value ) );
@@ -2343,23 +2348,54 @@ bool CPXMILPSolver::new_var_solution( void )
 
   const int n = CPXgetnumcols( env , lp );
   const int ns = CPXgetsolnpoolnumsolns( env , lp );
-  double inc_val;
   std::vector< double > inc_x( n ) , xi( n );
-  if( ( ns <= 0 ) || CPXgetobjval( env , lp , & inc_val ) ||
-      ( n && CPXgetx( env , lp , inc_x.data() , 0 , n - 1 ) ) )
+  if( ( ns <= 0 ) || ( n && CPXgetx( env , lp , inc_x.data() , 0 , n - 1 ) ) )
    return( false );
 
+  // the objective, by which the value of each solution is computed on its
+  // x: CPLEX gives with a solution of the pool of a MIQP a value that may
+  // be that of another point
+  std::vector< double > obj( n );
+  double offset = 0;
+  if( ( n && CPXgetobj( env , lp , obj.data() , 0 , n - 1 ) ) ||
+      CPXgetobjoffset( env , lp , & offset ) )
+   return( false );
+  std::vector< int > qbeg( n + 1 , 0 ) , qind;
+  std::vector< double > qval;
+  if( n && ( CPXgetnumquad( env , lp ) > 0 ) ) {
+   int nz = 0 , surplus = 0;
+   CPXgetquad( env , lp , & nz , qbeg.data() , nullptr , nullptr , 0 ,
+               & surplus , 0 , n - 1 );
+   qind.resize( - surplus );
+   qval.resize( - surplus );
+   if( CPXgetquad( env , lp , & nz , qbeg.data() , qind.data() ,
+                   qval.data() , - surplus , & surplus , 0 , n - 1 ) )
+    return( false );
+   qbeg[ n ] = nz;
+   }
+  // c' x + x' Q x / 2, Q being the whole symmetric matrix
+  const auto value = [ & ]( const std::vector< double > & x ) {
+   double v = offset;
+   for( int j = 0 ; j < n ; ++j ) {
+    v += obj[ j ] * x[ j ];
+    for( int k = qbeg[ j ] ; k < qbeg[ j + 1 ] ; ++k )
+     v += qval[ k ] * x[ j ] * x[ qind[ k ] ] / 2;
+    }
+   return( v );
+   };
+
   // the incumbent, which get_var_solution() gives first, is in the pool
-  // as well: it is left out
+  // as well, and a solution may be there twice: an x already seen is left
+  // out
+  std::vector< std::vector< double > > seen( 1 , inc_x );
   std::vector< std::pair< double , int > > vi;
   for( int i = 0 ; i < ns ; ++i ) {
-   double vali;
-   if( CPXgetsolnpoolobjval( env , lp , i , & vali ) ||
-       ( n && CPXgetsolnpoolx( env , lp , i , xi.data() , 0 , n - 1 ) ) )
+   if( n && CPXgetsolnpoolx( env , lp , i , xi.data() , 0 , n - 1 ) )
     continue;
-   if( ( vali == inc_val ) && ( xi == inc_x ) )
+   if( std::find( seen.begin() , seen.end() , xi ) != seen.end() )
     continue;
-   vi.emplace_back( vali , i );
+   seen.push_back( xi );
+   vi.emplace_back( value( xi ) , i );
    }
 
   // the better ones first
@@ -2368,8 +2404,10 @@ bool CPXMILPSolver::new_var_solution( void )
 		    [ max ]( const auto & a , const auto & b ) {
 		     return( max ? a.first > b.first : a.first < b.first );
 		     } );
-  for( auto & el : vi )
+  for( auto & el : vi ) {
    f_pool_order.push_back( el.second );
+   f_pool_vals.push_back( el.first );
+   }
   }
 
  if( std::size_t( f_pool_next ) >= f_pool_order.size() )
