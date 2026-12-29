@@ -873,6 +873,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `HiGHSMILPSolver` no longer raises to 2e-9 a row coefficient in (0, 1e-9],
+  e.g., a zero up to rounding: HiGHS takes it as 0
+
 - `CPXMILPSolver::new_var_solution()` gives as the value of a solution of
   the pool of CPLEX that of its x, computed on the objective, and leaves
   out a solution whose x is that of one before it: in the pool of a MIQP
