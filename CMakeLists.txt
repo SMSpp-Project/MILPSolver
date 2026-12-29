@@ -170,8 +170,10 @@ endif ()
 
 if (MILPSolver_USE_MOSEK)
     # Needed for MOSEKMILPSolver
-    # 11.0.1 is the first with the error codes of writing an LP file
-    find_package(MOSEK 11.0.1)
+    # 12.0 is the first with the parameter names that the configurations
+    # use (e.g., MSK_IPAR_SOLVE_FORM), which the parameter maps generated
+    # from the headers of MOSEK 11 reject
+    find_package(MOSEK 12.0)
     if (NOT MOSEK_FOUND)
         set(MILPSolver_USE_MOSEK OFF)
     endif ()

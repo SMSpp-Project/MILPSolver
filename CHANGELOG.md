@@ -524,6 +524,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- the minimum version of MOSEK is 12.0 (was 11.0.1), the one that
+  `deps.tsv` of the umbrella installs, since the configurations use its
+  parameter names (e.g., `MSK_IPAR_SOLVE_FORM`), which the parameter maps
+  of `MOSEKMILPSolver` built on MOSEK 11 reject; CMake does not find an
+  older MOSEK, and the configuration of the installed MILPSolver asks for
+  the same
+
 - the columns and rows reserved at the load are one block that grows
   along the hierarchy of the classes, as the parameters do:
   `reserved_slots()` is the only hook, and each class that redefines it

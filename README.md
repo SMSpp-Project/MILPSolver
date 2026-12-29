@@ -272,9 +272,9 @@ SMS++ lists. What follows is about building it yourself.
 - for `HiGHSMILPSolver` you will need [HiGHS](https://highs.dev) 1.8.0 or
   later
 
-- for `MOSEKMILPSolver` you will need [MOSEK](https://www.mosek.com) 11.0.1
+- for `MOSEKMILPSolver` you will need [MOSEK](https://www.mosek.com) 12.0
   or later, in `MOSEK_ROOT` (the directory of a version, e.g.
-  `/opt/mosek/11.0`, or the one above it), and a license of it in
+  `/opt/mosek/12.0`, or the one above it), and a license of it in
   `~/mosek/mosek.lic` or wherever `MOSEKLM_LICENSE_FILE` says (MOSEK gives
   [free academic licenses](https://www.mosek.com/products/academic-licenses/))
 
