@@ -2580,11 +2580,6 @@ bool HiGHSMILPSolver::add_columns( const std::vector< Variable * > & vars ,
 
   double value = evals[ e ];
 
-  // see change_coefficients(): HiGHS reads a coefficient in ( 0 , 1e-9 ] as
-  // a zero and drops the Variable from the row
-  if( ( value > 0 ) && ( value <= 1e-9 ) )
-   value = 2e-9;
-
   ent[ next[ evars[ e ] ]++ ] = { erow[ e ] , value };
   }
 
@@ -2681,11 +2676,6 @@ bool HiGHSMILPSolver::change_coefficients(
      auto var = static_cast< const ColVariable * >( modl->vars()[ i ] );
      double value = cp[ idx ].second *
                     constraints_weight( cp[ idx ].first , con );
-
-     // HiGHS reads a coefficient in ( 0 , 1e-9 ] as a zero and drops the
-     // Variable from the row, so it is given the smallest value it keeps
-     if( ( value > 0 ) && ( value <= 1e-9 ) )
-      value = 2e-9;
 
      rows.push_back( row );
      cols.push_back( index_of_variable( var ) );
@@ -3252,13 +3242,6 @@ void HiGHSMILPSolver::constraint_function_modification(
                   constraints_weight( cp[ idx ].first , con );
    int var_idx = index_of_variable( static_cast< const ColVariable * >( v ) );
 
-   // HiGHS automatically removes variables from a constraint if their 
-   // coefficient falls within the range (0, 1e-9], treating them as zero.
-   // To avoid losing these variables, we replace such small coefficients
-   // with the smallest positive value accepted by HiGHS.
-   if( value > 0 && value <= 1e-9 )
-    value = 2e-9;
-  
    Highs_changeCoeff( highs, row , var_idx , value );
    }
 
@@ -3520,13 +3503,6 @@ void HiGHSMILPSolver::constraint_fvars_modification(
             lf->get_coefficient( idx ) * constraints_weight( var , con ) : 0;
     }
     
-   // HiGHS automatically removes variables from a constraint if their 
-   // coefficient falls within the range (0, 1e-9], treating them as zero.
-   // To avoid losing these variables, we replace such small coefficients
-   // with the smallest positive value accepted by HiGHS.
-   if( value > 0 && value <= 1e-9 )
-    value = 2e-9;
-
    Highs_changeCoeff( highs , cidx , vidx , value );
    }
   }
