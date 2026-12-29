@@ -238,6 +238,14 @@ double clamp( double v , double l , double u )
  return( std::max( l , std::min( v , u ) ) );
  }
 
+// whether v is in [ l , u ] up to tol times the largest of 1 and the side
+
+bool within( double v , double l , double u , double tol )
+{
+ return( ( v >= l - tol * std::max( 1.0 , std::abs( l ) ) ) &&
+	 ( v <= u + tol * std::max( 1.0 , std::abs( u ) ) ) );
+ }
+
 }  // end( namespace )
 
 /*--------------------------------------------------------------------------*/
@@ -280,9 +288,11 @@ void PERMONMILPSolver::clear_problem( unsigned int what )
  d_x.clear();
  d_y.clear();
  d_z.clear();
- d_n = d_neq = d_nin = d_nfix = 0;
+ d_n = d_nf = d_neq = d_nin = 0;
+ d_qp = DenseQP();
+ d_row_used.clear();
+ d_infeasible = false;
  d_row_pos.clear();
- d_fix_row.clear();
  d_status = 0;
  }
 
@@ -324,34 +334,59 @@ void PERMONMILPSolver::load_problem( void )
 
 void PERMONMILPSolver::make_data( void )
 {
- const int n = numcols;
- d_n = n;
+ d_n = numcols;
  d_sign = ( objsense == -1 ) ? -1 : 1;  // PermonQP minimizes
 
- // the rows with a slack and the fixed variables
- layout( d_row_pos , d_fix_row , d_neq , d_nin , d_nfix );
+ // the variables that are not fixed, with the objective and the sides of
+ // the rows on them, the fixed ones moved to the sides and to the linear
+ // term [see MILPSolver::DenseQP]
+ d_qp.sign = int( d_sign );
+ d_qp.inf = PETSC_INFINITY;
+ std::vector< double > shift , rl , ru;
+ dense_qp_layout( d_qp , shift , rl , ru );
+ dense_qp_vectors( d_qp , shift , rl , ru , false );
+ const int nf = d_nf = d_qp.n;
 
- const int nt = n + d_nin;       // the variables and the slacks
- const int ns = d_neq + d_nfix;  // the first row with a slack
- const int m = ns + d_nin;       // the equalities of PermonQP
+ // the rows with a nonzero entry on a variable of d_qp
+ d_row_used.assign( numrows , 0 );
+ for( int k = 0 ; k < nf ; ++k ) {
+  const int j = d_qp.col[ k ];
+  for( int h = matbeg[ j ] ; h < matbeg[ j ] + matcnt[ j ] ; ++h )
+   if( matval[ h ] != 0 )
+    d_row_used[ matind[ h ] ] = 1;
+  }
+
+ // the rows with a slack and those that are not given to PermonQP
+ layout( d_row_pos , d_neq , d_nin , d_infeasible );
+
+ const int nt = nf + d_nin;   // the variables and the slacks
+ const int ns = d_neq;        // the first row with a slack
+ const int m = ns + d_nin;    // the equalities of PermonQP
  auto & pd = *d_pd;
 
  // the objective: c' x + sum_j q_j x_j^2 + sum_k ndq_k x_i x_j is
- // 1/2 x' H x + g' x with H_jj = 2 q_j and H_ij = H_ji = ndq_k, the
- // slacks not being in it
+ // 1/2 x' H x + g' x with H_jj = 2 q_j and H_ij = H_ji = ndq_k, on the
+ // variables of d_qp (the entries on a fixed one are in its linear term),
+ // the slacks not being in it
  std::vector< Eigen::Triplet< double , PetscInt > > trp;
- for( int j = 0 ; j < n ; ++j )
+ auto add_H = [ & ]( int i , int j , double h ) {
+  const int pi = d_qp.pos[ i ];
+  const int pj = d_qp.pos[ j ];
+  if( ( pi >= 0 ) && ( pj >= 0 ) )
+   trp.emplace_back( pi , pj , h );
+  };
+ for( int j = 0 ; j < numcols ; ++j )
   if( q_objective[ j ] != 0 )
-   trp.emplace_back( j , j , d_sign * 2 * q_objective[ j ] );
+   add_H( j , j , d_sign * 2 * q_objective[ j ] );
  for( std::size_t k = 0 ; k < ndq_objective.size() ; ++k ) {
   const int i = ndq_rowind[ k ];
   const int j = ndq_colind[ k ];
   const double v = d_sign * ndq_objective[ k ];
   if( i == j )
-   trp.emplace_back( i , i , 2 * v );
+   add_H( i , i , 2 * v );
   else {
-   trp.emplace_back( i , j , v );
-   trp.emplace_back( j , i , v );
+   add_H( i , j , v );
+   add_H( j , i , v );
    }
   }
  pd.Hs.resize( nt , nt );
@@ -361,16 +396,16 @@ void PERMONMILPSolver::make_data( void )
 
  // the rows: [ A 0 ] x = b and [ C -I ] ( x , s ) = 0
  trp.clear();
- for( int j = 0 ; j < n ; ++j )
-  for( int k = matbeg[ j ] ; k < matbeg[ j ] + matcnt[ j ] ; ++k ) {
-   const int p = d_row_pos[ matind[ k ] ];
-   trp.emplace_back( p >= 0 ? p : ns - p - 1 , j , matval[ k ] );
+ for( int k = 0 ; k < nf ; ++k ) {
+  const int j = d_qp.col[ k ];
+  for( int h = matbeg[ j ] ; h < matbeg[ j ] + matcnt[ j ] ; ++h ) {
+   const int p = d_row_pos[ matind[ h ] ];
+   if( ( p != kNoRow ) && ( matval[ h ] != 0 ) )
+    trp.emplace_back( p >= 0 ? p : ns - p - 1 , k , matval[ h ] );
    }
- for( int j = 0 ; j < n ; ++j )
-  if( d_fix_row[ j ] >= 0 )
-   trp.emplace_back( d_fix_row[ j ] , j , 1.0 );
+  }
  for( int i = 0 ; i < d_nin ; ++i )
-  trp.emplace_back( ns + i , n + i , -1.0 );
+  trp.emplace_back( ns + i , nf + i , -1.0 );
  pd.Bs.resize( m , nt );
  pd.Bs.setFromTriplets( trp.begin() , trp.end() );
  pd.Bs.makeCompressed();
@@ -381,67 +416,62 @@ void PERMONMILPSolver::make_data( void )
 
 /*--------------------------------------------------------------------------*/
 
-void PERMONMILPSolver::layout( std::vector< int > & row_pos ,
-			       std::vector< int > & fix_row , int & neq ,
-			       int & nin , int & nfix ) const
+void PERMONMILPSolver::layout( std::vector< int > & row_pos , int & neq ,
+			       int & nin , bool & infeasible ) const
 {
- // the rows whose two sides coincide are equalities, all the others get a
- // slack
- row_pos.resize( numrows );
+ // the rows of d_qp whose two sides coincide are equalities, all the
+ // others get a slack; a row of d_qp with no entry on its variables is
+ // violated by the fixed ones, and it is not given to PermonQP, the
+ // problem being infeasible unless the violation is within dblFAccSol
+ row_pos.assign( numrows , kNoRow );
  neq = nin = 0;
+ infeasible = false;
  for( int i = 0 ; i < numrows ; ++i ) {
-  double lo , hi;
-  row_sides( i , lo , hi );
-  if( lo == hi )
-   row_pos[ i ] = neq++;
+  const int r = d_qp.rpos[ i ];
+  if( r < 0 )
+   continue;
+  const double lo = d_qp.rl[ r ];
+  const double hi = d_qp.ru[ r ];
+  if( ! d_row_used[ i ] )
+   infeasible |= ! within( 0 , lo , hi , d_atol );
   else
-   row_pos[ i ] = -( ++nin );
+   if( lo == hi )
+    row_pos[ i ] = neq++;
+   else
+    row_pos[ i ] = -( ++nin );
   }
-
- // the variables with equal bounds, which MPGP cannot handle in its box,
- // are fixed by an equality x_j = l_j and have no bounds
- fix_row.assign( numcols , -1 );
- nfix = 0;
- for( int j = 0 ; j < numcols ; ++j )
-  if( lb[ j ] == ub[ j ] )
-   fix_row[ j ] = neq + nfix++;
  }
 
 /*--------------------------------------------------------------------------*/
 
 void PERMONMILPSolver::make_vectors( void )
 {
- const int n = d_n;
- const int nt = n + d_nin;
- const int m = d_neq + d_nfix + d_nin;
+ const int nf = d_nf;
+ const int nt = nf + d_nin;
+ const int m = d_neq + d_nin;
  auto & pd = *d_pd;
 
  // PermonQP is given rhs = - g, the slacks are not in the objective
  pd.vrhs.assign( nt , 0 );
- for( int j = 0 ; j < n ; ++j )
-  pd.vrhs[ j ] = -d_sign * objective[ j ];
+ for( int k = 0 ; k < nf ; ++k )
+  pd.vrhs[ k ] = - d_qp.f[ k ];
 
+ // the bounds and the sides of d_qp are already within PETSC_INFINITY
  pd.vc.assign( m , 0 );
  pd.vlb.resize( nt );
  pd.vub.resize( nt );
- for( int j = 0 ; j < n ; ++j )
-  if( d_fix_row[ j ] >= 0 ) {
-   pd.vc[ d_fix_row[ j ] ] = lb[ j ];
-   pd.vlb[ j ] = PETSC_NINFINITY;
-   pd.vub[ j ] = PETSC_INFINITY;
-   }
-  else {
-   pd.vlb[ j ] = lb[ j ] > -Inf< double >() ? lb[ j ] : PETSC_NINFINITY;
-   pd.vub[ j ] = ub[ j ] < Inf< double >() ? ub[ j ] : PETSC_INFINITY;
-   }
+ std::copy( d_qp.lb.begin() , d_qp.lb.end() , pd.vlb.begin() );
+ std::copy( d_qp.ub.begin() , d_qp.ub.end() , pd.vub.begin() );
  for( int i = 0 ; i < numrows ; ++i ) {
-  double lo , hi;
-  row_sides( i , lo , hi );
-  if( const int p = d_row_pos[ i ]; p >= 0 )
-   pd.vc[ p ] = lo;
+  const int p = d_row_pos[ i ];
+  if( p == kNoRow )
+   continue;
+  const int r = d_qp.rpos[ i ];
+  if( p >= 0 )
+   pd.vc[ p ] = d_qp.rl[ r ];
   else {
-   pd.vlb[ n - p - 1 ] = lo > -Inf< double >() ? lo : PETSC_NINFINITY;
-   pd.vub[ n - p - 1 ] = hi < Inf< double >() ? hi : PETSC_INFINITY;
+   pd.vlb[ nf - p - 1 ] = d_qp.rl[ r ];
+   pd.vub[ nf - p - 1 ] = d_qp.ru[ r ];
    }
   }
  }
@@ -452,15 +482,21 @@ void PERMONMILPSolver::update_data( void )
 {
  // the objects of PermonQP are made anew at each solve: the vectors are
  // written again, and so are the matrices if the sense has changed, a
- // row has become or stopped being an equality or a variable fixed
- std::vector< int > row_pos , fix_row;
- int neq , nin , nfix;
- layout( row_pos , fix_row , neq , nin , nfix );
- if( ( f_changed & kSense ) || ( row_pos != d_row_pos ) ||
-     ( fix_row != d_fix_row ) )
+ // variable has become or stopped being fixed or a row has changed place
+ if( ! refresh_dense_qp( d_qp ) ) {
   make_data();
- else
-  make_vectors();
+  return;
+  }
+ std::vector< int > row_pos;
+ int neq , nin;
+ bool infeasible;
+ layout( row_pos , neq , nin , infeasible );
+ if( row_pos != d_row_pos ) {
+  make_data();
+  return;
+  }
+ d_infeasible = infeasible;
+ make_vectors();
  }
 
 /*--------------------------------------------------------------------------*/
@@ -476,21 +512,65 @@ int PERMONMILPSolver::guts_of_compute( void )
   }
 
  auto & pd = *d_pd;
- const int nt = d_n + d_nin;
- const int ns = d_neq + d_nfix;
+ const int nf = d_nf;
+ const int nt = nf + d_nin;
+ const int ns = d_neq;
  const int m = ns + d_nin;
 
- // a problem with no variables is solved here, PermonQP needing some
- if( nt == 0 ) {
+ // the fixed variables violate a row
+ if( d_infeasible ) {
+  d_status = int( KSP_DIVERGED_BREAKDOWN );
+  return( sol_status = kInfeasible );
+  }
+
+ // the solution of all the variables out of that of PermonQP, and its
+ // value
+ auto finish = [ & ]( const std::vector< double > & xt ) {
+  d_x = dense_qp_x( d_qp , xt.data() );
+  d_fval = d_qp.fconst;
+  for( int k = 0 ; k < nf ; ++k ) {
+   d_fval -= pd.vrhs[ k ] * xt[ k ];
+   for( decltype( pd.Hs )::InnerIterator it( pd.Hs , k ) ; it ; ++it )
+    d_fval += xt[ k ] * it.value() * xt[ it.col() ] / 2;
+   }
+  };
+
+ // a problem whose variables all have equal bounds (those of d_qp when
+ // the variables are all fixed [see MILPSolver::DenseQP], or none) is
+ // solved here, PermonQP needing some that are not fixed: the rows have
+ // multiplier 0, and the bounds those out of H x - rhs + z = 0
+ if( std::equal( pd.vlb.begin() , pd.vlb.begin() + nf , pd.vub.begin() ) ) {
+  std::vector< double > xt( nt , 0 );
+  std::copy_n( pd.vlb.begin() , nf , xt.begin() );
   bool feas = true;
-  for( int i = 0 ; i < m ; ++i )
-   feas &= ( pd.vc[ i ] == 0 );
-  d_status = feas ? int( KSP_CONVERGED_ATOL ) : int( KSP_DIVERGED_BREAKDOWN );
-  d_x.clear();
+  for( int i = 0 ; i < m ; ++i ) {
+   double r = 0;
+   for( decltype( pd.Bs )::InnerIterator it( pd.Bs , i ) ; it ; ++it )
+    if( it.col() < nf )
+     r += it.value() * xt[ it.col() ];
+   if( i < ns )
+    feas &= within( r , pd.vc[ i ] , pd.vc[ i ] , d_atol );
+   else {
+    feas &= within( r , pd.vlb[ nf + i - ns ] , pd.vub[ nf + i - ns ] ,
+		    d_atol );
+    xt[ nf + i - ns ] = r;
+    }
+   }
+  if( ! feas ) {
+   d_status = int( KSP_DIVERGED_BREAKDOWN );
+   return( sol_status = kInfeasible );
+   }
   d_y.assign( m , 0 );
-  d_z.clear();
-  d_fval = 0;
-  return( sol_status = feas ? kOK : kInfeasible );
+  d_z.assign( nt , 0 );
+  for( int k = 0 ; k < nf ; ++k ) {
+   d_z[ k ] = pd.vrhs[ k ];
+   for( decltype( pd.Hs )::InnerIterator it( pd.Hs , k ) ; it ; ++it )
+    d_z[ k ] -= it.value() * xt[ it.col() ];
+   }
+  finish( xt );
+  d_remap = false;
+  d_status = int( KSP_CONVERGED_ATOL );
+  return( sol_status = kOK );
   }
 
  // the solution of the previous problem is moved to the columns that are
@@ -507,17 +587,16 @@ int PERMONMILPSolver::guts_of_compute( void )
  // the start: the previous solution, or 0, in the bounds, and each slack
  // at the value of its row there
  std::vector< double > x0( nt , 0 );
- if( d_warm_start && ( int( d_x.size() ) == d_n ) )
-  std::copy( d_x.begin() , d_x.end() , x0.begin() );
- for( int j = 0 ; j < d_n ; ++j )
-  x0[ j ] = d_fix_row[ j ] >= 0 ? pd.vc[ d_fix_row[ j ] ]
-				: clamp( x0[ j ] , pd.vlb[ j ] , pd.vub[ j ] );
+ const bool warm = d_warm_start && ( int( d_x.size() ) == d_n );
+ for( int k = 0 ; k < nf ; ++k )
+  x0[ k ] = clamp( warm ? d_x[ d_qp.col[ k ] ] : 0 , pd.vlb[ k ] ,
+		   pd.vub[ k ] );
  for( int i = 0 ; i < d_nin ; ++i ) {
   double r = 0;
   for( decltype( pd.Bs )::InnerIterator it( pd.Bs , ns + i ) ; it ; ++it )
-   if( it.col() < d_n )
+   if( it.col() < nf )
     r += it.value() * x0[ it.col() ];
-  x0[ d_n + i ] = clamp( r , pd.vlb[ d_n + i ] , pd.vub[ d_n + i ] );
+  x0[ nf + i ] = clamp( r , pd.vlb[ nf + i ] , pd.vub[ nf + i ] );
   }
 
  const std::lock_guard< std::mutex > lock( permon_mutex() );
@@ -594,7 +673,6 @@ int PERMONMILPSolver::guts_of_compute( void )
   PetscCall( QPGetSolutionVector( pd.qp , &xs ) );
   std::vector< double > xt;
   PetscCall( get_vec( xs , xt ) );
-  d_x.assign( xt.begin() , xt.begin() + d_n );
 
   // the multipliers z = lub - llb of the bounds
   d_z.assign( nt , 0 );
@@ -621,28 +699,28 @@ int PERMONMILPSolver::guts_of_compute( void )
   // PermonQP keeps the multipliers lambda of the rows only as B' lambda,
   // hence they are computed here from H x - rhs + B' lambda + z = 0: the
   // row C_i x - s_i = 0 of a slack has lambda_i = z of the slack, and the
-  // equalities (those of the rows and of the fixed variables) the least
-  // squares solution of A' lambda_A = rhs - H x - z - C' lambda_C on x
+  // equalities the least squares solution of
+  // A' lambda_A = rhs - H x - z - C' lambda_C on x
   d_y.assign( m , 0 );
   for( int i = 0 ; i < d_nin ; ++i )
-   d_y[ ns + i ] = d_z[ d_n + i ];
+   d_y[ ns + i ] = d_z[ nf + i ];
   if( ns > 0 ) {
-   Eigen::VectorXd v( d_n );
-   for( int j = 0 ; j < d_n ; ++j )
+   Eigen::VectorXd v( nf );
+   for( int j = 0 ; j < nf ; ++j )
     v[ j ] = pd.vrhs[ j ] - d_z[ j ];
-   for( int i = 0 ; i < d_n ; ++i )
+   for( int i = 0 ; i < nf ; ++i )
     for( decltype( pd.Hs )::InnerIterator it( pd.Hs , i ) ; it ; ++it )
      v[ i ] -= it.value() * xt[ it.col() ];
    std::vector< Eigen::Triplet< double > > trp;
    for( int i = 0 ; i < m ; ++i )
     for( decltype( pd.Bs )::InnerIterator it( pd.Bs , i ) ; it ; ++it )
-     if( it.col() < d_n ) {
+     if( it.col() < nf ) {
       if( i < ns )
        trp.emplace_back( int( it.col() ) , i , it.value() );
       else
        v[ it.col() ] -= it.value() * d_y[ i ];
       }
-   Eigen::SparseMatrix< double > At( d_n , ns );
+   Eigen::SparseMatrix< double > At( nf , ns );
    At.setFromTriplets( trp.begin() , trp.end() );
    At.makeCompressed();
    Eigen::SparseQR< Eigen::SparseMatrix< double > ,
@@ -655,14 +733,7 @@ int PERMONMILPSolver::guts_of_compute( void )
     d_y[ i ] = y[ i ];
    }
 
-  d_fval = 0;
-  for( int j = 0 ; j < d_n ; ++j )
-   d_fval -= pd.vrhs[ j ] * d_x[ j ];
-  for( int i = 0 ; i < pd.Hs.outerSize() ; ++i )
-   if( i < d_n )
-    for( decltype( pd.Hs )::InnerIterator it( pd.Hs , i ) ; it ; ++it )
-     if( it.col() < d_n )
-      d_fval += d_x[ i ] * it.value() * d_x[ it.col() ] / 2;
+  finish( xt );
   PetscFunctionReturn( PETSC_SUCCESS );
   };
 
@@ -778,18 +849,19 @@ void PERMONMILPSolver::get_dual_solution( Configuration * solc )
  // multiplier y_C of the row C x - s = 0 of a slack being that of the
  // row of the Block (which equals the z of the bounds of the slack): the
  // multipliers of the problem of the Block are - y for a minimization and
- // y for a maximization, whose Objective PermonQP has been given negated
- std::vector< double > pi( d_row_pos.size() );
- for( std::size_t i = 0 ; i < d_row_pos.size() ; ++i ) {
-  const int p = d_row_pos[ i ];
-  pi[ i ] = -d_sign * d_y[ p >= 0 ? p : d_neq + d_nfix - p - 1 ];
-  }
+ // y for a maximization, whose Objective PermonQP has been given negated;
+ // a row that is not given to PermonQP has multiplier 0
+ std::vector< double > pi( d_row_pos.size() , 0 );
+ for( std::size_t i = 0 ; i < d_row_pos.size() ; ++i )
+  if( const int p = d_row_pos[ i ] ; p != kNoRow )
+   pi[ i ] = -d_sign * d_y[ p >= 0 ? p : d_neq - p - 1 ];
 
- // the multiplier of the bounds of a fixed variable is that of its row
- std::vector< double > rc( d_n );
- for( int j = 0 ; j < d_n ; ++j )
-  rc[ j ] =
-    -d_sign * ( d_fix_row[ j ] >= 0 ? d_y[ d_fix_row[ j ] ] : d_z[ j ] );
+ // the multiplier of the bounds of a fixed variable is the component of
+ // the gradient of the Lagrangian on it [see MILPSolver::DenseQP]
+ std::vector< double > rc( d_n , 0 );
+ for( int k = 0 ; k < d_nf ; ++k )
+  rc[ d_qp.col[ k ] ] = -d_sign * d_z[ k ];
+ dense_qp_fixed_rc( d_qp , d_x , pi , rc );
 
  MILPSolver::write_dual_solution( pi , rc , solc );
  }

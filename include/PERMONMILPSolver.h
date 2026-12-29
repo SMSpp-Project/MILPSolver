@@ -28,6 +28,7 @@
 /*------------------------------ INCLUDES ----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -69,8 +70,13 @@ namespace SMSpp_di_unipi_it
  *
  * where \f$ A x = b \f$ are the rows whose two sides coincide and each other
  * row \f$ l_i \leq C_i x \leq u_i \f$ has a slack \f$ s_i \f$ with the sides
- * of the row as bounds, while a variable whose two bounds coincide is fixed
- * by a further equality (MPGP cannot handle it in the bounds); PermonQP then
+ * of the row as bounds. A variable whose two bounds coincide, which MPGP
+ * cannot handle in its bounds, is not given to PermonQP: its value goes to
+ * the sides of the rows and to the linear term [see MILPSolver::DenseQP],
+ * and a row left with no other variable is not given either, the problem
+ * being infeasible if the fixed variables violate its sides by more than
+ * dblFAccSol (relative to the largest of 1 and the side); a problem whose
+ * variables are all fixed is solved without PermonQP. PermonQP then
  * chooses SMALXE if there are rows and MPGP otherwise. The method and all
  * the settings of PETSc and PERMON that are not parameters of this class can
  * be given in the options database of PETSc (e.g., in the environment
@@ -89,7 +95,8 @@ namespace SMSpp_di_unipi_it
  *
  * - PermonQP has no infeasibility or unboundedness detection: such a
  *   problem ends with kStopIter at the iteration limit, or with kError,
- *   and never with kInfeasible or kUnbounded;
+ *   and never with kUnbounded; it ends with kInfeasible only if the fixed
+ *   variables violate a row (see above);
  *
  * - up to PERMON 3.26, with its default expansion step MPGP may stop as
  *   converged at a point out of the bounds, hence there the expansion step
@@ -119,7 +126,8 @@ namespace SMSpp_di_unipi_it
  *   solution is computed from it; PermonQP gives the multipliers of the
  *   bounds, while those of the rows are computed from the stationarity
  *   condition (exactly for a row with a slack, by least squares for the
- *   equalities);
+ *   equalities), and so are those of the bounds of a fixed variable; a row
+ *   that is not given to PermonQP has multiplier 0;
  *
  * - PETSc is initialized (sequential, on PETSC_COMM_SELF) the first time a
  *   problem is solved, unless the program has already done it, and it is
@@ -332,10 +340,11 @@ class PERMONMILPSolver : public MILPRelaxationSolver
 
  void make_data( void );
 
- /// writes where each row and each fixed variable is [see d_row_pos]
+ /// writes where each row is [see d_row_pos], and whether the fixed
+ /// variables violate a row that is not given to PermonQP
 
- void layout( std::vector< int > & row_pos , std::vector< int > & fix_row ,
-              int & neq , int & nin , int & nfix ) const;
+ void layout( std::vector< int > & row_pos , int & neq , int & nin ,
+              bool & infeasible ) const;
 
  /// writes the right-hand sides, the bounds and the sides of PermonQP
 
@@ -343,7 +352,8 @@ class PERMONMILPSolver : public MILPRelaxationSolver
 
  /// writes again the data changed in place [see MILPSolver::f_changed]
  /** The vectors are written again, and the matrices as well if the sense
-  * has changed or a row or a variable is no longer where it was. */
+  * has changed, a variable has become or stopped being fixed or a row is
+  * no longer where it was. */
 
  void update_data( void );
 
@@ -356,25 +366,31 @@ class PERMONMILPSolver : public MILPRelaxationSolver
  struct PERMONData;
  std::unique_ptr< PERMONData > d_pd;
 
- int d_n = 0;     ///< number of variables
- int d_neq = 0;   ///< number of rows with equal sides
- int d_nin = 0;   ///< number of the other rows (slacks)
- int d_nfix = 0;  ///< number of fixed variables
+ /// the position in d_row_pos of a row that is not given to PermonQP
+ static constexpr int kNoRow = std::numeric_limits< int >::min();
 
- /// the equality of PermonQP that fixes each variable, or -1
- std::vector< int > d_fix_row;
+ int d_n = 0;    ///< number of variables
+ int d_nf = 0;   ///< number of variables given to PermonQP
+ int d_neq = 0;  ///< number of rows with equal sides
+ int d_nin = 0;  ///< number of the other rows (slacks)
+
+ /// the problem on the variables that are not fixed, without H and A,
+ /// with the fixed ones in the sides and in the linear term
+ DenseQP d_qp;
+ std::vector< char > d_row_used;  ///< rows with an entry on d_qp
+ bool d_infeasible = false;       ///< a row violated by fixed variables
  double d_sign = 1;  ///< -1 if a maximization was negated
 
- /// position of each row: k >= 0 among the equalities, or - k - 1 among
- /// the rows with a slack, which follow those that fix the variables
+ /// position of each row: k >= 0 among the equalities, - k - 1 among
+ /// the rows with a slack, which follow them, or kNoRow
  std::vector< int > d_row_pos;
  std::vector< int > d_prev_row_pos;  ///< d_row_pos of the previous problem
  int d_prev_n = 0;                   ///< d_n of the previous problem
  bool d_remap = false;               ///< true if d_x is to be moved
 
- std::vector< double > d_x;  ///< primal solution (without the slacks)
- std::vector< double > d_y;  ///< multipliers of the rows
- std::vector< double > d_z;  ///< multipliers of the bounds
+ std::vector< double > d_x;  ///< primal solution, of all the variables
+ std::vector< double > d_y;  ///< multipliers of the rows of PermonQP
+ std::vector< double > d_z;  ///< multipliers of the bounds of PermonQP
  double d_fval = 0;          ///< value of the last solution
  int d_status = 0;           ///< reason of the last stop (KSP), or 0
 

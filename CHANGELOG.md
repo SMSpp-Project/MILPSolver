@@ -885,6 +885,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `PERMONMILPSolver` no longer fixes a variable whose two bounds coincide
+  by an equality of PermonQP: the variable is left out of the problem of
+  PermonQP, its value going to the sides of the rows and to the linear
+  term (`MILPSolver::DenseQP`), and so is a row left with no other
+  variable, the problem being `kInfeasible` if the fixed variables violate
+  its sides by more than `dblFAccSol`; a problem whose variables are all
+  fixed is solved without PermonQP. A row on fixed variables alone, e.g.,
+  the row of the first master problem of a `BundleSolver` whose three
+  variables are fixed, was the sum of their equalities, which made the
+  equalities of PermonQP linearly dependent and the solve end on a NaN
+  (`kError`)
+
 - `HiGHSMILPSolver` no longer raises to 2e-9 a row coefficient in (0, 1e-9],
   e.g., a zero up to rounding: HiGHS takes it as 0
 
