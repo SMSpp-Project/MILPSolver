@@ -524,18 +524,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- `GRBMILPSolver` gives a solve of a continuous model the basis of the
-  previous optimal one whenever the quadratic objective has changed since,
-  alone or together with anything else (was: only when it was all that had
-  changed), since `GRBaddqpterms()` drops the basis of GUROBI; after a
-  change of the linear data alone GUROBI starts from its own state. The
-  master problem of `BundleSolver` changes t in the same iteration in which
-  linearizations are added, and these solves started from scratch: the
-  simplex iterations of GUROBI drop from 228003 to 178580 on the `batch` of
-  `tests/PlanningBlock` and from 1246052 to 1238898 on the
-  `batch-generated` of `tests/HQPBlock`, both passing (DAQP 0.12.1, Gurobi
-  14.0.0)
-
 - the minimum version of MOSEK is 12.0 (was 11.0.1), the one that
   `deps.tsv` of the umbrella installs, since the configurations use its
   parameter names (e.g., `MSK_IPAR_SOLVE_FORM`), which the parameter maps
@@ -1735,18 +1723,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   iterations.
 
 - `GRBMILPSolver` gives a solve of a continuous model the basis of the
-  previous optimal one when the quadratic objective is all that has changed
-  since: after such a change, made by `GRBaddqpterms()`, GUROBI could start
-  the next solve of a QP from scratch, which on the master problem of a
-  bundle method with a large t took a million simplex iterations instead of
-  a hundred. After any other change GUROBI starts from its own state, since
-  on a degenerate QP the statuses alone lead to another optimum within the
-  tolerances: given after every change, they made the bundle method of the
-  Lagrangian dual of the `HQPDistBlock` of `random 5` in the
-  `batch-generated` of `tests/HQPBlock` stall in a sequence of null steps
-  and stop with `kLowPrecision`. A coefficient of the linear objective is
-  written only if it changes. A basis given by `put_State()` is given to
-  the next solve whatever has changed.
+  previous optimal one whenever the quadratic objective has changed since,
+  alone or together with anything else: such a change, made by
+  `GRBaddqpterms()`, drops the basis of GUROBI, which then started the next
+  solve of a QP from scratch; on the master problem of a bundle method with
+  a large t this took a million simplex iterations instead of a hundred,
+  and the master problem of `BundleSolver` changes t in the same iteration
+  in which linearizations are added. After a change of the linear data
+  alone GUROBI starts from its own state, since on a degenerate QP the
+  statuses alone lead to another optimum within the tolerances: given after
+  every change, they made the bundle method of the Lagrangian dual of the
+  `HQPDistBlock` of `random 5` in the `batch-generated` of `tests/HQPBlock`
+  stall in a sequence of null steps and stop with `kLowPrecision`. Giving it
+  back after a change of the quadratic objective only when it was all that
+  had changed, the simplex iterations of GUROBI were 228003 rather than
+  178580 on the `batch` of `tests/PlanningBlock` and 1246052 rather than
+  1238898 on the `batch-generated` of `tests/HQPBlock` (DAQP 0.12.1,
+  Gurobi 14.0.0). A coefficient of the linear objective is written only if
+  it changes. A basis given by `put_State()` is given to the next solve
+  whatever has changed.
 
 - `HiGHSMILPSolver` no longer returns `kOK` for an LP that HiGHS calls
   optimal with a solution that is not primal feasible, for which
