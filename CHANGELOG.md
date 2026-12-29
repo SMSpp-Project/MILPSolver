@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- the backend `cplex` of `tools/install_milp_backends.sh` (`.ps1`), which
+  installs IBM ILOG CPLEX Optimization Studio from the installer that
+  `--cplex-installer` (`-CplexInstaller`) gives, never downloaded, into
+  `ibm/ILOG/CPLEX_Studio` under the prefix (`C:\IBM\ILOG\CPLEX_Studio` on
+  Windows), in place of the code of `INSTALL.sh` (`INSTALL.ps1`) of the
+  umbrella, which calls it; without the installer an installation already
+  there is used, and there being none it exits with 3; it writes
+  `CPLEX_ROOT`, `cplex_DIR`, the libraries and the programs into the
+  env-file. On macOS the installation moves from `CPLEX_Studio` to
+  `ibm/ILOG/CPLEX_Studio` under the root of `INSTALL.sh`
+
+- in MSYS2 the backend `highs` installs the package of HiGHS (the new
+  record `highs-pkg` of `packages.tsv`), which `INSTALL.sh` installed before
+
 - `PDHCGMILPSolver`, the interface with PDHCG, a first-order primal-dual
   hybrid conjugate gradient solver for convex QPs with linear rows and
   cones, on the CPU (OpenMP) or on a GPU (CUDA) as the new `strPDHCGDevice`
@@ -559,6 +573,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   SCIP is 10 or later, which no longer fetches SoPlex by itself as SCIP 9
   did; `install_milp_backends.ps1` needs nothing more, as the installer
   of the SCIP Optimization Suite carries SoPlex
+
+- the helpers of the toolchains of `tools/install_*.sh` (`.ps1`) read the
+  columns `license` and `users` of `packages.tsv`, the same as in the
+  installers of the other modules and in `INSTALL.sh` (`INSTALL.ps1`)
 
 - `ClarabelMILPSolver` takes `intMaxThread` as the `max_threads` of
   Clarabel, the threads of its factorization (0 all those of the machine,

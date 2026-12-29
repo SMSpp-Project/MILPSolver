@@ -3,14 +3,16 @@
 #    Install the backends of MILPSolver                                       #
 #                                                                             #
 #    The :MILPSolver of MILPSolver wrap MILP and QP solvers [see the README]. #
-#    This script installs the open-source ones, MOSEK and Gurobi, one per     #
-#    call, chosen by --backend, under a prefix ($HOME/<dir> by default, <dir> #
-#    the directory below); it is idempotent, and it never asks for root:      #
+#    This script installs the open-source ones, MOSEK, Gurobi and CPLEX, one  #
+#    per call, chosen by --backend, under a prefix ($HOME/<dir> by default,   #
+#    <dir> the directory below); it is idempotent, and it never asks for      #
+#    root but to run the installer of CPLEX on macOS:                         #
 #                                                                             #
 #        ./install_milp_backends.sh --backend=<name> [--prefix=<dir>]         #
 #                                   [--version=<ver>] [--jobs=<n>]            #
 #                                   [--system] [--env-file=<file>]            #
 #                                   [--toolchain=<t>]                         #
+#                                   [--cplex-installer=<file>]                #
 #                                                                             #
 #    The backends, with their <dir> and the variable of their prefix, are:    #
 #                                                                             #
@@ -30,6 +32,15 @@
 #        quadprog   quadprog    quadprog_ROOT   release, under the GPL        #
 #        clarabel   clarabel    Clarabel_ROOT   release, by cargo             #
 #        pdhcg      pdhcg       PDHCG_ROOT      release, CPU and CUDA         #
+#        cplex      ibm/ILOG/CPLEX_Studio                                     #
+#                               CPLEX_ROOT      the installer of IBM          #
+#                                                                             #
+#    CPLEX is installed from the installer of IBM ILOG CPLEX Optimization     #
+#    Studio that --cplex-installer gives, which is never downloaded and       #
+#    whose run accepts its license; without it, an installation in the        #
+#    prefix is used as it is, and there being none the script exits with 3.   #
+#    On macOS that installer runs by sudo, as it installs in /Applications,   #
+#    from where the installation is moved to the prefix.                      #
 #                                                                             #
 #    Each backend is taken at its latest release (SCIP, MOSEK and Gurobi      #
 #    within the major.minor version of their cap), and at the fallback when   #
@@ -52,11 +63,13 @@
 #    installers of the modules of SMS++, and exits with 0 when the backend is #
 #    there, 1 on failure, 2 on a wrong argument, and 3 where the backend is   #
 #    not installed (PIPS-IPM++ out of Linux, MOSEK on macOS x86_64, HPIPM,    #
-#    PERMON and PDHCG in MSYS2, any of them out of Linux, macOS and MSYS2).   #
-#    It writes into the --env-file the variable of the prefix, the directory  #
-#    of the libraries (LIBDIR, not for the headers-only ProxSuite and qpmad   #
-#    and for PIPS-IPM++, used from its build tree) and the one of the         #
-#    programs of HiGHS, SCIP, MOSEK and Gurobi (BINDIR).                      #
+#    PERMON, PDHCG and CPLEX in MSYS2, CPLEX without its installer, any of    #
+#    them out of Linux, macOS and MSYS2). It writes into the --env-file the   #
+#    variable of the prefix, the directory of the libraries (LIBDIR, not for  #
+#    the headers-only ProxSuite and qpmad and for PIPS-IPM++, used from its   #
+#    build tree) and the one of the programs of HiGHS, SCIP, MOSEK, Gurobi    #
+#    and CPLEX (BINDIR), and for CPLEX also cplex_DIR, by which the installer #
+#    of Fast Downward of PlanningBlock finds it.                              #
 #                                                                             #
 #                                Donato Meoli                                 #
 #                         Dipartimento di Informatica                         #
@@ -525,15 +538,15 @@ tc_manager() {
   echo "$m"
 }
 
-# The field $2 (name, role, modules, dir, windir, or a manager: apt, aur,
-# msys2, brew, choco, vcpkg) of the dependency $1 of packages.tsv, nothing
-# if it is "-"
+# The field $2 (name, role, modules, dir, windir, license, users, or a
+# manager: apt, aur, msys2, brew, choco, vcpkg) of the dependency $1 of
+# packages.tsv, nothing if it is "-"
 pkg_field() {
   local n
   case "$2" in
     name) n=1 ;; role) n=2 ;; apt) n=3 ;; aur) n=4 ;; msys2) n=5 ;;
     brew) n=6 ;; choco) n=7 ;; vcpkg) n=8 ;; modules) n=9 ;; dir) n=10 ;;
-    windir) n=11 ;;
+    windir) n=11 ;; license) n=12 ;; users) n=13 ;;
     *) return 1 ;;
   esac
   tc_record "${SMSPP_PACKAGES:-}" "$1" "$n"
@@ -548,8 +561,8 @@ pkg_names() {
 
 # What the manager $2 gives of the dependency $1: the names of its packages
 # separated by ",", + if nothing is to be installed, @<Module>/<what>
-# [:<backend>] if an installer installs it, @cplex or @torch, and nothing if
-# it is not available [see packages.tsv]
+# [:<backend>] if an installer installs it, and nothing if it is not
+# available [see packages.tsv]
 pkg_name() {
   pkg_field "$1" "$2"
 }
@@ -653,6 +666,17 @@ tc_cmake_args() {
 # the toolchain [see tc_init]
 tc_init
 
+# the installer of CPLEX, the one argument of this script that the others do
+# not have
+cplex_installer=""
+args=( "${rest[@]+"${rest[@]}"}" )
+rest=()
+for arg in "${args[@]+"${args[@]}"}"; do
+  case "$arg" in
+    --cplex-installer=*) cplex_installer="${arg#*=}" ;;
+    *) rest+=( "$arg" ) ;;
+  esac
+done
 if [ "${#rest[@]}" -gt 0 ]; then
   echo "unknown argument: ${rest[0]}" >&2
   exit 2
@@ -680,6 +704,7 @@ case "$backend" in
   quadprog) dir=quadprog ;;
   clarabel) dir=clarabel ;;
   pdhcg) dir=pdhcg ;;
+  cplex) dir=ibm/ILOG/CPLEX_Studio ;;
   "") echo "no --backend given" >&2; exit 2 ;;
   *) echo "unknown backend: $backend" >&2; exit 2 ;;
 esac
@@ -695,7 +720,7 @@ prefix=$(tc_path "${prefix%/}")
 if [ "$os" = "MSYS2" ]; then
   case "$backend" in
     scip | mosek | gurobi) run_ps1 install_milp_backends.ps1 MILPSolver ;;
-    pips | hpipm | permon | pdhcg)
+    pips | hpipm | permon | pdhcg | cplex)
       echo "${backend} is not installed in MSYS2." >&2
       exit 3
       ;;
@@ -759,6 +784,11 @@ install_highs() {
   local ver=${version:-$(dep_version highs)}
   local blas=()
   echo "Installing or updating HiGHS..."
+  # in MSYS2, its package [see highs-pkg in packages.tsv]
+  if [ "$os" = "MSYS2" ]; then
+    sys_install highs-pkg
+    return 0
+  fi
   sys_install openblas
   if [ "$os" != "Darwin" ]; then
     blas=( -DBLA_VENDOR=OpenBLAS )
@@ -1312,6 +1342,60 @@ install_pdhcg() {
   fi
   env_out PDHCG_ROOT "$prefix"
   env_out LIBDIR "${prefix}/lib"
+}
+
+# CPLEX from the installer of IBM ILOG CPLEX Optimization Studio of
+# --cplex-installer, which is run unattended on Linux, with its license
+# accepted, into the prefix, and on macOS unpacked and run by sudo, its
+# installation in /Applications moved to the prefix; an installation in the
+# prefix is used as it is
+install_cplex() {
+  local arch app name inst
+  case "${os}/$(uname -m)" in
+    Linux/*) arch=x86-64_linux ;;
+    Darwin/x86_64) arch=x86-64_osx ;;
+    *) arch=arm64_osx ;;
+  esac
+  echo "Installing CPLEX..."
+  if [ -d "${prefix}/cplex" ]; then
+    echo "CPLEX already installed."
+  elif [ -z "$cplex_installer" ] || [ ! -f "$cplex_installer" ]; then
+    echo "No installer of CPLEX: download IBM ILOG CPLEX Optimization" \
+         "Studio (e.g., through the IBM Academic Initiative) and install" \
+         "it, or give its installer by --cplex-installer=<file>." >&2
+    # the directories made for the prefix, which stay empty
+    rmdir -p "$(dirname "$prefix")" 2> /dev/null || true
+    exit 3
+  elif [ "$os" = "Linux" ]; then
+    SMSPP_NEW=$prefix
+    work=$(mktemp -d)
+    chmod u+x "$cplex_installer"
+    printf '%s\n' INSTALLER_UI=silent LICENSE_ACCEPTED=TRUE \
+           "USER_INSTALL_DIR=${prefix}" > "${work}/installer.properties"
+    # the installer leaves its javasharedresources in the directory it runs
+    # in, the one removed at the exit
+    ( cd "$work" && "$cplex_installer" -f "${work}/installer.properties" )
+    SMSPP_NEW=""
+  else
+    work=$(mktemp -d)
+    sudo unzip -q "$cplex_installer" -d "$work"
+    # the installer app, whose name has the version of CPLEX
+    app=$(find "$work" -maxdepth 1 -name '*.app' | head -n 1)
+    name=$(basename "${app%.app}")
+    # the quarantine of macOS, which does not run an app that is not signed
+    sudo xattr -r -d com.apple.quarantine "$app"
+    sudo "${app}/Contents/MacOS/${name}"
+    sudo rm -rf "$work"
+    work=""
+    inst=$(find /Applications -maxdepth 1 -type d -name 'CPLEX_Studio*' |
+             head -n 1)
+    sudo mv "$inst" "$prefix"
+  fi
+  ld_register "${prefix}/cplex/lib/${arch}/static_pic" cplex
+  env_out CPLEX_ROOT "$prefix"
+  env_out cplex_DIR "${prefix}/cplex"
+  env_out LIBDIR "${prefix}/cplex/lib/${arch}/static_pic"
+  env_out BINDIR "${prefix}/cplex/bin/${arch}"
 }
 
 "install_${backend}"

@@ -381,7 +381,10 @@ record in `deps.tsv` of the umbrella when the latest cannot be read (or
 at the one of `--version`), under `$HOME/<dir>` or the `--prefix` given,
 and on Windows
 SCIP, MOSEK, Gurobi and Clarabel, which vcpkg does not give, by
-`tools/install_milp_backends.ps1`; the installation scripts of the umbrella
+`tools/install_milp_backends.ps1`; CPLEX (`--backend=cplex`, since SMS++
+0.9.0) is installed by both from the installer of IBM ILOG CPLEX
+Optimization Studio that `--cplex-installer=<file>` (`-CplexInstaller`)
+gives, which is never downloaded; the installation scripts of the umbrella
 call them, and their headers list the back-ends, the arguments and the
 variables they write. In a shell of MSYS2 (since SMS++ 0.9.0) the first
 builds the open-source back-ends as on Linux, and runs the second for SCIP,

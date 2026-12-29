@@ -20,18 +20,28 @@
 #                  release (-Version), built by cargo (Rust is installed      #
 #                  by Chocolatey if missing), into the prefix (C:\clarabel    #
 #                  by default)                                                #
+#        cplex     the installer of IBM ILOG CPLEX Optimization Studio of     #
+#                  -CplexInstaller, which is never downloaded and whose run   #
+#                  accepts its license, whose IBM directory is moved from     #
+#                  C:\Program Files to C:\, so that its path has no spaces,   #
+#                  and its CPLEX_Studio<version> renamed to the prefix        #
+#                  (C:\IBM\ILOG\CPLEX_Studio by default); without it, an      #
+#                  installation in the prefix is used as it is, and there     #
+#                  being none the script exits with 3                         #
 #                                                                             #
 #    It is idempotent:                                                        #
 #                                                                             #
 #        .\install_milp_backends.ps1 -Backend <name> [-Prefix <dir>]          #
 #                                    [-Version <ver>] [-EnvFile <file>]       #
 #                                    [-Toolchain <t>]                         #
+#                                    [-CplexInstaller <file>]                 #
 #                                                                             #
 #    It accepts the parameters common to the installers of the modules of     #
 #    SMS++ (also -Jobs, which it does not use, and -Toolchain, whose          #
 #    Chocolatey installs Rust [see packages.tsv]), throws on failure and on a #
 #    wrong -Backend, exits with 3 for a backend that it does not install,     #
-#    writes the prefix (SCIP_ROOT, MOSEK_ROOT, GUROBI_ROOT, Clarabel_ROOT)    #
+#    writes the prefix (SCIP_ROOT, MOSEK_ROOT, GUROBI_ROOT, Clarabel_ROOT,    #
+#    CPLEX_ROOT, and cplex_DIR for the installer of Fast Downward)            #
 #    and the directory of the DLLs (BINDIR) into the -EnvFile, and adds       #
 #    nothing to the Path, which INSTALL.ps1 does from the -EnvFile; the       #
 #    license of MOSEK and Gurobi is left to the user. The versions are the    #
@@ -49,7 +59,8 @@ param(
     [int]$Jobs = 0,
     [string]$EnvFile = "",
     [string]$Backend = "",
-    [string]$Toolchain = ""
+    [string]$Toolchain = "",
+    [string]$CplexInstaller = ""
 )
 
 # ----- BEGIN smspp installer helpers --------------------------------------- #
@@ -136,8 +147,8 @@ function Initialize-Tc
 {
     $script:Toolchain = Get-TcDefault $Toolchain
     if ((Get-TcField $script:Toolchain os) -ne "windows") {
-        [Console]::Error.WriteLine(
-            "${script:Toolchain}: no toolchain of windows [see toolchains.tsv]")
+        [Console]::Error.WriteLine("${script:Toolchain}: no toolchain " +
+                                   "of windows [see toolchains.tsv]")
         exit 2
     }
     $script:Manager = Get-TcManager $script:Toolchain
@@ -453,15 +464,16 @@ function Get-TcManager
     return (Get-TcField $Key manager)
 }
 
-# The field $Field (name, role, modules, dir, windir, or a manager: apt,
-# aur, msys2, brew, choco, vcpkg) of the dependency $Name of packages.tsv,
-# "" if it is "-"
+# The field $Field (name, role, modules, dir, windir, license, users, or a
+# manager: apt, aur, msys2, brew, choco, vcpkg) of the dependency $Name of
+# packages.tsv, "" if it is "-"
 function Get-PkgField
 {
     param([string]$Name, [string]$Field)
 
     $cols = @{ name = 0; role = 1; apt = 2; aur = 3; msys2 = 4; brew = 5;
-               choco = 6; vcpkg = 7; modules = 8; dir = 9; windir = 10 }
+               choco = 6; vcpkg = 7; modules = 8; dir = 9; windir = 10;
+               license = 11; users = 12 }
     foreach ($f in @(Get-TcRecords $env:SMSPP_PACKAGES)) {
         if ($f[0] -eq $Name) {
             $i = $cols[$Field]
@@ -485,8 +497,8 @@ function Get-PkgNames
 
 # What the manager $Manager gives of the dependency $Name: the names of its
 # packages separated by ",", + if nothing is to be installed,
-# @<Module>/<what>[:<backend>] if an installer installs it, @cplex or
-# @torch, and "" if it is not available [see packages.tsv]
+# @<Module>/<what>[:<backend>] if an installer installs it, and "" if it is
+# not available [see packages.tsv]
 function Get-PkgName
 {
     param([string]$Name, [string]$Manager)
@@ -805,10 +817,47 @@ function Install-Clarabel
     Write-Env BINDIR "$root\lib"
 }
 
+# CPLEX from the installer of -CplexInstaller, in the prefix, an
+# installation there being used as it is
+function Install-CPLEX
+{
+    $root = if ($Prefix) { $Prefix } else { "C:\IBM\ILOG\CPLEX_Studio" }
+    Write-Host "Installing CPLEX..."
+    if (Test-Path $root) {
+        Write-Host "... CPLEX already installed."
+    } elseif (-not $CplexInstaller -or -not (Test-Path $CplexInstaller)) {
+        Write-Host ("No installer of CPLEX: download IBM ILOG CPLEX " +
+                    "Optimization Studio (e.g., through the IBM Academic " +
+                    "Initiative) and install it, or give its installer by " +
+                    "-CplexInstaller <file>.")
+        exit 3
+    } else {
+        Start-Process -FilePath $CplexInstaller -Wait
+        # the IBM directory moved out of C:\Program Files, so that its path
+        # has no spaces, and the CPLEX_Studio<version> of the installer
+        # renamed to the prefix
+        $ibm = Split-Path (Split-Path $root -Parent) -Parent
+        Move-Item -Path "C:\Program Files\IBM" -Destination $ibm
+        $studio = Get-ChildItem -Path (Split-Path $root -Parent) -Directory `
+                      -Filter "CPLEX_Studio*" | Select-Object -First 1
+        Move-Item -Path $studio.FullName -Destination $root `
+            -ErrorAction SilentlyContinue
+        # the variables (the Path) that the installer set
+        Update-EnvironmentVariables `
+            -oldPattern "C:\Program Files\IBM\ILOG\$($studio.Name)" `
+            -newValue $root
+        Write-Host "... CPLEX installed successfully."
+    }
+    Write-Env CPLEX_ROOT $root
+    Write-Env cplex_DIR "$root\cplex"
+    Write-Env BINDIR "$root\cplex\bin\x64_win64"
+}
+
 Push-Location
 try {
     switch ($Backend) {
         "scip" { Install-SCIP }
+        "cplex" { Install-CPLEX }
         "mosek" { Install-MOSEK }
         "gurobi" { Install-Gurobi }
         "clarabel" { Install-Clarabel }
