@@ -524,6 +524,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `GRBMILPSolver` gives a solve of a continuous model the basis of the
+  previous optimal one whenever the quadratic objective has changed since,
+  alone or together with anything else (was: only when it was all that had
+  changed), since `GRBaddqpterms()` drops the basis of GUROBI; after a
+  change of the linear data alone GUROBI starts from its own state. The
+  master problem of `BundleSolver` changes t in the same iteration in which
+  linearizations are added, and these solves started from scratch: the
+  simplex iterations of GUROBI drop from 228003 to 178580 on the `batch` of
+  `tests/PlanningBlock` and from 1246052 to 1238898 on the
+  `batch-generated` of `tests/HQPBlock`, both passing (DAQP 0.12.1, Gurobi
+  14.0.0)
+
 - the minimum version of MOSEK is 12.0 (was 11.0.1), the one that
   `deps.tsv` of the umbrella installs, since the configurations use its
   parameter names (e.g., `MSK_IPAR_SOLVE_FORM`), which the parameter maps

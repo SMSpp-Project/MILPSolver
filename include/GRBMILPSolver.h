@@ -1026,19 +1026,19 @@ void add_mip_starts(
  /// gives the model the basis of the last optimal solve, in two cases
  /** The basis is kept after each optimal solve, and by free_workspace(),
   * and it is given back only (i) after free_workspace(), whose copy of the
-  * model has no basis, and (ii) if the quadratic objective is all that has
-  * changed since the solve: GRBaddqpterms() drops the basis, and the next
-  * solve of a QP would start from scratch [see f_q_changed]. After any
-  * other change GUROBI starts better from its own state: on a degenerate
-  * QP the statuses alone lead to another optimum within the tolerances
-  * than the one GUROBI reaches, and a method iterating on the solutions
-  * may stall on it [see f_lin_changed]. After free_workspace(), a row or
-  * a column added since gets the status of a basic row or of a column at
-  * its lower bound, which is how GUROBI warm starts after the same change
-  * to a model it has kept; a deletion of rows or columns drops the basis,
-  * and so does a model with fewer rows or columns than it, which starts
-  * cold. A basis given by put_State() is given back whatever has changed
-  * [see f_basis_given]. */
+  * model has no basis, and (ii) if the quadratic objective has changed
+  * since the solve, alone or together with anything else: GRBaddqpterms()
+  * drops the basis, and the next solve of a QP would start from scratch
+  * [see f_q_changed]. After a change of the linear data alone GUROBI
+  * starts better from the state it has kept: on a degenerate QP the
+  * statuses alone lead to another optimum within the tolerances than the
+  * one GUROBI reaches, and a method iterating on the solutions may stall
+  * on it. After free_workspace(), a row or a column added since gets the
+  * status of a basic row or of a column at its lower bound, which is how
+  * GUROBI warm starts after the same change to a model it has kept; a
+  * deletion of rows or columns drops the basis, and so does a model with
+  * fewer rows or columns than it, which starts cold. A basis given by
+  * put_State() is given back whatever has changed [see f_basis_given]. */
 
  void restore_basis( void );
 
@@ -1110,7 +1110,7 @@ void add_mip_starts(
  /** Every linear coefficient of the Objective is written by this, which
   * records it in f_pending_obj until the next update; the indices are
   * those of the model after the update [see grb_col()]. Only the
-  * coefficients that change are written [see f_lin_changed]. */
+  * coefficients that change are written. */
 
  void set_obj_coefficients( int n , const int * idxs , const double * vals );
 
@@ -1235,12 +1235,6 @@ void add_mip_starts(
 
  /// true if the quadratic objective has changed since the last solve
  bool f_q_changed = false;
-
- /// true if anything but the quadratic objective has changed since then
- /**< Set with f_model_dirty by every change but those of the quadratic
-  * objective, and by a write of the linear one only if some coefficient
-  * changes [see set_obj_coefficients()]; read by restore_basis(). */
- mutable bool f_lin_changed = false;
 
  /// how many GRBMILPSolver are using each environment
  /**< The shared environment and those that it has replaced [see
