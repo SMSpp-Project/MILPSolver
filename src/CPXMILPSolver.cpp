@@ -449,7 +449,7 @@ void CPXMILPSolver::load_problem( void )
 
         // the auxiliary variable v is the reserved column of the row [see
         // reserved_slots()], free, with coefficient 1 in the row
-        const int aux = first_reserved_col() + count_quad;
+        const int aux = first_reserved_col() + cpx_aux_col0 + count_quad;
         const char lu[] = { 'L' , 'U' };
         const int ix[] = { aux , aux };
         const double bd[] = { -CPX_INFBOUND , CPX_INFBOUND };
@@ -479,13 +479,14 @@ void CPXMILPSolver::load_problem( void )
 
   // the reserved columns that are the v of no row, free for the quadratic
   // rows to come, the first one last
-  std::vector< bool > used( get_num_reserved_cols() , false );
+  const int aux0 = first_reserved_col() + cpx_aux_col0;
+  std::vector< bool > used( cpx_aux_cols , false );
   for( auto aux : cpx_quad_var_aux )
    if( aux != -1 )
-    used[ aux - first_reserved_col() ] = true;
-  for( int k = get_num_reserved_cols() ; k-- > 0 ; )
+    used[ aux - aux0 ] = true;
+  for( int k = cpx_aux_cols ; k-- > 0 ; )
    if( ! used[ k ] )
-    cpx_free_aux.push_back( first_reserved_col() + k );
+    cpx_free_aux.push_back( aux0 + k );
   }
 
  // Add objective quadratic terms
@@ -3736,25 +3737,25 @@ void CPXMILPSolver::set_linear_objective( const std::vector< double > & obj )
 
 /*--------------------------------------------------------------------------*/
 
-void CPXMILPSolver::set_own_coefs( const std::vector< int > & rows ,
-				   const std::vector< int > & cols ,
-				   const std::vector< double > & vals )
+void CPXMILPSolver::set_reserved_coefs( const std::vector< int > & rows ,
+					const std::vector< int > & cols ,
+					const std::vector< double > & vals )
 {
- // an own row is a linear one of CPLEX [see cpx_linear_row()]
+ // a reserved row is a linear one of CPLEX [see cpx_linear_row()]
  std::vector< int > r( rows.size() );
  for( std::size_t k = 0 ; k < rows.size() ; ++k )
   r[ k ] = cpx_linear_row( rows[ k ] );
  if( int status = CPXchgcoeflist( env , lp , int( r.size() ) , r.data() ,
 				  cols.data() , vals.data() ) )
-  throw( std::runtime_error( "CPXMILPSolver::set_own_coefs: "
+  throw( std::runtime_error( "CPXMILPSolver::set_reserved_coefs: "
 			     "CPXchgcoeflist returned with status " +
 			     std::to_string( status ) ) );
  }
 
 /*--------------------------------------------------------------------------*/
 
-void CPXMILPSolver::set_own_rhs( const std::vector< int > & rows ,
-				 const std::vector< double > & rhs )
+void CPXMILPSolver::set_reserved_rhs( const std::vector< int > & rows ,
+				      const std::vector< double > & rhs )
 {
  std::vector< int > r( rows.size() );
  std::vector< double > b( rows.size() );
@@ -3764,16 +3765,16 @@ void CPXMILPSolver::set_own_rhs( const std::vector< int > & rows ,
   }
  if( int status = CPXchgrhs( env , lp , int( r.size() ) , r.data() ,
 			     b.data() ) )
-  throw( std::runtime_error( "CPXMILPSolver::set_own_rhs: "
+  throw( std::runtime_error( "CPXMILPSolver::set_reserved_rhs: "
 			     "CPXchgrhs returned with status " +
 			     std::to_string( status ) ) );
  }
 
 /*--------------------------------------------------------------------------*/
 
-void CPXMILPSolver::set_own_col_bounds( const std::vector< int > & cols ,
-					const std::vector< double > & lb ,
-					const std::vector< double > & ub )
+void CPXMILPSolver::set_reserved_col_bounds( const std::vector< int > & cols ,
+					     const std::vector< double > & lb ,
+					     const std::vector< double > & ub )
 {
  const auto n = cols.size();
  std::vector< int > ind( 2 * n );
@@ -3788,7 +3789,7 @@ void CPXMILPSolver::set_own_col_bounds( const std::vector< int > & cols ,
   }
  if( int status = CPXchgbds( env , lp , int( ind.size() ) , ind.data() ,
 			     lu.data() , bd.data() ) )
-  throw( std::runtime_error( "CPXMILPSolver::set_own_col_bounds: "
+  throw( std::runtime_error( "CPXMILPSolver::set_reserved_col_bounds: "
 			     "CPXchgbds returned with status " +
 			     std::to_string( status ) ) );
  }
@@ -4691,7 +4692,7 @@ void CPXMILPSolver::remove_dynamic_constraints(
   if( v == -1 )
    continue;
   lin.push_back( cpx_linear_row( i ) );
-  if( is_reserved_col( v ) ) {
+  if( is_reserved_col( v , cpx_aux_col0 , cpx_aux_cols ) ) {
    static const char lu[] = { 'L' , 'U' };
    static const double zero[] = { 0 , 0 };
    const int ix[] = { v , v };

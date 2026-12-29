@@ -5,7 +5,7 @@
 # test_rounding: that of LPCfg-round-pump.txt with the interior point
 # after the simplex [see MILPSolver::intIPMFallback], which never comes
 # in these problems but makes HiGHSMILPSolver run the feasibility pump
-# with no own column [see HiGHSMILPSolver::can_write_own_slots()]
+# with no column [see HiGHSMILPSolver::can_write_reserved_slots()]
 #
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

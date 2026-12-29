@@ -871,28 +871,28 @@ void add_mip_starts(
  /// Highs_changeColsCostByRange() [see set_linear_objective()]
  bool can_write_obj_coefs( void ) override { return( true ); }
 
- /// the own rows and columns are written by Highs_changeCoeff() and
- /// Highs_changeRowsBoundsBySet() [see MILPSolver::own_slots()]
+ /// the reserved rows and columns are written by Highs_changeCoeff() and
+ /// Highs_changeRowsBoundsBySet() [see MILPSolver::reserved_slots()]
  /** False while the interior point may solve the model, i.e., with
   * ipm_on_lp(), intIPMFallback, or once bind_free_rows() has changed the
   * model, which gives an empty free row the sides -1 and 1, and a slack
   * to a free row with entries; the methods that write them work in any
   * case. */
- bool can_write_own_slots( void ) override {
+ bool can_write_reserved_slots( void ) override {
   return( ( ! ipm_on_lp() ) && ( ! free_rows_bound() ) &&
 	  ( ipm_fallback == 0 ) );
   }
 
- void set_own_coefs( const std::vector< int > & rows ,
-		     const std::vector< int > & cols ,
-		     const std::vector< double > & vals ) override;
+ void set_reserved_coefs( const std::vector< int > & rows ,
+			  const std::vector< int > & cols ,
+			  const std::vector< double > & vals ) override;
 
- void set_own_rhs( const std::vector< int > & rows ,
-		   const std::vector< double > & rhs ) override;
+ void set_reserved_rhs( const std::vector< int > & rows ,
+			const std::vector< double > & rhs ) override;
 
- void set_own_col_bounds( const std::vector< int > & cols ,
-			  const std::vector< double > & lb ,
-			  const std::vector< double > & ub ) override;
+ void set_reserved_col_bounds( const std::vector< int > & cols ,
+			       const std::vector< double > & lb ,
+			       const std::vector< double > & ub ) override;
 
  /// adds the whole column of each of the given Variable in one operation
  /** The columns, with their entries, costs and bounds, go in one

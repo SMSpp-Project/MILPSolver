@@ -524,6 +524,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- the columns and rows reserved at the load are one block that grows
+  along the hierarchy of the classes, as the parameters do:
+  `reserved_slots()` is the only hook, and each class that redefines it
+  calls that of its base class, takes its own range after the columns and
+  rows the base returns, recording where it starts from
+  `first_reserved_col()` / `first_reserved_row()`, and returns the total,
+  so that a further derived class adds its own after them. `own_slots()`,
+  `get_num_own_cols()` / `get_num_own_rows()`, `first_own_col()` /
+  `first_own_row()` and `is_own_col()` / `is_own_row()` are gone;
+  `write_own_coefs()`, `write_own_rhs()`, `write_own_col_bounds()`,
+  `set_own_*()` and `can_write_own_slots()` are now `write_reserved_*()`,
+  `set_reserved_*()` and `can_write_reserved_slots()`, and take any
+  reserved row or column; `get_num_reserved_cols()` /
+  `get_num_reserved_rows()` count those of all the classes, and the new
+  `is_reserved_col( j , c , n )` / `is_reserved_row( i , r , n )` tell
+  whether an index is in the range of one of them. The feasibility pump
+  of `MILPRelaxationSolver` takes the first range, whose size
+  `get_num_pump_cols()` / `get_num_pump_rows()` give, and the auxiliary
+  columns of the quadratic rows of `CPXMILPSolver` and the column of
+  `tau` of `MOSEKMILPSolver` follow it; all the reserved entries are named
+  `rsv_<k>` with the custom names
+
 - `tools/install_milp_backends.sh --backend=scip` builds SoPlex (in
   `<prefix>/soplex`, at the version of the record `soplex` of `deps.tsv`
   of the umbrella) and gives it to the build of SCIP when the version of

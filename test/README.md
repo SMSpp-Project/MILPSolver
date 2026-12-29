@@ -61,10 +61,10 @@ Three testers for the `MILPSolver` module, each registered as a separate
   auxiliary columns of `CPXMILPSolver` being reserved ones left free or fake
   dynamic ones, and with a MIP start once a binary column is there, which
   `SCIPMILPSolver` has to take after a solve (`MILPCfg-start-SCIP.txt`),
-  and with the own row of the feasibility pump of `CPXMILPSolver` after its
-  reserved columns (`LPCfg-rsv-CPX-pump.txt`); the values, the solutions
-  and the duals are compared with those of a Solver attached afresh
-  (`LPPar-rsv-cone.txt`, `LPPar-rsv-qcp.txt`). The
+  and with the reserved row of the feasibility pump of `CPXMILPSolver`
+  before its reserved columns (`LPCfg-rsv-CPX-pump.txt`); the values, the
+  solutions and the duals are compared with those of a Solver attached
+  afresh (`LPPar-rsv-cone.txt`, `LPPar-rsv-qcp.txt`). The
   certificate of `get_dual_direction()` of `MOSEKMILPSolver` is checked on an
   infeasible program with a cone and a quadratic Objective, where it must be
   one of the Block.
@@ -172,12 +172,12 @@ Three testers for the `MILPSolver` module, each registered as a separate
   `intRoundRelaxation` 2 (`LPCfg-round-pump.txt`) the feasibility pump
   finds a true solution where the rounding violates a row, minimizing and
   maximizing, also with general integer variables rounded within their
-  bounds, which its own columns put in the distance, with a quadratic row
-  (`MILPPar-round-qcp.txt`) and with a dynamic general integer variable
-  added and removed between two pumps, and the bound of the node
-  afterwards is that of the relaxation; `HiGHSMILPSolver` with
-  `intIPMFallback` has no own column (`LPCfg-round-pump-ipm.txt`), and
-  with cutoffs (`LPCfg-round-pump-cutoff.txt`) the pump finds the only
+  bounds, which its reserved columns put in the distance, with a
+  quadratic row (`MILPPar-round-qcp.txt`) and with a dynamic general
+  integer variable added and removed between two pumps, and the bound of
+  the node afterwards is that of the relaxation; `HiGHSMILPSolver` with
+  `intIPMFallback` has no column of the pump (`LPCfg-round-pump-ipm.txt`),
+  and with cutoffs (`LPCfg-round-pump-cutoff.txt`) the pump finds the only
   solution that beats them; the node is branched upon in all cases.
 
 - `test_pump_time` verifies that the feasibility pump of each

@@ -275,25 +275,30 @@ void MOSEKMILPSolver::clear_problem( unsigned int what )
 
 std::pair< int , int > MOSEKMILPSolver::reserved_slots( void )
 {
- // tau [see f_tau]: the support itself is found once the indices are given
- if( v_cone.empty() )
-  return( std::make_pair( 0 , 0 ) );
- for( auto qb : v_BFS ) {
-  if( is_objective_excluded( qb ) )
-   continue;
-  auto o = memo_cast< const FRealObjective * >( qb->get_objective() );
-  if( ! o )
-   continue;
-  if( auto qf = memo_cast< const QuadFunction * >( o->get_function() ) ) {
-   if( ! qf->get_v_var().empty() )
-    return( std::make_pair( 1 , 0 ) );
+ // tau [see f_tau], after those of MILPRelaxationSolver: the support itself
+ // is found once the indices are given
+ const auto [ c , r ] = MILPRelaxationSolver::reserved_slots();
+ f_tau_col0 = c;
+ f_tau_cols = 0;
+ if( ! v_cone.empty() )
+  for( auto qb : v_BFS ) {
+   if( is_objective_excluded( qb ) )
+    continue;
+   auto o = memo_cast< const FRealObjective * >( qb->get_objective() );
+   if( ! o )
+    continue;
+   if( auto qf = memo_cast< const QuadFunction * >( o->get_function() ) ) {
+    if( ! qf->get_v_var().empty() )
+     f_tau_cols = 1;
+    }
+   else
+    if( auto df = memo_cast< const DQuadFunction * >( o->get_function() ) )
+     if( ! df->get_v_var().empty() )
+      f_tau_cols = 1;
+   if( f_tau_cols )
+    break;
    }
-  else
-   if( auto df = memo_cast< const DQuadFunction * >( o->get_function() ) )
-    if( ! df->get_v_var().empty() )
-     return( std::make_pair( 1 , 0 ) );
-  }
- return( std::make_pair( 0 , 0 ) );
+ return( std::make_pair( c + f_tau_cols , r ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -321,7 +326,7 @@ void MOSEKMILPSolver::load_problem( void )
  f_tau_supp.clear();
  f_tau_free.clear();
  f_tau_pos.assign( numcols , -1 );
- if( get_num_reserved_cols() > 0 )
+ if( f_tau_cols > 0 )
   for( auto qb : v_BFS ) {
    if( is_objective_excluded( qb ) )
     continue;
@@ -343,8 +348,8 @@ void MOSEKMILPSolver::load_problem( void )
     if( auto df = memo_cast< const DQuadFunction * >( o->get_function() ) )
      add( df );
    }
- if( get_num_reserved_cols() > 0 )
-  f_tau = first_reserved_col();
+ if( f_tau_cols > 0 )
+  f_tau = first_reserved_col() + f_tau_col0;
  for( int j = 0 ; j < numcols ; ++j )
   if( ( xctype[ j ] == 'S' ) || ( xctype[ j ] == 'N' ) )
    throw( std::invalid_argument(

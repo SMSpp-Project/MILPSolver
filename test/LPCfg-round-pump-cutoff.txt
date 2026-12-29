@@ -4,7 +4,7 @@
 # A txt description of a ComputeConfig of each :MILPSolver of
 # test_rounding: that of LPCfg-round-pump.txt with an upper cutoff of
 # 5.05 and a lower one of -5.05, which only the optimum of "general"
-# beats, and which the feasibility pump writes as one of its own rows
+# beats, and which the feasibility pump writes as one of its reserved rows
 #
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

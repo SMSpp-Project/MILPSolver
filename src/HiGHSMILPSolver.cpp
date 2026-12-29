@@ -3111,21 +3111,21 @@ void HiGHSMILPSolver::set_linear_objective(
 
 /*--------------------------------------------------------------------------*/
 
-void HiGHSMILPSolver::set_own_coefs( const std::vector< int > & rows ,
-				     const std::vector< int > & cols ,
-				     const std::vector< double > & vals )
+void HiGHSMILPSolver::set_reserved_coefs( const std::vector< int > & rows ,
+					  const std::vector< int > & cols ,
+					  const std::vector< double > & vals )
 {
  for( std::size_t k = 0 ; k < rows.size() ; ++k )
   if( Highs_changeCoeff( highs , rows[ k ] , cols[ k ] , vals[ k ] ) ==
       kHighsStatusError )
-   throw( std::runtime_error( "HiGHSMILPSolver::set_own_coefs: "
+   throw( std::runtime_error( "HiGHSMILPSolver::set_reserved_coefs: "
 			      "Highs_changeCoeff failed" ) );
  }
 
 /*--------------------------------------------------------------------------*/
 
-void HiGHSMILPSolver::set_own_rhs( const std::vector< int > & rows ,
-				   const std::vector< double > & rhs )
+void HiGHSMILPSolver::set_reserved_rhs( const std::vector< int > & rows ,
+					const std::vector< double > & rhs )
 {
  const auto n = rows.size();
  std::vector< HighsInt > r( rows.begin() , rows.end() );
@@ -3135,13 +3135,13 @@ void HiGHSMILPSolver::set_own_rhs( const std::vector< int > & rows ,
  if( Highs_changeRowsBoundsBySet( highs , HighsInt( n ) , r.data() ,
 				  lo.data() , up.data() ) ==
      kHighsStatusError )
-  throw( std::runtime_error( "HiGHSMILPSolver::set_own_rhs: "
+  throw( std::runtime_error( "HiGHSMILPSolver::set_reserved_rhs: "
 			     "Highs_changeRowsBoundsBySet failed" ) );
  }
 
 /*--------------------------------------------------------------------------*/
 
-void HiGHSMILPSolver::set_own_col_bounds(
+void HiGHSMILPSolver::set_reserved_col_bounds(
 				       const std::vector< int > & cols ,
 				       const std::vector< double > & lb ,
 				       const std::vector< double > & ub )
@@ -3156,7 +3156,7 @@ void HiGHSMILPSolver::set_own_col_bounds(
  if( Highs_changeColsBoundsBySet( highs , HighsInt( n ) , c.data() ,
 				  lo.data() , up.data() ) ==
      kHighsStatusError )
-  throw( std::runtime_error( "HiGHSMILPSolver::set_own_col_bounds: "
+  throw( std::runtime_error( "HiGHSMILPSolver::set_reserved_col_bounds: "
 			     "Highs_changeColsBoundsBySet failed" ) );
  }
 

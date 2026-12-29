@@ -1516,16 +1516,16 @@ int GRBMILPSolver::guts_of_compute( void )
  // from 1e-11 to 1e+2, which the dual simplex of 13.0 calls INF_OR_UNBD
  // after 24787 iterations, infeasible with DualReductions 0 and INF_OR_UNBD
  // again from scratch after as many, while the primal simplex from scratch
- // solves it in 964. Such a QP is solved again from scratch by the primal simplex, whose
- // phase 1 finds a solution if there is one, and which tells an infeasible
- // model from an unbounded one with DualReductions 0 if its presolve cannot;
- // not a QCP, which the simplex does not solve, nor an LP, whose every
- // infeasible solve (e.g., a subproblem of a decomposition that asks for a
- // feasibility cut) would be done twice, nor a MIP, whose solve from
- // scratch is a whole branch-and-bound. Only an answer about the model
- // (optimal, infeasible, unbounded) replaces the first one: whatever else
- // the primal simplex says (e.g., that it stops on numerical troubles or at
- // the time limit), the first answer stays
+ // solves it in 964. Such a QP is solved again from scratch by the primal
+ // simplex, whose phase 1 finds a solution if there is one, and which tells an
+ // infeasible model from an unbounded one with DualReductions 0 if its
+ // presolve cannot; not a QCP, which the simplex does not solve, nor an LP,
+ // whose every infeasible solve (e.g., a subproblem of a decomposition that
+ // asks for a feasibility cut) would be done twice, nor a MIP, whose solve
+ // from scratch is a whole branch-and-bound. Only an answer about the model
+ // (optimal, infeasible, unbounded) replaces the first one: whatever else the
+ // primal simplex says (e.g., that it stops on numerical troubles or at the
+ // time limit), the first answer stays
  int is_mip = 0;
  GRBgetintattr( updated_model() , GRB_INT_ATTR_IS_MIP , & is_mip );
  bool primal_tried = false;
@@ -3931,9 +3931,9 @@ void GRBMILPSolver::set_linear_objective( const std::vector< double > & obj )
 
 /*--------------------------------------------------------------------------*/
 
-void GRBMILPSolver::set_own_coefs( const std::vector< int > & rows ,
-				   const std::vector< int > & cols ,
-				   const std::vector< double > & vals )
+void GRBMILPSolver::set_reserved_coefs( const std::vector< int > & rows ,
+					const std::vector< int > & cols ,
+					const std::vector< double > & vals )
 {
  std::vector< int > r( rows.size() ) , c( cols.size() );
  for( std::size_t k = 0 ; k < rows.size() ; ++k ) {
@@ -3943,7 +3943,7 @@ void GRBMILPSolver::set_own_coefs( const std::vector< int > & rows ,
  if( int status = GRBchgcoeffs( model , int( r.size() ) , r.data() ,
 				c.data() , const_cast< double * >(
 						      vals.data() ) ) )
-  throw( std::runtime_error( "GRBMILPSolver::set_own_coefs: "
+  throw( std::runtime_error( "GRBMILPSolver::set_reserved_coefs: "
 			     "GRBchgcoeffs returned with status " +
 			     std::to_string( status ) ) );
  f_model_dirty = f_lin_changed = true;
@@ -3951,10 +3951,10 @@ void GRBMILPSolver::set_own_coefs( const std::vector< int > & rows ,
 
 /*--------------------------------------------------------------------------*/
 
-void GRBMILPSolver::set_own_rhs( const std::vector< int > & rows ,
-				 const std::vector< double > & rhs )
+void GRBMILPSolver::set_reserved_rhs( const std::vector< int > & rows ,
+				      const std::vector< double > & rhs )
 {
- // an own row is born free, i.e., a'x + s = 0 with the free slack s of
+ // a reserved row is born free, i.e., a'x + s = 0 with the free slack s of
  // make_free_row(); with a finite rhs b it is a'x <= b, the slack fixed at
  // 0, as const_modification() does with a free row that gets a side
  std::unordered_map< int , int > aux;
@@ -3972,8 +3972,8 @@ void GRBMILPSolver::set_own_rhs( const std::vector< int > & rows ,
   r[ k ] = grb_linear_row( rows[ k ] );
   const int col = aux[ r[ k ] ];
   if( col < 0 )
-   throw( std::logic_error( "GRBMILPSolver::set_own_rhs: an own row "
-			    "with no slack" ) );
+   throw( std::logic_error( "GRBMILPSolver::set_reserved_rhs: a reserved "
+			    "row with no slack" ) );
   s[ k ] = grb_col( col );
   const bool free = ( rhs[ k ] == Inf< double >() );
   sense[ k ] = free ? GRB_EQUAL : GRB_LESS_EQUAL;
@@ -3989,16 +3989,16 @@ void GRBMILPSolver::set_own_rhs( const std::vector< int > & rows ,
 			lo.data() ) ||
      GRBsetdblattrlist( model , GRB_DBL_ATTR_UB , int( n ) , s.data() ,
 			up.data() ) )
-  throw( std::runtime_error( "GRBMILPSolver::set_own_rhs: "
+  throw( std::runtime_error( "GRBMILPSolver::set_reserved_rhs: "
 			     "GRBsetattrlist failed" ) );
  f_model_dirty = f_lin_changed = true;
  }
 
 /*--------------------------------------------------------------------------*/
 
-void GRBMILPSolver::set_own_col_bounds( const std::vector< int > & cols ,
-					const std::vector< double > & lb ,
-					const std::vector< double > & ub )
+void GRBMILPSolver::set_reserved_col_bounds( const std::vector< int > & cols ,
+					     const std::vector< double > & lb ,
+					     const std::vector< double > & ub )
 {
  std::vector< int > c( cols.size() );
  for( std::size_t k = 0 ; k < cols.size() ; ++k )
@@ -4007,7 +4007,7 @@ void GRBMILPSolver::set_own_col_bounds( const std::vector< int > & cols ,
 			c.data() , const_cast< double * >( lb.data() ) ) ||
      GRBsetdblattrlist( model , GRB_DBL_ATTR_UB , int( c.size() ) ,
 			c.data() , const_cast< double * >( ub.data() ) ) )
-  throw( std::runtime_error( "GRBMILPSolver::set_own_col_bounds: "
+  throw( std::runtime_error( "GRBMILPSolver::set_reserved_col_bounds: "
 			     "GRBsetdblattrlist failed" ) );
  f_model_dirty = f_lin_changed = true;
  }

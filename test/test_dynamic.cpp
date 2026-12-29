@@ -176,10 +176,11 @@ using namespace SMSpp_di_unipi_it;
 static const std::string BSCFile = "LPPar-dynamic-rsv.txt";
 
 /// a HiGHSMILPSolver keeping columns and rows of its own
-/** It reserves 2 columns and 2 rows at the load [see
- * MILPSolver::reserved_slots()], adds one fake dynamic column before adding
- * dynamic columns, one by one or as a group, and one fake dynamic row before
- * adding dynamic rows [see HiGHSMILPSolver::highs_add_fake_cols()], and
+/** It reserves 2 columns and 2 rows at the load, after those of
+ * HiGHSMILPSolver [see MILPSolver::reserved_slots()], adds one fake dynamic
+ * column before adding dynamic columns, one by one or as a group, and one
+ * fake dynamic row before adding dynamic rows [see
+ * HiGHSMILPSolver::highs_add_fake_cols()], and
  * removes the oldest fake one after removing dynamic ones [see
  * HiGHSMILPSolver::highs_remove_fake_cols()]; they are all inert, so that
  * its results are those of HiGHSMILPSolver, which LPPar-dynamic-rsv.txt
@@ -196,7 +197,8 @@ class RsvHiGHSMILPSolver : public HiGHSMILPSolver {
  std::pair< int , int > reserved_slots( void ) override {
   f_cols.clear();
   f_rows.clear();
-  return( std::make_pair( 2 , 2 ) );
+  const auto [ c , r ] = HiGHSMILPSolver::reserved_slots();
+  return( std::make_pair( c + 2 , r + 2 ) );
   }
 
  void add_dynamic_variables(

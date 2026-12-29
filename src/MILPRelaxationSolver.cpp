@@ -861,20 +861,20 @@ void MILPRelaxationSolver::pump( void )
   cn += cj * cj;
  cn = std::sqrt( cn );
 
- // the own columns d_j of the integer variables rounded strictly within
- // their bounds, each one with the own rows 2 t and 2 t + 1, and the own
- // row of the cutoff after them [see own_slots()]
- const int nslot = get_num_own_cols();
- const bool slots = ( get_num_own_rows() > 2 * nslot ) &&
-                    can_write_own_slots();
+ // the reserved columns d_j of the integer variables rounded strictly
+ // within their bounds, each one with the reserved rows 2 t and 2 t + 1,
+ // and the row of the cutoff after them [see reserved_slots()]
+ const int nslot = f_pump_cols;
+ const bool slots = ( f_pump_rows > 2 * nslot ) &&
+                    can_write_reserved_slots();
  if( ( ! slots ) && ( ! f_slots_warned ) && f_log )
   for( std::size_t k = 0 ; k < nint ; ++k )
    if( up[ k ] - lo[ k ] > 1 ) {
     f_slots_warned = true;
     *f_log << "MILPRelaxationSolver: the feasibility pump leaves out of "
 	   << "the distance the integer variables rounded within their "
-	   << "bounds, " << ( get_num_own_rows() ?
-			      "the back-end cannot write the own rows" :
+	   << "bounds, " << ( f_pump_rows ?
+			      "the back-end cannot write the reserved rows" :
 			      "until the problem is loaded again" )
 	   << std::endl;
     break;
@@ -918,8 +918,8 @@ void MILPRelaxationSolver::pump( void )
   } clock{ *this };
 
  // the solves of the pump have no cutoff, their Objective being another
- // (the row of the cutoff takes its place); the own columns and rows, the
- // costs, the cutoffs and the State of the relaxation are given back,
+ // (the row of the cutoff takes its place); the reserved columns and rows,
+ // the costs, the cutoffs and the State of the relaxation are given back,
  // and the relaxation is solved again, also if the pump throws; the
  // Modification that come meanwhile wait in the queue [see
  // MILPSolver::write_obj_coefs()], and that solve applies them to c
@@ -928,7 +928,7 @@ void MILPRelaxationSolver::pump( void )
  std::unique_ptr< State > state( get_State() );
  bool written = false;
 
- // what is written in the own columns and rows, to be taken away: the
+ // what is written in the reserved columns and rows, to be taken away: the
  // slot of each integer variable (-1 if none), whether it is active and at
  // which rounding, the entries of the rows and the rows and the columns
  // whose data is not the inert one
@@ -937,16 +937,16 @@ void MILPRelaxationSolver::pump( void )
  std::vector< double > at;
  std::vector< int > er , ec;  // the entries
  std::vector< int > wr , wc;  // the rows and the columns written
- const int frow = first_own_row();
- const int fcol = first_own_col();
+ const int frow = first_reserved_row() + f_pump_row0;
+ const int fcol = first_reserved_col() + f_pump_col0;
  const auto empty_slots = [ & ] {
   if( ! er.empty() )
-   write_own_coefs( er , ec , std::vector< double >( er.size() , 0 ) );
+   write_reserved_coefs( er , ec , std::vector< double >( er.size() , 0 ) );
   if( ! wr.empty() )
-   write_own_rhs( wr , std::vector< double >( wr.size() ,
+   write_reserved_rhs( wr , std::vector< double >( wr.size() ,
 					      Inf< double >() ) );
   if( ! wc.empty() )
-   write_own_col_bounds( wc , std::vector< double >( wc.size() , 0 ) ,
+   write_reserved_col_bounds( wc , std::vector< double >( wc.size() , 0 ) ,
 			 std::vector< double >( wc.size() , 0 ) );
   er.clear();
   ec.clear();
@@ -989,8 +989,8 @@ void MILPRelaxationSolver::pump( void )
      }
    written = true;
    wr.push_back( row );
-   if( ( ! write_own_coefs( er , ec , ev ) ) ||
-       ( ! write_own_rhs( wr , { s * ( zbar - constant_value ) -
+   if( ( ! write_reserved_coefs( er , ec , ev ) ) ||
+       ( ! write_reserved_rhs( wr , { s * ( zbar - constant_value ) -
 				  objective_slack( zbar ) } ) ) )
     throw( std::logic_error( _prfx + "the row of the cutoff is refused" ) );
    }
@@ -999,8 +999,8 @@ void MILPRelaxationSolver::pump( void )
    if( timed && ( time_left( maxt ) <= 0 ) )
     break;
    // the back-end may have bound the free rows meanwhile [see
-   // MILPSolver::can_write_own_slots()]
-   if( slots && ( ! can_write_own_slots() ) )
+   // MILPSolver::can_write_reserved_slots()]
+   if( slots && ( ! can_write_reserved_slots() ) )
     break;
 
    // the costs of the distance from xt, and those of the Objective; a
@@ -1064,10 +1064,10 @@ void MILPRelaxationSolver::pump( void )
     er.insert( er.end() , sr.begin() , sr.end() );
     ec.insert( ec.end() , sc.begin() , sc.end() );
     }
-   if( ( ! write_own_coefs( sr , sc , sv ) ) ||
-       ( ! write_own_rhs( br , sb ) ) ||
-       ( ! write_own_col_bounds( bc , bl , bu ) ) )
-    throw( std::logic_error( _prfx + "the own rows are refused" ) );
+   if( ( ! write_reserved_coefs( sr , sc , sv ) ) ||
+       ( ! write_reserved_rhs( br , sb ) ) ||
+       ( ! write_reserved_col_bounds( bc , bl , bu ) ) )
+    throw( std::logic_error( _prfx + "the reserved rows are refused" ) );
    if( ! nd )
     break;
    if( cn > 0 ) {
@@ -1205,11 +1205,16 @@ bool MILPRelaxationSolver::objective_costs( std::vector< double > & c ) const
 
 /*--------------------------------------------------------------------------*/
 
-std::pair< int , int > MILPRelaxationSolver::own_slots( void )
+std::pair< int , int > MILPRelaxationSolver::reserved_slots( void )
 {
+ // those of the pump come after those of MILPSolver
+ const auto [ c , r ] = MILPSolver::reserved_slots();
+ f_pump_col0 = c;
+ f_pump_row0 = r;
+ f_pump_cols = f_pump_rows = 0;
  if( ( f_round != 2 ) || ( relax_int_vars != 1 ) || CutSepPar ||
-     ( ! can_write_obj_coefs() ) || ( ! can_write_own_slots() ) )
-  return( std::make_pair( 0 , 0 ) );
+     ( ! can_write_obj_coefs() ) || ( ! can_write_reserved_slots() ) )
+  return( std::make_pair( c , r ) );
 
  // the integer columns whose bounds in the Block are more than 1 apart,
  // those in the solver only being of a node
@@ -1228,9 +1233,11 @@ std::pair< int , int > MILPRelaxationSolver::own_slots( void )
     if( group )
      group->for_each_as< ColVariable >( count );
 
- return( std::make_pair( n , 2 * n + 1 ) );
+ f_pump_cols = n;
+ f_pump_rows = 2 * n + 1;
+ return( std::make_pair( c + f_pump_cols , r + f_pump_rows ) );
 
- }  // end( MILPRelaxationSolver::own_slots )
+ }  // end( MILPRelaxationSolver::reserved_slots )
 
 /*--------------------------------------------------------------------------*/
 

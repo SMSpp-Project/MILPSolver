@@ -638,12 +638,16 @@ class CPXMILPSolver : public MILPRelaxationSolver {
 /*-------------------- PROTECTED METHODS OF THE CLASS ----------------------*/
 /*--------------------------------------------------------------------------*/
 
- /// one column per quadratic row, for its auxiliary variable
+ /// one column per quadratic row, for its auxiliary variable, after those
+ /// of MILPRelaxationSolver
  /** The column v of q x + v <= q_0 , v >= x^T Q x [see cpx_quad_var_aux];
   * that of a quadratic row with no linear part stays inert, and free for a
   * quadratic row added later [see cpx_free_aux]. */
  std::pair< int , int > reserved_slots( void ) override {
-  return( std::make_pair( numquadrows , 0 ) );
+  const auto [ c , r ] = MILPRelaxationSolver::reserved_slots();
+  cpx_aux_col0 = c;
+  cpx_aux_cols = numquadrows;
+  return( std::make_pair( c + cpx_aux_cols , r ) );
   }
 
  /// the quadratic rows are taken, and added and removed in place
@@ -737,20 +741,20 @@ class CPXMILPSolver : public MILPRelaxationSolver {
  /// set_linear_objective()]
  bool can_write_obj_coefs( void ) override { return( true ); }
 
- /// the own rows and columns are written by CPXchgcoeflist(), CPXchgrhs()
- /// and CPXchgbds() [see MILPSolver::own_slots()]
- bool can_write_own_slots( void ) override { return( true ); }
+ /// the reserved rows and columns are written by CPXchgcoeflist(),
+ /// CPXchgrhs() and CPXchgbds() [see MILPSolver::reserved_slots()]
+ bool can_write_reserved_slots( void ) override { return( true ); }
 
- void set_own_coefs( const std::vector< int > & rows ,
-		     const std::vector< int > & cols ,
-		     const std::vector< double > & vals ) override;
+ void set_reserved_coefs( const std::vector< int > & rows ,
+			  const std::vector< int > & cols ,
+			  const std::vector< double > & vals ) override;
 
- void set_own_rhs( const std::vector< int > & rows ,
-		   const std::vector< double > & rhs ) override;
+ void set_reserved_rhs( const std::vector< int > & rows ,
+			const std::vector< double > & rhs ) override;
 
- void set_own_col_bounds( const std::vector< int > & cols ,
-			  const std::vector< double > & lb ,
-			  const std::vector< double > & ub ) override;
+ void set_reserved_col_bounds( const std::vector< int > & cols ,
+			       const std::vector< double > & lb ,
+			       const std::vector< double > & ub ) override;
 
  /// adds the whole column of each of the given Variable in one operation
  /** The columns are added by one CPXnewcols() with their costs [see
@@ -1066,12 +1070,13 @@ class CPXMILPSolver : public MILPRelaxationSolver {
   *    because CPLEX does not allow to directly modify quadratic 
   *    constraints. v is a column reserved at load_problem() [see
   *    reserved_slots()]: the one of the k-th quadratic row is
-  *    first_reserved_col() + k, so that the indices of the base are those
-  *    of CPLEX; that of a quadratic row added later is a reserved one left
-  *    free [see cpx_free_aux] or a fake dynamic one. cpx_quad_var_aux and
-  *    cpx_quad_con_aux, with length equal to the number of rows (or empty
-  *    if no row has been quadratic) and value -1 for a linear row, give the
-  *    column v and the index of the quadratic constraint of each row.
+  *    first_reserved_col() + cpx_aux_col0 + k, so that the indices of the
+  *    base are those of CPLEX; that of a quadratic row added later is a
+  *    reserved one left free [see cpx_free_aux] or a fake dynamic one.
+  *    cpx_quad_var_aux and cpx_quad_con_aux, with length equal to the
+  *    number of rows (or empty if no row has been quadratic) and value -1
+  *    for a linear row, give the column v and the index of the quadratic
+  *    constraint of each row.
   *
   * NOTE: The set of indices of quadratic and linear rows are disjoint. 
   * For this reason, if the n-th constraint is quadratic, we will store 
@@ -1090,6 +1095,10 @@ class CPXMILPSolver : public MILPRelaxationSolver {
   * since removed; they are inert, and the next quadratic row with a linear
   * part added takes the last one. */
  std::vector< int > cpx_free_aux;
+
+ int cpx_aux_col0 = 0;  ///< the first reserved column of the v, from
+                        ///< first_reserved_col() [see reserved_slots()]
+ int cpx_aux_cols = 0;  ///< the reserved columns of the v
 
  /// the index in CPLEX of the linear row of row \p i of the problem
  /** CPLEX has a linear row for each row but the quadratic ones with no

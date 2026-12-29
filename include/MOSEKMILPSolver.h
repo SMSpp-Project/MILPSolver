@@ -468,7 +468,8 @@ class MOSEKMILPSolver : public MILPRelaxationSolver {
 
  protected:
 
- /// the column tau, with ConeConstraint and a quadratic Objective
+ /// the column tau, with ConeConstraint and a quadratic Objective, after
+ /// those of MILPRelaxationSolver
  /** One column [see f_tau] if the Block has a ConeConstraint and an
   * Objective that is a QuadFunction or a DQuadFunction with some Variable,
   * none otherwise. */
@@ -779,11 +780,12 @@ class MOSEKMILPSolver : public MILPRelaxationSolver {
   * \f$ ( \tau , 1/2 , \sqrt{ s q_1 } x_1 , \ldots ) \f$, i.e.,
   * \f$ \tau \geq \sum_j s q_j x_j^2 \f$, over the support of the
   * quadratic part [see load_problem()]. tau is the column reserved at
-  * load_problem() [see reserved_slots()], right after the static ones, so
-  * that dynamic columns are added and removed with no index to change. A
-  * removed column of the support leaves its row of F in the cone, empty,
-  * and its position free for a column that gets a quadratic term later;
-  * with no free position the cone grows by one row [see add_to_tau()].
+  * load_problem() [see reserved_slots()], among those after the static
+  * ones, so that dynamic columns are added and removed with no index to
+  * change. A removed column of the support leaves its row of F in the
+  * cone, empty, and its position free for a column that gets a quadratic
+  * term later; with no free position the cone grows by one row [see
+  * add_to_tau()].
   * q_hessian is kept as without tau, and pass_hessian() writes the entries
   * of the cone instead of the Hessian. The cone is written balanced, as
   * \f$ ( \tau / r , r / 2 , \ldots ) \f$, which is the same set, with
@@ -794,6 +796,9 @@ class MOSEKMILPSolver : public MILPRelaxationSolver {
   * point of MOSEK may stall [see scale_tau()]. */
 
  int f_tau = -1;                     ///< the column of tau, -1 if none
+ int f_tau_col0 = 0;                 ///< its reserved column, from
+                                     ///< first_reserved_col()
+ int f_tau_cols = 0;                 ///< 1 if tau is reserved, 0 if not
  MSKint64t f_tau_acc = -1;           ///< the ACC of tau
  std::vector< MSKint64t > f_tau_afe; ///< its rows: tau, 1/2, the support
  std::vector< int > f_tau_supp;      ///< the support, by column, -1 free

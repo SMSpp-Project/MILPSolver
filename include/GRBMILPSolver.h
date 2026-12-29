@@ -731,24 +731,25 @@ void add_mip_starts(
  /// set_linear_objective()]
  bool can_write_obj_coefs( void ) override { return( true ); }
 
- /// the own rows and columns are written by GRBchgcoeffs() and by the
- /// attributes of the rows and of the columns [see MILPSolver::own_slots()]
- /** An own row is born, as any free row of GUROBI, the equality
+ /// the reserved rows and columns are written by GRBchgcoeffs() and by the
+ /// attributes of the rows and of the columns [see
+ /// MILPSolver::reserved_slots()]
+ /** A reserved row is born, as any free row of GUROBI, the equality
   * \f$ a^\top x + s = 0 \f$ with a free slack \f$ s \f$ [see
   * make_free_row()]; with a finite rhs it is \f$ a^\top x \leq b \f$,
   * the slack fixed at 0. */
- bool can_write_own_slots( void ) override { return( true ); }
+ bool can_write_reserved_slots( void ) override { return( true ); }
 
- void set_own_coefs( const std::vector< int > & rows ,
-		     const std::vector< int > & cols ,
-		     const std::vector< double > & vals ) override;
+ void set_reserved_coefs( const std::vector< int > & rows ,
+			  const std::vector< int > & cols ,
+			  const std::vector< double > & vals ) override;
 
- void set_own_rhs( const std::vector< int > & rows ,
-		   const std::vector< double > & rhs ) override;
+ void set_reserved_rhs( const std::vector< int > & rows ,
+			const std::vector< double > & rhs ) override;
 
- void set_own_col_bounds( const std::vector< int > & cols ,
-			  const std::vector< double > & lb ,
-			  const std::vector< double > & ub ) override;
+ void set_reserved_col_bounds( const std::vector< int > & cols ,
+			       const std::vector< double > & lb ,
+			       const std::vector< double > & ub ) override;
 
  /// handles a Function Modification applied to the Objective
  void objective_function_modification( const FunctionMod * mod ) override;

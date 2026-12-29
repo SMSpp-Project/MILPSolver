@@ -56,8 +56,8 @@
  * dynamic one [see MILPSolver::add_fake_cols()], which moves down with the
  * removal of y_1 and goes with its row. The second CPXMILPSolver of the
  * file solves the continuous relaxation with the feasibility pump, and
- * must have also one own row, that of the cutoff of the pump, and no own
- * column [see MILPRelaxationSolver::own_slots()].
+ * must have also the reserved row of the cutoff of the pump, and no column
+ * of the pump [see MILPRelaxationSolver::reserved_slots()].
  *
  * The third one is the infeasible
  *
@@ -104,7 +104,7 @@
 
 #include "LinearFunction.h"
 
-#include "MILPSolver.h"
+#include "MILPRelaxationSolver.h"
 
 #include "OneVarConstraint.h"
 
@@ -606,16 +606,21 @@ static int qcp_program( void )
  ok = cpx( "in place" , [ & ]( MILPSolver * ms ) {
    return( check_reserved( ms , 7 , 3 ) ); } ) && ok;
 
- // the own row of the cutoff of the feasibility pump, and no own column,
- // the program having no integer variable at the load, in CPXMILPSolver
- // with the pump only [see MILPRelaxationSolver::own_slots()]
- ok = cpx( "own columns and rows" , [ & ]( MILPSolver * ms ) {
+ // the reserved row of the cutoff of the feasibility pump, and no column
+ // of the pump, the program having no integer variable at the load, in
+ // CPXMILPSolver with the pump only [see
+ // MILPRelaxationSolver::reserved_slots()]
+ ok = cpx( "columns and rows of the pump" , [ & ]( MILPSolver * ms ) {
+   auto rs = dynamic_cast< MILPRelaxationSolver * >( ms );
    const auto i = ms->int_par_str2idx( "intRoundRelaxation" );
    const int nr = ( ms->get_int_par( i ) == 2 ) ? 1 : 0;
-   if( ( ms->get_num_own_cols() == 0 ) && ( ms->get_num_own_rows() == nr ) )
+   if( rs && ( rs->get_num_pump_cols() == 0 ) &&
+       ( rs->get_num_pump_rows() == nr ) &&
+       ( ms->get_num_reserved_rows() == nr ) )
     return( true );
-   std::cout << " " << ms->get_num_own_cols() << " own columns, "
-	     << ms->get_num_own_rows() << " own rows";
+   if( rs )
+    std::cout << " " << rs->get_num_pump_cols() << " columns, "
+	      << rs->get_num_pump_rows() << " rows of the pump";
    return( false ); } ) && ok;
 
  // back to the problem of the file comment

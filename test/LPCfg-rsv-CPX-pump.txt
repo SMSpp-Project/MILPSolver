@@ -4,8 +4,8 @@
 # A txt description of a ComputeConfig of CPXMILPSolver for the second
 # program of test_reserved.cpp: that of LPCfg-rsv-CPX.txt solving the
 # continuous relaxation with the feasibility pump [see
-# MILPRelaxationSolver::intRoundRelaxation], whose own row comes after the
-# reserved columns of the quadratic rows
+# MILPRelaxationSolver::intRoundRelaxation], whose reserved row comes
+# before the reserved columns of the quadratic rows
 #
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

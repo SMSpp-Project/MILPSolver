@@ -2123,9 +2123,9 @@ void SCIPMILPSolver::set_linear_objective( const std::vector< double > & obj )
 
 /*--------------------------------------------------------------------------*/
 
-void SCIPMILPSolver::set_own_coefs( const std::vector< int > & rows ,
-				    const std::vector< int > & cols ,
-				    const std::vector< double > & vals )
+void SCIPMILPSolver::set_reserved_coefs( const std::vector< int > & rows ,
+					 const std::vector< int > & cols ,
+					 const std::vector< double > & vals )
 {
  if( SCIPisTransformed( scip ) )
   SCIP_CALL_ABORT( SCIPfreeTransform( scip ) );
@@ -2136,8 +2136,8 @@ void SCIPMILPSolver::set_own_coefs( const std::vector< int > & rows ,
 
 /*--------------------------------------------------------------------------*/
 
-void SCIPMILPSolver::set_own_rhs( const std::vector< int > & rows ,
-				  const std::vector< double > & rhs )
+void SCIPMILPSolver::set_reserved_rhs( const std::vector< int > & rows ,
+				       const std::vector< double > & rhs )
 {
  if( SCIPisTransformed( scip ) )
   SCIP_CALL_ABORT( SCIPfreeTransform( scip ) );
@@ -2149,9 +2149,9 @@ void SCIPMILPSolver::set_own_rhs( const std::vector< int > & rows ,
 
 /*--------------------------------------------------------------------------*/
 
-void SCIPMILPSolver::set_own_col_bounds( const std::vector< int > & cols ,
-					 const std::vector< double > & lb ,
-					 const std::vector< double > & ub )
+void SCIPMILPSolver::set_reserved_col_bounds( const std::vector< int > & cols ,
+					      const std::vector< double > & lb ,
+					      const std::vector< double > & ub )
 {
  if( SCIPisTransformed( scip ) )
   SCIP_CALL_ABORT( SCIPfreeTransform( scip ) );

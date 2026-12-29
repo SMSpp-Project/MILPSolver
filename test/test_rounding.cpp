@@ -52,8 +52,8 @@
  *
  * - "general": min 10 - x - 0.9 z , x + z <= 5.5, whose relaxation has
  *   x = 5.5 and value 4.5, and whose rounding x = 6 is infeasible; the
- *   feasibility pump with its own columns [see
- *   MILPRelaxationSolver::own_slots()] finds x = 5 , z = 0, of value 5,
+ *   feasibility pump with its reserved columns [see
+ *   MILPRelaxationSolver::reserved_slots()] finds x = 5 , z = 0, of value 5,
  *   while without them x, rounded within its bounds, is not in the
  *   distance and the pump finds nothing;
  *
@@ -62,7 +62,7 @@
  * - "quadratic row": "general" with w continuous and the row
  *   x + z + w^2 <= 5.7, the objective having + w, which the :MILPSolver of
  *   MILPPar-round-qcp.txt solve; CPXMILPSolver reserves the column of the
- *   quadratic row, and its own columns come after it; the pump has to find
+ *   quadratic row after the columns of the pump; the pump has to find
  *   an integer point within the row, not necessarily x = 5 , z = 0, as the
  *   solutions of an interior point may lead it elsewhere.
  *
@@ -83,15 +83,16 @@
  * after the pump; the others are as with the rounding. The source of a
  * true solution [see RelaxationSolver::get_true_solution_source()] is the
  * rounding in a problem whose rounding is feasible, the pump in the
- * others. Each Solver with the pump has to have two own rows per own
- * column plus that of the cutoff, and one own column per general integer
- * variable where said, and none of these without the pump; the reserved
- * columns are those of the quadratic rows in CPXMILPSolver, none
- * elsewhere. With intIPMFallback
- * (LPCfg-round-pump-ipm.txt) HiGHSMILPSolver has no own column, and its
+ * others. Each Solver with the pump has to have two rows of the pump per
+ * column of the pump plus that of the cutoff, and one column of the pump
+ * per general integer variable where said, and none of these without the
+ * pump; the other reserved columns are those of the quadratic rows in
+ * CPXMILPSolver, none elsewhere. With intIPMFallback
+ * (LPCfg-round-pump-ipm.txt) HiGHSMILPSolver has no column of the pump,
+ * and its
  * pump finds nothing in "general" and "bound"; with the pump and the
  * cutoffs 5.05 and -5.05 (LPCfg-round-pump-cutoff.txt), which the pump
- * writes as its own row, a true solution has to beat them, as that of
+ * writes as its reserved row, a true solution has to beat them, as that of
  * "general" does, whose other solutions do not. So they are with the pump
  * and the check of the optimality conditions
  * (LPCfg-round-pump-kkt.txt), which the solves of the pump have to pass,
@@ -115,7 +116,8 @@
  * its own columns and no cutoff while the dynamic integer y >= 0 of cost
  * - 0.8 and the dynamic row y <= 2.5 are added and then removed: the pump
  * finds x = 5 , z = 0 (value 5), x = 5 , z = 0 , y = 2 (value 3.4), the two
- * general integers x and y taking the two own columns of the load, and
+ * general integers x and y taking the two columns of the pump of the
+ * load, and
  * x = 5 , z = 0 again, the bound being that of the relaxation each time.
  * The test is skipped (exit status 77) if no Solver is in the factory.
  *
@@ -491,7 +493,7 @@ static std::vector< Case > cases( void )
 		 std::numeric_limits< double >::quiet_NaN() , 0 } );
   }
 
- // the rounding x = 6 violates the row, and the pump without the own
+ // the rounding x = 6 violates the row, and the pump without its
  // columns cannot move x, which is not in the distance; with them it finds
  // x = 5 , z = 0
  for( const bool max : { false , true } ) {
@@ -523,8 +525,9 @@ static std::vector< Case > cases( void )
 // after the second one; each :MILPSolver of MILPPar-round.txt with the pump
 // and its own columns, and no cutoff, finds ( 5 , 0 ) of value 5, then
 // ( 5 , 0 , 2 ) of value 3.4, the general integer variables x and y taking
-// the two own columns of the load, then ( 5 , 0 ) again, with the bound of
-// the relaxation each time; false if one does not, the result being said
+// the two columns of the pump of the load, then ( 5 , 0 ) again, with the
+// bound of the relaxation each time; false if one does not, the result
+// being said
 
 static bool dynamic( void )
 {
@@ -555,7 +558,7 @@ static bool dynamic( void )
  for( auto s : b->get_registered_solvers() ) {
   auto ms = static_cast< MILPRelaxationSolver * >( s );
   if( ( ms->get_int_par( MILPRelaxationSolver::intRoundRelaxation ) == 2 )
-      && ( ms->get_num_own_cols() > 0 ) &&
+      && ( ms->get_num_pump_cols() > 0 ) &&
       ( ms->get_dbl_par( Solver::dblUpCutOff ) == Inf< double >() ) )
    slv.push_back( ms );
   }
@@ -569,8 +572,8 @@ static bool dynamic( void )
    bool sok = ( st == Solver::kOK ) && s->has_true_var_solution() &&
               ( std::abs( s->get_lb() - relax ) <= 1e-6 ) &&
               ( std::abs( s->get_true_ub() - value ) <= 1e-6 ) &&
-              ( s->get_num_own_cols() == 2 ) &&
-              ( s->get_num_own_rows() == 5 );
+              ( s->get_num_pump_cols() == 2 ) &&
+              ( s->get_num_pump_rows() == 5 );
    if( sok ) {
     if( ! b->lock( s ) )
      throw( std::runtime_error( "unable to lock the Block" ) );
@@ -588,8 +591,8 @@ static bool dynamic( void )
    else
     std::cout << ": status " << st << ", relaxation " << s->get_lb()
 	      << ", true solution " << s->get_true_ub() << ", "
-	      << s->get_num_own_cols() << " own columns, "
-	      << s->get_num_own_rows() << " own rows";
+	      << s->get_num_pump_cols() << " columns, "
+	      << s->get_num_pump_rows() << " rows of the pump";
    std::cout << ( sok ? " -> OK" : " -> KO" ) << std::endl;
    ok = ok && sok;
    }
@@ -703,18 +706,19 @@ int main( void )
       ipm ? "pump, intIPMFallback" : pump ? "pump" : "rounding" ) + ")";
    bool ok = true;
 
-   // the own columns and rows of the pump, which all of these back-ends
-   // have but HiGHSMILPSolver with intIPMFallback, and the reserved ones
-   // of CPXMILPSolver, one per quadratic row, which they leave as they are
+   // the reserved columns and rows of the pump, which all of these
+   // back-ends have but HiGHSMILPSolver with intIPMFallback, and those of
+   // CPXMILPSolver, one per quadratic row, which they leave as they are
    const bool own = pump && ( ! relax2 ) && ( ! sep ) &&
                     ( ( ! ipm ) || ( slv->classname() != "HiGHSMILPSolver" ) );
-   const int nown = s->get_num_own_cols();
-   if( ( s->get_num_own_rows() != ( own ? 2 * nown + 1 : 0 ) ) ||
+   const int nown = s->get_num_pump_cols();
+   if( ( s->get_num_pump_rows() != ( own ? 2 * nown + 1 : 0 ) ) ||
        ( own && ( cs.ngen >= 0 ) && ( nown != cs.ngen ) ) ||
-       ( s->get_num_reserved_cols() !=
+       ( s->get_num_reserved_rows() != s->get_num_pump_rows() ) ||
+       ( s->get_num_reserved_cols() != nown +
 	 ( slv->classname() == "CPXMILPSolver" ? cs.quadrows : 0 ) ) ) {
-    std::cout << what << ": " << nown << " own columns, "
-	      << s->get_num_own_rows() << " own rows, "
+    std::cout << what << ": " << nown << " columns, "
+	      << s->get_num_pump_rows() << " rows of the pump, "
 	      << s->get_num_reserved_cols() << " reserved columns"
 	      << std::endl;
     ok = false;

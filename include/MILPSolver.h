@@ -793,16 +793,17 @@ class MILPSolver : public CDASolver
  /// returns the number of constraints/rows
  [[nodiscard]] int get_numrows( void ) const { return( numrows ); }
 
- /// returns the number of columns reserved by the back-end at the load
- /** These are among the get_numcols() ones, and have no ColVariable
-  * [see reserved_slots()]. */
+ /// returns the number of columns reserved at the load
+ /** These are among the get_numcols() ones, and have no ColVariable; they
+  * are those of all the classes of the hierarchy [see reserved_slots()]. */
  [[nodiscard]] int get_num_reserved_cols( void ) const {
   return( f_rsv_cols );
   }
 
- /// returns the number of rows reserved by the back-end at the load
- /** These are among the get_numrows() ones, and have no FRowConstraint
-  * [see reserved_slots()]. */
+ /// returns the number of rows reserved at the load
+ /** These are among the get_numrows() ones, and have no FRowConstraint;
+  * they are those of all the classes of the hierarchy [see
+  * reserved_slots()]. */
  [[nodiscard]] int get_num_reserved_rows( void ) const {
   return( f_rsv_rows );
   }
@@ -819,20 +820,6 @@ class MILPSolver : public CDASolver
   * [see add_fake_rows()]. */
  [[nodiscard]] int get_num_fake_rows( void ) const {
   return( f_fake_rows );
-  }
-
- /// returns the number of columns of the :MILPSolver of its own at the load
- /** These are among the get_numcols() ones, and have no ColVariable
-  * [see own_slots()]. */
- [[nodiscard]] int get_num_own_cols( void ) const {
-  return( f_own_cols );
-  }
-
- /// returns the number of rows of the :MILPSolver of its own at the load
- /** These are among the get_numrows() ones, and have no FRowConstraint
-  * [see own_slots()]. */
- [[nodiscard]] int get_num_own_rows( void ) const {
-  return( f_own_rows );
   }
 
   /// returns the number of quadratic constraints/rows
@@ -2897,12 +2884,10 @@ class MILPSolver : public CDASolver
  int static_vars{};        ///< Number of static variables
  int static_cons{};        ///< Number of static constraints
  int static_quadcons{};    ///< Number of static quadratic constraints
- int f_rsv_cols{};         ///< Reserved columns asked at load_problem()
- int f_rsv_rows{};         ///< Reserved rows asked at load_problem()
+ int f_rsv_cols{};         ///< Reserved columns [see reserved_slots()]
+ int f_rsv_rows{};         ///< Reserved rows [see reserved_slots()]
  int f_fake_cols{};        ///< Fake dynamic columns [see add_fake_cols()]
  int f_fake_rows{};        ///< Fake dynamic rows [see add_fake_rows()]
- int f_own_cols{};         ///< Own columns asked at load_problem()
- int f_own_rows{};         ///< Own rows asked at load_problem()
 
  /// the values of strWarmStartVariables and strWarmStartSolution
  /**< Kept only so that get_str_par() gives back what set_par() was given:
@@ -3904,7 +3889,8 @@ class MILPSolver : public CDASolver
  * MILPSolver writes inert data in them: a column fixed at \f$ [ 0 , 0 ] \f$,
  * continuous, with cost 0 and no entry; a row 'L' with rhs +Inf, i.e., always
  * satisfied, with no entry; a name "rsv_<k>" with intUseCustomNames for the
- * reserved ones. The back-end gives them its own data in its own model.
+ * reserved ones. The class that asked for them gives them its own data, in
+ * its own model or in the solver only [see write_reserved_coefs()].
  *
  * They are of two kinds. The reserved ones, asked by reserved_slots() at
  * the load, are a buffer numbered right after the static
@@ -3920,25 +3906,25 @@ class MILPSolver : public CDASolver
  * indices moving down as for the removal of dynamic ones, at the same
  * cost.
  *
- * A class derived from MILPSolver above the back-ends may also want columns
- * and rows of its own, e.g., MILPRelaxationSolver for its feasibility pump.
- * These are asked by own_slots() at the load, right after reserved_slots(),
- * and are numbered right after the reserved ones, so that they too keep
- * their index for as long as the problem stays loaded; they have the same
- * inert data, with the name "own_<k>". Their data is changed in the solver
- * only, by write_own_coefs(), write_own_rhs() and write_own_col_bounds(),
- * in a back-end that can [see can_write_own_slots()]. They are neither
- * reserved nor fake ones [see is_reserved_col() and is_fake_col()]:
- * get_num_reserved_cols(), first_reserved_col() and is_reserved_col() are
- * those of the back-end only.
+ * Any class of the hierarchy may reserve columns and rows, e.g., the
+ * feasibility pump of MILPRelaxationSolver or the epigraph of a back-end.
+ * The reserved block grows along the hierarchy as the parameters do [see
+ * int_par_type_MILP]: each class that wants some takes its own range after
+ * those of its base classes, and knows nothing of those of its derived
+ * ones [see reserved_slots()].
  * @{ */
 
- /// the columns and rows the back-end reserves at load_problem()
+ /// the columns and rows reserved at load_problem()
  /** Called by load_problem() once the Block has been counted (so v_cone,
   * numquadrows, static_vars and static_cons are known) and before any index
-  * is given, with the Block read-locked; a derived class returns how many
-  * columns and rows it wants between the static and the dynamic ones. The
-  * count holds for one loaded problem. The default is none. */
+  * is given, with the Block read-locked; it returns how many columns and
+  * rows are reserved between the static and the dynamic ones. A derived
+  * class that wants some calls the reserved_slots() of its base class,
+  * whose ( c , r ) are those of the classes above it, records them as the
+  * start of its own range (its columns being first_reserved_col() + c ,
+  * ..., and its rows first_reserved_row() + r , ...), and returns them plus
+  * its own; a class derived from it then does the same, after them. The
+  * count holds for one loaded problem. The base class reserves none. */
 
  virtual std::pair< int , int > reserved_slots( void ) {
   return( std::make_pair( 0 , 0 ) );
@@ -3954,124 +3940,110 @@ class MILPSolver : public CDASolver
   return( static_cons );
   }
 
- /// whether column \p j is reserved by the back-end at the load
+ /// whether column \p j is reserved at the load, by any class
  [[nodiscard]] bool is_reserved_col( int j ) const {
-  return( ( j >= static_vars ) && ( j < static_vars + f_rsv_cols ) );
+  return( is_reserved_col( j , 0 , f_rsv_cols ) );
   }
 
- /// whether row \p i is reserved by the back-end at the load
+ /// whether row \p i is reserved at the load, by any class
  [[nodiscard]] bool is_reserved_row( int i ) const {
-  return( ( i >= static_cons ) && ( i < static_cons + f_rsv_rows ) );
+  return( is_reserved_row( i , 0 , f_rsv_rows ) );
   }
 
- /// the columns and rows a class derived from MILPSolver wants of its own
- /** Called by load_problem() right after reserved_slots(), with the Block
-  * read-locked, the numbering being as there; a derived class returns how
-  * many columns and rows it wants after the reserved ones [see
-  * write_own_coefs()]. The count holds for one loaded problem. The default
-  * is none. */
-
- virtual std::pair< int , int > own_slots( void ) {
-  return( std::make_pair( 0 , 0 ) );
+ /// whether column \p j is one of the \p n reserved ones from
+ /// first_reserved_col() + \p c, the range of a class [see reserved_slots()]
+ [[nodiscard]] bool is_reserved_col( int j , int c , int n ) const {
+  return( ( j >= static_vars + c ) && ( j < static_vars + c + n ) &&
+	  ( c + n <= f_rsv_cols ) );
   }
 
- /// the index of the first own column [see own_slots()]
- [[nodiscard]] int first_own_col( void ) const {
-  return( static_vars + f_rsv_cols );
+ /// whether row \p i is one of the \p n reserved ones from
+ /// first_reserved_row() + \p r, the range of a class [see reserved_slots()]
+ [[nodiscard]] bool is_reserved_row( int i , int r , int n ) const {
+  return( ( i >= static_cons + r ) && ( i < static_cons + r + n ) &&
+	  ( r + n <= f_rsv_rows ) );
   }
 
- /// the index of the first own row [see own_slots()]
- [[nodiscard]] int first_own_row( void ) const {
-  return( static_cons + f_rsv_rows );
-  }
-
- /// whether column \p j is an own one [see own_slots()]
- [[nodiscard]] bool is_own_col( int j ) const {
-  return( ( j >= first_own_col() ) && ( j < first_own_col() + f_own_cols ) );
-  }
-
- /// whether row \p i is an own one [see own_slots()]
- [[nodiscard]] bool is_own_row( int i ) const {
-  return( ( i >= first_own_row() ) && ( i < first_own_row() + f_own_rows ) );
-  }
-
- /// whether the back-end writes the data of the own columns and rows
- /** True if write_own_coefs(), write_own_rhs() and write_own_col_bounds()
-  * change the solver in place now. The base class answers false;
-  * GRBMILPSolver, CPXMILPSolver and SCIPMILPSolver answer true, and
-  * HiGHSMILPSolver unless its interior point may run [see
+ /// whether the back-end writes the data of the reserved columns and rows
+ /** True if write_reserved_coefs(), write_reserved_rhs() and
+  * write_reserved_col_bounds() change the solver in place now. The base
+  * class answers false; GRBMILPSolver, CPXMILPSolver and SCIPMILPSolver
+  * answer true, and HiGHSMILPSolver unless its interior point may run [see
   * HiGHSMILPSolver::bind_free_rows()]. */
 
- virtual bool can_write_own_slots( void ) { return( false ); }
+ virtual bool can_write_reserved_slots( void ) { return( false ); }
 
- /// writes the entries of the own rows in the solver only
- /** The coefficient of column cols[ k ] in the own row rows[ k ] becomes
-  * vals[ k ], 0 taking the entry away; a column may be one of the Block or
-  * an own one. Nothing is written in the vectors of the problem, which keep
-  * the inert data, nor in the Block; the next solve starts from the last
-  * basis, if any, and certifies nothing with it [see intCertifyBasis].
-  * Returns false, with nothing done, if an index is not of an own row or of
-  * a column, or if the three vectors have not the same size; throws
-  * std::logic_error if the back-end cannot do it. */
+ /// writes the entries of reserved rows in the solver only
+ /** The coefficient of column cols[ k ] in the reserved row rows[ k ]
+  * becomes vals[ k ], 0 taking the entry away; a column may be one of the
+  * Block or a reserved one. Each class writes in its own range only [see
+  * reserved_slots()]. Nothing is written in the vectors of the problem,
+  * which keep the inert data, nor in the Block; the next solve starts from
+  * the last basis, if any, and certifies nothing with it [see
+  * intCertifyBasis]. Returns false, with nothing done, if an index is not
+  * of a reserved row or of a column, or if the three vectors have not the
+  * same size; throws std::logic_error if the back-end cannot do it. */
 
- bool write_own_coefs( const std::vector< int > & rows ,
-		       const std::vector< int > & cols ,
-		       const std::vector< double > & vals );
+ bool write_reserved_coefs( const std::vector< int > & rows ,
+			    const std::vector< int > & cols ,
+			    const std::vector< double > & vals );
 
- /// writes the right-hand sides of the own rows in the solver only
- /** An own row is always \f$ a^\top x \leq b \f$: rows[ k ] gets
+ /// writes the right-hand sides of reserved rows in the solver only
+ /** A reserved row is always \f$ a^\top x \leq b \f$: rows[ k ] gets
   * \f$ b = \f$ rhs[ k ], +Inf making it free. Otherwise as
-  * write_own_coefs(). */
+  * write_reserved_coefs(). */
 
- bool write_own_rhs( const std::vector< int > & rows ,
-		     const std::vector< double > & rhs );
+ bool write_reserved_rhs( const std::vector< int > & rows ,
+			  const std::vector< double > & rhs );
 
- /// writes the bounds of the own columns in the solver only
- /** The own column cols[ k ] gets the bounds lb[ k ] and ub[ k ]; its type
-  * is always continuous. Otherwise as write_own_coefs(). */
+ /// writes the bounds of reserved columns in the solver only
+ /** The reserved column cols[ k ] gets the bounds lb[ k ] and ub[ k ]; its
+  * type is always continuous. Otherwise as write_reserved_coefs(). */
 
- bool write_own_col_bounds( const std::vector< int > & cols ,
-			    const std::vector< double > & lb ,
-			    const std::vector< double > & ub );
+ bool write_reserved_col_bounds( const std::vector< int > & cols ,
+				 const std::vector< double > & lb ,
+				 const std::vector< double > & ub );
 
- /// the back-end part of write_own_coefs(), whose arguments it has checked
- /** The base class throws std::logic_error: a back-end that answers true
-  * to can_write_own_slots() redefines it, and the two below. */
-
- virtual void set_own_coefs( const std::vector< int > & rows ,
-			     const std::vector< int > & cols ,
-			     const std::vector< double > & vals );
-
- /// the back-end part of write_own_rhs(), whose arguments it has checked
- virtual void set_own_rhs( const std::vector< int > & rows ,
-			   const std::vector< double > & rhs );
-
- /// the back-end part of write_own_col_bounds(), whose arguments it has
+ /// the back-end part of write_reserved_coefs(), whose arguments it has
  /// checked
- virtual void set_own_col_bounds( const std::vector< int > & cols ,
-				  const std::vector< double > & lb ,
-				  const std::vector< double > & ub );
+ /** The base class throws std::logic_error: a back-end that answers true
+  * to can_write_reserved_slots() redefines it, and the two below. */
+
+ virtual void set_reserved_coefs( const std::vector< int > & rows ,
+				  const std::vector< int > & cols ,
+				  const std::vector< double > & vals );
+
+ /// the back-end part of write_reserved_rhs(), whose arguments it has
+ /// checked
+ virtual void set_reserved_rhs( const std::vector< int > & rows ,
+				const std::vector< double > & rhs );
+
+ /// the back-end part of write_reserved_col_bounds(), whose arguments it
+ /// has checked
+ virtual void set_reserved_col_bounds( const std::vector< int > & cols ,
+				       const std::vector< double > & lb ,
+				       const std::vector< double > & ub );
 
  /// whether column \p j is a fake dynamic one [see add_fake_cols()]
  [[nodiscard]] bool is_fake_col( int j ) const {
   return( is_backend_col( j ) &&
-	  ( j >= static_vars + f_rsv_cols + f_own_cols ) );
+	  ( j >= static_vars + f_rsv_cols ) );
   }
 
  /// whether row \p i is a fake dynamic one [see add_fake_rows()]
  [[nodiscard]] bool is_fake_row( int i ) const {
   return( is_backend_row( i ) &&
-	  ( i >= static_cons + f_rsv_rows + f_own_rows ) );
+	  ( i >= static_cons + f_rsv_rows ) );
   }
 
- /// whether column \p j is of the back-end, reserved, own or fake
+ /// whether column \p j is of the back-end, reserved or fake
  [[nodiscard]] bool is_backend_col( int j ) const {
   return( ( j >= static_vars ) && ( j < numcols ) &&
           ( j - static_vars < int( idx_to_dvar.size() ) ) &&
           ( ! idx_to_dvar[ j - static_vars ] ) );
   }
 
- /// whether row \p i is of the back-end, reserved, own or fake
+ /// whether row \p i is of the back-end, reserved or fake
  [[nodiscard]] bool is_backend_row( int i ) const {
   return( ( i >= static_cons ) && ( i < numrows ) &&
           ( i - static_cons < int( idx_to_dcon.size() ) ) &&
@@ -4107,7 +4079,7 @@ class MILPSolver : public CDASolver
 
  /// writes 0 in the entries of \p x of the columns of the back-end
  void zero_backend_cols( std::vector< double > & x ) const {
-  if( ! ( f_rsv_cols + f_own_cols + f_fake_cols ) )
+  if( ! ( f_rsv_cols + f_fake_cols ) )
    return;
   const auto n = std::min( idx_to_dvar.size() ,
                            x.size() > std::size_t( static_vars ) ?
