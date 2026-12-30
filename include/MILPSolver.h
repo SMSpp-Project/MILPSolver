@@ -1008,8 +1008,9 @@ class MILPSolver : public CDASolver
  /** As index_of_variable(), but the run of static columns of the last static
   * column found and the next one, then the dynamic column after the last
   * dynamic one found and that one, are tried first, \p hint being updated
-  * with what is found. The Variable of a row of most problems go along the columns, and
-  * those are then found in O(1) each, rather than by two binary searches.
+  * with what is found. The Variable of a row of most problems go along
+  * the columns, and those are then found in O(1) each, rather than by two
+  * binary searches.
   *
   * @param var a pointer to a ColVariable
   * @param hint what the last call with \p hint has found
@@ -1364,7 +1365,9 @@ class MILPSolver : public CDASolver
   * included, asks for the whole solution. An index that is neither -1 nor
   * that of a sub-Block throws std::invalid_argument.
   * The columns not asked for are skipped a group at a time, so writing a
-  * part costs in proportion to the part rather than to the whole Block. */
+  * part costs in proportion to the part rather than to the whole Block.
+  * A fixed ColVariable keeps its value: the one the back-end gives, off
+  * it by the tolerance of the back-end, is not written. */
 
  void write_var_solution( const std::vector< double > & x ,
                           Configuration * solc = nullptr );
@@ -1945,26 +1948,17 @@ class MILPSolver : public CDASolver
 /*--------------------------------------------------------------------------*/
  /// the position of a Variable just added to a LinearFunction
  /** Returns the position of \p var in \p lf, or Inf< Index >() if \p var
-  * is no longer active in \p lf. The position after \p after is tried
-  * first, then \p lf is searched from its end, where
-  * LinearFunction::add_variables() puts the Variable it adds: a Variable
-  * added after the one at \p after, or just added, is found in O(1)
-  * rather than in the length of \p lf. A Variable active more than once
-  * in \p lf gives one of its positions: the one after \p after, or else
-  * the last one. */
+  * is no longer active in \p lf. The position after the one found last in
+  * \p lf is tried first [see f_added_at], then \p lf is searched from its
+  * end, where LinearFunction::add_variables() puts the Variable it adds:
+  * the Modification adding Variable to a row arrive in the order of the
+  * additions, so with no removal in between each is found in O(1) rather
+  * than in the length of \p lf. A Variable active more than once in \p lf
+  * gives one of its positions: the one after that found last, or else the
+  * last one. */
 
- static Index added_position( const LinearFunction & lf ,
-                              const Variable * var ,
-                              Index after = Inf< Index >() ) {
-  const auto & vp = lf.get_v_var();
-  if( ( after < vp.size() ) && ( after + 1 < vp.size() ) &&
-      ( vp[ after + 1 ].first == var ) )
-   return( after + 1 );
-  for( auto k = vp.size() ; k-- ; )
-   if( vp[ k ].first == var )
-    return( k );
-  return( Inf< Index >() );
-  }
+ Index added_position( const LinearFunction & lf ,
+                       const Variable * var ) const;
 
  /// the coefficient of a Variable just added to the row \p con
  /** Returns the coefficient of \p var in \p lf, the LinearFunction of the
@@ -2647,6 +2641,12 @@ class MILPSolver : public CDASolver
   * are emptied at the end of the load. */
  std::unordered_map< const Variable * , OneVarConstraint * > f_load_bound;
  std::unordered_set< const Variable * > f_load_bounds;
+
+ /// the position found last by added_position() in each LinearFunction
+ /** Only a hint, which added_position() checks before using: a stale one,
+  * e.g., after a removal, only costs the search it would have made. Emptied
+  * by load_problem(). */
+ mutable std::unordered_map< const LinearFunction * , Index > f_added_at;
 
  std::string prob_name;    ///< problem name
  std::string output_file;  ///< output file

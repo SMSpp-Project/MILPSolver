@@ -565,15 +565,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   on its own as before
 
 - the coefficient of a `Variable` just added to a row is looked for, by
-  `MILPSolver::added_position()`, after the `Variable` that the group
-  before added to the same row, or else from the end of its
-  `LinearFunction`, where `add_variables()` puts it, in
-  `read_column_group()` and in the handlers of `CPXMILPSolver`,
-  `GRBMILPSolver`, `HiGHSMILPSolver`, `MOSEKMILPSolver` and
-  `SCIPMILPSolver`: O(1) rather than the length of the row, which for the
-  dual cuts of a bundle method over N rows of K M terms each was O(N K M)
-  per cut. A `Variable` active more than once in the row gives the
-  coefficient of the occurrence found so (was: of its first)
+  `MILPSolver::added_position()`, right after the position found last in
+  the same row, or else from the end of its `LinearFunction`, where
+  `add_variables()` puts it, in `read_column_group()` and in the handlers
+  of `CPXMILPSolver`, `GRBMILPSolver`, `HiGHSMILPSolver`,
+  `MOSEKMILPSolver` and `SCIPMILPSolver`: as the additions to a row
+  arrive in their order, each is found in O(1) rather than in the length
+  of the row, which for the dual cuts of a bundle method over N rows of
+  K M terms each was O(N K M) per cut. A `Variable` active more than once
+  in the row gives the coefficient of the occurrence found so (was: of its
+  first)
 
 - the minimum version of MOSEK is 12.0 (was 11.0.1), the one that
   `deps.tsv` of the umbrella installs, since the configurations use its
@@ -1011,6 +1012,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   signature, is now signed again, and the one of Gurobi is fixed also in a
   Gurobi installed before, not only in a new one
 
+- `MILPSolver::write_var_solution()` leaves a fixed `ColVariable` as it
+  is, rather than writing the value of the back-end into it: an
+  interior-point back-end such as `ClarabelMILPSolver` gave a column fixed
+  at 0 a value of -1e-6, which `ColVariable::set_value()` refused by
+  throwing
 - `MILPSolver::index_of_static_variable()` tells whether a `ColVariable`
   is in a run of static columns by its address: the distance of two
   pointers into different arrays, which it took, is undefined, and could
