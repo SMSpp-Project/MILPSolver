@@ -270,7 +270,12 @@ SMS++ lists. What follows is about building it yourself.
   found does not have being ignored with a warning
 
 - for `HiGHSMILPSolver` you will need [HiGHS](https://highs.dev) 1.8.0 or
-  later
+  later, and 1.14 or later built with `HIPO=ON` for its interior point
+  HiPO (`solver hipo`), the solver of HiGHS for convex QPs; from 1.15 on
+  also with `BUILD_SHARED_EXTRAS_LIB=OFF`, as
+  `tools/install_milp_backends.sh` does, since otherwise HiPO is in a
+  library of its own that the install of HiGHS leaves out, and HiGHS
+  falls back to its active-set QP solver
 
 - for `MOSEKMILPSolver` you will need [MOSEK](https://www.mosek.com) 12.0
   or later, in `MOSEK_ROOT` (the directory of a version, e.g.
