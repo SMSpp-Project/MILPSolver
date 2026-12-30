@@ -1139,7 +1139,7 @@ class MILPSolver : public CDASolver
  const FRowConstraint * dynamic_constraint_with_index( int i ) const;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
- /// returns the index of a column in the problem loaded before this one
+ /// returns the index of a column in the problem the back-end read before
  /** Each load_problem() but the first one finds, for each column of the
   * problem it loads, the one of the same ColVariable in the problem loaded
   * before it, so that a back-end that loads the problem again whole at a
@@ -1149,9 +1149,15 @@ class MILPSolver : public CDASolver
   * where a deleted one was is taken for it: what is carried over is only
   * the start of a solve, which this cannot make wrong.
   *
-  * @param j a column index of the problem loaded last
-  * @return its index in the problem loaded before, or -1 if it was not
-  *         there (or there was no such problem) */
+  * For a back-end that changes the structure in place [see
+  * updates_structure_in_place()], the problem before is the one it has
+  * last read, i.e., that of its last consumed_changes(): from then on each
+  * column added gets -1 and each removal moves the others down, and a
+  * load_problem() in between maps to that problem as well.
+  *
+  * @param j a column index of the problem of now
+  * @return its index in the problem before, or -1 if it was not there (or
+  *         there was no such problem) */
 
  [[nodiscard]] int previous_column_index( int j ) const {
   return( ( j >= 0 ) && ( std::size_t( j ) < v_prev_col.size() ) ?
@@ -1159,13 +1165,13 @@ class MILPSolver : public CDASolver
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
- /// returns the index of a row in the problem loaded before this one
+ /// returns the index of a row in the problem the back-end read before
  /** The same as previous_column_index() for the rows, told apart by the
   * address of their FRowConstraint.
   *
-  * @param i a row index of the problem loaded last
-  * @return its index in the problem loaded before, or -1 if it was not
-  *         there (or there was no such problem) */
+  * @param i a row index of the problem of now
+  * @return its index in the problem before, or -1 if it was not there (or
+  *         there was no such problem) */
 
  [[nodiscard]] int previous_row_index( int i ) const {
   return( ( i >= 0 ) && ( std::size_t( i ) < v_prev_row.size() ) ?
@@ -1173,7 +1179,7 @@ class MILPSolver : public CDASolver
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
- /// the number of columns and rows of the problem loaded before this one
+ /// the number of columns and rows of the problem the back-end read before
  /** The sizes of the problem the indices of previous_column_index() and
   * previous_row_index() refer to, 0 and 0 if there was none. */
 
@@ -2497,6 +2503,44 @@ class MILPSolver : public CDASolver
  int prev_numcols = 0;           ///< columns of the previous problem
  int prev_numrows = 0;           ///< rows of the previous problem
 
+ /// true if v_prev_col and v_prev_row map the problem of now to the one of
+ /// the last consumed_changes(), and are composed with each change
+ bool f_prev_current = false;
+
+ /** @name The matrix kept up to date in place
+  * With the matrix kept by columns [see structure_tracked()], the rows and
+  * the columns added and removed change the dictionaries and the vectors at
+  * once, and the matrix at the end of the queue, in one pass [see
+  * apply_pending_structure()]: in between, the columns of the matrix are
+  * those of f_csc_cols, the first f_alive_cols of which are still there
+  * (the columns after them are new), and so for the rows.
+  * @{ */
+
+ bool f_csc_track = false;       ///< true if the matrix is kept up to date
+ int f_csc_cols = 0;             ///< columns of the matrix
+ int f_csc_rows = 0;             ///< rows of the matrix
+ int f_alive_cols = 0;           ///< of them, those still there
+ int f_alive_rows = 0;           ///< of them, those still there
+ std::vector< int > f_csc_colmap;  ///< index now of each, -1 if removed
+ std::vector< int > f_csc_rowmap;  ///< (both empty if the identity)
+ std::vector< int > f_dirty_rows;  ///< rows of the matrix to read again
+
+ /// an entry of a column added in a row of the matrix, in the indices of
+ /// now, waiting for the end of the queue
+ struct PendingEntry {
+  int row;     ///< the row
+  int col;     ///< the column
+  double val;  ///< the coefficient
+  };
+
+ std::vector< PendingEntry > f_pend_ents;  ///< in the order they came
+
+ /// true within a process_modifications() that changes the structure of
+ /// a back-end that reloads in place [see updates_structure_in_place()]
+ bool f_in_place_structure = false;
+
+/** @} ---------------------------------------------------------------------*/
+
  /// the batches of batch_leaf(), and the Modification they point into
  std::vector< const FunctionMod * > f_bfmods;
  std::vector< const OneVarConstraintMod * > f_bbmods;
@@ -3219,22 +3263,55 @@ class MILPSolver : public CDASolver
 
  virtual bool updates_in_place( void ) const { return( false ); }
 
+ /// whether the structure of a problem loaded again whole changes in place
+ /** Only asked if reload_on_modification() and updates_in_place() return
+  * true. If this returns true as well, the rows and the columns added or
+  * removed, the coefficients added to a linear row or changed in it and
+  * the Variable added to the Objective are applied in place to the arrays
+  * of the problem (the matrix matbeg, matcnt, matind and matval included),
+  * Modification by Modification as for a back-end that changes its own
+  * model [see guts_of_process_modifications()], and f_changed has kRows,
+  * kCols and kQuad for them; the data still change as for
+  * updates_in_place(), and anything that cannot be applied in place has the
+  * problem loaded again whole, as without this. The back-end then rebuilds
+  * its data from the arrays of MILPSolver, and moves its last solution to
+  * the new numbering by previous_column_index() and previous_row_index(),
+  * which it has made the identity by consumed_changes() when it last read
+  * the arrays. */
+
+ virtual bool updates_structure_in_place( void ) const { return( false ); }
+
  /// the kinds of data that a Modification changes in place
  enum changed_data {
   kObj = 1 ,     ///< the linear part of the Objective
   kBounds = 2 ,  ///< the bounds of the columns
   kSides = 4 ,   ///< the sides of the rows
   kSense = 8 ,   ///< the sense of the Objective
-  kAll = 15      ///< all of them, as after load_problem()
+  kRows = 16 ,   ///< rows added or removed, or coefficients of rows
+  kCols = 32 ,   ///< columns added or removed
+  kQuad = 64 ,   ///< the diagonal of the quadratic part of the Objective
+  kAll = 127     ///< all of them, as after load_problem()
   };
 
  /// the data changed in place since the back-end has last read them
  /** A bitwise OR of changed_data: load_problem() sets it to kAll, each
-  * Modification applied in place [see updates_in_place()] adds its kind,
-  * and the back-end clears it once it has given the changes to its
-  * solver. */
+  * Modification applied in place [see updates_in_place() and
+  * updates_structure_in_place()] adds its kind, and the back-end clears it
+  * once it has given the changes to its solver, by consumed_changes() if it
+  * changes the structure in place. */
 
  unsigned int f_changed = 0;
+
+ /// the back-end has read the arrays: f_changed is cleared, and the
+ /// numbering of now is the one previous_column_index() maps to
+ /** Called by a back-end that changes the structure in place [see
+  * updates_structure_in_place()] once it has read the arrays, at the end
+  * of its load_problem() and of each update of its data: f_changed is
+  * cleared, and previous_column_index() and previous_row_index() become
+  * the identity on the current columns and rows, the rows and the columns
+  * added or removed from then on being composed with them. */
+
+ void consumed_changes( void );
 
  /// applies \p mod in place, if it can be
  /** Returns true if \p mod changes nothing in the problem (e.g., it comes
@@ -3394,18 +3471,20 @@ class MILPSolver : public CDASolver
   * coefficient: the column is therefore available without reading the
   * sub-Modification at all.
   *
-  * The implementation here does nothing and answers false, which is how a
-  * back-end says that the columns have to be built one group, and then one
-  * Modification, at a time as usual.
+  * The implementation here adds the columns to the arrays when the matrix
+  * is kept up to date [see structure_tracked()], for a back-end that
+  * reloads in place [see updates_structure_in_place()] or for MILPSolver
+  * used alone, their entries waiting for the end of the queue [see
+  * apply_pending_structure()]; otherwise it does nothing and answers false,
+  * which is how a back-end says that the columns have to be built one
+  * group, and then one Modification, at a time as usual.
   *
   * @param vars the Variable whose columns are being added
   * @param gmods the groups that add them
   * @return true if the columns have been added */
 
  virtual bool add_columns( const std::vector< Variable * > & vars ,
-                 const std::vector< const GroupModification * > & gmods ) {
-  return( false );
-  }
+                 const std::vector< const GroupModification * > & gmods );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// reads the entries of a group that declares a column
@@ -3416,7 +3495,10 @@ class MILPSolver : public CDASolver
   * as the three parallel vectors \p econs (the row an entry belongs to),
   * \p evars (which of \p vars the entry belongs to) and \p evals (its
   * value), and the cost of each of \p vars, summed over the Objective it
-  * appears in, comes back in \p cost.
+  * appears in, comes back in \p cost. If \p qcost is given, a
+  * DQuadFunction in the Objective is read as well, the linear part of the
+  * cost going in \p cost and the quadratic one in \p qcost; otherwise it
+  * is not a column, as any other Function that is not linear.
   *
   * Returns false, leaving the four untouched, if a group is not a plain
   * addition of whole columns: something other than a linear Function, a
@@ -3435,7 +3517,8 @@ class MILPSolver : public CDASolver
                          std::vector< const FRowConstraint * > & econs ,
                          std::vector< Index > & evars ,
                          std::vector< double > & evals ,
-                         std::vector< double > & cost );
+                         std::vector< double > & cost ,
+                         std::vector< double > * qcost = nullptr );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// removes the whole column of each of the given Variable in one operation
@@ -3445,17 +3528,18 @@ class MILPSolver : public CDASolver
   * still in the data structures of the :MILPSolver when this is called, and
   * they are still those of the model, so their indices are the right ones.
   *
-  * The implementation here does nothing and answers false, which is how a
-  * back-end says that the column has to be emptied one Modification at a
-  * time as usual.
+  * The implementation here removes the columns from the arrays when the
+  * matrix is kept up to date [see structure_tracked()], for a back-end that
+  * reloads in place [see updates_structure_in_place()] or for MILPSolver
+  * used alone, the coefficients going with the columns; otherwise it does
+  * nothing and answers false, which is how a back-end says that the column
+  * has to be emptied one Modification at a time as usual.
   *
   * @param vars the Variable whose columns are being removed
   * @return true if the columns have been removed */
 
  virtual bool remove_columns( const std::vector< Variable * > & vars ,
-                              const GroupModification * gmod ) {
-  return( false );
-  }
+                              const GroupModification * gmod );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// changes the linear coefficients of \p mods in one operation
@@ -4336,6 +4420,50 @@ class MILPSolver : public CDASolver
  /** As erase_cols(), for the rows. */
 
  void erase_rows( const std::vector< int > & del );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// whether the matrix is kept up to date with the structure in place
+ /** True after a load_problem() that has built the matrix by columns (no
+  * quadratic rows), with no reserved and no fake columns or rows, until
+  * clear_problem() releases the matrix: the rows and the columns added or
+  * removed then change it [see apply_pending_structure()], and colname and
+  * rowname follow them, those added having no name (nullptr). */
+
+ [[nodiscard]] bool structure_tracked( void ) const {
+  return( f_csc_track && ( numquadrows == 0 ) && ( f_fake_cols == 0 ) &&
+          ( f_fake_rows == 0 ) );
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// the matrix made equal to the rows and columns of now, in one pass
+ /** The entries of the removed rows and columns go, the others are
+  * renumbered, the rows added and those whose coefficients have changed
+  * are read from their LinearFunction and the entries of the columns added
+  * in the rows of the matrix come from their FunctionModVars, each column
+  * sorted by row and the occurrences of a Variable in the same row summed,
+  * as by the load; O( nonzeros ) if anything has changed. A Variable of a
+  * row that is not a column sets f_reset. */
+
+ void apply_pending_structure( void );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// forgets the changes of the matrix waiting for the end of the queue
+ void reset_pending_structure( void );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// marks the row \p i of the matrix to be read again whole
+ void dirty_row( int i );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// compares the arrays of the problem with those that a load would give
+ /** Compiled only with the macro MILPSolver_CHECK_IN_PLACE: the matrix,
+  * the sides, the bounds, the types and the Objective are built again from
+  * the Block in the numbering of now, as load_problem() builds them, and
+  * compared with those changed in place, as are the dictionaries with the
+  * rows and the columns of the Block; std::logic_error says the first
+  * difference. */
+
+ void check_in_place( void );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /** Scans a FRealObjective and fills the vectors of the LP accordingly.

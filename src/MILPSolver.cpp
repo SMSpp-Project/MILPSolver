@@ -65,6 +65,8 @@
 
 #include <mutex>
 
+#include <numeric>
+
 #include <thread>
 
 #include <vector>
@@ -221,6 +223,8 @@ void MILPSolver::clear_problem( unsigned int what )
   };
 
  if( what & 1u ) {
+  f_csc_track = false;  // the matrix is no longer kept up to date
+  reset_pending_structure();
   release( matbeg );
   release( matcnt );
   release( matind );
@@ -273,18 +277,29 @@ void MILPSolver::load_problem( void )
  // the columns and rows of the problem loaded before, by address, for
  // previous_column_index() and previous_row_index(); the addresses are only
  // compared, never followed, since the Block may have deleted them
+ // (for a back-end that changes the structure in place, the indices of
+ // the problem it has last read [see consumed_changes()], to which those of
+ // now are mapped)
  std::unordered_map< const ColVariable * , int > old_col;
  std::unordered_map< const FRowConstraint * , int > old_row;
- prev_numcols = numcols;
- prev_numrows = numrows;
+ const bool composed = f_prev_current &&
+                       ( v_prev_col.size() == std::size_t( numcols ) ) &&
+                       ( v_prev_row.size() == std::size_t( numrows ) );
+ if( ! composed ) {
+  prev_numcols = numcols;
+  prev_numrows = numrows;
+  }
  old_col.reserve( numcols );
  for( int j = 0 ; j < numcols ; ++j )
   if( auto var = variable_with_index( j ) )
-   old_col.emplace( var , j );
+   if( const int pj = composed ? v_prev_col[ j ] : j ; pj >= 0 )
+    old_col.emplace( var , pj );
  old_row.reserve( numrows );
  for( int i = 0 ; i < numrows ; ++i )
   if( auto con = constraint_with_index( i ) )
-   old_row.emplace( con , i );
+   if( const int pi = composed ? v_prev_row[ i ] : i ; pi >= 0 )
+    old_row.emplace( con , pi );
+ f_prev_current = false;
 
  // Clean any left-up structures, keeping their memory for the new ones
  clear_problem( 31 );
@@ -827,7 +842,28 @@ void MILPSolver::load_problem( void )
     v_prev_row[ i ] = it->second;
    }
 
+ // the matrix by columns is kept up to date with the rows and the columns
+ // added and removed, unless the reserved columns and rows would have to
+ // follow them [see structure_tracked()]
+ f_csc_track = ( numquadrows == 0 ) && ( f_rsv_cols == 0 ) &&
+               ( f_rsv_rows == 0 );
+ reset_pending_structure();
+
  }  // end( MILPSolver::load_problem )
+
+/*--------------------------------------------------------------------------*/
+
+void MILPSolver::consumed_changes( void )
+{
+ f_changed = 0;
+ v_prev_col.resize( numcols );
+ std::iota( v_prev_col.begin() , v_prev_col.end() , 0 );
+ v_prev_row.resize( numrows );
+ std::iota( v_prev_row.begin() , v_prev_row.end() , 0 );
+ prev_numcols = numcols;
+ prev_numrows = numrows;
+ f_prev_current = true;
+ }
 
 /*--------------------------------------------------------------------------*/
 
@@ -3480,8 +3516,14 @@ void MILPSolver::process_modifications( void )
 
  // a back-end that is not reliable on a problem changed in place has it
  // loaded again whole as soon as a Modification changes more than data
- // that it updates in place [see modification_in_place()]
- if( reload_on_modification() ) {
+ // that it updates in place [see modification_in_place()], unless it
+ // takes the structure changed in place in the arrays [see
+ // updates_structure_in_place()], which is then done by the handlers below
+ // as for a back-end that changes its own model, anything they cannot do
+ // having the problem loaded again whole
+ if( reload_on_modification() && ( ! ( updates_in_place() &&
+				      updates_structure_in_place() &&
+				      structure_tracked() ) ) ) {
   while( auto mod = pop() ) {
    if( ! bounds_only( mod.get() ) )
     f_bounds_only = false;
@@ -3505,6 +3547,13 @@ void MILPSolver::process_modifications( void )
   * Modification before have written in them. */
 
  std::vector< sp_Mod > weights;
+
+ // the flag of the handlers, down however this method is left
+ struct InPlace {
+  bool & f;
+  InPlace( bool & flag , bool on ) : f( flag ) { f = on; }
+  ~InPlace() { f = false; }
+  } in_place( f_in_place_structure , reload_on_modification() );
 
  for( ; ; )                 // process all the Modification loop
   if( auto mod = pop() ) {  // get next Modification, if any
@@ -3531,7 +3580,10 @@ void MILPSolver::process_modifications( void )
     break;
     }
 
-   if( auto wmod = memo_cast< const BlockWeightMod * >( pmod ) ) {
+   // (a back-end that reloads in place has the problem loaded again whole
+   // by a change of the weights, as before)
+   const auto wmod = memo_cast< const BlockWeightMod * >( pmod );
+   if( wmod && ( ! f_in_place_structure ) ) {
     if( ! is_excluded( const_cast< Block * >( wmod->get_Block() ) ) )
      weights.push_back( mod );
     continue;
@@ -3542,6 +3594,8 @@ void MILPSolver::process_modifications( void )
    // outside_terms_change()]: reload everything, the batches collected so
    // far included
    if( memo_cast< const NBModification * >( pmod ) ||
+       ( wmod && ( ! is_excluded( const_cast< Block * >(
+					      wmod->get_Block() ) ) ) ) ||
        outside_terms_change( pmod ) ) {
     f_bfmods.clear();
     f_bbmods.clear();
@@ -3618,6 +3672,17 @@ void MILPSolver::process_modifications( void )
    flush_rows();
    flush_batch();
    f_held.clear();
+
+   // the matrix kept up to date follows the rows and the columns added and
+   // removed, in one pass [see apply_pending_structure()]
+   if( ( ! f_reset ) && structure_tracked() ) {
+    apply_pending_structure();
+    #ifdef MILPSolver_CHECK_IN_PLACE
+     if( ! f_reset )
+      check_in_place();
+    #endif
+    }
+
    if( f_reset ) {
     f_reset = false;
     load_problem();         // reload everything
@@ -4251,6 +4316,57 @@ void MILPSolver::guts_of_process_modifications( const p_Mod mod )
    return;
    }
 
+ // a back-end that reloads in place [see updates_structure_in_place()]
+ // has its data changed as without it [see modification_in_place()], and
+ // its structure by the methods below: the rows and the columns added or
+ // removed, the Variable added to a row or to the Objective and the
+ // coefficients of a row
+ if( f_in_place_structure && ( ! memo_cast< const BlockModAD * >( mod ) ) &&
+     ( ! memo_cast< const FunctionModVars * >( mod ) ) ) {
+  auto fm = memo_cast< const FunctionMod * >( mod );
+
+  // the linear and quadratic coefficients of a DQuadFunction of the
+  // Objective changed by their differences, which modification_in_place()
+  // does not take, its other back-ends not reading kQuad
+  if( fm && is_of( fm->function() ) &&
+      memo_cast< const DQuadFunction * >( fm->function() ) ) {
+   auto deltas = [ & ]( const auto & vars , const auto & delta ) {
+    if( vars.size() != delta.size() ) {
+     f_reset = true;
+     return;
+     }
+    const double w = objective_weight( fm->function() );
+    for( Index k = 0 ; k < vars.size() ; ++k ) {
+     const int j = index_of_variable(
+		    static_cast< const ColVariable * >( vars[ k ] ) );
+     if( j == Inf< int >() ) {  // not a column [see outside_terms_change()]
+      f_reset = true;
+      return;
+      }
+     objective[ j ] += w * delta[ k ].first;
+     q_objective[ j ] += w * delta[ k ].second;
+     }
+    f_changed |= kObj | kQuad;
+    };
+   if( auto dq = memo_cast< const DQuadFunctionModRngd * >( fm ) ) {
+    deltas( dq->vars() , dq->delta() );
+    return;
+    }
+   if( auto dq = memo_cast< const DQuadFunctionModSbst * >( fm ) ) {
+    deltas( dq->vars() , dq->delta() );
+    return;
+    }
+   }
+
+  if( ( ! fm ) || is_of( fm->function() ) ||
+      ( ! memo_cast< const FRowConstraint * >(
+				 fm->function()->get_Observer() ) ) ) {
+   if( ! modification_in_place( mod ) )
+    f_reset = true;
+   return;
+   }
+  }
+
  // a change, a relaxation or an enforcement of a ConeConstraint is only
  // recorded, its data being read at the end of the queue
  if( auto cm = memo_cast< const ConstraintMod * >( mod ) )
@@ -4336,12 +4452,14 @@ bool MILPSolver::read_column_group(
                       std::vector< const FRowConstraint * > & econs ,
                       std::vector< Index > & evars ,
                       std::vector< double > & evals ,
-                      std::vector< double > & cost )
+                      std::vector< double > & cost ,
+                      std::vector< double > * qcost )
 {
  std::vector< const FRowConstraint * > cns;
  std::vector< Index > pos;
  std::vector< double > val;
  std::vector< double > cst( vars.size() , 0 );
+ std::vector< double > qcst( qcost ? vars.size() : 0 , 0 );
 
  // each group is read on its own, its Variable being those of its own in
  // vars, from off on
@@ -4382,6 +4500,24 @@ bool MILPSolver::read_column_group(
 
    if( ! fvm->added() )  // a removal inside an addition is not a column
     return( false );
+
+   // the cost the column is born with in a DQuadFunction in the Objective,
+   // linear and quadratic, as in the linear case below
+   if( auto modq = memo_cast< const DQuadFunctionModVarsAddd * >( fvm ) ;
+       qcost && modq &&
+       memo_cast< const Objective * >( fvm->function()->get_Observer() ) ) {
+    if( modq->coeff().size() != fvm->vars().size() )
+     return( false );
+    const double w = objective_weight( fvm->function() );
+    for( Index i = 0 ; i < fvm->vars().size() ; ++i ) {
+     auto p = pos_of( fvm->vars()[ i ] );
+     if( p == Inf< Index >() )
+      return( false );
+     cst[ p ] += w * modq->coeff()[ i ].first;
+     qcst[ p ] += w * modq->coeff()[ i ].second;
+     }
+    continue;
+    }
 
    auto lf = memo_cast< const LinearFunction * >( fvm->function() );
    if( ! lf )  // a column of something that is not linear is not a column
@@ -4447,10 +4583,101 @@ bool MILPSolver::read_column_group(
  evars = std::move( pos );
  evals = std::move( val );
  cost = std::move( cst );
+ if( qcost )
+  *qcost = std::move( qcst );
 
  return( true );
 
  }  // end( MILPSolver::read_column_group )
+
+/*--------------------------------------------------------------------------*/
+
+bool MILPSolver::add_columns( const std::vector< Variable * > & vars ,
+                 const std::vector< const GroupModification * > & gmods )
+{
+ // with the matrix kept up to date, for a back-end that reloads in place
+ // or for MILPSolver used alone, the columns come with their costs, and
+ // their entries in the rows that were there wait for the end of the queue
+ // as those of constraint_fvars_modification() do
+ if( ( ! structure_tracked() ) ||
+     ( ( ! f_in_place_structure ) && reload_on_modification() ) )
+  return( false );
+
+ std::vector< const FRowConstraint * > econs;
+ std::vector< Index > evars;
+ std::vector< double > evals;
+ std::vector< double > cost , qcost;
+
+ if( ! read_column_group( vars , gmods , econs , evars , evals , cost ,
+                          & qcost ) )
+  return( false );
+
+ std::vector< const ColVariable * > cvars( vars.size() );
+ for( Index i = 0 ; i < vars.size() ; ++i )
+  cvars[ i ] = static_cast< const ColVariable * >( vars[ i ] );
+
+ add_dynamic_variables( cvars );
+
+ std::vector< int > vidx( vars.size() );
+ for( Index i = 0 ; i < vars.size() ; ++i )
+  if( ( vidx[ i ] = index_of_variable( cvars[ i ] ) ) == Inf< int >() ) {
+   f_reset = true;
+   return( true );
+   }
+
+ for( Index e = 0 ; e < econs.size() ; ++e ) {
+  const int row = index_of_constraint( econs[ e ] );
+  if( ( row == Inf< int >() ) ||  // not a row of the problem, e.g., of the
+      ( row >= f_alive_rows ) )   // pool, or one added in this queue
+   continue;
+  f_pend_ents.push_back( { row , vidx[ evars[ e ] ] , evals[ e ] } );
+  f_changed |= kRows;
+  }
+
+ // a quadratic cost needs a quadratic Objective, which has its vector
+ bool quad = false;
+ for( Index i = 0 ; i < vars.size() ; ++i ) {
+  objective[ vidx[ i ] ] += cost[ i ];
+  if( qcost[ i ] != 0 ) {
+   if( q_objective.size() != objective.size() ) {
+    f_reset = true;
+    return( true );
+    }
+   q_objective[ vidx[ i ] ] += qcost[ i ];
+   quad = true;
+   }
+  }
+
+ f_changed |= kObj | ( quad ? kQuad : 0 );
+ return( true );
+
+ }  // end( MILPSolver::add_columns )
+
+/*--------------------------------------------------------------------------*/
+
+bool MILPSolver::remove_columns( const std::vector< Variable * > & vars ,
+                                 const GroupModification * gmod )
+{
+ // with the matrix kept up to date, for a back-end that reloads in place
+ // or for MILPSolver used alone, the columns go with their entries and
+ // their costs, which are all the coefficients that the group changes
+ if( ( ! structure_tracked() ) ||
+     ( ( ! f_in_place_structure ) && reload_on_modification() ) )
+  return( false );
+
+ std::vector< const ColVariable * > cols;
+ cols.reserve( vars.size() );
+ for( auto v : vars ) {
+  auto var = memo_cast< const ColVariable * >( v );
+  if( ( ! var ) || ( index_of_dynamic_variable( var ) == Inf< int >() ) )
+   return( false );
+  cols.push_back( var );
+  }
+
+ remove_dynamic_variables( cols );
+ return( true );
+
+ }  // end( MILPSolver::remove_columns )
 
 /*--------------------------------------------------------------------------*/
 
@@ -5165,6 +5392,27 @@ void MILPSolver::objective_function_modification( const FunctionMod * mod )
 
 void MILPSolver::constraint_function_modification( const FunctionMod * mod )
 {
+ // with the matrix kept up to date, a change of the coefficients of a
+ // linear row has the row read again at the end of the queue [see
+ // apply_pending_structure()], since a coefficient may be the sum of many
+ // terms of the same Variable; anything else has the problem loaded again
+ if( structure_tracked() ) {
+  auto lf = memo_cast< const LinearFunction * >( mod->function() );
+  if( ! lf )
+   return;
+  auto con = memo_cast< const FRowConstraint * >( lf->get_Observer() );
+  if( ! con )
+   return;
+  const int row = index_of_constraint( con );
+  if( row == Inf< int >() )  // not a row of the problem, e.g., of the pool
+   return;
+  if( memo_cast< const C05FunctionModLin * >( mod ) )
+   dirty_row( row );
+  else
+   f_reset = true;
+  return;
+  }
+
  // this modification has nothing to do if these are empty
  if( matval.empty() )
   return;
@@ -5248,6 +5496,25 @@ void MILPSolver::objective_fvars_modification( const FunctionModVars * mod )
    return;
    }
 
+  // the coefficients the Modification gives the Variable, to which the
+  // differences of the changes that follow it in the queue are added [see
+  // objective_function_modification()], rather than those that the
+  // Function has now, which already have them
+  if( auto modl = memo_cast< const LinearFunctionModVarsAddd * >( mod ) ;
+      modl && ( modl->coeff().size() == mod->vars().size() ) ) {
+   for( Index i = 0 ; i < mod->vars().size() ; ++i ) {
+    const int j = index_of_variable(
+		   static_cast< const ColVariable * >( mod->vars()[ i ] ) );
+    if( j == Inf< int >() ) {
+     f_reset = true;
+     return;
+     }
+    objective[ j ] += w * modl->coeff()[ i ];
+    }
+   f_changed |= kObj;
+   return;
+   }
+
   for( auto * it1 : mod->vars() )
    for( auto it2: lf->get_v_var() )
     if( it1 == it2.first ) {
@@ -5260,6 +5527,7 @@ void MILPSolver::objective_fvars_modification( const FunctionModVars * mod )
      break;
      }
 
+  f_changed |= kObj;
   return;
   }
 
@@ -5269,6 +5537,22 @@ void MILPSolver::objective_fvars_modification( const FunctionModVars * mod )
   // as in the linear case
   if( ! mod->added() ) {
    f_reset = true;
+   return;
+   }
+
+  f_changed |= kObj | kQuad;
+  if( auto modq = memo_cast< const DQuadFunctionModVarsAddd * >( mod ) ;
+      modq && ( modq->coeff().size() == mod->vars().size() ) ) {
+   for( Index i = 0 ; i < mod->vars().size() ; ++i ) {
+    const int j = index_of_variable(
+		   static_cast< const ColVariable * >( mod->vars()[ i ] ) );
+    if( j == Inf< int >() ) {
+     f_reset = true;
+     return;
+     }
+    objective[ j ] += w * modq->coeff()[ i ].first;
+    q_objective[ j ] += w * modq->coeff()[ i ].second;
+    }
    return;
    }
 
@@ -5299,6 +5583,51 @@ void MILPSolver::objective_fvars_modification( const FunctionModVars * mod )
 
 void MILPSolver::constraint_fvars_modification( const FunctionModVars * mod )
 {
+ // with the matrix kept up to date, Variable added to a linear row of the
+ // matrix: the entries of the columns added in this queue wait for its end
+ // [see apply_pending_structure()], with the coefficient that the row has
+ // now; a column that was there has the row read again; a row added in
+ // this queue is read whole anyway; a removal has the problem loaded again
+ if( structure_tracked() ) {
+  auto lf = memo_cast< const LinearFunction * >( mod->function() );
+  if( ! lf )
+   return;
+  auto con = memo_cast< const FRowConstraint * >( lf->get_Observer() );
+  if( ! con )
+   return;
+  const int row = index_of_constraint( con );
+  if( row == Inf< int >() )  // not a row of the problem, e.g., of the pool
+   return;
+  if( row >= f_alive_rows )  // a row added in this queue
+   return;
+  if( ! mod->added() ) {
+   f_reset = true;
+   return;
+   }
+  const auto & vp = lf->get_v_var();
+  for( auto v : mod->vars() ) {
+   auto var = static_cast< const ColVariable * >( v );
+   const int j = index_of_variable( var );
+   if( j == Inf< int >() ) {  // not a column [see outside_terms_change()]
+    f_reset = true;
+    return;
+    }
+   if( j < f_alive_cols ) {
+    dirty_row( row );
+    continue;
+    }
+   const auto k = added_position( *lf , var );
+   if( k >= vp.size() ) {  // no longer in the row: read it again
+    dirty_row( row );
+    continue;
+    }
+   f_pend_ents.push_back(
+    { row , j , vp[ k ].second * constraints_weight( var , con ) } );
+   }
+  f_changed |= kRows;
+  return;
+  }
+
  // this modification has nothing to do if these are empty
  if( matval.empty() )
   return;
@@ -5338,12 +5667,18 @@ void MILPSolver::dynamic_modification( const BlockModAD * mod )
 									) ) {
   // a back-end that takes quadratic rows [see takes_quad_rows()] adds them
   // in place, one that does not refuses them as its load_problem() does;
-  // a row of any other Function makes the problem be loaded again
+  // a row of any other Function makes the problem be loaded again, and so
+  // does any row that is not linear for a back-end that reloads in place
+  // [see updates_structure_in_place()]
   int nquad = 0;
   for( auto * i : tmod->added() ) {
    auto f = i->get_function();
    if( memo_cast< const LinearFunction * >( f ) )
     continue;
+   if( f_in_place_structure ) {
+    f_reset = true;
+    return;
+    }
    if( is_quad_function( f ) ) {
     if( ! takes_quad_rows() )
      refuse( quad_rows_refusal() );
@@ -5440,6 +5775,10 @@ void MILPSolver::dynamic_modification( const BlockModAD * mod )
  // that an added one can take it, and are kept in f_crmv until the end of
  // the queue
  if( is_cone_mod( mod ) ) {
+  if( f_in_place_structure ) {  // loaded again whole, as before
+   f_reset = true;
+   return;
+   }
   std::vector< Constraint * > els;
   mod->get_elements( els );
   if( mod->is_added() ) {
@@ -5475,6 +5814,12 @@ void MILPSolver::dynamic_modification( const BlockModAD * mod )
  // template, to be able to deal with all derived classes from
  // OneVarConstraint at once
  if( auto tmod = memo_cast< const BlockModAD * >( mod ) ) {
+  // the bounds added or removed are loaded again whole, as before, by a
+  // back-end that reloads in place
+  if( f_in_place_structure ) {
+   f_reset = true;
+   return;
+   }
   if( mod->is_variable() )
    throw( std::invalid_argument(
               "MILPSolver::dynamic_modification: "
@@ -5711,6 +6056,17 @@ void MILPSolver::register_dynamic_constraints(
   idx_to_dcon.emplace_back( con );
   track_inverted_row( con );
 
+  // the matrix kept up to date reads the row at the end of the queue [see
+  // apply_pending_structure()], the names follow the rows (the new one has
+  // none, the back-ends that read them not keeping the arrays), and the
+  // row is new to the problem the back-end has last read
+  if( structure_tracked() ) {
+   rowname.push_back( nullptr );
+   f_changed |= kRows | kSides;
+   }
+  if( f_prev_current )
+   v_prev_row.push_back( -1 );
+
   // update the vectors (if any)
   if( rhs.empty() )
    continue;
@@ -5739,6 +6095,11 @@ void MILPSolver::register_dynamic_constraints(
      rhs.emplace_back( con_lhs );
      rngval.emplace_back( con_rhs - con_lhs );
      }
+
+  // with the matrix kept up to date, the sides as the load reads them (a
+  // relaxed row is free)
+  if( structure_tracked() )
+   read_row_sides( *con , numrows - 1 );
   }
 
  auto by_address = []( const con_int & a , const con_int & b ) {
@@ -5783,6 +6144,15 @@ void MILPSolver::register_dynamic_variables(
  for( auto * var : vars ) {
   dvar_to_idx.emplace_back( var , numcols++ );
   idx_to_dvar.emplace_back( var );
+
+  // as in register_dynamic_constraints(): the column is empty until its
+  // entries come
+  if( structure_tracked() ) {
+   colname.push_back( nullptr );
+   f_changed |= kCols | kBounds | kObj;
+   }
+  if( f_prev_current )
+   v_prev_col.push_back( -1 );
 
   // update the counters
   if( var->is_integer() && ( ! relax_int_vars ) )
@@ -5952,8 +6322,10 @@ void MILPSolver::erase_rows( const std::vector< int > & del )
  if( del.empty() )
   return;
 
- // the matrix, if kept, is not updated [see add_dynamic_constraint()]
- if( ! matval.empty() )
+ // the matrix, if kept, is updated only if it is kept up to date [see
+ // structure_tracked()]
+ const bool track = structure_tracked();
+ if( ( ! matval.empty() ) && ( ! track ) )
   throw( std::logic_error(
              "MILPSolver::erase_rows: removing rows with the matrix kept "
              "is not implemented" ) );
@@ -5984,6 +6356,45 @@ void MILPSolver::erase_rows( const std::vector< int > & del )
   erase_sorted( rhs , del , 0 );
   erase_sorted( rngval , del , 0 );
   }
+
+ // the rows of the problem the back-end has last read
+ if( f_prev_current )
+  erase_sorted( v_prev_row , del , 0 );
+
+ if( ! track )
+  return;
+
+ // the names, those of the removed rows given back
+ for( auto i : del )
+  if( std::size_t( i ) < rowname.size() )
+   delete[] rowname[ i ];
+ erase_sorted( rowname , del , 0 );
+
+ // the rows of the matrix: the removed ones out, the others down, their
+ // entries changed once at the end of the queue [see
+ // apply_pending_structure()]; the rows to be read again and the entries
+ // waiting for it follow them
+ if( f_csc_rowmap.empty() ) {
+  f_csc_rowmap.resize( f_csc_rows );
+  std::iota( f_csc_rowmap.begin() , f_csc_rowmap.end() , 0 );
+  }
+ for( auto & r : f_csc_rowmap )
+  if( r >= 0 )
+   r = std::binary_search( del.begin() , del.end() , r ) ? -1
+       : r - below( del , r );
+ f_alive_rows -= below( del , f_alive_rows );
+
+ std::erase_if( f_dirty_rows , [ & del ]( int r ) {
+  return( std::binary_search( del.begin() , del.end() , r ) ); } );
+ for( auto & r : f_dirty_rows )
+  r -= below( del , r );
+
+ std::erase_if( f_pend_ents , [ & del ]( const PendingEntry & e ) {
+  return( std::binary_search( del.begin() , del.end() , e.row ) ); } );
+ for( auto & e : f_pend_ents )
+  e.row -= below( del , e.row );
+
+ f_changed |= kRows;
 
  }  // end( MILPSolver::erase_rows )
 
@@ -6035,8 +6446,10 @@ void MILPSolver::erase_cols( const std::vector< int > & del )
  if( del.empty() )
   return;
 
- // the matrix, if kept, is not updated [see add_dynamic_variable()]
- if( ! matval.empty() )
+ // the matrix, if kept, is updated only if it is kept up to date [see
+ // erase_rows()]
+ const bool track = structure_tracked();
+ if( ( ! matval.empty() ) && ( ! track ) )
   throw( std::logic_error(
              "MILPSolver::erase_cols: removing columns with the matrix kept "
              "is not implemented" ) );
@@ -6078,7 +6491,332 @@ void MILPSolver::erase_cols( const std::vector< int > & del )
  if( ! xctype.empty() )
   erase_sorted( xctype , del , 0 );
 
+ // the columns of the problem the back-end has last read
+ if( f_prev_current )
+  erase_sorted( v_prev_col , del , 0 );
+
+ if( ! track )
+  return;
+
+ // the names and the columns of the matrix, as in erase_rows()
+ for( auto j : del )
+  if( std::size_t( j ) < colname.size() )
+   delete[] colname[ j ];
+ erase_sorted( colname , del , 0 );
+
+ if( f_csc_colmap.empty() ) {
+  f_csc_colmap.resize( f_csc_cols );
+  std::iota( f_csc_colmap.begin() , f_csc_colmap.end() , 0 );
+  }
+ for( auto & c : f_csc_colmap )
+  if( c >= 0 )
+   c = std::binary_search( del.begin() , del.end() , c ) ? -1
+       : c - below( del , c );
+ f_alive_cols -= below( del , f_alive_cols );
+
+ std::erase_if( f_pend_ents , [ & del ]( const PendingEntry & e ) {
+  return( std::binary_search( del.begin() , del.end() , e.col ) ); } );
+ for( auto & e : f_pend_ents )
+  e.col -= below( del , e.col );
+
+ f_changed |= kCols;
+
  }  // end( MILPSolver::erase_cols )
+
+/*--------------------------------------------------------------------------*/
+
+void MILPSolver::reset_pending_structure( void )
+{
+ f_csc_cols = f_alive_cols = numcols;
+ f_csc_rows = f_alive_rows = numrows;
+ f_csc_colmap.clear();
+ f_csc_rowmap.clear();
+ f_dirty_rows.clear();
+ f_pend_ents.clear();
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MILPSolver::dirty_row( int i )
+{
+ if( i >= f_alive_rows )  // a row added in this queue, read whole anyway
+  return;
+ auto it = std::lower_bound( f_dirty_rows.begin() , f_dirty_rows.end() , i );
+ if( ( it == f_dirty_rows.end() ) || ( *it != i ) )
+  f_dirty_rows.insert( it , i );
+ f_changed |= kRows;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MILPSolver::apply_pending_structure( void )
+{
+ if( ( f_alive_cols == numcols ) && ( f_csc_cols == numcols ) &&
+     ( f_alive_rows == numrows ) && ( f_csc_rows == numrows ) &&
+     f_csc_colmap.empty() && f_csc_rowmap.empty() &&
+     f_dirty_rows.empty() && f_pend_ents.empty() )
+  return;  // nothing has changed in the matrix
+
+ // the rows read whole: those added in this queue and those whose
+ // coefficients have changed
+ std::vector< char > whole( numrows , 0 );
+ for( auto i : f_dirty_rows )
+  whole[ i ] = 1;
+ for( int i = f_alive_rows ; i < numrows ; ++i )
+  whole[ i ] = 1;
+
+ // the new entries, as ( column , row , value ): those of the rows read
+ // whole, in the order of their LinearFunction, and those of the columns
+ // added in the other rows
+ struct Entry {
+  int col;
+  int row;
+  double val;
+  };
+ std::vector< Entry > ext;
+ ext.reserve( f_pend_ents.size() );
+ for( const auto & e : f_pend_ents )
+  if( ! whole[ e.row ] )
+   ext.push_back( { e.col , e.row , e.val } );
+
+ ColumnHint hint;
+ for( int i = 0 ; i < numrows ; ++i ) {
+  if( ! whole[ i ] )
+   continue;
+  auto con = constraint_with_index( i );
+  auto lf = con ? memo_cast< const LinearFunction * >( con->get_function() )
+                : nullptr;
+  if( ! lf ) {  // not a linear row: the problem is loaded again
+   f_reset = true;
+   return;
+   }
+  for( const auto & [ v , coeff ] : lf->get_v_var() ) {
+   const int j = index_of_variable( v , hint );
+   if( j == Inf< int >() ) {  // not a column [see fill_columns_by_rows()]
+    f_reset = true;
+    return;
+    }
+   ext.push_back( { j , i , coeff * constraints_weight( v , con ) } );
+   }
+  }
+
+ // sorted by column and then row, the occurrences of a Variable in a row
+ // staying in their order, so that they are summed as by the load
+ std::stable_sort( ext.begin() , ext.end() ,
+		   []( const Entry & a , const Entry & b ) {
+		    return( ( a.col < b.col ) ||
+			    ( ( a.col == b.col ) && ( a.row < b.row ) ) );
+		    } );
+
+ // the column of the matrix each column of now comes from, -1 if new
+ std::vector< int > orig( numcols , -1 );
+ if( f_csc_colmap.empty() )
+  std::iota( orig.begin() , orig.begin() + f_csc_cols , 0 );
+ else
+  for( int c = 0 ; c < f_csc_cols ; ++c )
+   if( f_csc_colmap[ c ] >= 0 )
+    orig[ f_csc_colmap[ c ] ] = c;
+
+ // the new matrix, column by column: the entries kept, renumbered, merged
+ // with the new ones, both sorted by row
+ std::vector< int > nbeg( numcols + 1 );
+ std::vector< int > ncnt( numcols );
+ std::vector< int > nind;
+ std::vector< double > nval;
+ nind.reserve( matind.size() + ext.size() );
+ nval.reserve( matind.size() + ext.size() );
+
+ std::size_t e = 0;
+ for( int j = 0 ; j < numcols ; ++j ) {
+  const int start = nind.size();
+  nbeg[ j ] = start;
+  auto put = [ & ]( int r , double v ) {
+   if( ( int( nind.size() ) > start ) && ( nind.back() == r ) )
+    nval.back() += v;
+   else {
+    nind.push_back( r );
+    nval.push_back( v );
+    }
+   };
+  if( const int c = orig[ j ] ; c >= 0 )
+   for( int k = matbeg[ c ] ; k < matbeg[ c ] + matcnt[ c ] ; ++k ) {
+    const int r = f_csc_rowmap.empty() ? matind[ k ]
+                                       : f_csc_rowmap[ matind[ k ] ];
+    if( ( r < 0 ) || whole[ r ] )
+     continue;
+    for( ; ( e < ext.size() ) && ( ext[ e ].col == j ) &&
+           ( ext[ e ].row < r ) ; ++e )
+     put( ext[ e ].row , ext[ e ].val );
+    put( r , matval[ k ] );
+    }
+  for( ; ( e < ext.size() ) && ( ext[ e ].col == j ) ; ++e )
+   put( ext[ e ].row , ext[ e ].val );
+  ncnt[ j ] = int( nind.size() ) - start;
+  }
+ nbeg[ numcols ] = nind.size();
+
+ matbeg.swap( nbeg );
+ matcnt.swap( ncnt );
+ matind.swap( nind );
+ matval.swap( nval );
+ reset_pending_structure();
+
+ // no basis nor certificate of the problem before fits this one
+ f_bounds_only = false;
+ f_cert.ready = false;
+ f_cert_answer = 0;
+
+ }  // end( MILPSolver::apply_pending_structure )
+
+/*--------------------------------------------------------------------------*/
+
+void MILPSolver::check_in_place( void )
+{
+ auto fail = [ this ]( const std::string & what ) {
+  throw( std::logic_error( "MILPSolver::check_in_place: " + what +
+                           " differs from that of a load" ) );
+  };
+
+ const auto nc = std::size_t( numcols );
+ const auto nr = std::size_t( numrows );
+ if( ( matbeg.size() != nc + 1 ) || ( matcnt.size() != nc ) ||
+     ( lb.size() != nc ) || ( ub.size() != nc ) ||
+     ( objective.size() != nc ) || ( q_objective.size() != nc ) ||
+     ( xctype.size() != nc ) || ( colname.size() != nc ) ||
+     ( rhs.size() != nr ) || ( sense.size() != nr ) ||
+     ( rngval.size() != nr ) || ( rowname.size() != nr ) )
+  fail( "a size of the arrays" );
+
+ // the dictionaries against the Block: each dynamic row and column has its
+ // index, which gives it back, and there are no others
+ std::size_t ndr = 0 , ndc = 0;
+ for( auto qb : v_BFS ) {
+  for( const auto & group : qb->get_dynamic_constraint_groups() )
+   if( group )
+    group->for_each_as< FRowConstraint >( [ & ]( FRowConstraint & con ) {
+      if( m_cut_pool.count( & con ) )  // not a row of the model
+       return;
+      const int i = index_of_constraint( & con );
+      if( ( i == Inf< int >() ) || ( constraint_with_index( i ) != & con ) )
+       fail( "the index of a dynamic row" );
+      ++ndr;
+      } );
+  for( const auto & group : qb->get_dynamic_variable_groups() )
+   if( group )
+    group->for_each_as< ColVariable >( [ & ]( ColVariable & var ) {
+      const int j = index_of_variable( & var );
+      if( ( j == Inf< int >() ) || ( variable_with_index( j ) != & var ) )
+       fail( "the index of a dynamic column" );
+      ++ndc;
+      } );
+  }
+ if( ( ndr != idx_to_dcon.size() ) || ( ndc != idx_to_dvar.size() ) )
+  fail( "the number of dynamic rows or columns" );
+
+ // the matrix, by rows of the Block as fill_columns_by_rows() reads them
+ std::vector< std::vector< std::pair< int , double > > > col( nc );
+ for( int i = 0 ; i < numrows ; ++i ) {
+  auto con = constraint_with_index( i );
+  if( ! con )
+   fail( "a row" );
+  auto lf = memo_cast< const LinearFunction * >( con->get_function() );
+  if( ! lf )
+   continue;
+  for( const auto & [ v , coeff ] : lf->get_v_var() ) {
+   const int j = index_of_variable( v );
+   if( j == Inf< int >() )
+    continue;
+   const double val = coeff * constraints_weight( v , con );
+   if( ( ! col[ j ].empty() ) && ( col[ j ].back().first == i ) )
+    col[ j ].back().second += val;
+   else
+    col[ j ].emplace_back( i , val );
+   }
+  }
+ for( std::size_t j = 0 ; j < nc ; ++j ) {
+  if( std::size_t( matcnt[ j ] ) != col[ j ].size() )
+   fail( "the column " + std::to_string( j ) + " of the matrix" );
+  for( std::size_t k = 0 ; k < col[ j ].size() ; ++k )
+   if( ( matind[ matbeg[ j ] + k ] != col[ j ][ k ].first ) ||
+       ( matval[ matbeg[ j ] + k ] != col[ j ][ k ].second ) )
+    fail( "the column " + std::to_string( j ) + " of the matrix" );
+  }
+
+ // the sides, as read_row_sides() reads them
+ for( int i = 0 ; i < numrows ; ++i ) {
+  double lo , hi;
+  row_bounds( *constraint_with_index( i ) , lo , hi );
+  char sn = 'R';
+  double rh = lo , rg = hi - lo;
+  if( lo == hi ) { sn = 'E'; rh = hi; rg = 0; }
+  else
+   if( lo == -Inf< double >() ) { sn = 'L'; rh = hi; rg = 0; }
+   else
+    if( hi == Inf< double >() ) { sn = 'G'; rh = lo; rg = 0; }
+  if( auto it = f_out_shift.find( constraint_with_index( i ) ) ;
+      it != f_out_shift.end() )
+   rh -= it->second;
+  if( ( sense[ i ] != sn ) || ( rhs[ i ] != rh ) || ( rngval[ i ] != rg ) )
+   fail( "the sides of the row " + std::to_string( i ) );
+  }
+
+ // the bounds and the types of the columns
+ for( int j = 0 ; j < numcols ; ++j ) {
+  auto var = variable_with_index( j );
+  if( ! var )
+   fail( "a column" );
+  auto bd = MILPSolver::get_problem_bounds( *var );
+  fix_bounds( *var , bd );
+  if( ( lb[ j ] != bd[ 0 ] ) || ( ub[ j ] != bd[ 1 ] ) )
+   fail( "the bounds of the column " + std::to_string( j ) );
+  char t = 'C';
+  if( var->is_integer() && ( ! relax_int_vars ) )
+   t = ( var->is_unitary() && var->is_positive() ) ? 'B' : 'I';
+  if( xctype[ j ] != t )
+   fail( "the type of the column " + std::to_string( j ) );
+  }
+
+ // the Objective, scanned again in vectors of its own; the costs changed
+ // by differences may differ from the sums in the last digits
+ auto obj = std::move( objective );
+ auto qobj = std::move( q_objective );
+ auto ndq = std::move( ndq_objective );
+ auto ndr_ = std::move( ndq_rowind );
+ auto ndc_ = std::move( ndq_colind );
+ const auto cv = constant_value;
+ const auto nnzq = numnnzq;
+ const auto out_vars = f_out_vars;
+ const auto out_fun = f_out_fun;
+ objective.assign( nc , 0 );
+ q_objective.assign( nc , 0 );
+ constant_value = 0;
+ for( auto qb : v_BFS ) {
+  if( is_objective_excluded( qb ) )
+   continue;
+  if( auto * fo = memo_cast< FRealObjective * >( qb->get_objective() ) ) {
+   auto it = f_obj_weight.find( qb );
+   scan_objective( fo , it == f_obj_weight.end() ? 1 : it->second );
+   }
+  }
+ std::swap( obj , objective );
+ std::swap( qobj , q_objective );
+ ndq_objective = std::move( ndq );
+ ndq_rowind = std::move( ndr_ );
+ ndq_colind = std::move( ndc_ );
+ constant_value = cv;
+ numnnzq = nnzq;
+ f_out_vars = out_vars;
+ f_out_fun = out_fun;
+ auto near = []( double a , double b ) {
+  return( std::abs( a - b ) <=
+          1e-9 * std::max( { 1.0 , std::abs( a ) , std::abs( b ) } ) );
+  };
+ for( std::size_t j = 0 ; j < nc ; ++j )
+  if( ( ! near( objective[ j ] , obj[ j ] ) ) ||
+      ( ! near( q_objective[ j ] , qobj[ j ] ) ) )
+   fail( "the cost of the column " + std::to_string( j ) );
+
+ }  // end( MILPSolver::check_in_place )
 
 /*--------------------------------------------------------------------------*/
 
@@ -6092,6 +6830,7 @@ int MILPSolver::add_fake_cols( int n )
  dvar_to_bound.insert( dvar_to_bound.end() , n , nullptr );
  numcols += n;
  f_fake_cols += n;
+ f_csc_track = false;  // the matrix does not follow them
 
  // the inert data, in the vectors that are kept [see is_backend_col()]
  if( ! lb.empty() ) {
@@ -6120,6 +6859,7 @@ int MILPSolver::add_fake_rows( int n )
  idx_to_dcon.insert( idx_to_dcon.end() , n , nullptr );
  numrows += n;
  f_fake_rows += n;
+ f_csc_track = false;  // the matrix does not follow them
 
  if( ! rhs.empty() ) {
   sense.insert( sense.end() , n , 'L' );
