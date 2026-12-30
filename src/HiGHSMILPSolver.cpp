@@ -351,6 +351,10 @@ void HiGHSMILPSolver::clear_problem( unsigned int what )
  Highs_clearModel(highs);
  n_free_slacks = 0;
  f_free_ranged.clear();
+ f_colname.clear();
+ f_rowname.clear();
+ f_names_given = false;
+ f_incumbent.clear();
  col_cost.clear();
  q_hessian.clear();
  q_hessian_nnz = 0;
@@ -515,14 +519,25 @@ void HiGHSMILPSolver::load_problem( void )
              "HiGHSMILPSolver::load_problem: "
              "HiGHS cannot solve QCP models" ) );
 
- // names must be added manually
+ // the names are kept for when a model is written [see f_colname]
+ f_colname.clear();
+ f_rowname.clear();
+ f_names_given = false;
  if( use_custom_names ) {
-  for( int j = 0 ; j < numcols ; ++j )
-    Highs_passColName( highs , j , colname[ j ] );
+  f_colname.reserve( numcols );
+  for( int j = 0 ; j < numcols ; ++j ) {
+   f_colname.emplace_back( colname[ j ] );
+   colname[ j ] = nullptr;
+   }
+  f_rowname.reserve( numrows );
+  for( int i = 0 ; i < numrows ; ++i ) {
+   f_rowname.emplace_back( rowname[ i ] );
+   rowname[ i ] = nullptr;
+   }
+  }
 
-  for( int i = 0 ; i < numrows ; ++i )
-    Highs_passRowName( highs , i , rowname[ i ] );
- }
+ f_passed_whole = true;
+ f_incumbent.clear();
 
  // the base representation isn't needed anymore
  MILPSolver::clear_problem( 15 );
@@ -716,11 +731,72 @@ int HiGHSMILPSolver::run_primal_simplex( void )
 
 bool HiGHSMILPSolver::reload_on_modification( void )
 {
- std::array< char , kHighsMaximumStringLength > solver = {};
- Highs_getStringOptionValue( highs , "solver" , solver.data() );
- return( ( std::string( solver.data() ) == "ipm" ) || free_rows_bound() );
+ return( free_rows_bound() );
 
  }  // end( HiGHSMILPSolver::reload_on_modification )
+
+/*--------------------------------------------------------------------------*/
+
+void HiGHSMILPSolver::give_names( void )
+{
+ const auto nc = std::min( HighsInt( f_colname.size() ) ,
+                           Highs_getNumCol( highs ) );
+ for( HighsInt j = 0 ; j < nc ; ++j )
+  if( f_colname[ j ] )
+   Highs_passColName( highs , j , f_colname[ j ].get() );
+
+ const auto nr = std::min( HighsInt( f_rowname.size() ) ,
+                           Highs_getNumRow( highs ) );
+ for( HighsInt i = 0 ; i < nr ; ++i )
+  if( f_rowname[ i ] )
+   Highs_passRowName( highs , i , f_rowname[ i ].get() );
+
+ f_names_given = f_names_given || nc || nr;
+ f_colname.clear();
+ f_rowname.clear();
+
+ }  // end( HiGHSMILPSolver::give_names )
+
+/*--------------------------------------------------------------------------*/
+
+void HiGHSMILPSolver::pass_model_again( void )
+{
+ HiGHSModel M;
+ if( ! get_model( highs , M ) )
+  throw( std::runtime_error( "HiGHSMILPSolver::pass_model_again: "
+                             "Highs_getModel() failed" ) );
+
+ // the names that HiGHS has go with its model, and are taken back
+ if( f_names_given ) {
+  std::array< char , kHighsMaximumStringLength > buf = {};
+  const auto take = [ & ]( auto get , HighsInt n , auto & names ) {
+   names.clear();
+   names.reserve( n );
+   for( HighsInt k = 0 ; k < n ; ++k ) {
+    std::unique_ptr< char[] > name;
+    if( ( get( highs , k , buf.data() ) != kHighsStatusError ) && buf[ 0 ] )
+     name.reset( strcpy( new char[ std::strlen( buf.data() ) + 1 ] ,
+                         buf.data() ) );
+    names.push_back( std::move( name ) );
+    }
+   };
+  take( Highs_getColName , M.nc , f_colname );
+  take( Highs_getRowName , M.nr , f_rowname );
+  f_names_given = false;
+  }
+
+ // an LP [see ipm_on_lp()], with neither a Hessian nor integer columns
+ if( Highs_passModel( highs , M.nc , M.nr , M.nnz , 0 ,
+                      kHighsMatrixFormatColwise ,
+                      kHighsHessianFormatTriangular , M.sense , M.offset ,
+                      M.cost.data() , M.lower.data() , M.upper.data() ,
+                      M.rlower.data() , M.rupper.data() , M.start.data() ,
+                      M.index.data() , M.value.data() , nullptr , nullptr ,
+                      nullptr , nullptr ) == kHighsStatusError )
+  throw( std::runtime_error( "HiGHSMILPSolver::pass_model_again: "
+                             "Highs_passModel() failed" ) );
+
+ }  // end( HiGHSMILPSolver::pass_model_again )
 
 /*--------------------------------------------------------------------------*/
 
@@ -876,6 +952,8 @@ void HiGHSMILPSolver::bind_free_rows( void )
 
 void HiGHSMILPSolver::write_model( const std::string & name )
 {
+ give_names();
+
  if( ! free_rows_bound() ) {
   Highs_writeModel( highs , name.c_str() );
   return;
@@ -994,8 +1072,17 @@ int HiGHSMILPSolver::guts_of_compute( void )
  // (1.16.0 at least) may answer a MIP solved again after the model has
  // changed with the solution of the previous run, feasible but no longer
  // optimal, and an objective value that is not even its own
- if( ( int_vars > 0 ) && ( relax_int_vars != 2 ) && ( ! f_mip_start ) )
+ //
+ // the last solution found is its MIP start, unless one is given: HiGHS
+ // computes its row values on the model as it is now, and drops it if it
+ // is no longer feasible [see f_incumbent]
+ if( ( int_vars > 0 ) && ( relax_int_vars != 2 ) && ( ! f_mip_start ) ) {
   Highs_clearSolver( highs );
+  if( ( ! f_incumbent.empty() ) &&
+      ( HighsInt( f_incumbent.size() ) == Highs_getNumCol( highs ) ) )
+   Highs_setSolution( highs , f_incumbent.data() , nullptr , nullptr ,
+                      nullptr );
+  }
  f_mip_start = false;
 
  // dispatch LP vs MIP: the MIP path is taken only if the model has integer
@@ -1059,6 +1146,13 @@ int HiGHSMILPSolver::guts_of_compute( void )
    qp_iter_set = true;
    }
   }
+
+ // an LP changed since its last run, which leaves HiGHS with no model
+ // status, goes to the interior point passed whole [see pass_model_again()]
+ if( ipm_on_lp() && ( ! f_passed_whole ) &&
+     ( Highs_getModelStatus( highs ) == kHighsModelStatusNotset ) )
+  pass_model_again();
+ f_passed_whole = false;
 
  // the interior point of HiGHS is not given rows with no finite side
  // [see bind_free_rows()]
@@ -1474,6 +1568,17 @@ int HiGHSMILPSolver::guts_of_compute( void )
   keep_basis( m_status );
  else
   f_cert.ready = false;
+
+ // the solution of a MIP is the start of the next one [see f_incumbent]
+ if( ( int_vars > 0 ) && ( relax_int_vars != 2 ) ) {
+  HighsInt pss = kHighsSolutionStatusNone;
+  Highs_getIntInfoValue( highs , "primal_solution_status" , & pss );
+  if( pss == kHighsSolutionStatusFeasible ) {
+   f_incumbent.resize( Highs_getNumCol( highs ) );
+   Highs_getSolution( highs , f_incumbent.data() , nullptr , nullptr ,
+                      nullptr );
+   }
+  }
 
  return( sol_status );
 
@@ -3780,6 +3885,7 @@ void HiGHSMILPSolver::remove_dynamic_constraints(
  rows.erase( std::unique( rows.begin() , rows.end() ) , rows.end() );
 
  Highs_deleteRowsBySet( highs , HighsInt( rows.size() ) , rows.data() );
+ erase_sorted( f_rowname , rows );
 
  // call the method of MILPSolver to update the dictionaries (only)
  forget_dynamic_constraints( cons );
@@ -3837,6 +3943,8 @@ void HiGHSMILPSolver::delete_columns( const std::vector< HighsInt > & cols )
  // HiGHS takes the columns away from its costs and its Hessian, the copies
  // follow
  erase_sorted( col_cost , cols );
+ erase_sorted( f_colname , cols );
+ f_incumbent.clear();
  remove_hessian_columns( cols );
  }
 
@@ -3917,6 +4025,7 @@ void HiGHSMILPSolver::highs_remove_fake_rows( std::vector< int > & idx )
                               rows.data() ) == kHighsStatusError ) )
   throw( std::runtime_error( "HiGHSMILPSolver::highs_remove_fake_rows: "
                              "unable to delete the rows" ) );
+ erase_sorted( f_rowname , rows );
  remove_fake_rows( idx );
  }
 

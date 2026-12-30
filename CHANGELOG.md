@@ -555,6 +555,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `GRBMILPSolver` with one `GRBaddqpterms()` per Modification
   (`add_qp_terms()`), where it was one call per term
 
+- `HiGHSMILPSolver` with the interior point (`solver ipm`, `ipx`, `hipo`
+  or `run_centring`) applies the `Modification` in place, as with the
+  simplex, where it loaded the whole problem again from the `Block` at
+  each of them (e.g., at each change of the costs of a Lagrangian
+  subproblem): an LP changed since its last run is passed to HiGHS again
+  whole, from the model that HiGHS has (`pass_model_again()`), before it
+  goes to the interior point, since the interior point of HiGHS 1.15.1 may
+  fail on a model changed in place and `Highs_clearSolver()` does not cure
+  it; the problem is loaded again only while the model has the slacks of
+  the free rows (`reload_on_modification()`)
+
+- `HiGHSMILPSolver` gives HiGHS the names of the columns and of the rows
+  (`intUseCustomNames`) only when it writes a model (`strOutputFile`,
+  `write_lp()`), which is the only use HiGHS makes of them: the load kept
+  them in the hash of the names of HiGHS, one entry each, and HiGHS copied
+  them at each presolve. The files written are the same
+
+- `HiGHSMILPSolver` starts a MIP solved again from the last solution of
+  the previous solve, as its MIP start, unless one is given
+  (`add_mip_starts()`): HiGHS computes its row values on the model as it
+  is and drops it if it is no longer feasible; it is forgotten by a load
+  and when columns are deleted
+
 - the load of `MILPSolver` without quadratic rows reads the active stuff
   of no column: the entries of the columns are counted and written in two
   passes over the rows, the column of each term being looked up once, and
