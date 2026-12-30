@@ -898,11 +898,11 @@ void add_mip_starts(
  /** The columns, with their entries, costs and bounds, go in one
   * Highs_addCols(), and their integrality in one
   * Highs_changeColsIntegralityBySet(): the entries are read from the
-  * sub-Modification of the group, exactly as the handlers read them one by
+  * sub-Modification of the groups, exactly as the handlers read them one by
   * one [see MILPSolver::add_columns()]. */
 
  bool add_columns( const std::vector< Variable * > & vars ,
-                   const GroupModification * gmod ) override;
+           const std::vector< const GroupModification * > & gmods ) override;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// removes the whole column of each of the given Variable in one operation

@@ -788,14 +788,14 @@ void add_mip_starts(
 
  /// adds the whole column of each of the given Variable in one operation
  /** A column that the "abstract" representation describes as one new
-  * ColVariable plus one coefficient change per row is here one GRBaddvar()
-  * per column and, for all of them together, one GRBchgcoeffs() and one
-  * GRBsetdblattrlist(): the entries are read from the sub-Modification of
-  * the group, exactly as the handlers read them one by one [see
-  * MILPSolver::add_columns()]. */
+  * ColVariable plus one coefficient change per row is here, for all the
+  * columns of all the groups together, one GRBaddvars(), one
+  * GRBchgcoeffs() and one GRBsetdblattrlist(): the entries are read from
+  * the sub-Modification of the groups, exactly as the handlers read them
+  * one by one [see MILPSolver::add_columns()]. */
 
  bool add_columns( const std::vector< Variable * > & vars ,
-                   const GroupModification * gmod ) override;
+           const std::vector< const GroupModification * > & gmods ) override;
 
  /// removes the whole column of each of the given Variable in one operation
  /** Deleting a column takes its coefficients away with it, so the rows it

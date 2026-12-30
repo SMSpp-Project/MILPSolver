@@ -564,10 +564,10 @@ class MOSEKMILPSolver : public MILPRelaxationSolver {
  /// adds the whole column of each of the given Variable in one operation
  /** One MSK_appendvars() for all the columns, one MSK_putaijlist() for
   * their entries and one MSK_putclist() for their costs, the entries being
-  * read from the sub-Modification of the group [see
+  * read from the sub-Modification of the groups [see
   * MILPSolver::add_columns()]. */
  bool add_columns( const std::vector< Variable * > & vars ,
-                   const GroupModification * gmod ) override;
+           const std::vector< const GroupModification * > & gmods ) override;
 
  /// removes the whole column of each of the given Variable
  bool remove_columns( const std::vector< Variable * > & vars ,

@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `MILPSolver::index_of_variable( var , hint )`: `index_of_variable()`
+  looking first at the run of static columns of the last one found and at
+  the dynamic column after the last one, which the Variable of a row
+  mostly are; the load and the rows added by `CPXMILPSolver`,
+  `GRBMILPSolver`, `HiGHSMILPSolver` and `MOSEKMILPSolver` find each column
+  so in O(1) rather than by two binary searches
+
 - `PDHCGMILPSolver`, the interface with PDHCG, a first-order primal-dual
   hybrid conjugate gradient solver for convex QPs with linear rows and
   cones, on the CPU (OpenMP) or on a GPU (CUDA) as the new `strPDHCGDevice`
@@ -524,6 +531,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- the load of `MILPSolver` without quadratic rows reads the active stuff
+  of no column: the entries of the columns are counted and written in two
+  passes over the rows, the column of each term being looked up once, and
+  the bounds of the columns are read from the groups of `OneVarConstraint`
+  of the `Block` (the active stuff of a column with more than one gives
+  their order, as before), where each column was scanned four times, its
+  rows sorted twice; the problem is the same. A column found in a row that
+  is not linear is still an error, a row of a `Block` of the problem that
+  has a column and is not in it no longer is
+
+- the columns that groups one after the other in the queue add whole, as
+  the dual cuts of a bundle method, one column each, are given to the
+  back-end together, by one `add_columns()`, which takes the groups
+  (`std::vector< const GroupModification * >`, was one group) and which
+  `read_column_group()` reads one by one; `GRBMILPSolver` thus adds them by
+  one `GRBaddvars()`, `HiGHSMILPSolver` by one `Highs_addCols()`, where it
+  was one call per cut. If the back-end does not take them, each group goes
+  on its own as before
+
+- the coefficient of a `Variable` just added to a row is looked for, by
+  `MILPSolver::added_position()`, after the `Variable` that the group
+  before added to the same row, or else from the end of its
+  `LinearFunction`, where `add_variables()` puts it, in
+  `read_column_group()` and in the handlers of `CPXMILPSolver`,
+  `GRBMILPSolver`, `HiGHSMILPSolver`, `MOSEKMILPSolver` and
+  `SCIPMILPSolver`: O(1) rather than the length of the row, which for the
+  dual cuts of a bundle method over N rows of K M terms each was O(N K M)
+  per cut. A `Variable` active more than once in the row gives the
+  coefficient of the occurrence found so (was: of its first)
+
 - the minimum version of MOSEK is 12.0 (was 11.0.1), the one that
   `deps.tsv` of the umbrella installs, since the configurations use its
   parameter names (e.g., `MSK_IPAR_SOLVE_FORM`), which the parameter maps
@@ -872,6 +909,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   being used
 
 ### Fixed
+
+- `MILPSolver::index_of_static_variable()` tells whether a `ColVariable`
+  is in a run of static columns by its address: the distance of two
+  pointers into different arrays, which it took, is undefined, and could
+  make a `ColVariable` that is not a static column one of them
 
 - `GRBMILPSolver` with `intUseCustomNames` 0 loads the rows that follow a
   ranged row as they are: the rows of each group between two ranged ones
