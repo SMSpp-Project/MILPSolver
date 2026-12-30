@@ -972,6 +972,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `test_highs_hipo` checks that a convex QP is solved by HiPO when
   `solver hipo` asks for it
 
+- `HiGHSMILPSolver` takes a continuous QP that the active set of HiGHS
+  calls optimal with a value or a primal-dual objective error that is NaN
+  as not solved, and makes the attempts of `QPWorkaround` on it, at the end
+  of which it returns `kError` if none solves it: the active set (up to
+  1.15.1 at least) goes through iterates whose value is NaN on some masters
+  of a bundle method and ends them optimal at a point that is not the
+  optimum, which was returned with `kOK` (the comparison with
+  `QPObjectiveError` being false on a NaN), e.g., in 53 of the 2496 cases
+  of the battery `batch` of the tester of `MasterProblemBlock` with a
+  HiGHS without HiPO
+
 - `PIQPMILPSolver` is compiled with PIQP header-only in a build with
   AddressSanitizer, where it was linked to the compiled library of PIQP
   when there is one: under AddressSanitizer Eigen does not take the memory
