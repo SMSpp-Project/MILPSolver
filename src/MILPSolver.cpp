@@ -5489,12 +5489,20 @@ void MILPSolver::dynamic_modification( const BlockModAD * mod )
    throw( std::invalid_argument(
               "MILPSolver::dynamic_modification: "
               "adding unsupported Constraint type" ) );
+  // the slots of the bounds of the columns are kept here, whatever the
+  // back-end keeps of the problem [see add_column_bound()]
   if( mod->is_added() )
-   for( auto cnst : mdcns )
-    add_dynamic_bound( static_cast< OneVarConstraint * >( cnst ) );
+   for( auto cnst : mdcns ) {
+    auto con = static_cast< OneVarConstraint * >( cnst );
+    add_column_bound( con );
+    add_dynamic_bound( con );
+    }
   else
-   for( auto cnst : mdcns )
-    remove_dynamic_bound( static_cast< OneVarConstraint * >( cnst ) );
+   for( auto cnst : mdcns ) {
+    auto con = static_cast< OneVarConstraint * >( cnst );
+    remove_column_bound( con );
+    remove_dynamic_bound( con );
+    }
 
   return;
   }
@@ -5854,22 +5862,6 @@ void MILPSolver::add_dynamic_bound( const OneVarConstraint * con )
  auto bd = MILPSolver::get_problem_bounds( *var );
  lb[ idx ] = bd[ 0 ];
  ub[ idx ] = bd[ 1 ];
-
- // the new bound goes with the others of the variable; with the check on
- // SingleBound active, there must be none
- auto & slot = ( idx < static_vars ) ? svar_to_bound[ idx ]
-                                     : dvar_to_bound[ idx - static_vars ];
- if( single_bound && slot )
-  throw( std::logic_error(
-             "MILPSolver::add_dynamic_bound: only a single "
-             "OneVarConstraint can be associated to a variable when "
-             "the option intSingleBound is set to 1" ) );
-
- auto bound = const_cast< OneVarConstraint * >( con );
- if( slot )
-  m_more_bounds[ var ].push_back( bound );
- else
-  slot = bound;
  }
 
 /*--------------------------------------------------------------------------*/
@@ -6182,16 +6174,78 @@ void MILPSolver::remove_dynamic_bound( const OneVarConstraint * con )
  auto bd = get_problem_bounds( * var );
  lb[ idx ] = bd[ 0 ];
  ub[ idx ] = bd[ 1 ];
+ }
+
+/*--------------------------------------------------------------------------*/
+
+OneVarConstraint * * MILPSolver::column_bound_slot( const ColVariable * var )
+{
+ const int idx = index_of_variable( var );
+ if( idx < static_vars )
+  return( idx < int( svar_to_bound.size() ) ? & svar_to_bound[ idx ]
+                                            : nullptr );
+ if( idx - static_vars < int( dvar_to_bound.size() ) )
+  return( & dvar_to_bound[ idx - static_vars ] );
+ return( nullptr );  // not a column, Inf< int >() included
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MILPSolver::add_column_bound( const OneVarConstraint * con )
+{
+ auto var = static_cast< const ColVariable * >( con->get_active_var( 0 ) );
+ if( ( ! var ) || ( ! is_mine( con->get_Block() ) ) )
+  return;  // what is wrong, if anything, is said by add_dynamic_bound()
+
+ auto slot = column_bound_slot( var );
+ if( ! slot )
+  return;
+
+ // a bound that is there already, which a load after its addition has
+ // found, is not recorded twice
+ auto bound = const_cast< OneVarConstraint * >( con );
+ auto it = m_more_bounds.find( var );
+ if( ( *slot == bound ) ||
+     ( ( it != m_more_bounds.end() ) &&
+       ( std::find( it->second.begin() , it->second.end() , bound ) !=
+         it->second.end() ) ) )
+  return;
+
+ // the new bound goes with the others of the variable; with the check on
+ // SingleBound active, there must be none
+ if( single_bound && *slot )
+  throw( std::logic_error(
+             "MILPSolver::add_column_bound: only a single "
+             "OneVarConstraint can be associated to a variable when "
+             "the option intSingleBound is set to 1" ) );
+
+ if( *slot )
+  m_more_bounds[ var ].push_back( bound );
+ else
+  *slot = bound;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MILPSolver::remove_column_bound( const OneVarConstraint * con )
+{
+ // the removed OneVarConstraint is not clear()-ed until its Modification
+ // dies [see remove_dynamic_bound()]
+ auto var = static_cast< const ColVariable * >( con->get_active_var( 0 ) );
+ if( ! var )
+  return;
+
+ auto slot = column_bound_slot( var );
+ if( ! slot )  // the ColVariable has been removed, its slot with it
+  return;
 
  // the bound leaves the others of the variable: one of these, if any,
  // takes its place in the slot of the column
- auto & slot = ( idx < static_vars ) ? svar_to_bound[ idx ]
-                                     : dvar_to_bound[ idx - static_vars ];
  auto it = m_more_bounds.find( var );
- if( slot == con ) {
-  slot = nullptr;
+ if( *slot == con ) {
+  *slot = nullptr;
   if( it != m_more_bounds.end() ) {
-   slot = it->second.back();
+   *slot = it->second.back();
    it->second.pop_back();
    }
   }

@@ -1012,6 +1012,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   signature, is now signed again, and the one of Gurobi is fixed also in a
   Gurobi installed before, not only in a new one
 
+- The bounds of the columns that `MILPSolver::write_dual_solution()` gives
+  the reduced costs to follow the dynamic `OneVarConstraint` added and
+  removed after the load also in `CPXMILPSolver`, `GRBMILPSolver`,
+  `HiGHSMILPSolver`, `SCIPMILPSolver` and `MOSEKMILPSolver`:
+  `dynamic_modification()` records them before `add_dynamic_bound()` and
+  `remove_dynamic_bound()` (the new `add_column_bound()` and
+  `remove_column_bound()`), which these back-ends do not call and which
+  did it only when `lb` was kept; an added bound got no dual, and a
+  removed one, which dies with its Modification, had its dual written into
+  freed memory by the next `get_dual_solution()`. `test_dynamic_bounds`
+  checks the duals after an addition and a removal with every back-end
 - `MILPSolver::write_var_solution()` leaves a fixed `ColVariable` as it
   is, rather than writing the value of the back-end into it: an
   interior-point back-end such as `ClarabelMILPSolver` gave a column fixed

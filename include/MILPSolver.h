@@ -3150,6 +3150,25 @@ class MILPSolver : public CDASolver
  void set_column_bounds( OneVarConstraint * & slot , const ColVariable & var ,
                          const std::vector< OneVarConstraint * > & bounds );
 
+ /// the slot of the bounds of the column of \p var, or nullptr if none
+ OneVarConstraint * * column_bound_slot( const ColVariable * var );
+
+ /// records a bound added after the load among those of its column
+ /** What set_column_bounds() does at the load, for the OneVarConstraint
+  * \p con of a BlockModAdd: it goes in the slot of the column of its
+  * ColVariable if this is empty, in m_more_bounds otherwise. It is done by
+  * dynamic_modification() before add_dynamic_bound(), whatever the
+  * back-end keeps of the problem, so that write_dual_solution() gives the
+  * reduced cost of the column to every bound it has. */
+ void add_column_bound( const OneVarConstraint * con );
+
+ /// takes a bound removed after the load out of those of its column
+ /** The converse of add_column_bound(), done by dynamic_modification()
+  * before remove_dynamic_bound(): the OneVarConstraint \p con belongs to
+  * its BlockModRmv and dies with it, hence it must not stay where
+  * write_dual_solution() would write its dual. */
+ void remove_column_bound( const OneVarConstraint * con );
+
 /*--------------------------------------------------------------------------*/
 /*----------------- INTERFACE FOR SUPPORTING MODIFICATIONS ---------------- */
 /*--------------------------------------------------------------------------*/
@@ -3934,6 +3953,10 @@ class MILPSolver : public CDASolver
   }
 
  /// adds a single new dynamic bound
+ /** The bounds of the column of the ColVariable of \p con are already
+  * recorded when this is called [see add_column_bound()]: a back-end gives
+  * the new bounds of the column to its solver, and need not call this,
+  * which updates lb and ub when they are kept. */
  virtual void add_dynamic_bound( const OneVarConstraint * con );
 
  /// removes a single dynamic constraint
@@ -3964,6 +3987,8 @@ class MILPSolver : public CDASolver
   }
 
  /// removes a single dynamic bound
+ /** As add_dynamic_bound(), \p con being already out of the bounds of its
+  * column [see remove_column_bound()]. */
  virtual void remove_dynamic_bound( const OneVarConstraint * con );
 
 /*--------------------------------------------------------------------------*/
