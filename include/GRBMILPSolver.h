@@ -947,7 +947,8 @@ void add_mip_starts(
   * index given to GUROBI goes through grb_col(), and the update is left
   * to the first read like any other change [see remove_dynamic_variables()].
   * The rows are deleted with an update on the spot, once for all those of
-  * a Modification [see remove_dynamic_constraints()]. Rows and columns are
+  * the Modification that remove rows one after the other [see
+  * remove_dynamic_constraints()]. Rows and columns are
   * added without an update, since GUROBI (with its default UpdateMode)
   * takes them at once for any further change, and the index of a new
   * column is counted rather than read [see num_cols()]. */
@@ -1033,14 +1034,28 @@ void add_mip_starts(
   * starts better from the state it has kept: on a degenerate QP the
   * statuses alone lead to another optimum within the tolerances than the
   * one GUROBI reaches, and a method iterating on the solutions may stall
-  * on it. After free_workspace(), a row or a column added since gets the
-  * status of a basic row or of a column at its lower bound, which is how
-  * GUROBI warm starts after the same change to a model it has kept; a
-  * deletion of rows or columns drops the basis, and so does a model with
-  * fewer rows or columns than it, which starts cold. A basis given by
-  * put_State() is given back whatever has changed [see f_basis_given]. */
+  * on it. A row or a column added since gets the status of a basic row or
+  * of a column at a finite bound (superbasic if it has none), which is how
+  * GUROBI warm starts after the same change to a model it has kept; a row
+  * or a column deleted since leaves the basis with it [see basis_del()],
+  * and a row whose slack is nonbasic, or a column that is basic, leaves it
+  * with one basic status more or less than it had: the slacks of the last
+  * rows make the count up, and if they cannot, or the model has fewer rows
+  * or columns than the basis, GUROBI starts from its own state. A basis
+  * given by put_State() is given back whatever has changed [see
+  * f_basis_given]. */
 
  void restore_basis( void );
+
+ /// takes the deleted rows or columns out of the basis kept
+ /** \p del are the indices, sorted, of the linear rows (if \p rows) or of
+  * the columns (else) deleted, in the model as it is, or is to be after the
+  * update, when the basis is that of the model then: an index beyond the
+  * basis is that of a row or a column added since, which the basis does
+  * not have yet [see restore_basis()]; the change of the count of basic
+  * statuses is recorded [see f_basis_excess]. */
+
+ void basis_del( const std::vector< int > & del , bool rows );
 
 /*--------------------------------------------------------------------------*/
  /// GRBaddqpterms() on one term, skipped when the change is null
@@ -1051,6 +1066,15 @@ void add_mip_starts(
   * is recorded [see f_q_changed]. */
 
  void add_qp_term( int i , int j , double delta );
+
+ /// GRBaddqpterms() on all the nonzero terms in one call
+ /** The terms ( \p i[ h ] , \p j[ h ] , \p delta[ h ] ), with the columns
+  * of MILPSolver, which are turned into those of GUROBI [see grb_col()];
+  * the null changes are dropped, as in add_qp_term(), and the three
+  * vectors are overwritten. */
+
+ void add_qp_terms( std::vector< int > & i , std::vector< int > & j ,
+                    std::vector< double > & delta );
 
 /*--------------------------------------------------------------------------*/
  /// optimizes the model, in a new environment if the license refuses it
@@ -1222,6 +1246,12 @@ void add_mip_starts(
  /// the basis of the last optimal solve, until the next one
  std::vector< int > f_vbasis;
  std::vector< int > f_cbasis;
+
+ /// the basic statuses the deletions have left in f_vbasis and f_cbasis
+ /**< The number of basic statuses less the number of linear rows, less the
+  * same for the basis as it was kept [see basis_del()], which
+  * restore_basis() brings back to 0. */
+ int f_basis_excess = 0;
 
  /// true if free_workspace() has replaced the model since the last solve
  bool f_basis_lost = false;

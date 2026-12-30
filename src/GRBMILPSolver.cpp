@@ -491,6 +491,7 @@ void GRBMILPSolver::clear_problem( unsigned int what )
  f_kept = KeptSolution();
  f_vbasis.clear();
  f_cbasis.clear();
+ f_basis_excess = 0;
  f_basis_given = f_basis_lost = f_q_changed = false;
  }
 
@@ -845,6 +846,7 @@ void GRBMILPSolver::free_workspace( void )
  f_kept.valid = true;
  f_vbasis = std::move( vb );
  f_cbasis = std::move( cb );
+ f_basis_excess = 0;
  f_basis_lost = true;  // the copy has no basis
 
  }  // end( GRBMILPSolver::free_workspace )
@@ -878,6 +880,7 @@ void GRBMILPSolver::put_State( const State & state )
 
  f_vbasis = st->col_stat;
  f_cbasis = st->row_stat;
+ f_basis_excess = 0;
  f_basis_given = true;
  }
 
@@ -895,6 +898,7 @@ void GRBMILPSolver::put_State( State && state )
 
  f_vbasis = std::move( st->col_stat );
  f_cbasis = std::move( st->row_stat );
+ f_basis_excess = 0;
  f_basis_given = true;
  }
 
@@ -912,6 +916,8 @@ void GRBMILPSolver::restore_basis( void )
  auto cb = std::move( f_cbasis );
  f_vbasis.clear();
  f_cbasis.clear();
+ int excess = f_basis_excess;
+ f_basis_excess = 0;
 
  if( ! give )  // GUROBI starts from its own state
   return;
@@ -923,13 +929,63 @@ void GRBMILPSolver::restore_basis( void )
      ( std::size_t( n ) < vb.size() ) || ( std::size_t( r ) < cb.size() ) )
   return;
 
+ // the columns added since are nonbasic at a finite bound, or superbasic
+ // if they have none, and the rows added since are basic [see basis_del()]
+ const int n0 = int( vb.size() );
  vb.resize( n , GRB_NONBASIC_LOWER );
+ if( n > n0 ) {
+  std::vector< double > l( n - n0 ) , u( n - n0 );
+  if( ( ! GRBgetdblattrarray( m , GRB_DBL_ATTR_LB , n0 , n - n0 ,
+                              l.data() ) ) &&
+      ( ! GRBgetdblattrarray( m , GRB_DBL_ATTR_UB , n0 , n - n0 ,
+                              u.data() ) ) )
+   for( int k = 0 ; k < n - n0 ; ++k )
+    if( l[ k ] <= -GRB_INFINITY )
+     vb[ n0 + k ] = ( u[ k ] >= GRB_INFINITY ) ? GRB_SUPERBASIC
+                                               : GRB_NONBASIC_UPPER;
+  }
  cb.resize( r , GRB_BASIC );
+
+ // a deleted row whose slack was nonbasic, or a deleted column that was
+ // basic, leaves a number of basic statuses other than that of the basis
+ // kept: the slacks of the last rows make it up, and if it cannot be made
+ // up, GUROBI starts from its own state
+ for( int i = r ; excess && ( i-- > 0 ) ; )
+  if( ( excess > 0 ) == ( cb[ i ] == GRB_BASIC ) ) {
+   cb[ i ] = ( excess > 0 ) ? GRB_NONBASIC_LOWER : GRB_BASIC;
+   excess += ( excess > 0 ) ? -1 : 1;
+   }
+ if( excess )
+  return;
+
  GRBsetintattrarray( m , GRB_INT_ATTR_VBASIS , 0 , n , vb.data() );
  if( r )
   GRBsetintattrarray( m , GRB_INT_ATTR_CBASIS , 0 , r , cb.data() );
 
  }  // end( GRBMILPSolver::restore_basis )
+
+/*--------------------------------------------------------------------------*/
+
+void GRBMILPSolver::basis_del( const std::vector< int > & del , bool rows )
+{
+ if( f_vbasis.empty() && f_cbasis.empty() )  // no basis is kept
+  return;
+
+ // one pass, del being sorted; an index beyond the basis is that of a row
+ // or a column added since, which the basis does not have yet
+ auto & stat = rows ? f_cbasis : f_vbasis;
+ std::size_t w = 0;
+ for( std::size_t i = 0 , d = 0 ; i < stat.size() ; ++i )
+  if( ( d < del.size() ) && ( int( i ) == del[ d ] ) ) {
+   ++d;
+   if( rows ? ( stat[ i ] != GRB_BASIC ) : ( stat[ i ] == GRB_BASIC ) )
+    f_basis_excess += rows ? 1 : -1;
+   }
+  else
+   stat[ w++ ] = stat[ i ];
+ stat.resize( w );
+
+ }  // end( GRBMILPSolver::basis_del )
 
 /*--------------------------------------------------------------------------*/
 
@@ -942,6 +998,27 @@ void GRBMILPSolver::add_qp_term( int i , int j , double delta )
  f_q_changed = true;
 
  }  // end( GRBMILPSolver::add_qp_term )
+
+/*--------------------------------------------------------------------------*/
+
+void GRBMILPSolver::add_qp_terms( std::vector< int > & i ,
+                                  std::vector< int > & j ,
+                                  std::vector< double > & delta )
+{
+ std::size_t k = 0;
+ for( std::size_t h = 0 ; h < delta.size() ; ++h )
+  if( delta[ h ] != 0 ) {
+   i[ k ] = grb_col( i[ h ] );
+   j[ k ] = grb_col( j[ h ] );
+   delta[ k++ ] = delta[ h ];
+   }
+ if( ! k )
+  return;
+
+ GRBaddqpterms( model , int( k ) , i.data() , j.data() , delta.data() );
+ f_q_changed = true;
+
+ }  // end( GRBMILPSolver::add_qp_terms )
 
 /*--------------------------------------------------------------------------*/
 
@@ -1661,6 +1738,7 @@ int GRBMILPSolver::guts_of_compute( void )
       ( ! GRBgetintattr( m , GRB_INT_ATTR_NUMCONSTRS , & r ) ) ) {
    f_vbasis.resize( n );
    f_cbasis.resize( r );
+   f_basis_excess = 0;
    if( GRBgetintattrarray( m , GRB_INT_ATTR_VBASIS , 0 , n ,
                            f_vbasis.data() ) ||
        ( r && GRBgetintattrarray( m , GRB_INT_ATTR_CBASIS , 0 , r ,
@@ -3784,18 +3862,17 @@ void GRBMILPSolver::objective_function_modification( const FunctionMod * mod )
     }
 
    // the old linear coefficients are read in one call [see
-   // get_obj_coefficients()], the quadratic ones are written one at a time,
-   // which is the only form GUROBI has
+   // get_obj_coefficients()], the quadratic ones are written in one call
+   // [see add_qp_terms()]
    std::vector< double > nval;
    get_obj_coefficients( cidxs , nval );
 
-   for( std::size_t i = 0 ; i < nval.size() ; ++i ) {
+   for( std::size_t i = 0 ; i < nval.size() ; ++i )
     nval[ i ] += ldelta[ i ];
-    add_qp_term( grb_col( cidxs[ i ] ) , grb_col( cidxs[ i ] ) ,
-                 qdelta[ i ] );
-    }
 
    set_obj_coefficients( int( cidxs.size() ) , cidxs.data() , nval.data() );
+   std::vector< int > qcols( cidxs );
+   add_qp_terms( cidxs , qcols , qdelta );
 
    return;
    }
@@ -3830,18 +3907,17 @@ void GRBMILPSolver::objective_function_modification( const FunctionMod * mod )
     ++dcoeffit;  // whether or not the Variable is still there
     }
 
-   // see the case above: the linear coefficients are read in one call, the
-   // quadratic ones are written one at a time
+   // see the case above: the linear coefficients are read in one call, and
+   // so are the quadratic ones written
    std::vector< double > nval;
    get_obj_coefficients( cidx , nval );
 
-   for( std::size_t i = 0 ; i < nval.size() ; ++i ) {
+   for( std::size_t i = 0 ; i < nval.size() ; ++i )
     nval[ i ] += ldelta[ i ];
-    add_qp_term( grb_col( cidx[ i ] ) , grb_col( cidx[ i ] ) ,
-                 qdelta[ i ] );
-    }
 
    set_obj_coefficients( int( cidx.size() ) , cidx.data() , nval.data() );
+   std::vector< int > qcols( cidx );
+   add_qp_terms( cidx , qcols , qdelta );
    return;
    }
   else if( auto modlq = memo_cast< const QuadFunctionModSbst * >( modl ) ) {
@@ -4247,24 +4323,23 @@ void GRBMILPSolver::objective_fvars_modification( const FunctionModVars *mod )
   // fetching back all the terms, while the coeff() can just be applied to
   // the sum.
   
+  // the quadratic coefficients are changed in one call [see
+  // add_qp_terms()]
+  std::vector< int > qi , qj;
+  std::vector< double > qd;
+  qi.reserve( modq->od_terms().size() );
+  qj.reserve( modq->od_terms().size() );
+  qd.reserve( modq->od_terms().size() );
   for( auto t : modq->od_terms() ) {
-    int loc_idx1 = std::get<0>( t );
-    int loc_idx2 = std::get<1>( t );
-
-    auto var1 = qf->get_active_var( loc_idx1 );
-    auto var2 = qf->get_active_var( loc_idx2 );
-
-    int glob_idx1 =
-     grb_index_of_variable( memo_cast< ColVariable * >( var1 ) );
-    int glob_idx2 =
-     grb_index_of_variable( memo_cast< ColVariable * >( var2 ) );
-
-    double q_diff = ( w * std::get<2>( t ) );
-
-    // quadratic coefficients need be changed one at a time
-    add_qp_term( grb_col( glob_idx1 ) , grb_col( glob_idx2 ) ,
-                 q_diff );
+    auto var1 = qf->get_active_var( std::get< 0 >( t ) );
+    auto var2 = qf->get_active_var( std::get< 1 >( t ) );
+    qi.push_back(
+     grb_index_of_variable( memo_cast< ColVariable * >( var1 ) ) );
+    qj.push_back(
+     grb_index_of_variable( memo_cast< ColVariable * >( var2 ) ) );
+    qd.push_back( w * std::get< 2 >( t ) );
   }
+  add_qp_terms( qi , qj , qd );
   // Here we don't need any return, as we know that any QuadFunction
   // derives from a DQuadFunction
  }
@@ -4305,25 +4380,23 @@ void GRBMILPSolver::objective_fvars_modification( const FunctionModVars *mod )
    }
 
   // the old coefficients are read in one call [see get_obj_coefficients()],
-  // the quadratic ones are written one at a time, which is the only form
-  // GUROBI has
+  // and the quadratic ones are written in one call [see add_qp_terms()]
   get_obj_coefficients( indices , values );
 
+  std::vector< double > qval( indices.size() , 0 );
   for( std::size_t k = 0 ; k < indices.size() ; ++k ) {
     auto var = static_cast< const ColVariable * >( mod->vars()[ pos[ k ] ] );
     // a Variable that the Function does not have changes nothing
-    double nqval = 0;
     if( dqf->is_active( var ) < nav ) {
       values[ k ] += w * modq->coeff()[ pos[ k ] ].first;
-      nqval = w * modq->coeff()[ pos[ k ] ].second;
+      qval[ k ] = w * modq->coeff()[ pos[ k ] ].second;
      }
-
-    add_qp_term( grb_col( indices[ k ] ) ,
-                 grb_col( indices[ k ] ) , nqval );
    }
 
   set_obj_coefficients( int( indices.size() ) , indices.data() ,
                         values.data() );
+  std::vector< int > qcols( indices );
+  add_qp_terms( indices , qcols , qval );
   return;
  }
 
@@ -4359,15 +4432,18 @@ void GRBMILPSolver::remove_from_objective( const FunctionModVars * mod )
 
  std::vector< double > values;
  get_obj_coefficients( indices , values );
+ // the quadratic changes are written in one call at the end [see
+ // add_qp_terms()], hence the quadratic part read here is the one before
+ // all of them; the read updates the model, after which the column of the
+ // model is that of MILPSolver [see grb_col()]
  std::vector< int > qrow , qcol;
  std::vector< double > qval;
+ std::vector< double > qd( indices.size() , 0 );
  bool qread = false;
  for( std::size_t j = 0 ; j < indices.size() ; ++j ) {
-  const int col = grb_col( indices[ j ] );
   if( ! ( std::isnan( d[ j ][ 0 ] ) || std::isnan( d[ j ][ 1 ] ) ) ) {
    values[ j ] += d[ j ][ 0 ];
-   if( d[ j ][ 1 ] != 0 )
-    add_qp_term( col , col , d[ j ][ 1 ] );
+   qd[ j ] = d[ j ][ 1 ];
    continue;
    }
   const auto c = objective_coefficients( * vars[ j ] );
@@ -4385,16 +4461,19 @@ void GRBMILPSolver::remove_from_objective( const FunctionModVars * mod )
 			       "error while querying quadratic "
 			       "coefficients with GRBgetq" ) );
    }
+  const int col = grb_col( indices[ j ] );
   double oldq = 0;
   for( std::size_t k = 0 ; k < qrow.size() ; ++k )
    if( ( qrow[ k ] == col ) && ( qcol[ k ] == col ) ) {
     oldq = qval[ k ];
     break;
     }
-  add_qp_term( col , col , c[ 1 ] - oldq );
+  qd[ j ] = c[ 1 ] - oldq;
   }
  set_obj_coefficients( int( indices.size() ) , indices.data() ,
 		       values.data() );
+ std::vector< int > qi( indices ) , qj( indices );
+ add_qp_terms( qi , qj , qd );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -4876,6 +4955,10 @@ void GRBMILPSolver::remove_dynamic_constraints(
   }
  f_aux_valid = false;
 
+ // the kept basis loses the deleted rows and slacks [see basis_del()]
+ basis_del( lin , true );
+ basis_del( cols , false );
+
  if( ! cols.empty() ) {
   grb_cols( int( cols.size() ) , cols.data() );
   GRBdelvars( model , int( cols.size() ) , cols.data() );
@@ -4884,15 +4967,14 @@ void GRBMILPSolver::remove_dynamic_constraints(
   GRBdelconstrs( model , int( lin.size() ) , lin.data() );
  if( ! qdel.empty() )
   GRBdelqconstrs( model , int( qdel.size() ) , qdel.data() );
- f_vbasis.clear();  // the kept basis no longer fits the model
- f_cbasis.clear();
 
  /* Gurobi queues a deletion like any other change: until the model is
   * updated the row indices it accepts are still the ones before it, while
   * the dictionaries are renumbered below, so every later index-based write
   * would land off by the rows deleted before it. The rows have no
   * translation of their indices like that of the columns [see grb_col()],
-  * hence the update is done here, once for all the rows of a Modification,
+  * hence the update is done here, once for all the rows of the Modification
+  * that remove rows one after the other [see MILPSolver::batch_removals()],
   * and it makes effective the deletions of columns pending as well. */
 
  update_now();
@@ -4970,12 +5052,14 @@ void GRBMILPSolver::remove_dynamic_variables(
  if( grb_col( cols.back() ) >= nv )
   update_now();
 
+ // the kept basis loses the deleted columns, which are those of the model
+ // after the update as the basis is [see basis_del()]
+ basis_del( cols , false );
+
  // the columns of the model before the update, which GUROBI takes until
  // then; the deletion is queued, and the update left to the first read
  grb_cols( int( cols.size() ) , cols.data() );
  GRBdelvars( model , int( cols.size() ) , cols.data() );
- f_vbasis.clear();  // the kept basis no longer fits the model
- f_cbasis.clear();
 
  // the deleted columns join those pending, as d_i - i [see f_del_shift]
  std::vector< int > del( f_del_shift.size() + cols.size() );
@@ -5102,51 +5186,7 @@ bool GRBMILPSolver::change_coefficients(
  std::vector< int > ocols;
  std::vector< double > odeltas;
 
- // the diagonal quadratic terms of the Objective, which GUROBI only takes
- // one at a time
- std::vector< int > qcols;
- std::vector< double > qdeltas;
-
- // a change of the terms of a diagonal quadratic Function carries the two
- // deltas together, and only the Objective can hold one here; both are
- // scaled by the weight of the Objective, as one by one, and all applied in
- // queue order, also that of a Variable that a later Modification has
- // removed from the Function
- auto quadratic = [ & ]( c_Vec_p_Var & vars , c_v_coeff_pair & delta ,
-                         double w ) {
-  auto dit = delta.begin();
-  for( Block::Index i = 0 ; i < vars.size() ; ++i , ++dit ) {
-   auto var = static_cast< const ColVariable * >( vars[ i ] );
-   if( auto col = grb_index_of_variable( var ) ; col < Inf< int >() ) {
-    ocols.push_back( col );
-    odeltas.push_back( w * std::get< 0 >( *dit ) );
-    qcols.push_back( col );
-    qdeltas.push_back( w * std::get< 1 >( *dit ) );
-    }
-   }
-  };
-
  for( auto mod : mods ) {
-  if( auto modq = memo_cast< const DQuadFunctionModRngd * >( mod ) ) {
-   auto qf = memo_cast< const DQuadFunction * >( mod->function() );
-   if( ( ! qf ) ||
-       ( ! memo_cast< const Objective * >( qf->get_Observer() ) ) )
-    return( false );
-
-   quadratic( modq->vars() , modq->delta() , objective_weight( qf ) );
-   continue;
-   }
-
-  if( auto modq = memo_cast< const DQuadFunctionModSbst * >( mod ) ) {
-   auto qf = memo_cast< const DQuadFunction * >( mod->function() );
-   if( ( ! qf ) ||
-       ( ! memo_cast< const Objective * >( qf->get_Observer() ) ) )
-    return( false );
-
-   quadratic( modq->vars() , modq->delta() , objective_weight( qf ) );
-   continue;
-   }
-
   auto modl = memo_cast< const C05FunctionModLin * >( mod );
   if( ! modl )
    return( false );
@@ -5205,10 +5245,6 @@ bool GRBMILPSolver::change_coefficients(
   GRBchgcoeffs( model , rows.size() , rows.data() , cols.data() ,
                 vals.data() );
   }
-
- grb_cols( int( qcols.size() ) , qcols.data() );
- for( std::size_t i = 0 ; i < qcols.size() ; ++i )
-  add_qp_term( qcols[ i ] , qcols[ i ] , qdeltas[ i ] );
 
  if( ! ocols.empty() ) {
   // the old value of a column is read once for the whole group, and the
