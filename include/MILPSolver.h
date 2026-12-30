@@ -2509,6 +2509,10 @@ class MILPSolver : public CDASolver
  std::vector< const GroupModification * > f_bcols;
  std::vector< Variable * > f_bcvars;
 
+ /// the batch of batch_removals(): the rows, and how many are quadratic
+ std::vector< const FRowConstraint * > f_brmv;
+ int f_brmv_nquad = 0;
+
  /// the ConeConstraint of the problem, by slot [see cone_slot()]
  /** A slot is the index of a ConeConstraint for the back-end; the slot of
   * a removed ConeConstraint is nullptr and goes in #v_cone_free, to be
@@ -3374,6 +3378,19 @@ class MILPSolver : public CDASolver
  /// adds the rows collected by batch_rows() in one operation
  void flush_rows( void );
 
+ /// collects the rows of a BlockModRmv< FRowConstraint >
+ /** The rows removed by \p mod, but those of the cut pool, are added to the
+  * batch of the removed rows, to be taken away from the back-end together
+  * with those of the BlockModRmv that follow it [see flush_removals()], as
+  * the cuts that a bundle method drops one at a time come; the other
+  * batches are executed first, and executing any of them executes this one
+  * first, so that it never coexists with them. The answer is false if
+  * \p mod is not such a Modification. */
+ bool batch_removals( const Modification * mod );
+
+ /// removes the rows collected by batch_removals() in one operation
+ void flush_removals( void );
+
  /// collects a group that adds whole columns
  /** A GroupModification that adds whole columns [see column_group()] is
   * added to the batch of the columns, to be given to the back-end together
@@ -3951,7 +3968,8 @@ class MILPSolver : public CDASolver
  virtual void remove_dynamic_constraint( const FRowConstraint * con );
 
  /// removes several dynamic constraints at once
- /** The rows of a BlockModRmv< FRowConstraint > are handed over here in
+ /** The rows of a BlockModRmv< FRowConstraint >, together with those of
+  * the ones that follow it [see batch_removals()], are handed over here in
   * one go, so that a back-end that has to do something costly after a
   * deletion (as GUROBI, which has to update the model) does it once; the
   * default removes them one by one, and the result is the same as that of

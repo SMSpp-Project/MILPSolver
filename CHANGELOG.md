@@ -531,6 +531,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- the rows that `BlockModRmv< FRowConstraint >` one after the other in the
+  queue remove, as the cuts a bundle method drops one at a time, are taken
+  away from the back-end together, by one `remove_dynamic_constraints()`
+  (`MILPSolver::batch_removals()`, `flush_removals()`): `GRBMILPSolver`
+  deletes them with one `GRBdelconstrs()` and one update of the model,
+  where it was one of each per cut, and so do the other back-ends that
+  delete the rows of a call together. A `PolyhedralFunctionMod`, which
+  follows each change of the rows that its `PolyhedralFunctionBlock` makes
+  out of it, closes no batch, while it closed those of the rows added and
+  removed, which thus came one cut at a time
+
+- `GRBMILPSolver` keeps the basis of the last optimal solve through the
+  deletions of rows and columns (`basis_del()`, as `CPXMILPSolver`), where
+  any deletion dropped it: a change of the quadratic objective after a
+  deletion, as a change of t of a bundle method in a round that drops cuts,
+  restarts from it rather than from scratch. `restore_basis()` makes up
+  the count of basic statuses that the deletions change with the slacks of
+  the last rows, and gives a column added since with no finite bound the
+  status superbasic, where it was at its lower bound
+
+- the quadratic coefficients of the Objective are changed by
+  `GRBMILPSolver` with one `GRBaddqpterms()` per Modification
+  (`add_qp_terms()`), where it was one call per term
+
 - the load of `MILPSolver` without quadratic rows reads the active stuff
   of no column: the entries of the columns are counted and written in two
   passes over the rows, the column of each term being looked up once, and
@@ -905,6 +929,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   needed a call of its own on each system
 
 ### Removed
+
+- the branch of `GRBMILPSolver::change_coefficients()` for the changes of
+  a `DQuadFunction`, which never reach it (the batch only takes
+  `C05FunctionModLin`)
 
 - `cmake/FindCPLEX.cmake` and `cmake/FindGUROBI.cmake`, the ones of the core
   being used

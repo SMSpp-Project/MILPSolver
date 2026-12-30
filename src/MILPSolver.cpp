@@ -3524,6 +3524,8 @@ void MILPSolver::process_modifications( void )
     f_brows.clear();
     f_bcols.clear();
     f_bcvars.clear();
+    f_brmv.clear();
+    f_brmv_nquad = 0;
     f_held.clear();
     f_reset = false;
     load_problem();
@@ -3550,6 +3552,8 @@ void MILPSolver::process_modifications( void )
     f_brows.clear();
     f_bcols.clear();
     f_bcvars.clear();
+    f_brmv.clear();
+    f_brmv_nquad = 0;
     f_held.clear();
     f_reset = false;
     load_problem();
@@ -3567,6 +3571,14 @@ void MILPSolver::process_modifications( void )
     ( ! is_excluded( const_cast< Block * >( pmod->get_Block() ) ) ) &&
     ( ! touches_excluded_objective( pmod ) );
 
+   /* A Modification this Solver does not act upon closes no batch [see
+    * batch_leaf()]: a PolyhedralFunctionMod follows each change of the
+    * rows that its PolyhedralFunctionBlock makes out of it, and were it to
+    * close the batch the rows of a bundle of cuts, added or removed, would
+    * come out one cut at a time. */
+   if( memo_cast< const PolyhedralFunctionMod * >( pmod ) )
+    continue;
+
    /* Rows added by Modification that follow one another, as the cuts of
     * the components of a decomposition, are added together; the batch of
     * the data and that of the rows never coexist, so that a change of a
@@ -3580,6 +3592,14 @@ void MILPSolver::process_modifications( void )
     * the dual cuts of the components of a decomposition, one column each
     * [see batch_columns()]. */
    if( mine && batch_columns( pmod ) ) {
+    f_held.push_back( mod );
+    continue;
+    }
+
+   /* So are the rows removed by Modification that follow one another, as
+    * the cuts a bundle method drops one at a time [see batch_removals()];
+    * the batch owns the rows, which live in the Modification. */
+   if( mine && batch_removals( pmod ) ) {
     f_held.push_back( mod );
     continue;
     }
@@ -4663,6 +4683,7 @@ bool MILPSolver::batch_rows( const Modification * mod )
 
 void MILPSolver::flush_rows( void )
 {
+ flush_removals();
  if( f_brows.empty() )
   return;
 
@@ -4674,6 +4695,49 @@ void MILPSolver::flush_rows( void )
   add_dynamic_constraints( rows );
 
  }  // end( MILPSolver::flush_rows )
+
+/*--------------------------------------------------------------------------*/
+
+bool MILPSolver::batch_removals( const Modification * mod )
+{
+ auto tmod = memo_cast< const BlockModRmv< FRowConstraint > * >( mod );
+ if( ! tmod )
+  return( false );
+
+ // the other batches are empty while this one is open [see flush_rows()]
+ if( f_brmv.empty() && ( ! f_brmv_nquad ) ) {
+  flush_columns();
+  flush_rows();
+  flush_batch();
+  }
+
+ // as dynamic_modification() does with a Modification alone
+ for( const auto & i : tmod->removed() ) {
+  if( is_quad_function( i.get_function() ) )  // counted as by
+   ++f_brmv_nquad;                             // load_problem()
+  if( ! erase_from_cut_pool( & i ) )  // a row of the pool is not in the
+   f_brmv.push_back( & i );           // model
+  }
+
+ return( true );
+
+ }  // end( MILPSolver::batch_removals )
+
+/*--------------------------------------------------------------------------*/
+
+void MILPSolver::flush_removals( void )
+{
+ if( f_brmv.empty() && ( ! f_brmv_nquad ) )
+  return;
+
+ auto rows = std::move( f_brmv );
+ f_brmv.clear();
+ const int nquad = f_brmv_nquad;
+ f_brmv_nquad = 0;
+ remove_dynamic_constraints( rows );
+ numquadrows -= nquad;
+
+ }  // end( MILPSolver::flush_removals )
 
 /*--------------------------------------------------------------------------*/
 
@@ -4700,6 +4764,7 @@ bool MILPSolver::batch_columns( const Modification * mod )
 
 void MILPSolver::flush_columns( void )
 {
+ flush_removals();
  if( f_bcols.empty() )
   return;
 
@@ -4747,6 +4812,8 @@ void MILPSolver::flush_variables( void )
 
 void MILPSolver::flush_batch( void )
 {
+ flush_removals();
+
  // each kind in one operation if the back-end can, one Modification at a
  // time if it cannot; the vectors are taken out first, as the one by one
  // path may get here again through a group
