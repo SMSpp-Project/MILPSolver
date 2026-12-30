@@ -1330,6 +1330,11 @@ void add_mip_starts(
   * (or to HiPO, which builds it the same way). */
  bool ipm_on_lp( void );
 
+ /// whether HiGHS solves the current model with an interior point
+ /** As ipm_on_lp(), on a continuous QP as well: HiPO builds the problem
+  * of a QP as that of IPX for an LP [see bind_free_rows()]. */
+ bool ipm_on_continuous( void );
+
  /// gives each row of HiGHS with no finite side a free slack column
  /** Up to HiGHS 1.15.1, the LP that HiGHS builds for IPX drops the rows
   * with no finite side and renumbers the others, yet puts the slack column
@@ -1337,7 +1342,11 @@ void add_mip_starts(
   * index, and reads past the end of the list of free rows when one is not
   * the last row (ERGO-Code/HiGHS#3319, fixed after 1.15.1): the interior
   * point then solves another LP, which it may say infeasible when it is
-  * not, or fails. Each such row becomes the equality a'x + s = 0 with a
+  * not, or fails. HiPO builds its problem the same way, that of a QP as
+  * well, and there the read past the end corrupts the heap (a double free
+  * in hipo::PreprocessEmptyRows::apply() on some masters of a bundle
+  * method), hence the same is done on a QP that it solves [see
+  * ipm_on_continuous()]. Each such row becomes the equality a'x + s = 0 with a
   * free slack s appended as the last column, which IPX keeps as it is: the
   * rows keep their index, the slack has cost 0, and the dual value of the
   * row is 0, as that of a free row. A free row with no entries, e.g., one

@@ -802,7 +802,15 @@ void HiGHSMILPSolver::pass_model_again( void )
 
 bool HiGHSMILPSolver::ipm_on_lp( void )
 {
- if( ( int_vars > 0 ) || ( q_hessian_nnz > 0 ) )
+ return( ( q_hessian_nnz == 0 ) && ipm_on_continuous() );
+
+ }  // end( HiGHSMILPSolver::ipm_on_lp )
+
+/*--------------------------------------------------------------------------*/
+
+bool HiGHSMILPSolver::ipm_on_continuous( void )
+{
+ if( int_vars > 0 )
   return( false );
 
  HighsInt centring = 0;
@@ -815,7 +823,7 @@ bool HiGHSMILPSolver::ipm_on_lp( void )
  const std::string solver( solver_option.data() );
  return( ( solver == "ipm" ) || ( solver == "ipx" ) || ( solver == "hipo" ) );
 
- }  // end( HiGHSMILPSolver::ipm_on_lp )
+ }  // end( HiGHSMILPSolver::ipm_on_continuous )
 
 /*--------------------------------------------------------------------------*/
 
@@ -1154,9 +1162,10 @@ int HiGHSMILPSolver::guts_of_compute( void )
   pass_model_again();
  f_passed_whole = false;
 
- // the interior point of HiGHS is not given rows with no finite side
- // [see bind_free_rows()]
- if( ipx_misplaces_free_rows && ipm_on_lp() )
+ // the interior point of HiGHS is not given rows with no finite side,
+ // neither on an LP nor on a QP, which HiPO builds the same way [see
+ // bind_free_rows()]
+ if( ipx_misplaces_free_rows && ipm_on_continuous() )
   bind_free_rows();
 
  restore_basis();
