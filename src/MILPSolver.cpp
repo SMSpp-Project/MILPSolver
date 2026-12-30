@@ -372,6 +372,7 @@ void MILPSolver::load_problem( void )
  // rather than from the active stuff of each column [see f_load_bound]
  f_load_bound.clear();
  f_load_bounds.clear();
+ f_added_at.clear();
  const auto read_bounds = [ this ]( const BaseGroup & group ) {
   group.for_each_as< OneVarConstraint >( [ this ]( OneVarConstraint & b ) {
     if( auto v = b.get_active_var( 0 ) )
@@ -4346,12 +4347,6 @@ bool MILPSolver::read_column_group(
  // vars, from off on
  Index off = 0;
 
- // the row and the position in it of the t-th entry of the group before:
- // the groups that come one after the other add their Variable to the same
- // rows in the same order, the one of each group after that of the group
- // before [see added_position()]
- std::vector< std::pair< const LinearFunction * , Index > > prev , here;
-
  for( auto gmod : gmods ) {
   auto vgm = memo_cast< const VariableGroupMod * >( gmod );
   if( ! vgm )
@@ -4435,24 +4430,17 @@ bool MILPSolver::read_column_group(
     cns.push_back( con );
     pos.push_back( p );
     Index k = Inf< Index >();
-    if( in_row.empty() ) {
-     const auto t = here.size();
-     k = added_position( *lf , var ,
-                         ( t < prev.size() ) && ( prev[ t ].first == lf ) ?
-                         prev[ t ].second : Inf< Index >() );
-     }
+    if( in_row.empty() )
+     k = added_position( *lf , var );
     else
      if( auto it = in_row.find( var ) ; it != in_row.end() )
       k = it->second;
-    here.emplace_back( lf , k );
     val.push_back( k < vp.size() ?
                    vp[ k ].second * constraints_weight( var , con ) : 0 );
     }
    }
 
   off += gvars.size();
-  prev.swap( here );
-  here.clear();
   }
 
  econs = std::move( cns );
@@ -4463,6 +4451,22 @@ bool MILPSolver::read_column_group(
  return( true );
 
  }  // end( MILPSolver::read_column_group )
+
+/*--------------------------------------------------------------------------*/
+
+MILPSolver::Index MILPSolver::added_position( const LinearFunction & lf ,
+                                             const Variable * var ) const
+{
+ const auto & vp = lf.get_v_var();
+ auto & at = f_added_at[ & lf ];
+ if( ( at < vp.size() ) && ( at + 1 < vp.size() ) &&
+     ( vp[ at + 1 ].first == var ) )
+  return( ++at );
+ for( auto k = vp.size() ; k-- ; )
+  if( vp[ k ].first == var )
+   return( at = k );
+ return( Inf< Index >() );
+ }
 
 /*--------------------------------------------------------------------------*/
 
@@ -7149,8 +7153,16 @@ void MILPSolver::write_var_solution( const std::vector< double > & x ,
 
  int col = 0;
 
- auto set = [ & x , & col ]( ColVariable & v ) {
-  v.set_value( x[ col++ ] );
+ // a fixed ColVariable keeps its value: the one of the back-end may be off
+ // it by the tolerance of the back-end, more than ColVariable::set_value()
+ // accepts
+ const auto put = []( ColVariable & v , double val ) {
+  if( ! v.is_fixed() )
+   v.set_value( val );
+  };
+
+ auto set = [ & x , & col , & put ]( ColVariable & v ) {
+  put( v , x[ col++ ] );
   };
 
  // the columns of a Block not asked for are skipped a group at a time
@@ -7174,8 +7186,8 @@ void MILPSolver::write_var_solution( const std::vector< double > & x ,
  for( std::size_t i = 0 ; i < idx_to_dvar.size() ; ++i )
   if( idx_to_dvar[ i ] &&
       ( ( ! part ) || sel.count( idx_to_dvar[ i ]->get_Block() ) ) )
-   const_cast< ColVariable * >( idx_to_dvar[ i ] )->set_value(
-                                                 x[ static_vars + i ] );
+   put( *const_cast< ColVariable * >( idx_to_dvar[ i ] ) ,
+        x[ static_vars + i ] );
  }  // end( MILPSolver::write_var_solution )
 
 /*--------------------------------------------------------------------------*/
