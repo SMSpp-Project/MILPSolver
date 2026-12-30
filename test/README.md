@@ -41,10 +41,12 @@ Three testers for the `MILPSolver` module, each registered as a separate
 
 - `test_dynamic` provides comprehensive tests for any `CDASolver` able to
   handle Linear Programs: it builds a random LP in an `AbstractBlock`, solves
-  it with two attached solvers, then repeatedly modifies the LP (rows,
-  variables, bounds, constants) and re-solves, comparing the results each
-  time. The solvers are configured by `LPPar-dynamic.txt`; see `batch-dynamic`
-  and `batch-dynamic-L`. `test_dynamic_rsv`, built from the same source
+  it with the first three solvers of `LPPar-dynamic.txt` that the build has
+  (two at least), then repeatedly modifies the LP (rows, variables, bounds,
+  constants) and re-solves, comparing the results each time; the file has
+  `GRBMILPSolver` twice, with and without the names of the rows and
+  columns, which GUROBI loads by two paths. See `batch-dynamic` and
+  `batch-dynamic-L`. `test_dynamic_rsv`, built from the same source
   where HiGHS is there, compares `HiGHSMILPSolver` with a `HiGHSMILPSolver`
   of the tester that keeps inert columns and rows of its own, reserved at
   the load and fake dynamic ones added and removed among the dynamic ones,

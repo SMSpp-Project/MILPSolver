@@ -1127,61 +1127,32 @@ void GRBMILPSolver::load_problem( void )
 
     if( row_sense[ tmp ] != 'R' ) { // not ranged case
 
+      // the rows of the group start at matbeg_t[ tmp ] in matind_t and
+      // matval_t, and GRBaddconstrs() wants their beginnings from there
       std::vector< int > matbeg_group_con( n_constrs , 0 );
-    
-      // filling matbeg for the group of constraint
       for( int i = 0 ; i < n_constrs ; ++i )
         matbeg_group_con[ i ] = matbeg_t[ tmp + i ] - matbeg_t[ tmp ];
 
-      std::vector< int > matind_group_con( tot_nnz , 0 );
-      std::vector< double > matval_group_con( tot_nnz , 0 );
+      int error = GRBaddconstrs( model , n_constrs , tot_nnz ,
+                    matbeg_group_con.data() ,
+                    matind_t.data() + matbeg_t[ tmp ] ,
+                    matval_t.data() + matbeg_t[ tmp ] , & grb_sense[ tmp ] ,
+                    & grb_rhs[ tmp ] ,
+                    use_custom_names ? & rowname[ tmp ] : nullptr );
 
-      // filling matind and matval for the group of constraint
-      for( int i = 0 ; i < tot_nnz ; ++i ) {
-        matind_group_con[ i ] = matind_t[ matbeg_t[ tmp ] + i ];
-        matval_group_con[ i ] = matval_t[ matbeg_t[ tmp ] + i ];
-      }
-      
-      if( use_custom_names ){
-        int error = GRBaddconstrs( model , n_constrs , tot_nnz ,
-                      matbeg_group_con.data() , matind_group_con.data() ,
-                      matval_group_con.data() , & grb_sense[ tmp ] ,
-                      & grb_rhs[ tmp ] , & rowname[ tmp ] );
+      if( error ) {
+        // Some error was thrown while adding the constraint
+        std::string msg = std::string("GRBMILPSolver Error [")
+          + __func__ + "]: GRBaddconstrs returned status "
+          + std::to_string( error ) + ". \n";
 
-        if( error ){
-          // Some error was thrown while adding the constraint
-          std::string msg = std::string("GRBMILPSolver Error [")
-            + __func__ + "]: GRBaddconstrs returned status "
-            + std::to_string( error ) + ". \n";
+        // Print warning message in Gurobi log
+        GRBmsg( GRBgetenv(model), msg.c_str() );
 
-          // Print warning message in Gurobi log
-          GRBmsg( GRBgetenv(model), msg.c_str() );
-
-          // Print warning message in MILPSolver DEBUG
-          DEBUG_LOG( msg.c_str() );
-        }
-
-      }
-      else{
-        int error = GRBaddconstrs( model , n_constrs , tot_nnz ,
-                      & matbeg_t[ tmp ] , & matind_t[ tmp ] ,
-                      & matval_t[ tmp ] , & grb_sense[ tmp ] ,
-                      & grb_rhs[ tmp ] , NULL );
-
-        if( error ){
-          // Some error was thrown while adding the constraint
-          std::string msg = std::string("GRBMILPSolver Error [")
-            + __func__ + "]: GRBaddconstrs returned status "
-            + std::to_string( error ) + ". \n";
-
-          // Print warning message in Gurobi log
-          GRBmsg( GRBgetenv(model), msg.c_str() );
-
-          // Print warning message in MILPSolver DEBUG
-          DEBUG_LOG( msg.c_str() );
+        // Print warning message in MILPSolver DEBUG
+        DEBUG_LOG( msg.c_str() );
         }
       }
-    }
     else { // ranged case
       // retrieve constraint name
       char * name = use_custom_names ? rowname[ j ] : NULL;
