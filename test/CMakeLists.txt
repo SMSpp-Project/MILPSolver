@@ -269,6 +269,13 @@ add_milp_test(test_dynamic test_dynamic.cpp)
 add_batch_test(test_dynamic batch-dynamic)
 add_batch_test(test_dynamic batch-dynamic-L)
 
+# ----- test_dynamic_bounds ------------------------------------------------- #
+
+add_milp_test(test_dynamic_bounds test_dynamic_bounds.cpp)
+add_test(NAME test_dynamic_bounds
+         COMMAND test_dynamic_bounds
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
 # ----- test_dynamic_rsv ---------------------------------------------------- #
 
 # test_dynamic with a HiGHSMILPSolver that keeps columns and rows of its own,
