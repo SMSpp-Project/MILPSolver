@@ -78,8 +78,13 @@ namespace SMSpp_di_unipi_it
  * added to the Objective change the arrays of MILPSolver in place [see
  * MILPSolver::updates_structure_in_place()], out of which the data of OSQP
  * are made again, and the solution of the previous solve is moved to the
- * new numbering; any other Modification has the problem loaded again whole
- * from the Block [see MILPSolver::reload_on_modification()]. In both
+ * new numbering; a new diagonal of \f$ P \f$ (e.g., a new stabilization
+ * of a master problem) has only \f$ P \f$ made again, and given to the
+ * solver of OSQP already set up, which refactorizes its KKT matrix, if no
+ * entry of the diagonal becomes or stops being zero. A queue holding more
+ * changes than MILPSolver::dblMaxInPlaceQueue says, and any other
+ * Modification, have the problem loaded again whole from the Block [see
+ * MILPSolver::reload_on_modification()]. In both
  * cases, if the sizes and the sparsity patterns of \f$ P \f$ and
  * \f$ A \f$ have not changed, the new data are given to the solver of
  * OSQP already set up, which is set up again otherwise. After the first
@@ -390,6 +395,16 @@ class OSQPMILPSolver : public MILPRelaxationSolver
 
  void make_q( void );
 
+ /// writes the upper triangle of P out of the Objective of MILPSolver
+
+ void make_P( void );
+
+ /// writes A out of the matrix of MILPSolver and of the bounds
+ /** The rows of MILPSolver go where d_row_pos says, the unit rows of the
+  * bounds where d_box_pos says [see make_sides()]. */
+
+ void make_A( void );
+
  /// writes the sides of the rows of A, and where each one is in A
 
  void make_sides( std::vector< OSQPInt > & row_pos ,
@@ -399,9 +414,10 @@ class OSQPMILPSolver : public MILPRelaxationSolver
 
  /// gives OSQP the data changed in place [see MILPSolver::f_changed]
  /** The new q, l and u are given to the solver of OSQP already set up if
-  * the rows of A are the same; otherwise, or if the sense, the structure or
-  * the quadratic part has changed, the data are made again and given to
-  * OSQP as after a reload, the last solution moved to the new rows and
+  * the rows of A are the same, and a new diagonal of P has P made again
+  * [see make_P()], A too only if its rows change; otherwise, or if the
+  * sense or the structure has changed, the data are made again and given
+  * to OSQP as after a reload, the last solution moved to the new rows and
   * columns [see carry_start()]. */
 
  void update_data( void );

@@ -221,6 +221,20 @@ void OSQPMILPSolver::make_data( void )
  // 1/2 x' P x + q' x with P_jj = 2 q_j and P_ij = P_ji = ndq_k, of which
  // OSQP takes the upper triangle
  make_q();
+ make_P();
+
+ // the sides of the rows and the bounds of the variables
+ make_sides( d_row_pos , d_box_pos , d_l , d_u );
+ d_m = d_l.size();
+
+ make_A();
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void OSQPMILPSolver::make_P( void )
+{
+ const OSQPInt n = d_n;
 
  // ( column , row , value ) of the upper triangle of P
  std::vector< std::tuple< OSQPInt , OSQPInt , double > > trp;
@@ -259,10 +273,13 @@ void OSQPMILPSolver::make_data( void )
   }
  for( OSQPInt j = 0 ; j < n ; ++j )
   d_Pp[ j + 1 ] += d_Pp[ j ];
+ }
 
- // the sides of the rows and the bounds of the variables
- make_sides( d_row_pos , d_box_pos , d_l , d_u );
- d_m = d_l.size();
+/*--------------------------------------------------------------------------*/
+
+void OSQPMILPSolver::make_A( void )
+{
+ const OSQPInt n = d_n;
 
  // A, by columns, from those of MILPSolver
  d_Ap.assign( n + 1 , 0 );
@@ -346,11 +363,11 @@ void OSQPMILPSolver::make_sides( std::vector< OSQPInt > & row_pos ,
 
 void OSQPMILPSolver::update_data( void )
 {
- // rows or columns added or removed, coefficients of A or the diagonal of
- // P changed in the arrays [see updates_structure_in_place()]: the data are
- // made again, the last solution moved to the new rows and columns, and
- // given to OSQP as after a reload of the problem
- if( f_changed & ( kRows | kCols | kQuad ) ) {
+ // rows or columns added or removed, or coefficients of A changed in the
+ // arrays [see updates_structure_in_place()]: the data are made again, the
+ // last solution moved to the new rows and columns, and given to OSQP as
+ // after a reload of the problem
+ if( f_changed & ( kRows | kCols ) ) {
   if( ( int_vars > 0 ) && ( relax_int_vars == 0 ) )
    refuse( "OSQPMILPSolver::load_problem: integer "
 	   "variables are only supported if relaxed "
@@ -361,6 +378,29 @@ void OSQPMILPSolver::update_data( void )
   const OSQPInt prev_m = d_m;
   make_data();
   carry_start( prev_row_pos , prev_box_pos , prev_n , prev_m );
+  d_loaded = true;
+  return;
+  }
+
+ // the diagonal of P changed in the arrays, e.g., by the stabilization of
+ // a master problem: P is made again, A only if the sides change which
+ // rows are in it, and OSQP takes the new values with its factorization
+ // updated if the sparsity patterns are the same [see guts_of_compute()],
+ // set up again otherwise
+ if( ( f_changed & kQuad ) && ( ! ( f_changed & kSense ) ) ) {
+  make_P();
+  if( f_changed & kObj )
+   make_q();
+  if( f_changed & ( kBounds | kSides ) ) {
+   std::vector< OSQPInt > row_pos , box_pos;
+   make_sides( row_pos , box_pos , d_l , d_u );
+   if( ( row_pos != d_row_pos ) || ( box_pos != d_box_pos ) ) {
+    d_row_pos = std::move( row_pos );
+    d_box_pos = std::move( box_pos );
+    d_m = d_l.size();
+    make_A();
+    }
+   }
   d_loaded = true;
   return;
   }
