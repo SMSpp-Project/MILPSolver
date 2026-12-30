@@ -3523,7 +3523,8 @@ void MILPSolver::process_modifications( void )
  // having the problem loaded again whole
  if( reload_on_modification() && ( ! ( updates_in_place() &&
 				      updates_structure_in_place() &&
-				      structure_tracked() ) ) ) {
+				      structure_tracked() &&
+				      queue_fits_in_place() ) ) ) {
   while( auto mod = pop() ) {
    if( ! bounds_only( mod.get() ) )
     f_bounds_only = false;
@@ -6525,6 +6526,42 @@ void MILPSolver::erase_cols( const std::vector< int > & del )
 
 /*--------------------------------------------------------------------------*/
 
+bool MILPSolver::queue_fits_in_place( void )
+{
+ if( ! std::isfinite( max_in_place_queue ) )
+  return( true );
+
+ // the entries of the problem, the matrix being compact [see
+ // apply_pending_structure()]
+ const double entries = double( matind.size() ) + numrows + numcols;
+ const double limit = max_in_place_queue * entries;
+
+ double count = 0;
+ std::function< bool( const Modification * ) > add =
+  [ & ]( const Modification * mod ) {
+   if( auto gm = memo_cast< const GroupModification * >( mod ) ) {
+    for( const auto & sub : gm->sub_Modifications() )
+     if( ! add( sub.get() ) )
+      return( false );
+    return( true );
+    }
+   if( auto fvm = memo_cast< const FunctionModVars * >( mod ) )
+    count += double( fvm->vars().size() );
+   else
+    count += 1;
+   return( count <= limit );
+   };
+
+ FlagLock lck( f_mod_lock );
+ for( const auto & mod : v_mod )
+  if( ! add( mod.get() ) )
+   return( false );
+ return( true );
+
+ }  // end( MILPSolver::queue_fits_in_place )
+
+/*--------------------------------------------------------------------------*/
+
 void MILPSolver::reset_pending_structure( void )
 {
  f_csc_cols = f_alive_cols = numcols;
@@ -7033,6 +7070,14 @@ void MILPSolver::set_par( idx_type par , double value )
   return;
   }
 
+ if( par == dblMaxInPlaceQueue ) {
+  if( std::isnan( value ) || ( value < 0 ) )
+   throw( std::invalid_argument(
+          "MILPSolver::set_par: dblMaxInPlaceQueue must be nonnegative" ) );
+  max_in_place_queue = value;
+  return;
+  }
+
  CDASolver::set_par( par , value );
  }
 
@@ -7148,6 +7193,9 @@ double MILPSolver::get_dflt_dbl_par( idx_type par ) const
  if( par == dblIntFeasTol )
   return( 1e-5 );
 
+ if( par == dblMaxInPlaceQueue )
+  return( 0.1 );
+
  return( CDASolver::get_dflt_dbl_par( par ) );
  }
 
@@ -7238,6 +7286,9 @@ double MILPSolver::get_dbl_par( idx_type par ) const
 
  if( par == dblIntFeasTol )
   return( int_feas_tol );
+
+ if( par == dblMaxInPlaceQueue )
+  return( max_in_place_queue );
 
  return( CDASolver::get_dbl_par( par ) );
  }
@@ -7389,6 +7440,9 @@ Solver::idx_type MILPSolver::dbl_par_str2idx( const std::string & name ) const
  if( name == "dblIntFeasTol" )
   return( dblIntFeasTol );
 
+ if( name == "dblMaxInPlaceQueue" )
+  return( dblMaxInPlaceQueue );
+
  return( CDASolver::dbl_par_str2idx( name ) );
  }
 
@@ -7397,8 +7451,9 @@ Solver::idx_type MILPSolver::dbl_par_str2idx( const std::string & name ) const
 const std::string & MILPSolver::dbl_par_idx2str( idx_type idx ) const {
  static const std::vector< std::string > names = { "dblObjRemovalTol" ,
 						   "dblKKTTol" ,
-						   "dblIntFeasTol" };
- if( ( idx >= dblObjRemovalTol ) && ( idx <= dblIntFeasTol ) )
+						   "dblIntFeasTol" ,
+						   "dblMaxInPlaceQueue" };
+ if( ( idx >= dblObjRemovalTol ) && ( idx <= dblMaxInPlaceQueue ) )
   return( names[ idx - dblObjRemovalTol ] );
 
  return( CDASolver::dbl_par_idx2str( idx ) );

@@ -606,6 +606,24 @@ class MILPSolver : public CDASolver
    * back-end where there is one (1e-5 for CPLEX, GUROBI and MOSEK, 1e-6
    * for HiGHS), and 1e-5 otherwise. */
   dblIntFeasTol ,
+  /// the largest queue changed in place, relative to the problem
+  /**< Only used by a back-end that loads the problem again whole at a
+   * Modification and takes the structure changed in place in the arrays
+   * [see updates_structure_in_place()]: when the queue of the Modification
+   * holds more than dblMaxInPlaceQueue times as many changes as the problem
+   * has entries (the nonzeros of the matrix, plus its rows and its
+   * columns), the problem is loaded again whole rather than changed one
+   * Modification at a time, the two giving the same arrays. A change is a
+   * Modification, a group being as many as its sub-Modification, and each
+   * Variable of a FunctionModVars counting as one, since the handlers
+   * process them one by one. The default is 0.1: on the master problems
+   * of a bundle method, the queue after each iteration holds 0.001 to 0.01
+   * times as many changes as the entries, and is changed in place at less
+   * than half the cost of a load, while the first one, which builds the
+   * model, holds 0.5 to 60 times as many, and is loaded again at about
+   * half the cost; 0 always loads the problem again, an infinite value
+   * never does. */
+  dblMaxInPlaceQueue ,
   /// First allowed new double parameter for derived classes
   dblLastAlgParMILP
   };
@@ -2895,6 +2913,9 @@ class MILPSolver : public CDASolver
  /// integrality tolerance, when the back-end has none (see dblIntFeasTol)
  double int_feas_tol = 1e-5;
 
+ /// the largest queue changed in place (see dblMaxInPlaceQueue)
+ double max_in_place_queue = 0.1;
+
  /// the residuals of the last check [see get_kkt_residuals()]
  std::array< double , 3 > kkt_residuals = {
   std::numeric_limits< double >::quiet_NaN() ,
@@ -3309,7 +3330,14 @@ class MILPSolver : public CDASolver
   * of its load_problem() and of each update of its data: f_changed is
   * cleared, and previous_column_index() and previous_row_index() become
   * the identity on the current columns and rows, the rows and the columns
-  * added or removed from then on being composed with them. */
+  * added or removed from then on being composed with them.
+  *
+  * A back-end that does not change the structure in place only sets
+  * f_changed to 0, and must not call this: every change of the structure
+  * has the problem loaded again, so the maps that load_problem() writes
+  * are already those to the problem it has last read, and it reads them
+  * after it has cleared f_changed (to move its last solution to the new
+  * numbering), which this would make the identity. */
 
  void consumed_changes( void );
 
@@ -4433,6 +4461,15 @@ class MILPSolver : public CDASolver
   return( f_csc_track && ( numquadrows == 0 ) && ( f_fake_cols == 0 ) &&
           ( f_fake_rows == 0 ) );
   }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// whether the queue is small enough to be changed in place
+ /** True if the Modification in the queue of the Solver hold at most
+  * dblMaxInPlaceQueue times as many changes as the problem has entries
+  * [see dblMaxInPlaceQueue]; the queue is counted under its lock, from the
+  * first Modification on, and the count stops as soon as it is reached. */
+
+ [[nodiscard]] bool queue_fits_in_place( void );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// the matrix made equal to the rows and columns of now, in one pass
