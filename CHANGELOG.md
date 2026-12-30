@@ -1063,6 +1063,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   signature, is now signed again, and the one of Gurobi is fixed also in a
   Gurobi installed before, not only in a new one
 
+- `HiGHSMILPSolver` gives the rows with no finite side a free slack
+  (`bind_free_rows()`) also on a continuous QP solved by an interior point
+  (`ipm_on_continuous()`), as it did on an LP: HiPO builds the problem of a
+  QP as IPX that of an LP, and HiGHS up to 1.15.1 reads past the end of
+  its list of free rows (ERGO-Code/HiGHS#3319), which on a QP corrupted the
+  heap (a double free in `hipo::PreprocessEmptyRows::apply()`) on 99 of
+  the 2496 cases of the battery `batch` of the tester of
+  `MasterProblemBlock`, which HiPO now solves all
+
 - `tools/install_milp_backends.sh` builds HiGHS with
   `BUILD_SHARED_EXTRAS_LIB=OFF`, which links HiPO and its BLAS into
   `libhighs`: HiGHS 1.15 puts them by default in a library of their own,
