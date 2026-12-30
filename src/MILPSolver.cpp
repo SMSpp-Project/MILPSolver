@@ -47,6 +47,8 @@
 
 #include <cmath>
 
+#include <cstdint>
+
 #include <set>
 
 #include <LinearFunction.h>
@@ -366,6 +368,18 @@ void MILPSolver::load_problem( void )
  // it). conversely we only allow ColVariable, so we immediately throw
  // exception if any Variable, be it static or dynamic, is not a ColVariable
 
+ // the bounds of the columns are read from the groups of OneVarConstraint
+ // rather than from the active stuff of each column [see f_load_bound]
+ f_load_bound.clear();
+ f_load_bounds.clear();
+ const auto read_bounds = [ this ]( const BaseGroup & group ) {
+  group.for_each_as< OneVarConstraint >( [ this ]( OneVarConstraint & b ) {
+    if( auto v = b.get_active_var( 0 ) )
+     if( ! f_load_bound.try_emplace( v , & b ).second )
+      f_load_bounds.insert( v );
+    } );
+  };
+
  Index num_block = 0;        // counter for the blocks
  Index row = 0;              // counter for the rows
  Index col = 0;              // counter for the columns
@@ -393,8 +407,10 @@ void MILPSolver::load_problem( void )
 
    // if it's not FRowConstraint, accept any OneVarConstraint silently: it is
    // read as the bounds of its Variable
-   if( group->elements_are< OneVarConstraint >() )
+   if( group->elements_are< OneVarConstraint >() ) {
+    read_bounds( *group );
     continue;
+    }
 
    // a ConeConstraint is not a row: the back-end loads it on its own
    if( group->elements_are< ConeConstraint >() ) {
@@ -424,8 +440,10 @@ void MILPSolver::load_problem( void )
     }
 
    // if it's not FRowConstraint, accept any OneVarConstraint silently
-   if( group->elements_are< OneVarConstraint >() )
+   if( group->elements_are< OneVarConstraint >() ) {
+    read_bounds( *group );
     continue;
+    }
 
    // a ConeConstraint is not a row: the back-end loads it on its own
    if( group->elements_are< ConeConstraint >() ) {
@@ -491,24 +509,30 @@ void MILPSolver::load_problem( void )
    numcols += group->get_num_elements();
    }
 
+  ++num_block;
+  }
+
+ // with quadratic rows the matrix is by rows, and its entries are counted
+ // here; without, they are counted along the rows [see
+ // fill_columns_by_rows()]
+ if( numquadrows != 0 ) {
   auto counter = [ this , & nzelements ]( ColVariable & var ) {
    // count each constraint the variable is active in ONCE: a variable may
    // appear more than once in the same constraint (so active_stuff() lists
    // it more than once), but it contributes a single matrix entry (with the
-   // coefficients summed); see the matching coalescing in scan_variable()
+   // coefficients summed)
    get_active_constraints( var , f_scan_rows );
    std::sort( f_scan_rows.begin() , f_scan_rows.end() );
    nzelements += std::unique( f_scan_rows.begin() , f_scan_rows.end() )
                  - f_scan_rows.begin();
    };
 
-  for( auto groups : { & qb->get_static_variable_groups() ,
-		       & qb->get_dynamic_variable_groups() } )
-   for( const auto & group : *groups )
-    if( group )
-     group->for_each_as< ColVariable >( counter );
-
-  ++num_block;
+  for( auto qb : v_BFS )
+   for( auto groups : { & qb->get_static_variable_groups() ,
+                        & qb->get_dynamic_variable_groups() } )
+    for( const auto & group : *groups )
+     if( group )
+      group->for_each_as< ColVariable >( counter );
   }
 
  // the ConeConstraint the back-end does not take are refused before
@@ -783,6 +807,9 @@ void MILPSolver::load_problem( void )
  if( ! objsense )  // not defined anywhere in the Block
   objsense = 1;    // take one pick (minimization)
 
+ f_load_bound.clear();
+ f_load_bounds.clear();
+
  v_prev_col.assign( numcols , -1 );
  if( ! old_col.empty() )
   for( int j = 0 ; j < numcols ; ++j ) {
@@ -824,8 +851,11 @@ template< typename T >
    else {
     svar_to_idx.emplace_back( first , counter , n );
     idx_to_svar.emplace_back( counter , first );
-    for( Index i = 0 ; i < n ; ++i )
+    for( Index i = 0 ; i < n ; ++i ) {
      scan_variable( first[ i ] , counter );
+     // fill the vector linking a Variable to its bounds
+     scan_static_variable_bound( first[ i ] , f_scan_bounds );
+     }
     }
    } );
 
@@ -833,11 +863,6 @@ template< typename T >
   // the group holds something else, e.g., :OneVarConstraint, which are read
   // as the bounds of their Variable and are not rows of the problem
   return;
-
- if( ! is_constraint )
-  // fill the vector linking a Variable to its bounds
-  group.for_each_as< ColVariable >( [ this ]( const ColVariable & var ) {
-   scan_static_variable_bound( var ); } );
 
  // the names are only given to the back-end with intUseCustomNames, and
  // are not made otherwise [see intUseCustomNames]
@@ -917,18 +942,16 @@ template< typename T >
   [ this , & counter ]( const T & element ) {
    if constexpr( is_constraint )
     scan_dynamic_constraint( element , counter );
-   else
+   else {
     scan_dynamic_variable( element , counter );
+    scan_dynamic_variable_bound( element , f_scan_bounds );
+    }
    } );
 
  if( ! scanned )
   // the group holds something else, e.g., :OneVarConstraint, which are the
   // bounds of their Variable and not rows of the problem
   return;
-
- if( ! is_constraint )
-  group.for_each_as< ColVariable >( [ this ]( const ColVariable & var ) {
-   scan_dynamic_variable_bound( var ); } );
 
  if( ! use_custom_names )  // the names are only made for the back-end
   return;
@@ -1324,19 +1347,44 @@ std::array< double , 2 > MILPSolver::block_bounds( const ColVariable & var )
 
 /*--------------------------------------------------------------------------*/
 
+std::array< double , 2 > MILPSolver::block_bounds( const ColVariable & var ,
+		    const std::vector< OneVarConstraint * > & bounds ) const
+{
+ std::array< double , 2 > ret;
+ ret[ 0 ] = var.get_lb();
+ ret[ 1 ] = var.get_ub();
+
+ for( auto * box : bounds )
+  if( ! box->is_relaxed() ) {
+   ret[ 0 ] = std::max( ret[ 0 ] , box->get_lhs() );
+   ret[ 1 ] = std::min( ret[ 1 ] , box->get_rhs() );
+   }
+
+ return( ret );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MILPSolver::solver_bounds( const ColVariable & var ,
+				std::array< double , 2 > & bd ) const
+{
+ if( f_col_bounds.empty() )
+  return;
+
+ const auto it = f_col_bounds.find( & var );
+ if( it != f_col_bounds.end() ) {
+  bd[ 0 ] = std::max( bd[ 0 ] , it->second[ 0 ] );
+  bd[ 1 ] = std::min( bd[ 1 ] , it->second[ 1 ] );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+
 std::array< double , 2 > MILPSolver::get_problem_bounds(
 					      const ColVariable & var ) const
 {
  auto ret = block_bounds( var );
-
- if( ! f_col_bounds.empty() ) {
-  const auto it = f_col_bounds.find( & var );
-  if( it != f_col_bounds.end() ) {
-   ret[ 0 ] = std::max( ret[ 0 ] , it->second[ 0 ] );
-   ret[ 1 ] = std::min( ret[ 1 ] , it->second[ 1 ] );
-   }
-  }
-
+ solver_bounds( var , ret );
  return( ret );
  }
 
@@ -1377,10 +1425,77 @@ int MILPSolver::index_of_variable( const ColVariable * var ) const
 
 /*--------------------------------------------------------------------------*/
 
-int MILPSolver::index_of_static_variable( const ColVariable * var ) const
+/// the position of \p var in the run of \p n ColVariable from \p first,
+/// or -1: the addresses are compared, as \p var may be of no run at all
+static int position_in_run( const ColVariable * first , int n ,
+                            const ColVariable * var )
 {
+ const auto a = reinterpret_cast< std::uintptr_t >( first );
+ const auto v = reinterpret_cast< std::uintptr_t >( var );
+ if( ( v < a ) || ( v - a >= std::uintptr_t( n ) * sizeof( ColVariable ) ) )
+  return( -1 );
+ return( int( ( v - a ) / sizeof( ColVariable ) ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+int MILPSolver::index_of_variable( const ColVariable * var ,
+                                   ColumnHint & hint ) const
+{
+ // the runs of static columns in the order of the columns, the r-th from
+ // the column idx_to_svar[ r ].first on, up to that of the next one
+ const auto in_run = [ this , var ]( std::size_t r ) {
+  const int start = idx_to_svar[ r ].first;
+  const int end = ( r + 1 < idx_to_svar.size() ) ? idx_to_svar[ r + 1 ].first
+                                                 : static_vars;
+  const int d = position_in_run( idx_to_svar[ r ].second , end - start ,
+                                 var );
+  return( d < 0 ? -1 : start + d );
+  };
+
+ // the run of the last static column found, and the next one
+ if( hint.run < idx_to_svar.size() )
+  for( auto r = hint.run ; ( r <= hint.run + 1 ) &&
+                           ( r < idx_to_svar.size() ) ; ++r )
+   if( const int j = in_run( r ) ; j >= 0 ) {
+    hint.run = r;
+    return( j );
+    }
+
+ // the dynamic column after the last one found, and that one
+ if( hint.col >= static_vars )
+  for( int c = hint.col + 1 ; c >= hint.col ; --c )
+   if( ( c - static_vars < int( idx_to_dvar.size() ) ) &&
+       ( idx_to_dvar[ c - static_vars ] == var ) ) {
+    hint.col = c;
+    return( c );
+    }
+
+ if( const int j = index_of_static_variable( var ) ; j < Inf< int >() ) {
+  // the run of j, the last one that does not start after it
+  hint.run = std::size_t( std::upper_bound( idx_to_svar.begin() ,
+                                            idx_to_svar.end() ,
+                                            std::make_pair( j , nullptr ) ,
+                                            []( auto & p1 , auto & p2 ) {
+                                             return( p1.first < p2.first );
+                                             } ) -
+                          idx_to_svar.begin() ) - 1;
+  return( j );
+  }
+
+ const int j = index_of_dynamic_variable( var );
+ if( j < Inf< int >() )
+  hint.col = j;
+ return( j );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+std::size_t MILPSolver::static_run( const ColVariable * var ) const
+{
+ constexpr auto none = std::numeric_limits< std::size_t >::max();
  if( svar_to_idx.empty() )
-  return( Inf< int >() );
+  return( none );
 
  #ifdef MILPSolver_DEBUG
   assert( std::is_sorted( svar_to_idx.begin() , svar_to_idx.end() ) );
@@ -1393,20 +1508,29 @@ int MILPSolver::index_of_static_variable( const ColVariable * var ) const
 
  // Now it refers to the first (group of) element(s) greater than var
  if( it == svar_to_idx.begin() )
-  return( Inf< int >() );
+  return( none );
 
  --it;
 
- // First element of the variable group
- auto first = const_cast< const ColVariable * >( std::get< 0 >( *it ) );
- int distance = std::distance( first , var );
-
- if( ( distance >= 0 ) && ( distance < std::get< 2 >( *it ) ) )
-  // The element belongs to this group
-  return( std::get< 1 >( *it ) + distance );
+ // the element belongs to this group if its address is in it
+ if( position_in_run( std::get< 0 >( *it ) , std::get< 2 >( *it ) , var )
+     >= 0 )
+  return( std::size_t( it - svar_to_idx.begin() ) );
 
  // The element doesn't exist
- return( Inf< int >() );
+ return( none );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+int MILPSolver::index_of_static_variable( const ColVariable * var ) const
+{
+ const auto r = static_run( var );
+ if( r >= svar_to_idx.size() )
+  return( Inf< int >() );
+
+ const auto & [ first , start , n ] = svar_to_idx[ r ];
+ return( start + position_in_run( first , n , var ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -1604,7 +1728,19 @@ void MILPSolver::scan_variable( const ColVariable & var , Index & col )
   throw( std::invalid_argument(
              "MILPSolver::scan_variable: the provided variable is empty" ) );
 
- read_column_bounds( var , col );
+ // the bounds of the column, out of those read from the groups at the
+ // load [see f_load_bound]: the active stuff is only looked at for a
+ // column with more than one, whose order it gives
+ f_scan_bounds.clear();
+ if( ! f_load_bound.empty() )
+  if( auto it = f_load_bound.find( & var ) ; it != f_load_bound.end() ) {
+   if( f_load_bounds.empty() || ( ! f_load_bounds.count( & var ) ) )
+    f_scan_bounds.push_back( it->second );
+   else
+    get_active_bounds( var , f_scan_bounds );
+   }
+
+ read_column_bounds( var , col , f_scan_bounds );
 
  if( var.is_integer() && ( ! relax_int_vars ) ) {
   ++int_vars;
@@ -1616,23 +1752,8 @@ void MILPSolver::scan_variable( const ColVariable & var , Index & col )
  else
   xctype[ col ] = 'C';  // Continuous
 
- // Get linear active constraints
- get_active_constraints( var , f_scan_rows );
-
- /* We have to check wheter we have quadratic constraints in the model or not.
-  * If the model is LP, then matbeg, matcnt, ... store the matrix coefficients
-  * grouped by column. */
- if( numquadrows == 0 ) {
-  // one matrix entry per DISTINCT row the variable is active in, since a
-  // variable may appear more than once in a single LinearFunction (e.g., in
-  // some AC network formulations) and its coefficients there add up (some
-  // backends reject a repeated row in a column, besides); the entries are
-  // written by fill_columns_by_rows(), once all the columns are known
-  std::sort( f_scan_rows.begin() , f_scan_rows.end() );
-  matcnt[ col ] = std::unique( f_scan_rows.begin() , f_scan_rows.end() )
-                  - f_scan_rows.begin();
-  matbeg[ col ] = ( col == 0 ) ? 0 : matbeg[ col - 1 ] + matcnt[ col - 1 ];
-  }
+ // without quadratic rows, the entries of the column are counted and
+ // written by fill_columns_by_rows(), once all the columns are known
  ++col;
  }
 
@@ -1640,12 +1761,56 @@ void MILPSolver::scan_variable( const ColVariable & var , Index & col )
 
 void MILPSolver::fill_columns_by_rows( void )
 {
- // the rows are read in the order of their index, so the entries of each
- // column come sorted by row, as the solvers expect, and the occurrences of
- // a variable in the same row are consecutive and summed into one entry; the
- // cost is that of reading the matrix once, rather than that of looking for
- // the variable in each row it is active in
+ // the rows are read in the order of their index, twice: the first time
+ // to count the entries of each column, the second to write them, so the
+ // entries of each column come sorted by row, as the solvers expect, and
+ // the occurrences of a variable in the same row are consecutive and summed
+ // into one entry (some back-ends reject a repeated row in a column); the
+ // cost is that of reading the matrix twice, the column of each term being
+ // looked up once [see index_of_variable( var , hint )]
+ std::vector< int > tcol;  // the column of each term of the rows, in order
+ std::vector< int > last( numcols , -1 );  // the last row of each column
+ matcnt.assign( numcols , 0 );
+
+ ColumnHint hint;
+ for( int i = 0 ; i < numrows ; ++i ) {
+  auto con = constraint_with_index( i );
+  if( ! con )
+   continue;
+  auto f = con->get_function();
+  auto lf = memo_cast< const LinearFunction * >( f );
+  if( ! lf ) {
+   // a row that is not linear has no entries here, hence none of its
+   // Variable can be a column
+   if( f )
+    for( Index k = 0 ; k < f->get_num_active_var() ; ++k )
+     if( auto v = memo_cast< const ColVariable * >( f->get_active_var( k ) ) ;
+         v && ( index_of_variable( v , hint ) < Inf< int >() ) )
+      throw( std::logic_error( "MILPSolver::fill_columns_by_rows: a column "
+                               "is active in a row that is not in the "
+                               "problem" ) );
+   continue;
+   }
+
+  for( const auto & el : lf->get_v_var() ) {
+   const int j = index_of_variable( el.first , hint );
+   tcol.push_back( j );
+   if( ( j < Inf< int >() ) && ( last[ j ] != i ) ) {
+    last[ j ] = i;
+    ++matcnt[ j ];
+    }
+   }
+  }
+
+ matbeg.resize( numcols + 1 );
+ matbeg[ 0 ] = 0;
+ for( int j = 0 ; j < numcols ; ++j )
+  matbeg[ j + 1 ] = matbeg[ j ] + matcnt[ j ];
+ matind.assign( matbeg[ numcols ] , 0 );
+ matval.assign( matbeg[ numcols ] , 0 );
+
  std::vector< int > filled( numcols , 0 );
+ auto t = tcol.begin();
 
  for( int i = 0 ; i < numrows ; ++i ) {
   auto con = constraint_with_index( i );
@@ -1656,7 +1821,7 @@ void MILPSolver::fill_columns_by_rows( void )
    continue;
 
   for( const auto & [ v , coeff ] : lf->get_v_var() ) {
-   const int j = index_of_variable( v );
+   const int j = *(t++);
    if( j == Inf< int >() ) {  // not a column: a constant at its value
     f_out_shift[ con ] += coeff * constraints_weight( v , con ) *
                           v->get_value();
@@ -1670,20 +1835,12 @@ void MILPSolver::fill_columns_by_rows( void )
    if( filled[ j ] && ( matind[ pos - 1 ] == i ) )
     matval[ pos - 1 ] += val;
    else {
-    if( filled[ j ] == matcnt[ j ] )
-     throw( std::logic_error( "MILPSolver::fill_columns_by_rows: more rows "
-                              "for a column than it is active in" ) );
     matind[ pos ] = i;
     matval[ pos ] = val;
     ++filled[ j ];
     }
    }
   }
-
- for( int j = 0 ; j < numcols ; ++j )
-  if( filled[ j ] != matcnt[ j ] )
-   throw( std::logic_error( "MILPSolver::fill_columns_by_rows: a column is "
-                            "active in a row that is not in the problem" ) );
 
  // the sides, read before the terms in Variable that are not columns were
  // known, are read again with them [see read_row_sides()]
@@ -2015,6 +2172,18 @@ void MILPSolver::read_column_bounds( const ColVariable & var , int col )
 
 /*--------------------------------------------------------------------------*/
 
+void MILPSolver::read_column_bounds( const ColVariable & var , int col ,
+                       const std::vector< OneVarConstraint * > & bounds )
+{
+ auto bd = block_bounds( var , bounds );
+ solver_bounds( var , bd );
+ fix_bounds( var , bd );
+ lb[ col ] = bd[ 0 ];
+ ub[ col ] = bd[ 1 ];
+ }
+
+/*--------------------------------------------------------------------------*/
+
 void MILPSolver::row_bounds( const FRowConstraint & con , double & lo ,
 			     double & hi )
 {
@@ -2134,42 +2303,44 @@ void MILPSolver::read_quad_row( const FRowConstraint & con ,
 
 /*--------------------------------------------------------------------------*/
 
-void MILPSolver::scan_static_variable_bound( const ColVariable & var )
+void MILPSolver::scan_static_variable_bound( const ColVariable & var ,
+                       const std::vector< OneVarConstraint * > & bounds )
 {
- // Get vector of bounds
- auto & active_bounds = f_scan_bounds;
- get_active_bounds( var , active_bounds );
-
  // with the parameter single_bound set to true, at most one OneVarConstraint
  // can be contained in the vector
- if( single_bound && ( active_bounds.size() > 1 ) )
+ if( single_bound && ( bounds.size() > 1 ) )
    throw( std::logic_error(
               "MILPSolver::scan_static_variable_bound: only a single "
               "OneVarConstraint can be associated to a variable when "
               "the option intSingleBound is set to 1" ) );
 
  svar_to_bound.push_back( nullptr );
- set_column_bounds( svar_to_bound.back() , var , active_bounds );
+ set_column_bounds( svar_to_bound.back() , var , bounds );
  }
 
 /*--------------------------------------------------------------------------*/
 
 void MILPSolver::scan_dynamic_variable_bound( const ColVariable & var )
 {
- // Get vector of bounds
- auto & active_bounds = f_scan_bounds;
- get_active_bounds( var , active_bounds );
+ get_active_bounds( var , f_scan_bounds );
+ scan_dynamic_variable_bound( var , f_scan_bounds );
+ }
 
+/*--------------------------------------------------------------------------*/
+
+void MILPSolver::scan_dynamic_variable_bound( const ColVariable & var ,
+                       const std::vector< OneVarConstraint * > & bounds )
+{
  // with the parameter single_bound set to true, at most one OneVarConstraint
  // can be contained in the vector
- if( single_bound && ( active_bounds.size() > 1 ) )
+ if( single_bound && ( bounds.size() > 1 ) )
    throw( std::logic_error(
               "MILPSolver::scan_dynamic_variable_bound: only a single "
               "OneVarConstraint can be associated to a variable when "
               "the option intSingleBound is set to 1" ) );
 
  dvar_to_bound.push_back( nullptr );
- set_column_bounds( dvar_to_bound.back() , var , active_bounds );
+ set_column_bounds( dvar_to_bound.back() , var , bounds );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -3350,6 +3521,8 @@ void MILPSolver::process_modifications( void )
     f_brmods.clear();
     f_bvmods.clear();
     f_brows.clear();
+    f_bcols.clear();
+    f_bcvars.clear();
     f_held.clear();
     f_reset = false;
     load_problem();
@@ -3374,6 +3547,8 @@ void MILPSolver::process_modifications( void )
     f_brmods.clear();
     f_bvmods.clear();
     f_brows.clear();
+    f_bcols.clear();
+    f_bcvars.clear();
     f_held.clear();
     f_reset = false;
     load_problem();
@@ -3400,7 +3575,16 @@ void MILPSolver::process_modifications( void )
     continue;
     }
 
+   /* So are the whole columns added by groups that follow one another, as
+    * the dual cuts of the components of a decomposition, one column each
+    * [see batch_columns()]. */
+   if( mine && batch_columns( pmod ) ) {
+    f_held.push_back( mod );
+    continue;
+    }
+
    if( mine && ( ! memo_cast< const GroupModification * >( pmod ) ) ) {
+    flush_columns();
     flush_rows();
     if( batch_leaf( pmod ) ) {
      f_held.push_back( mod );  // the batch points into it
@@ -3408,6 +3592,7 @@ void MILPSolver::process_modifications( void )
      }
     }
 
+   flush_columns();
    flush_rows();
    flush_batch();
    f_held.clear();
@@ -3428,6 +3613,7 @@ void MILPSolver::process_modifications( void )
     }
    }
   else {                    // no more Modification to process
+   flush_columns();
    flush_rows();
    flush_batch();
    f_held.clear();
@@ -4145,7 +4331,7 @@ void MILPSolver::guts_of_process_modifications( const p_Mod mod )
 
 bool MILPSolver::read_column_group(
                       const std::vector< Variable * > & vars ,
-                      const GroupModification * gmod ,
+                      const std::vector< const GroupModification * > & gmods ,
                       std::vector< const FRowConstraint * > & econs ,
                       std::vector< Index > & evars ,
                       std::vector< double > & evals ,
@@ -4156,90 +4342,117 @@ bool MILPSolver::read_column_group(
  std::vector< double > val;
  std::vector< double > cst( vars.size() , 0 );
 
- // where a Variable of the group sits in vars, and Inf for any other one:
- // a group of many columns is looked up by hash rather than by a scan
- std::unordered_map< const Variable * , Index > where;
- if( vars.size() > 16 ) {
-  where.reserve( vars.size() );
-  for( Index i = 0 ; i < vars.size() ; ++i )
-   where.emplace( vars[ i ] , i );
-  }
- auto pos_of = [ & vars , & where ]( const Variable * var ) -> Index {
-  if( ! where.empty() ) {
-   auto it = where.find( var );
-   return( it == where.end() ? Inf< Index >() : it->second );
+ // each group is read on its own, its Variable being those of its own in
+ // vars, from off on
+ Index off = 0;
+
+ // the row and the position in it of the t-th entry of the group before:
+ // the groups that come one after the other add their Variable to the same
+ // rows in the same order, the one of each group after that of the group
+ // before [see added_position()]
+ std::vector< std::pair< const LinearFunction * , Index > > prev , here;
+
+ for( auto gmod : gmods ) {
+  auto vgm = memo_cast< const VariableGroupMod * >( gmod );
+  if( ! vgm )
+   return( false );
+  const auto & gvars = vgm->vars();
+  if( off + gvars.size() > vars.size() )
+   throw( std::logic_error( "MILPSolver::read_column_group: the groups "
+                            "have more Variable than vars" ) );
+
+  // where a Variable of the group sits in vars, and Inf for any other one:
+  // a group of many columns is looked up by hash rather than by a scan
+  std::unordered_map< const Variable * , Index > where;
+  if( gvars.size() > 16 ) {
+   where.reserve( gvars.size() );
+   for( Index i = 0 ; i < gvars.size() ; ++i )
+    where.emplace( gvars[ i ] , off + i );
    }
-  for( Index i = 0 ; i < vars.size() ; ++i )
-   if( vars[ i ] == var )
-    return( i );
-  return( Inf< Index >() );
-  };
+  auto pos_of = [ & gvars , & where , off ]( const Variable * var ) -> Index {
+   if( ! where.empty() ) {
+    auto it = where.find( var );
+    return( it == where.end() ? Inf< Index >() : it->second );
+    }
+   for( Index i = 0 ; i < gvars.size() ; ++i )
+    if( gvars[ i ] == var )
+     return( off + i );
+   return( Inf< Index >() );
+   };
 
- for( const auto & submod : gmod->sub_Modifications() ) {
-  auto fvm = memo_cast< const FunctionModVars * >( submod.get() );
-  if( ! fvm )  // the Variable coming in, which vars already says
-   continue;
+  for( const auto & submod : gmod->sub_Modifications() ) {
+   auto fvm = memo_cast< const FunctionModVars * >( submod.get() );
+   if( ! fvm )  // the Variable coming in, which vars already says
+    continue;
 
-  if( ! fvm->added() )  // a removal inside an addition is not a column
-   return( false );
-
-  auto lf = memo_cast< const LinearFunction * >( fvm->function() );
-  if( ! lf )  // a column of something that is not linear is not a column
-   return( false );
-
-  auto nav = lf->get_num_active_var();
-  auto obs = lf->get_Observer();
-
-  if( memo_cast< const Objective * >( obs ) ) {
-   auto modl = memo_cast< const LinearFunctionModVarsAddd * >( fvm );
-   if( ! modl )
+   if( ! fvm->added() )  // a removal inside an addition is not a column
     return( false );
 
-   // the cost the column is born with, which the Modification carries even
-   // if a later one has taken the Variable out of the Function again, as
-   // it is applied one by one; it is scaled by the weight of the Objective
-   const double w = objective_weight( lf );
-   for( Index i = 0 ; i < fvm->vars().size() ; ++i ) {
-    auto p = pos_of( fvm->vars()[ i ] );
-    if( p == Inf< Index >() )  // a column that was there already, whose cost
-     return( false );          // would have to be read back from the model
-    cst[ p ] += w * modl->coeff()[ i ];
+   auto lf = memo_cast< const LinearFunction * >( fvm->function() );
+   if( ! lf )  // a column of something that is not linear is not a column
+    return( false );
+
+   auto obs = lf->get_Observer();
+
+   if( memo_cast< const Objective * >( obs ) ) {
+    auto modl = memo_cast< const LinearFunctionModVarsAddd * >( fvm );
+    if( ! modl )
+     return( false );
+
+    // the cost the column is born with, which the Modification carries even
+    // if a later one has taken the Variable out of the Function again, as
+    // it is applied one by one; it is scaled by the weight of the Objective
+    const double w = objective_weight( lf );
+    for( Index i = 0 ; i < fvm->vars().size() ; ++i ) {
+     auto p = pos_of( fvm->vars()[ i ] );
+     if( p == Inf< Index >() )  // a column that was there already, whose cost
+      return( false );          // would have to be read back from the model
+     cst[ p ] += w * modl->coeff()[ i ];
+     }
+    continue;
     }
-   continue;
-   }
 
-  auto con = memo_cast< const FRowConstraint * >( obs );
-  if( ! con )  // a Function of something this Solver does not have
-   continue;
+   auto con = memo_cast< const FRowConstraint * >( obs );
+   if( ! con )  // a Function of something this Solver does not have
+    continue;
 
-  // where each Variable sits in the row, by hash when they are many, rather
-  // than by a scan of the row for each
-  std::unordered_map< const Variable * , Index > in_row;
-  if( fvm->vars().size() > 16 ) {
+   // where each Variable sits in the row, by hash when they are many, rather
+   // than by a search of the row for each [see added_position()]; the
+   // last occurrence of a Variable is the one kept, as there
+   std::unordered_map< const Variable * , Index > in_row;
    const auto & vp = lf->get_v_var();
-   in_row.reserve( vp.size() );
-   for( Index k = 0 ; k < vp.size() ; ++k )
-    in_row.emplace( vp[ k ].first , k );
+   if( fvm->vars().size() > 16 ) {
+    in_row.reserve( vp.size() );
+    for( Index k = 0 ; k < vp.size() ; ++k )
+     in_row[ vp[ k ].first ] = k;
+    }
+
+   for( auto v : fvm->vars() ) {
+    auto var = static_cast< const ColVariable * >( v );
+    auto p = pos_of( var );
+    if( p == Inf< Index >() )  // as above, a column that was there already
+     return( false );
+    cns.push_back( con );
+    pos.push_back( p );
+    Index k = Inf< Index >();
+    if( in_row.empty() ) {
+     const auto t = here.size();
+     k = added_position( *lf , var ,
+                         ( t < prev.size() ) && ( prev[ t ].first == lf ) ?
+                         prev[ t ].second : Inf< Index >() );
+     }
+    else
+     if( auto it = in_row.find( var ) ; it != in_row.end() )
+      k = it->second;
+    here.emplace_back( lf , k );
+    val.push_back( k < vp.size() ?
+                   vp[ k ].second * constraints_weight( var , con ) : 0 );
+    }
    }
 
-  for( auto v : fvm->vars() ) {
-   auto var = static_cast< const ColVariable * >( v );
-   auto p = pos_of( var );
-   if( p == Inf< Index >() )  // as above, a column that was there already
-    return( false );
-   Index k;
-   if( in_row.empty() )
-    k = lf->is_active( var );
-   else {
-    auto it = in_row.find( var );
-    k = ( it == in_row.end() ) ? Inf< Index >() : it->second;
-    }
-   cns.push_back( con );
-   pos.push_back( p );
-   val.push_back( k < nav ?
-                  lf->get_coefficient( k ) * constraints_weight( var , con ) :
-                  0 );
-   }
+  off += gvars.size();
+  prev.swap( here );
+  here.clear();
   }
 
  econs = std::move( cns );
@@ -4253,41 +4466,54 @@ bool MILPSolver::read_column_group(
 
 /*--------------------------------------------------------------------------*/
 
+const VariableGroupMod * MILPSolver::column_group(
+					 const GroupModification * gmod ) const
+{
+ auto vgm = memo_cast< const VariableGroupMod * >( gmod );
+ if( ( ! vgm ) || vgm->vars().empty() )
+  return( nullptr );
+
+ // a group is executed whole only if it contains nothing but the cascade
+ // that the column operation subsumes, i.e. the Variable appearing or
+ // disappearing and the coefficients that go with them: anything else in
+ // there, a nested group included, is dealt with one Modification at a time
+ int nstruct = 0;
+ for( const auto & submod : gmod->sub_Modifications() ) {
+  auto psub = submod.get();
+  if( auto ad = memo_cast< const BlockModAD * >( psub ) ) {
+   // the ConeConstraint added or removed are not columns: the group goes
+   // one Modification at a time, so that dynamic_modification() sees them
+   if( is_cone_mod( ad ) )
+    return( nullptr );
+   ++nstruct;
+   }
+  else
+   if( ! memo_cast< const FunctionModVars * >( psub ) )
+    return( nullptr );
+  if( is_excluded( const_cast< Block * >( psub->get_Block() ) ) )
+   return( nullptr );
+  }
+
+ // without the Variable coming or going this is not a column operation, the
+ // type of the group notwithstanding
+ return( nstruct ? vgm : nullptr );
+
+ }  // end( MILPSolver::column_group )
+
+/*--------------------------------------------------------------------------*/
+
 bool MILPSolver::process_group_modification( const GroupModification * gmod )
 {
  // the shape a group declares: the column, said by the type of the group
  // [see VariableGroupMod in Modification.h]
- if( auto vgm = memo_cast< const VariableGroupMod * >( gmod ) ;
-     vgm && ( ! vgm->vars().empty() ) ) {
-
-  // a group is executed whole only if it contains nothing but the cascade
-  // that the column operation subsumes, i.e. the Variable appearing or
-  // disappearing and the coefficients that go with them: anything else in
-  // there, a nested group included, is dealt with one Modification at a time
-  int nstruct = 0;
-  for( const auto & submod : gmod->sub_Modifications() ) {
-   auto psub = submod.get();
-   if( auto ad = memo_cast< const BlockModAD * >( psub ) ) {
-    // the ConeConstraint added or removed are not columns: the group goes
-    // one Modification at a time, so that dynamic_modification() sees them
-    if( is_cone_mod( ad ) )
-     return( false );
-    ++nstruct;
-    }
-   else
-    if( ! memo_cast< const FunctionModVars * >( psub ) )
-     return( false );
-   if( is_excluded( const_cast< Block * >( psub->get_Block() ) ) )
-    return( false );
-   }
-
-  // without the Variable coming or going this is not a column operation, the
-  // type of the group notwithstanding
-  if( ! nstruct )
+ if( auto g = memo_cast< const VariableGroupMod * >( gmod ) ;
+     g && ( ! g->vars().empty() ) ) {
+  auto vgm = column_group( gmod );
+  if( ! vgm )
    return( false );
 
   if( vgm->type() == VariableGroupMod::VariableAdded )
-   return( add_columns( vgm->vars() , gmod ) );
+   return( add_columns( vgm->vars() , { gmod } ) );
 
   if( vgm->type() == VariableGroupMod::VariableDeleted )
    return( remove_columns( vgm->vars() , gmod ) );
@@ -4419,6 +4645,7 @@ bool MILPSolver::batch_rows( const Modification * mod )
   if( ! memo_cast< const LinearFunction * >( i->get_function() ) )
    return( false );
 
+ flush_columns();
  flush_batch();
  for( auto * i : tmod->added() )
   if( m_cut_pool.empty() || ( ! m_cut_pool.count( i ) ) )
@@ -4443,6 +4670,50 @@ void MILPSolver::flush_rows( void )
   add_dynamic_constraints( rows );
 
  }  // end( MILPSolver::flush_rows )
+
+/*--------------------------------------------------------------------------*/
+
+bool MILPSolver::batch_columns( const Modification * mod )
+{
+ auto gmod = memo_cast< const GroupModification * >( mod );
+ if( ! gmod )
+  return( false );
+
+ auto vgm = column_group( gmod );
+ if( ( ! vgm ) || ( vgm->type() != VariableGroupMod::VariableAdded ) )
+  return( false );
+
+ flush_rows();
+ flush_batch();
+ f_bcols.push_back( gmod );
+ f_bcvars.insert( f_bcvars.end() , vgm->vars().begin() , vgm->vars().end() );
+
+ return( true );
+
+ }  // end( MILPSolver::batch_columns )
+
+/*--------------------------------------------------------------------------*/
+
+void MILPSolver::flush_columns( void )
+{
+ if( f_bcols.empty() )
+  return;
+
+ auto gmods = std::move( f_bcols );
+ auto vars = std::move( f_bcvars );
+ f_bcols.clear();
+ f_bcvars.clear();
+
+ if( add_columns( vars , gmods ) )
+  return;
+
+ // the back-end does not take them together: each group goes on its own,
+ // as it does when it comes alone
+ for( auto gmod : gmods )
+  if( ! f_reset )
+   guts_of_process_modifications( const_cast< GroupModification * >( gmod ) );
+
+ }  // end( MILPSolver::flush_columns )
 
 /*--------------------------------------------------------------------------*/
 

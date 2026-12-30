@@ -209,9 +209,9 @@ class RsvHiGHSMILPSolver : public HiGHSMILPSolver {
   }
 
  bool add_columns( const std::vector< Variable * > & vars ,
-                   const GroupModification * gmod ) override {
+           const std::vector< const GroupModification * > & gmods ) override {
   f_cols.push_back( highs_add_fake_cols( 1 ) );
-  return( HiGHSMILPSolver::add_columns( vars , gmod ) );
+  return( HiGHSMILPSolver::add_columns( vars , gmods ) );
   }
 
  void add_dynamic_constraint( const FRowConstraint * con ) override {

@@ -762,7 +762,7 @@ class CPXMILPSolver : public MILPRelaxationSolver {
    * CPXchgcoeflist() [see MILPSolver::add_columns()]. */
 
  bool add_columns( const std::vector< Variable * > & vars ,
-                   const GroupModification * gmod ) override;
+           const std::vector< const GroupModification * > & gmods ) override;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// removes the whole column of each of the given Variable

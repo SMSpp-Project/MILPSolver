@@ -996,6 +996,29 @@ class MILPSolver : public CDASolver
  int index_of_variable( const ColVariable * var ) const;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// where index_of_variable( var , hint ) looks first
+ struct ColumnHint {
+  /// the run of static columns of the last static one found, by its
+  /// position in idx_to_svar
+  std::size_t run = std::numeric_limits< std::size_t >::max();
+  int col = -1;  ///< the last dynamic column found
+  };
+
+ /// index_of_variable(), looking first next to the column found last
+ /** As index_of_variable(), but the run of static columns of the last static
+  * column found and the next one, then the dynamic column after the last
+  * dynamic one found and that one, are tried first, \p hint being updated
+  * with what is found. The Variable of a row of most problems go along the columns, and
+  * those are then found in O(1) each, rather than by two binary searches.
+  *
+  * @param var a pointer to a ColVariable
+  * @param hint what the last call with \p hint has found
+  * @return the corresponding matrix column index, or Inf< int >() if the
+  *         ColVariable was not found */
+
+ int index_of_variable( const ColVariable * var , ColumnHint & hint ) const;
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// returns the matrix column index of a given static variable
  /** Returns the matrix column index of a given static variable.
   *
@@ -1004,6 +1027,10 @@ class MILPSolver : public CDASolver
   *         ColVariable was not found among the static ones */
 
  int index_of_static_variable( const ColVariable * var ) const;
+
+ /// the position in svar_to_idx of the run of \p var, or the largest
+ /// std::size_t if \p var is not a static column
+ std::size_t static_run( const ColVariable * var ) const;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /** Returns the matrix column index of a given dynamic variable.
@@ -1916,6 +1943,43 @@ class MILPSolver : public CDASolver
                             const Constraint * con ) const;
 
 /*--------------------------------------------------------------------------*/
+ /// the position of a Variable just added to a LinearFunction
+ /** Returns the position of \p var in \p lf, or Inf< Index >() if \p var
+  * is no longer active in \p lf. The position after \p after is tried
+  * first, then \p lf is searched from its end, where
+  * LinearFunction::add_variables() puts the Variable it adds: a Variable
+  * added after the one at \p after, or just added, is found in O(1)
+  * rather than in the length of \p lf. A Variable active more than once
+  * in \p lf gives one of its positions: the one after \p after, or else
+  * the last one. */
+
+ static Index added_position( const LinearFunction & lf ,
+                              const Variable * var ,
+                              Index after = Inf< Index >() ) {
+  const auto & vp = lf.get_v_var();
+  if( ( after < vp.size() ) && ( after + 1 < vp.size() ) &&
+      ( vp[ after + 1 ].first == var ) )
+   return( after + 1 );
+  for( auto k = vp.size() ; k-- ; )
+   if( vp[ k ].first == var )
+    return( k );
+  return( Inf< Index >() );
+  }
+
+ /// the coefficient of a Variable just added to the row \p con
+ /** Returns the coefficient of \p var in \p lf, the LinearFunction of the
+  * row \p con, at its position [see added_position()], times its weight
+  * [see constraints_weight()], or 0 if \p var is no longer active in
+  * \p lf. */
+
+ double added_coefficient( const LinearFunction & lf , const Variable * var ,
+                           const Constraint * con ) const {
+  const auto k = added_position( lf , var );
+  return( k < lf.get_num_active_var() ?
+          lf.get_coefficient( k ) * constraints_weight( var , con ) : 0 );
+  }
+
+/*--------------------------------------------------------------------------*/
  /// records whether the row \p con has its lhs above its rhs
  /** A row whose lhs is above its rhs, and is not relaxed, makes the problem
   * infeasible, but in the format of sense, rhs and rngval it would read as
@@ -2459,6 +2523,10 @@ class MILPSolver : public CDASolver
  std::vector< const FRowConstraint * > f_brows;
  std::vector< sp_Mod > f_held;
 
+ /// the batch of batch_columns(): the groups, and their Variable in order
+ std::vector< const GroupModification * > f_bcols;
+ std::vector< Variable * > f_bcvars;
+
  /// the ConeConstraint of the problem, by slot [see cone_slot()]
  /** A slot is the index of a ConeConstraint for the back-end; the slot of
   * a removed ConeConstraint is nullptr and goes in #v_cone_free, to be
@@ -2564,10 +2632,21 @@ class MILPSolver : public CDASolver
 
  /// buffers of the scan of the columns, kept for the whole load
  /** Each column is scanned with these rather than with containers of its
-  * own [see scan_variable()]: the rows it is active in and the bounds it
-  * has. */
+  * own [see scan_variable()]: the rows it is active in, when there are
+  * quadratic rows, and the bounds it has. */
  std::vector< FRowConstraint * > f_scan_rows;
  std::vector< OneVarConstraint * > f_scan_bounds;
+
+ /// the bounds of the columns, read from the groups at the load
+ /** The OneVarConstraint of the groups of the Block of the problem, by
+  * their Variable, which are the bounds that its active stuff has [see
+  * cast_bound()]: f_load_bound has the first one of each Variable, and
+  * f_load_bounds the Variable that have more than one, whose order is
+  * that of the active stuff. A column is then given its bounds with one
+  * lookup, rather than with a scan of all the rows it is active in. Both
+  * are emptied at the end of the load. */
+ std::unordered_map< const Variable * , OneVarConstraint * > f_load_bound;
+ std::unordered_set< const Variable * > f_load_bounds;
 
  std::string prob_name;    ///< problem name
  std::string output_file;  ///< output file
@@ -2971,6 +3050,14 @@ class MILPSolver : public CDASolver
  /// [see cast_bound()], without those in the solver only
  std::array< double , 2 > block_bounds( const ColVariable & var ) const;
 
+ /// block_bounds() out of the OneVarConstraint \p bounds of \p var
+ std::array< double , 2 > block_bounds( const ColVariable & var ,
+		    const std::vector< OneVarConstraint * > & bounds ) const;
+
+ /// restricts \p bd to the bounds of \p var in the solver only
+ void solver_bounds( const ColVariable & var ,
+		     std::array< double , 2 > & bd ) const;
+
  /// writes in \p st the bounds in the solver only [see write_col_bounds()]
  void get_col_bounds( MILPSolverState & st ) const;
 
@@ -3280,6 +3367,28 @@ class MILPSolver : public CDASolver
  /// adds the rows collected by batch_rows() in one operation
  void flush_rows( void );
 
+ /// collects a group that adds whole columns
+ /** A GroupModification that adds whole columns [see column_group()] is
+  * added to the batch of the columns, to be given to the back-end together
+  * with those of the groups that follow it [see flush_columns()], as the
+  * dual cuts of a decomposition, one column each, come; the batches of
+  * the data and of the rows are executed first. The answer is false if
+  * \p mod is not such a group. */
+ bool batch_columns( const Modification * mod );
+
+ /// adds the columns collected by batch_columns() in one operation
+ /** If add_columns() does not take them together, each group goes on its
+  * own, as it does when it comes alone. */
+ void flush_columns( void );
+
+ /// the group \p gmod as a VariableGroupMod of whole columns, or nullptr
+ /** \p gmod is executed whole by add_columns() or remove_columns() only if
+  * it declares the column shape and holds nothing but the Variable coming
+  * or going and the coefficients that go with them, none of an excluded
+  * sub-Block. */
+ const VariableGroupMod * column_group( const GroupModification * gmod )
+  const;
+
  /// executes the batch of the bounds only [see batch_leaf()]
  void flush_bounds( void );
 
@@ -3288,39 +3397,45 @@ class MILPSolver : public CDASolver
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// adds the whole column of each of the given Variable in one operation
- /** Called when a VariableGroupMod says that \p vars have been added to the
-  * Block, with all the coefficient changes that the addition has caused
-  * inside the same group [see process_group_modification()]. The Variable
-  * are in the Block already, hence each of them knows the Function it is
-  * active in and each Function knows its coefficient: the column is
-  * therefore available without reading the sub-Modification at all.
+ /** Called when the VariableGroupMod \p gmods, one after the other in the
+  * queue, say that \p vars, theirs in the same order, have been added to
+  * the Block, with all the coefficient changes that the addition has
+  * caused inside each group [see process_group_modification() and
+  * batch_columns()]. The Variable are in the Block already, hence each of
+  * them knows the Function it is active in and each Function knows its
+  * coefficient: the column is therefore available without reading the
+  * sub-Modification at all.
   *
   * The implementation here does nothing and answers false, which is how a
-  * back-end says that the column has to be built one Modification at a time
-  * as usual.
+  * back-end says that the columns have to be built one group, and then one
+  * Modification, at a time as usual.
   *
   * @param vars the Variable whose columns are being added
+  * @param gmods the groups that add them
   * @return true if the columns have been added */
 
  virtual bool add_columns( const std::vector< Variable * > & vars ,
-                           const GroupModification * gmod ) {
+                 const std::vector< const GroupModification * > & gmods ) {
   return( false );
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// reads the entries of a group that declares a column
- /** Reads what a group of the column shape holds, without touching the
-  * model, so that a group which turns out not to be a plain column can
-  * still be handed back to the one-by-one path: the entries of the new
-  * columns come back as the three parallel vectors \p econs (the row an
-  * entry belongs to), \p evars (which of \p vars the entry belongs to) and
-  * \p evals (its value), and the cost of each of \p vars, summed over the
-  * Objective it appears in, comes back in \p cost.
+ /** Reads what the groups \p gmods of the column shape hold, \p vars being
+  * their Variable in the same order, without touching the model, so that
+  * a group which turns out not to be a plain column can still be handed
+  * back to the one-by-one path: the entries of the new columns come back
+  * as the three parallel vectors \p econs (the row an entry belongs to),
+  * \p evars (which of \p vars the entry belongs to) and \p evals (its
+  * value), and the cost of each of \p vars, summed over the Objective it
+  * appears in, comes back in \p cost.
   *
-  * Returns false, leaving the four untouched, if the group is not a plain
+  * Returns false, leaving the four untouched, if a group is not a plain
   * addition of whole columns: something other than a linear Function, a
   * removal inside an addition, or an entry of a Variable that was there
-  * already, whose cost would have to be read back from the model.
+  * already, whose cost would have to be read back from the model; each
+  * group is read on its own, so a Variable that another of \p gmods adds
+  * is one of those.
   *
   * The entries are replayed from the group rather than read from the Block,
   * which by the time a Modification is processed has moved on: this is what
@@ -3328,7 +3443,7 @@ class MILPSolver : public CDASolver
   * objective_fvars_modification()]. */
 
  bool read_column_group( const std::vector< Variable * > & vars ,
-                         const GroupModification * gmod ,
+                 const std::vector< const GroupModification * > & gmods ,
                          std::vector< const FRowConstraint * > & econs ,
                          std::vector< Index > & evars ,
                          std::vector< double > & evals ,
@@ -4136,13 +4251,14 @@ class MILPSolver : public CDASolver
  void scan_dynamic_variable( const ColVariable & var , Index & col );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
- /// fills the dictionaries with one ColVariable, and in the linear case the
- /// number of entries of its column [see fill_columns_by_rows()]
+ /// fills the dictionaries with one ColVariable, and its bounds, which it
+ /// leaves in f_scan_bounds [see f_load_bound]
 
  void scan_variable( const ColVariable & var , Index & col );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
- /// writes the entries of the columns in the linear case, row by row
+ /// counts and writes the entries of the columns in the linear case, row
+ /// by row
 
  void fill_columns_by_rows( void );
 
@@ -4170,6 +4286,10 @@ class MILPSolver : public CDASolver
 
  void read_column_bounds( const ColVariable & var , int col );
 
+ /// read_column_bounds() out of the OneVarConstraint \p bounds of \p var
+ void read_column_bounds( const ColVariable & var , int col ,
+			  const std::vector< OneVarConstraint * > & bounds );
+
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// the sides \p lo and \p hi of the row of \p con
  /** A relaxed \p con is free, and one with LHS >= RHS has both sides at
@@ -4186,12 +4306,13 @@ class MILPSolver : public CDASolver
  void read_row_sides( const FRowConstraint & con , int row );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
- /** Scans a static ColVariable to found the associated bound and fills the
-  *  dictionaries accordingly
+ /** Fills the dictionaries with the bounds \p bounds of a static ColVariable
   *
-  * @param var a reference to a ColVariable */
+  * @param var a reference to a ColVariable
+  * @param bounds its OneVarConstraint, in the order of its active stuff */
 
- void scan_static_variable_bound( const ColVariable & var );
+ void scan_static_variable_bound( const ColVariable & var ,
+			 const std::vector< OneVarConstraint * > & bounds );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /** Scans a dynamic ColVariable to found the associated bound and fills the
@@ -4200,6 +4321,10 @@ class MILPSolver : public CDASolver
   * @param var a reference to a ColVariable */
 
  void scan_dynamic_variable_bound( const ColVariable & var );
+
+ /// scan_dynamic_variable_bound() with the bounds \p bounds of \p var
+ void scan_dynamic_variable_bound( const ColVariable & var ,
+			 const std::vector< OneVarConstraint * > & bounds );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// writes the inert data of the columns reserved at load, from \p col on

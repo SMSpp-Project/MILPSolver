@@ -3025,7 +3025,7 @@ bool CPXMILPSolver::write_col_bounds( const ColVariable & var )
 /*--------------------------------------------------------------------------*/
 
 bool CPXMILPSolver::add_columns( const std::vector< Variable * > & vars ,
-                                 const GroupModification * gmod )
+                 const std::vector< const GroupModification * > & gmods )
 {
  // the entries are read before anything is written, so that a group that
  // turns out not to be a plain column can still be handed back to the
@@ -3035,7 +3035,7 @@ bool CPXMILPSolver::add_columns( const std::vector< Variable * > & vars ,
  std::vector< double > evals;
  std::vector< double > cost;
 
- if( ! read_column_group( vars , gmod , econs , evars , evals , cost ) )
+ if( ! read_column_group( vars , gmods , econs , evars , evals , cost ) )
   return( false );
 
  // the columns themselves, each born empty with its bounds, its type and
@@ -4211,8 +4211,6 @@ void CPXMILPSolver::constraint_fvars_modification(
  values.reserve( mod->vars().size() );
  std::vector< int > rows( nv , cidx );
 
- auto nav = lf->get_num_active_var();
-
  // while changing the coefficients, we have to be careful about the fact
  // that Modification are managed asynchronously with the model changes
  // although the added/removed Variable do exist in the internal data
@@ -4225,13 +4223,8 @@ void CPXMILPSolver::constraint_fvars_modification(
   auto var = static_cast< const ColVariable * >( v );
   if( auto vidx = index_of_variable( var ) ; vidx < Inf< int >() ) {
    indices.push_back( vidx );
-   if( mod->added() ) {
-    auto idx = lf->is_active( var );
-    values.push_back( idx < nav ? lf->get_coefficient( idx ) *
-                      constraints_weight( var , con ) : 0 );
-    }
-   else
-    values.push_back( 0 );
+   values.push_back( mod->added() ? added_coefficient( *lf , var , con )
+                                  : 0 );
    }
   }
 
@@ -4291,8 +4284,10 @@ void CPXMILPSolver::add_dynamic_constraints(
   };
  std::vector< QRow > qrows;
 
- const auto idx_of = [ this ]( const ColVariable * v ) {
-                      return( index_of_variable( v ) );
+ // the rows mostly go along the columns [see index_of_variable()]
+ ColumnHint hint;
+ const auto idx_of = [ this , & hint ]( const ColVariable * v ) {
+                      return( index_of_variable( v , hint ) );
                       };
 
  std::vector< int > lind;

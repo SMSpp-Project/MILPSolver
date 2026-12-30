@@ -2545,7 +2545,7 @@ bool HiGHSMILPSolver::write_col_bounds( const ColVariable & var )
 /*--------------------------------------------------------------------------*/
 
 bool HiGHSMILPSolver::add_columns( const std::vector< Variable * > & vars ,
-                                   const GroupModification * gmod )
+                 const std::vector< const GroupModification * > & gmods )
 {
  // the entries are read before anything is written, so that a group that
  // turns out not to be a plain column can still be handed back to the
@@ -2555,7 +2555,7 @@ bool HiGHSMILPSolver::add_columns( const std::vector< Variable * > & vars ,
  std::vector< double > evals;
  std::vector< double > cost;
 
- if( ! read_column_group( vars , gmod , econs , evars , evals , cost ) )
+ if( ! read_column_group( vars , gmods , econs , evars , evals , cost ) )
   return( false );
 
  const Index k = vars.size();
@@ -3482,8 +3482,6 @@ void HiGHSMILPSolver::constraint_fvars_modification(
  if( cidx == Inf< int >() )
   return;
 
- auto nav = lf->get_num_active_var();
-
  // while changing the coefficients, we have to be careful about the fact
  // that Modification are managed asynchronously with the model changes
  // although the added/removed Variable do exist in the internal data
@@ -3495,14 +3493,8 @@ void HiGHSMILPSolver::constraint_fvars_modification(
  for( auto v : mod->vars() ) {
   auto var = static_cast< const ColVariable * >( v );
   if( auto vidx = index_of_variable( var ) ; vidx < Inf< int >() ) {
-   double value = 0;
-
-   if( mod->added() ) {
-    auto idx = lf->is_active( var );
-    value = idx < nav ?
-            lf->get_coefficient( idx ) * constraints_weight( var , con ) : 0;
-    }
-    
+   const double value = mod->added() ? added_coefficient( *lf , var , con )
+                                     : 0;
    Highs_changeCoeff( highs , cidx , vidx , value );
    }
   }
@@ -3534,10 +3526,12 @@ void HiGHSMILPSolver::add_dynamic_constraint( const FRowConstraint * con )
  std::vector< double > rmatval;
  rmatval.reserve( nzcnt );
 
- // gather the row in CSR form via the shared base-class helper
+ // gather the row in CSR form via the shared base-class helper; the row
+ // mostly goes along the columns [see index_of_variable()]
+ ColumnHint hint;
  scatter_lf_to_csr( lf ,
-                    [ this ]( const ColVariable * v ) {
-                     return( index_of_variable( v ) );
+                    [ this , & hint ]( const ColVariable * v ) {
+                     return( index_of_variable( v , hint ) );
                      } ,
                     rmatind , rmatval );
 
@@ -3595,8 +3589,10 @@ void HiGHSMILPSolver::add_dynamic_constraints(
  std::vector< int > index;
  std::vector< double > value;
 
- const auto idx_of = [ this ]( const ColVariable * v ) {
-                      return( index_of_variable( v ) );
+ // the rows mostly go along the columns [see index_of_variable()]
+ ColumnHint hint;
+ const auto idx_of = [ this , & hint ]( const ColVariable * v ) {
+                      return( index_of_variable( v , hint ) );
                       };
 
  std::vector< const FRowConstraint * > batch;

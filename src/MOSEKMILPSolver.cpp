@@ -1653,7 +1653,7 @@ void MOSEKMILPSolver::bound_modification( const OneVarConstraintMod * mod )
 /*--------------------------------------------------------------------------*/
 
 bool MOSEKMILPSolver::add_columns( const std::vector< Variable * > & vars ,
-                                   const GroupModification * gmod )
+                 const std::vector< const GroupModification * > & gmods )
 {
  // the entries are read before anything is written, so that a group that
  // turns out not to be a plain column can still be handed back to the
@@ -1663,7 +1663,7 @@ bool MOSEKMILPSolver::add_columns( const std::vector< Variable * > & vars ,
  std::vector< double > evals;
  std::vector< double > cost;
 
- if( ! read_column_group( vars , gmod , econs , evars , evals , cost ) )
+ if( ! read_column_group( vars , gmods , econs , evars , evals , cost ) )
   return( false );
 
  // the columns themselves, each born empty with its bounds and its type,
@@ -2387,8 +2387,6 @@ void MOSEKMILPSolver::constraint_fvars_modification(
  if( cidx == Inf< int >() )
   return;
 
- auto nav = lf->get_num_active_var();
-
  // the Modification are managed asynchronously with the model changes: the
  // added Variable may no longer be active in the LinearFunction, in which
  // case their coefficient is 0, as that of the removed ones
@@ -2397,12 +2395,8 @@ void MOSEKMILPSolver::constraint_fvars_modification(
  for( auto v : mod->vars() ) {
   auto var = static_cast< const ColVariable * >( v );
   if( auto vidx = index_of_variable( var ) ; vidx < Inf< int >() ) {
-   double value = 0;
-   if( mod->added() ) {
-    auto idx = lf->is_active( var );
-    value = idx < nav ?
-            lf->get_coefficient( idx ) * constraints_weight( var , con ) : 0;
-    }
+   const double value = mod->added() ? added_coefficient( *lf , var , con )
+                                     : 0;
    rows.push_back( cidx );
    cols.push_back( vidx );
    vals.push_back( value );
@@ -2437,8 +2431,10 @@ void MOSEKMILPSolver::add_dynamic_constraints(
  std::vector< double > value;
  std::vector< std::array< double , 2 > > sd;
 
- const auto idx_of = [ this ]( const ColVariable * v ) {
-                      return( index_of_variable( v ) );
+ // the rows mostly go along the columns [see index_of_variable()]
+ ColumnHint hint;
+ const auto idx_of = [ this , & hint ]( const ColVariable * v ) {
+                      return( index_of_variable( v , hint ) );
                       };
 
  // a quadratic row has its linear part in the matrix and its quadratic

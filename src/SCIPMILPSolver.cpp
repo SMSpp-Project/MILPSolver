@@ -2553,19 +2553,13 @@ void SCIPMILPSolver::constraint_fvars_modification(
  if( SCIPisTransformed( scip ) )
   SCIP_CALL_ABORT( SCIPfreeTransform( scip ) );
 
- auto nav = lf->get_num_active_var();
  for( auto v : mod->vars() ) {
   auto var = static_cast< const ColVariable * >( v );
   if( auto vidx = index_of_variable( var ) ; vidx < Inf< int >() ) {
     SCIP_VAR * scip_var = vars[ vidx ];
-    if( mod->added() ) {
-     auto idx = lf->is_active( var );
+    if( mod->added() )
      SCIP_CALL_ABORT( SCIPaddCoefLinear( scip , scip_con , scip_var ,
-                                         idx < nav ?
-                                         lf->get_coefficient( idx ) *
-                                         constraints_weight( var , con ) :
-                                         0 ) );
-     }
+                                    added_coefficient( *lf , var , con ) ) );
     else
      SCIP_CALL_ABORT( SCIPdelCoefLinear( scip , scip_con , scip_var ) );
    }
