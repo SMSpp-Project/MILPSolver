@@ -102,6 +102,12 @@ Three testers for the `MILPSolver` module, each registered as a separate
   solving a small LP whose duals are known, and that a new one of each has
   `intThrowReducedCostException` at its default.
 
+- `test_dynamic_bounds` verifies that a `OneVarConstraint` added to a
+  dynamic group after the load gets the reduced cost of its column, and
+  that one removed is no longer written by `get_dual_solution()` (it dies
+  with its Modification), every `:MILPSolver` of `LPPar-all.txt` that the
+  build has solving a small LP whose duals are known.
+
 - `test_safe_bound_rc` verifies that each `:MILPSolver` that gives a safe
   bound computes it with `intSafeBound` also when a reduced cost points to
   a bound with no `OneVarConstraint` (that of the sign of a Variable, or
