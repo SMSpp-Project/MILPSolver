@@ -974,6 +974,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   signature, is now signed again, and the one of Gurobi is fixed also in a
   Gurobi installed before, not only in a new one
 
+- `GRBMILPSolver` with `intUseCustomNames` 0 loads the rows that follow a
+  ranged row as they are: the rows of each group between two ranged ones
+  were given to GUROBI from the wrong place of the matrix, so that every
+  group but the first had the coefficients of other rows; `test_dynamic`
+  compares `GRBMILPSolver` with and without the names (`LPPar-dynamic.txt`,
+  of which it takes the first three Solver the build has)
+
 - `PERMONMILPSolver` no longer fixes a variable whose two bounds coincide
   by an equality of PermonQP: the variable is left out of the problem of
   PermonQP, its value going to the sides of the rows and to the linear

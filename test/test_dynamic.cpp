@@ -127,6 +127,7 @@
 /*------------------------------ INCLUDES ----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
+#include <algorithm>
 #include <fstream>
 #include <sstream>
 #include <iomanip>
@@ -1157,17 +1158,19 @@ int main( int argc , char **argv )
  
  auto lpbsc = dynamic_cast< BlockSolverConfig * >(
 				    Configuration::deserialize( BSCFile ) );
+ Index there = 0;
+ if( lpbsc )
+  for( Index i = 0 ; i < lpbsc->num_ComputeConfig() ; ++i )
+   if( Solver::has_Solver( lpbsc->get_SolverName( i ) ) )
+    ++there;
  #ifdef MILPSolver_TEST_RESERVED
   // all of those the build has, RsvHiGHSMILPSolver and HiGHSMILPSolver at
   // least
-  Index there = 0;
-  if( lpbsc )
-   for( Index i = 0 ; i < lpbsc->num_ComputeConfig() ; ++i )
-    if( Solver::has_Solver( lpbsc->get_SolverName( i ) ) )
-     ++there;
   keep_available_Solvers( lpbsc , BSCFile , std::max( there , Index( 2 ) ) );
  #else
-  keep_available_Solvers( lpbsc , BSCFile , 2 );
+  // the first three the build has, two at least
+  keep_available_Solvers( lpbsc , BSCFile ,
+                          std::clamp( there , Index( 2 ) , Index( 3 ) ) );
  #endif
 
  lpbsc->apply( LPBlock );
