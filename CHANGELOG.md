@@ -9,6 +9,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `MILPSolver::updates_structure_in_place()`, false by default: a back-end
+  that loads the problem again whole at a Modification [see
+  `reload_on_modification()` and `updates_in_place()`] and answers true
+  has the rows and the columns added or removed, the Variable added to a
+  linear row or to the Objective, the coefficients of a linear row and the
+  linear and quadratic coefficients of a `DQuadFunction` Objective changed
+  in place in the arrays of `MILPSolver`, by the same handlers and batches
+  as a back-end that changes its own model, anything else still loading
+  the problem again; `f_changed` says so by the new `kRows`, `kCols` and
+  `kQuad` (`kAll` is 127), and `consumed_changes()`, which the back-end
+  calls when it has read the arrays, clears it and makes
+  `previous_column_index()` and `previous_row_index()` the identity, the
+  rows and columns added or removed from then on being composed with them,
+  also across a load in between. The matrix by columns (`matbeg`,
+  `matcnt`, `matind`, `matval`) is kept up to date in one pass at the end
+  of the queue (`apply_pending_structure()`), the removed entries out, the
+  rows added and those whose coefficients have changed read from their
+  `LinearFunction`, the entries of the columns added from their
+  `FunctionModVars`, so that it stays as the load writes it (compressed,
+  each column sorted by row), and `colname` / `rowname` follow the rows and
+  the columns (those added have no name); the macro
+  `MILPSolver_CHECK_IN_PLACE` compares the arrays so changed with those
+  that a load gives, after each queue (`check_in_place()`)
+
 - `MILPSolver::index_of_variable( var , hint )`: `index_of_variable()`
   looking first at the run of static columns of the last one found and at
   the dynamic column after the last one, which the Variable of a row
@@ -530,6 +554,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Block::variable_ops_taken_whole()`], which `test_variable_op` checks
 
 ### Changed
+
+- `OSQPMILPSolver` changes the structure in place
+  [see `MILPSolver::updates_structure_in_place()`]: a cut added to or
+  removed from a master problem of a bundle method, in the primal form (a
+  row) or in the dual one (a column), and the change of its stabilization
+  no longer load the problem again from the Block, the data of OSQP being
+  made from the arrays of `MILPSolver` and the last solution moved to the
+  new rows and columns, as after a load (`carry_start()`)
+
+- `MILPSolver` used alone keeps its matrix up to date with the rows and the
+  columns added and removed (was: left stale, and a removal threw
+  `std::logic_error`), and adds or removes the whole columns of a
+  `VariableGroupMod` in one go (`add_columns()`, `remove_columns()`), a
+  `DQuadFunction` in the `Objective` included (`read_column_group()` gives
+  its quadratic costs too, if asked); the cost of
+  a Variable added to the Objective is the one that its Modification gives
+  it (`objective_fvars_modification()`), to which the differences of the
+  changes that follow in the queue are added, rather than the one that
+  the Function has when the Modification is processed, which has them
+  already
 
 - the load of `MILPSolver` without quadratic rows reads the active stuff
   of no column: the entries of the columns are counted and written in two
