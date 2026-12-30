@@ -162,6 +162,20 @@ void OSQPMILPSolver::load_problem( void )
 	  "(intRelaxIntVars)" );
 
  make_data();
+ carry_start( prev_row_pos , prev_box_pos , prev_n , prev_m );
+
+ d_loaded = true;
+ d_status = -1;
+ consumed_changes();
+
+ }  // end( OSQPMILPSolver::load_problem )
+
+/*--------------------------------------------------------------------------*/
+
+void OSQPMILPSolver::carry_start( const std::vector< OSQPInt > & prev_row_pos ,
+                                  const std::vector< OSQPInt > & prev_box_pos ,
+                                  OSQPInt prev_n , OSQPInt prev_m )
+{
  const OSQPInt n = d_n;
 
  // the solution of the previous problem, if any, moved to the columns and
@@ -193,11 +207,7 @@ void OSQPMILPSolver::load_problem( void )
    d_y.clear();
    }
 
- d_loaded = true;
- d_status = -1;
- f_changed = 0;
-
- }  // end( OSQPMILPSolver::load_problem )
+ }  // end( OSQPMILPSolver::carry_start )
 
 /*--------------------------------------------------------------------------*/
 
@@ -336,6 +346,25 @@ void OSQPMILPSolver::make_sides( std::vector< OSQPInt > & row_pos ,
 
 void OSQPMILPSolver::update_data( void )
 {
+ // rows or columns added or removed, coefficients of A or the diagonal of
+ // P changed in the arrays [see updates_structure_in_place()]: the data are
+ // made again, the last solution moved to the new rows and columns, and
+ // given to OSQP as after a reload of the problem
+ if( f_changed & ( kRows | kCols | kQuad ) ) {
+  if( ( int_vars > 0 ) && ( relax_int_vars == 0 ) )
+   refuse( "OSQPMILPSolver::load_problem: integer "
+	   "variables are only supported if relaxed "
+	   "(intRelaxIntVars)" );
+  const auto prev_row_pos = d_row_pos;
+  const auto prev_box_pos = d_box_pos;
+  const OSQPInt prev_n = d_n;
+  const OSQPInt prev_m = d_m;
+  make_data();
+  carry_start( prev_row_pos , prev_box_pos , prev_n , prev_m );
+  d_loaded = true;
+  return;
+  }
+
  // a new sense changes P as well, new sides that change which rows are in
  // A change A: the data are made again, and given to OSQP as after a
  // reload of the problem
@@ -383,7 +412,7 @@ int OSQPMILPSolver::guts_of_compute( void )
  // the data changed in place since the last solve [see updates_in_place()]
  if( f_changed ) {
   update_data();
-  f_changed = 0;
+  consumed_changes();
   }
 
  d_iter_limit = false;

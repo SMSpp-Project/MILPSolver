@@ -73,13 +73,18 @@ namespace SMSpp_di_unipi_it
  * of the variables or the sides of the rows is given to the solver of OSQP
  * already set up, which keeps its factorization, as new \f$ q \f$,
  * \f$ l \f$ and \f$ u \f$ [see MILPSolver::updates_in_place()], unless
- * a row or a bound gets or loses all its finite sides; any other one has
- * the problem loaded again whole from the Block [see
- * MILPSolver::reload_on_modification()], and if the sizes and the
- * sparsity patterns of \f$ P \f$ and \f$ A \f$ have not changed, the new
- * data are given to the solver of OSQP already set up, which is set up
- * again otherwise. After the first solve, each one starts from the
- * primal and dual solution of the previous one, on the variables and rows
+ * a row or a bound gets or loses all its finite sides. The rows and the
+ * columns added or removed, the coefficients of the rows and the Variable
+ * added to the Objective change the arrays of MILPSolver in place [see
+ * MILPSolver::updates_structure_in_place()], out of which the data of OSQP
+ * are made again, and the solution of the previous solve is moved to the
+ * new numbering; any other Modification has the problem loaded again whole
+ * from the Block [see MILPSolver::reload_on_modification()]. In both
+ * cases, if the sizes and the sparsity patterns of \f$ P \f$ and
+ * \f$ A \f$ have not changed, the new data are given to the solver of
+ * OSQP already set up, which is set up again otherwise. After the first
+ * solve, each one starts from the primal and dual solution of the
+ * previous one, on the variables and rows
  * that are still there (see intOSQPWarmStart). After the ADMM has
  * converged, the solution is polished (see intOSQPPolishing), i.e., the
  * problem restricted to the active constraints of the ADMM solution is
@@ -359,6 +364,10 @@ class OSQPMILPSolver : public MILPRelaxationSolver
 
  bool updates_in_place( void ) const override { return( true ); }
 
+ /// and so is the structure, the data of OSQP being made from the arrays
+
+ bool updates_structure_in_place( void ) const override { return( true ); }
+
 /*--------------------------------------------------------------------------*/
 /*---------------------------- PRIVATE PART --------------------------------*/
 /*--------------------------------------------------------------------------*/
@@ -390,10 +399,22 @@ class OSQPMILPSolver : public MILPRelaxationSolver
 
  /// gives OSQP the data changed in place [see MILPSolver::f_changed]
  /** The new q, l and u are given to the solver of OSQP already set up if
-  * the rows of A are the same; otherwise, or if the sense has changed, the
-  * data are made again and given to OSQP as after a reload. */
+  * the rows of A are the same; otherwise, or if the sense, the structure or
+  * the quadratic part has changed, the data are made again and given to
+  * OSQP as after a reload, the last solution moved to the new rows and
+  * columns [see carry_start()]. */
 
  void update_data( void );
+
+ /// moves the last solution to the rows and columns of now
+ /** \p row_pos, \p box_pos, \p n and \p m are the layout of A that the
+  * last solution is about, the previous problem being the one of
+  * MILPSolver::previous_column_index(); the new rows and columns get 0,
+  * and the solution is dropped if it is not about that problem. */
+
+ void carry_start( const std::vector< OSQPInt > & row_pos ,
+                   const std::vector< OSQPInt > & box_pos ,
+                   OSQPInt n , OSQPInt m );
 
  /// true if the last solve has given an optimal solution
 
