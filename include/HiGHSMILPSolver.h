@@ -38,6 +38,7 @@
 #include <array>
 #include <atomic>
 #include <exception>
+#include <memory>
 #include <mutex>
 
 #include <Highs.h>
@@ -232,6 +233,19 @@ namespace SMSpp_di_unipi_it {
  * be met on rows whose sides are, say, 1e+10, where the rounding of the
  * activity alone exceeds it, and HiGHS calls such an LP Unknown although
  * its solution is optimal up to the rounding [see RoundoffTol].
+ *
+ * The Modification are applied to the model of HiGHS in place, with every
+ * algorithm: the simplex starts from the basis of the previous solve, and
+ * HiGHS runs no presolve on an LP that has a valid one; an LP changed since
+ * its last run goes to the interior point passed whole again [see
+ * pass_model_again()]. A MIP is solved from scratch, its MIP start being
+ * the one given, if any, or else the last solution found [see
+ * f_incumbent]. The names of the columns and of the rows are given to
+ * HiGHS only when a model is written [see f_colname]. The active set QP
+ * solver of HiGHS starts each QP from a point that an LP of its own finds,
+ * with the presolve: its hot start (qp_allow_hot_start) is not used, since
+ * HiGHS (1.15.1 at least) knows it to fail from a point that is not a
+ * vertex, as the solutions of the master problems of a bundle mostly are.
  *
  * The dual simplex of HiGHS is described in Q. Huangfu, J. A. J. Hall,
  * "Parallelizing the dual revised simplex method", Math. Program. Comput.
@@ -455,13 +469,13 @@ class HiGHSMILPSolver : public MILPRelaxationSolver {
  /// loads the problem into HiGHS
  void load_problem( void ) override;
 
- /// true if the interior point is the algorithm: HiGHS is loaded again
- /** With solver = ipm, HiGHS may fail on a problem changed in place when
-  * the crossover is imprecise and the simplex cleans the solution up, which
-  * it does not on the same problem loaded whole: with that algorithm the
-  * problem is loaded again as soon as a Modification is pending. The same
-  * holds while the model of HiGHS has the slack columns of the free rows
-  * [see bind_free_rows()], which no Modification knows of. */
+ /// true while HiGHS has the slacks of the free rows: HiGHS is loaded again
+ /** While the model of HiGHS has the slack columns of the free rows [see
+  * bind_free_rows()], which no Modification knows of, the problem is
+  * loaded again as soon as a Modification is pending. With the interior
+  * point the Modification are applied in place, as with the simplex, and
+  * the changed model is passed to HiGHS again whole before it is solved
+  * [see pass_model_again()]. */
 
  bool reload_on_modification( void ) override;
 
@@ -1354,6 +1368,42 @@ void add_mip_starts(
  void change_obj_costs( std::vector< int > & idx ,
                         std::vector< double > & val ,
                         bool add , bool removal = false );
+
+ /// gives HiGHS the names of f_colname and f_rowname, which it then keeps
+ void give_names( void );
+
+ /// passes the model of HiGHS to it again whole, as load_problem() does
+ /** The interior point of HiGHS (1.15.1 at least) may fail on a model
+  * changed in place, when the crossover is imprecise and the simplex
+  * cleans the solution up, which it does not on the same model passed
+  * whole, and which Highs_clearSolver() does not cure: an LP changed since
+  * its last run is so passed again before it goes to the interior point
+  * [see guts_of_compute()], which costs a copy of the model rather than a
+  * load of the Block. */
+ void pass_model_again( void );
+
+ /// the names of the columns and of the rows not given to HiGHS yet
+ /** The names that load_problem() has with intUseCustomNames, by index of
+  * HiGHS; they follow the deletions of columns and rows (the ones added
+  * after the load have none, as in HiGHS), and HiGHS gets them only when a
+  * model is written [see write_model()], its only use of them, since each
+  * of them costs HiGHS an entry of its hash of the names and a copy at each
+  * presolve. */
+ std::vector< std::unique_ptr< char[] > > f_colname;
+ std::vector< std::unique_ptr< char[] > > f_rowname;
+
+ /// true if HiGHS has the names of the columns and rows of the last load
+ bool f_names_given = false;
+
+ /// true if the model has been passed whole since the last solve
+ bool f_passed_whole = false;
+
+ /// the columns of the last feasible solution of a MIP, if any
+ /** A MIP is solved from scratch [see guts_of_compute()], and the last
+  * solution found is given back to HiGHS as its MIP start, unless one is
+  * given; HiGHS checks it on the model as it is, and drops it if it is no
+  * longer feasible. Emptied by a load, and when columns are deleted. */
+ std::vector< double > f_incumbent;
 
 /*--------------------------------------------------------------------------*/
 
