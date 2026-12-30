@@ -332,7 +332,9 @@ structures for representing quadratic `Objective` / `Constraint`.
   Eigen, installed with its CMake (`cmake --install`) in `piqp_ROOT`; its
   C++ interface is enough (`BUILD_C_INTERFACE=OFF`), and its compiled
   library (the default `BUILD_WITH_TEMPLATE_INSTANTIATION=ON`) is used if
-  it has been built, its headers alone otherwise
+  it has been built, its headers alone otherwise and in a build with
+  AddressSanitizer (whose Eigen frees with another allocator what the
+  library allocates)
 
 - for `OSQPMILPSolver` you will need [OSQP](https://github.com/osqp/osqp)
   1.0 or later, installed with its CMake (`cmake --install`) in

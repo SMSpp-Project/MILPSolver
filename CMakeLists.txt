@@ -476,8 +476,29 @@ if (MILPSolver_USE_PIQP)
     milpsolver_backend(PIQPMILPSolver)
     target_sources(${_bk} PRIVATE src/PIQPMILPSolver.cpp)
     # the compiled library of PIQP, if it has been built, otherwise its
-    # header-only target
-    if (TARGET piqp::piqp)
+    # header-only target. The header-only one also in a build with
+    # AddressSanitizer: there Eigen no longer takes malloc() as aligned and
+    # frees by its own aligned_free() what the library, built without it,
+    # has allocated by malloc() (a heap-buffer-overflow at the destruction
+    # of each solver of PIQP)
+    include(CheckCXXSourceCompiles)
+    string(TOUPPER "${CMAKE_BUILD_TYPE}" _bt)
+    set(CMAKE_REQUIRED_FLAGS "${CMAKE_CXX_FLAGS_${_bt}}")
+    set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
+    unset(MILPSolver_PIQP_ASAN CACHE)
+    check_cxx_source_compiles("
+        #if defined( __has_feature )
+        #if __has_feature( address_sanitizer )
+        #define MILPSOLVER_ASAN
+        #endif
+        #endif
+        #if ! ( defined( __SANITIZE_ADDRESS__ ) || defined( MILPSOLVER_ASAN ) )
+        #error no AddressSanitizer
+        #endif
+        int f( void ) { return( 0 ); }" MILPSolver_PIQP_ASAN)
+    unset(CMAKE_TRY_COMPILE_TARGET_TYPE)
+    unset(CMAKE_REQUIRED_FLAGS)
+    if (TARGET piqp::piqp AND NOT MILPSolver_PIQP_ASAN)
         target_link_libraries(${_bk} PUBLIC piqp::piqp)
     else ()
         target_link_libraries(${_bk} PUBLIC piqp::piqp_header_only)
