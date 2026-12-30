@@ -166,6 +166,14 @@ namespace SMSpp_di_unipi_it {
  *   is not there, and writes in the log (if any, with intLogVerb >= 1)
  *   which Solver or stabilization to use instead;
  *
+ * - a QP that the active set declares optimal with a value or a
+ *   primal-dual objective error that is NaN is not solved, and goes through
+ *   the same attempts: the active set (up to 1.15.1 at least) goes through
+ *   iterates whose value is NaN on some masters of a bundle method and ends
+ *   them optimal at a point that is not the optimum, e.g., when "solver
+ *   hipo" is asked for to a HiGHS without HiPO [see
+ *   test/test_highs_hipo.cpp], which falls back to the active set;
+ *
  * - a QP that the active set declares optimal with a primal-dual objective
  *   error (the info primal_dual_objective_error of HiGHS) larger than
  *   QPObjectiveError is unbounded if checked to be, and otherwise has its

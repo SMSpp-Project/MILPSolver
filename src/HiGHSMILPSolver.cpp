@@ -1307,8 +1307,23 @@ int HiGHSMILPSolver::guts_of_compute( void )
  // the answer unbounded is taken only if checked: the active set (up to
  // 1.15.1 at least) gives it for some convex QP, which it takes for a
  // nonconvex one, even with all its columns bounded
+ //
+ // and the answer optimal only if its value and its primal-dual objective
+ // error are numbers: the active set (up to 1.15.1 at least) goes through
+ // iterates whose value is NaN on some masters of a bundle method, and
+ // still calls optimal the point where it ends, which is not the optimum
+ const auto nan_optimum = [ & ]( void ) {
+  double value = 0;
+  double pd_error = 0;
+  Highs_getDoubleInfoValue( highs , "objective_function_value" , & value );
+  return( ( ! std::isfinite( value ) ) ||
+          ( ( Highs_getDoubleInfoValue( highs ,
+					"primal_dual_objective_error" ,
+					& pd_error ) == kHighsStatusOk ) &&
+            std::isnan( pd_error ) ) );
+  };
  const auto definite = [ & ]( int status ) {
-  return( ( status == kHighsModelStatusOptimal ) ||
+  return( ( ( status == kHighsModelStatusOptimal ) && ( ! nan_optimum() ) ) ||
           ( status == kHighsModelStatusInfeasible ) ||
           ( ( ( status == kHighsModelStatusUnbounded ) ||
               ( status == kHighsModelStatusUnboundedOrInfeasible ) ) &&
@@ -1392,7 +1407,7 @@ int HiGHSMILPSolver::guts_of_compute( void )
   double pd_error = 0;
   if( ( Highs_getDoubleInfoValue( highs , "primal_dual_objective_error" ,
 				  & pd_error ) == kHighsStatusOk ) &&
-      ( pd_error > QPObjectiveError ) ) {
+      ( ! ( pd_error <= QPObjectiveError ) ) ) {
    if( is_unbounded() )
     m_status = kHighsModelStatusUnbounded;
    else
