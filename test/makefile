@@ -137,6 +137,16 @@ $(DIR)/test_dynamic_rsv: $(MOBJ) $(DIR)/test_dynamic_rsv.o
 	$(CC) -o $@ $(DIR)/test_dynamic_rsv.o $(MILPSPLG_HiGHSMILPSolver) \
 	$(MOBJ) $(MLIB) $(SW)
 
+# HiPO, the interior point of HiGHS, is there when "solver hipo" asks for
+# it [see test_highs_hipo.cpp]: it calls HiGHS alone
+ifneq ($(HiGHS_PRESENT),)
+    NAMES += test_highs_hipo
+debug debug_asan release: $(DIR)/test_highs_hipo
+endif
+
+$(DIR)/test_highs_hipo: $(DIR)/test_highs_hipo.o
+	$(CC) -o $@ $(DIR)/test_highs_hipo.o $(MLIB) $(SW)
+
 # the lock of the Block while HiGHSMILPSolver solves a continuous QP [see
 # test_check_lock.cpp]: it derives from the class, as test_dynamic_rsv
 ifneq ($(HiGHS_PRESENT),)

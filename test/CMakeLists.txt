@@ -308,6 +308,18 @@ if (MILPSolver_USE_HiGHS)
              WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 endif ()
 
+# ----- test_highs_hipo ----------------------------------------------------- #
+
+# HiPO, the interior point of HiGHS, is there when "solver hipo" asks for it
+# [see test_highs_hipo.cpp]: it calls HiGHS alone.
+if (MILPSolver_USE_HiGHS)
+    add_executable(test_highs_hipo test_highs_hipo.cpp)
+    target_compile_features(test_highs_hipo PRIVATE cxx_std_20)
+    target_link_libraries(test_highs_hipo PRIVATE HiGHS::HiGHS)
+    smspp_copy_runtime(test_highs_hipo)
+    add_test(NAME test_highs_hipo COMMAND test_highs_hipo)
+endif ()
+
 # ----- test_reserved ------------------------------------------------------- #
 
 add_milp_test(test_reserved test_reserved.cpp)

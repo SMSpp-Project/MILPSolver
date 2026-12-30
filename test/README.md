@@ -246,6 +246,13 @@ Three testers for the `MILPSolver` module, each registered as a separate
   after the solve the solution is checked in both, the `Block` being
   unlocked afterwards; it is built where HiGHS is.
 
+- `test_highs_hipo` verifies that the HiGHS of the build solves a convex
+  QP by HiPO, its interior point, when `solver hipo` asks for it, i.e.,
+  with iterations of the interior point and none of the active set; a
+  HiGHS 1.15 installed without `BUILD_SHARED_EXTRAS_LIB=OFF` falls back to
+  the active set, and one before 1.14, which has no HiPO, skips it. It is
+  built where HiGHS is.
+
 - `test_lazy_dynamic` verifies the lazy constraint separation of each
   `:MILPSolver` of `MILPPar-lazy.txt` of the build on a column added after
   the first solve, which follows the slack of a ranged row in a back-end

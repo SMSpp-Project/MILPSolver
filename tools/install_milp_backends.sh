@@ -743,7 +743,12 @@ cmake_install() {
 # reliably, which needs a BLAS: on Linux OpenBLAS, which BLA_VENDOR makes
 # CMake take from the system (the OpenBLASConfig.cmake of Ubuntu gives a
 # lib/libopenblas.so that does not exist), on macOS the Accelerate
-# framework, which needs nothing
+# framework, which needs nothing. BUILD_SHARED_EXTRAS_LIB=OFF links HiPO
+# and its BLAS into libhighs: HiGHS 1.15 puts them by default in a library
+# of their own, libhighs_extras, which it loads at run time from the
+# directory of libhighs and which its install leaves out, so that "solver
+# hipo" fell back to the active set of HiGHS, printing that HiPO is not
+# available
 install_highs() {
   local ver=${version:-$(dep_version highs)}
   local blas=()
@@ -755,8 +760,8 @@ install_highs() {
   if follow https://github.com/ERGO-Code/HiGHS.git "$prefix" \
             "v${ver}"; then
     cd "$prefix"
-    cmake_install -DFAST_BUILD=ON -DHIPO=ON "${blas[@]+"${blas[@]}"}" \
-                  -DCMAKE_INSTALL_PREFIX="$prefix"
+    cmake_install -DFAST_BUILD=ON -DHIPO=ON -DBUILD_SHARED_EXTRAS_LIB=OFF \
+                  "${blas[@]+"${blas[@]}"}" -DCMAKE_INSTALL_PREFIX="$prefix"
     ld_register "${prefix}/lib" highs
   else
     echo "HiGHS already at ${ver}."

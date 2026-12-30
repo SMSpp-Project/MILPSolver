@@ -962,6 +962,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `tools/install_milp_backends.sh` builds HiGHS with
+  `BUILD_SHARED_EXTRAS_LIB=OFF`, which links HiPO and its BLAS into
+  `libhighs`: HiGHS 1.15 puts them by default in a library of their own,
+  `libhighs_extras`, which it loads at run time from the directory of
+  `libhighs` and which its install leaves out, hence `solver hipo` (e.g.,
+  `MPBCfg-HiGHS.txt` of the tester of `MasterProblemBlock`) ran the active
+  set of HiGHS, printing that HiPO is not available. The new
+  `test_highs_hipo` checks that a convex QP is solved by HiPO when
+  `solver hipo` asks for it
+
 - `PIQPMILPSolver` is compiled with PIQP header-only in a build with
   AddressSanitizer, where it was linked to the compiled library of PIQP
   when there is one: under AddressSanitizer Eigen does not take the memory
