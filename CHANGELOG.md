@@ -31,7 +31,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   each column sorted by row), and `colname` / `rowname` follow the rows and
   the columns (those added have no name); the macro
   `MILPSolver_CHECK_IN_PLACE` compares the arrays so changed with those
-  that a load gives, after each queue (`check_in_place()`)
+  that a load gives, after each queue (`check_in_place()`); the parameter
+  `dblMaxInPlaceQueue` (default 0.1) has a queue that holds more changes
+  than that many times the entries of the problem loaded again whole
+  instead, as the first one of a master problem whose cuts are columns
 
 - `MILPSolver::index_of_variable( var , hint )`: `index_of_variable()`
   looking first at the run of static columns of the last one found and at
@@ -561,7 +564,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   row) or in the dual one (a column), and the change of its stabilization
   no longer load the problem again from the Block, the data of OSQP being
   made from the arrays of `MILPSolver` and the last solution moved to the
-  new rows and columns, as after a load (`carry_start()`)
+  new rows and columns, as after a load (`carry_start()`); a new diagonal
+  of the quadratic part has only P made again (`make_P()`), and given to
+  OSQP already set up if its pattern is the same
 
 - `MILPSolver` used alone keeps its matrix up to date with the rows and the
   columns added and removed (was: left stale, and a removal threw
