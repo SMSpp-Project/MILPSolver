@@ -962,6 +962,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `PIQPMILPSolver` is compiled with PIQP header-only in a build with
+  AddressSanitizer, where it was linked to the compiled library of PIQP
+  when there is one: under AddressSanitizer Eigen does not take the memory
+  of `malloc()` as aligned and frees it by its own `aligned_free()`, hence
+  each solver of PIQP, whose vectors the library had allocated by
+  `malloc()`, ended in a heap-buffer-overflow at its destruction (e.g., in
+  `test_dynamic_bounds`). The CMake build finds it out by compiling with
+  the flags of the build type (`MILPSolver_PIQP_ASAN`)
+
 - The bounds of the columns that `MILPSolver::write_dual_solution()` gives
   the reduced costs to follow the dynamic `OneVarConstraint` added and
   removed after the load also in `CPXMILPSolver`, `GRBMILPSolver`,
