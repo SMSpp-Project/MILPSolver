@@ -891,16 +891,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- the jobs of the pipeline run with the umask of their image, by
-  `FF_DISABLE_UMASK_FOR_DOCKER_EXECUTOR`, and not with the umask 0000 of
-  the docker executor of GitLab, under which the umbrella, its build
-  directories and the cache were writable by anyone, and they give the
-  sticky bit to the directory of the builds (`$CI_BUILDS_DIR`), which the
-  executor leaves writable by anyone with none, so that anyone could
-  replace the checkout: SMS++ read no plugin table there, no :MILPSolver
-  was in the factory, most tests were skipped and `test_partial_solution`,
-  `test_cpx_runtime` and `test_grb_runtime` failed; the jobs close a cache
-  saved by such a job
+- the build job closes a cache saved by a job run with the umask 0000 of
+  the docker executor of GitLab, whose directories were writable by anyone
+  (the umask of the image, and the sticky bit on the directory of the
+  builds, come from `ci/runner.yml` of the umbrella): SMS++ read no plugin
+  table there, no :MILPSolver was in the factory, most tests were skipped
+  and `test_partial_solution`, `test_cpx_runtime` and `test_grb_runtime`
+  failed
 
 - In a maximization, `write_dual_solution()` gives the reduced cost of a
   column to the bound the column is at: the side was chosen by the sign of
