@@ -754,7 +754,7 @@ void OSQPMILPSolver::get_dual_direction( Configuration * dirc )
 
  f_dual_direction_value = value;
 
- MILPSolver::write_dual_solution( pi , dj , dirc );
+ MILPSolver::write_dual_solution( pi , dj , dirc , true );
  }
 
 /*--------------------------------------------------------------------------*/

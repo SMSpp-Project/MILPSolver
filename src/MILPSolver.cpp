@@ -6911,9 +6911,15 @@ void MILPSolver::write_var_solution( const std::vector< double > & x ,
 
 void MILPSolver::write_dual_solution( const std::vector< double > & pi ,
 				      const std::vector< double > & rc ,
-				      Configuration * solc )
+				      Configuration * solc , bool direction )
 {
  f_rows_dual_written = false;
+
+ // the multipliers of a solution have the sign of the sense already, those
+ // of a direction are given as for a minimization whatever the sense, hence
+ // in a maximization they change sign [see RowConstraint]
+ const double sgn = objsense < 0 ? -1 : 1;
+ const double dsgn = direction ? sgn : 1;
 
  std::unordered_set< const Block * > sel;
  const bool part = selected_Blocks( solc , "MILPSolver::write_dual_solution" ,
@@ -6930,8 +6936,8 @@ void MILPSolver::write_dual_solution( const std::vector< double > & pi ,
   // putting there the multiplier of the row however it gets it
   int row = 0;
 
-  auto set = [ & pi , & row ]( FRowConstraint & c ) {
-   c.set_dual( - pi[ row++ ] );
+  auto set = [ & pi , & row , dsgn ]( FRowConstraint & c ) {
+   c.set_dual( - dsgn * pi[ row++ ] );
    };
 
   /* The static rows are written in the block/BFS order they were loaded in,
@@ -6964,7 +6970,7 @@ void MILPSolver::write_dual_solution( const std::vector< double > & pi ,
     continue;
    const std::size_t row = static_cons + i;
    if( row < pi.size() )
-    c->set_dual( - pi[ row ] );
+    c->set_dual( - dsgn * pi[ row ] );
    }
 
   f_rows_dual_written = true;
@@ -6981,7 +6987,7 @@ void MILPSolver::write_dual_solution( const std::vector< double > & pi ,
  int col = 0;
 
  std::vector< OneVarConstraint * > active_bounds;
- auto set_bound = [ this , & rc , & col , & active_bounds ](
+ auto set_bound = [ this , & rc , & col , & active_bounds , sgn , dsgn ](
                                                          ColVariable & var ) {
   // the bounds of the column, kept up to date [see svar_to_bound]
   get_column_bounds( col , var , active_bounds );
@@ -7032,11 +7038,14 @@ void MILPSolver::write_dual_solution( const std::vector< double > & pi ,
     }
    }
 
-  if( lhs_con && ( rc[ col ] >= 0 ) )
-   lhs_con->set_dual( - rc[ col ] );
+  // the reduced cost at a lower bound is >= 0 in a minimization and <= 0 in
+  // a maximization, hence the side is chosen by the sign of sgn * r
+  const double r = dsgn * rc[ col ];
+  if( lhs_con && ( sgn * r >= 0 ) )
+   lhs_con->set_dual( - r );
   else
-   if( rhs_con && ( rc[ col ] <= 0 ) )
-    rhs_con->set_dual( - rc[ col ] );
+   if( rhs_con && ( sgn * r <= 0 ) )
+    rhs_con->set_dual( - r );
    else
     // interior-point solutions carry sign noise up to the dual feasibility
     // tolerance on reduced costs: a tiny value of the "wrong" sign for the

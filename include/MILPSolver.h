@@ -1363,15 +1363,18 @@ class MILPSolver : public CDASolver
   * as the dual variable of the OneVarConstraint on that ColVariable, and
   * only one of them gets it, all the others being given 0. For a ColVariable
   * that is not fixed, the bound of each side is the tightest
-  * OneVarConstraint on it, and the sign of rc[ i ] chooses the side: if
-  * \f$ rc_i \geq 0 \f$ the reduced cost goes to the lower bound, if
-  * \f$ rc_i \leq 0 \f$ (and the lower bound has not got it) to the upper
-  * one, in both cases as the dual \f$ - rc_i \f$, as for the rows. So a
-  * two-sided OneVarConstraint, which is the bound of both sides, takes it
-  * whatever its sign, and of two one-sided ones the reduced cost goes to the
-  * one the sign points to. For a fixed ColVariable it goes to the
-  * OneVarConstraint whose two sides are both equal to its value. A
-  * reduced cost of the sign of a side that has no OneVarConstraint is lost
+  * OneVarConstraint on it, and the sign of rc[ i ] chooses the side: in a
+  * minimization, if \f$ rc_i \geq 0 \f$ the reduced cost goes to the
+  * lower bound, if \f$ rc_i \leq 0 \f$ (and the lower bound has not got
+  * it) to the upper one, in both cases as the dual \f$ - rc_i \f$, as for
+  * the rows; in a maximization, whose reduced cost at a lower bound is
+  * \f$ \leq 0 \f$, the two signs are swapped, the dual still being
+  * \f$ - rc_i \f$, which is the sign convention of RowConstraint for a
+  * maximization [see RowConstraint]. So a two-sided OneVarConstraint,
+  * which is the bound of both sides, takes it whatever its sign, and of two
+  * one-sided ones the reduced cost goes to the one the sign points to. For
+  * a fixed ColVariable it goes to the OneVarConstraint whose two sides are
+  * both equal to its value. A reduced cost of the sign of a side that has no OneVarConstraint is lost
   * if its absolute value is at most 1e-6 (the sign noise of the solutions of
   * an interior-point method), and makes the method throw std::logic_error
   * otherwise; a ColVariable with no OneVarConstraint at all loses it, unless
@@ -1383,11 +1386,20 @@ class MILPSolver : public CDASolver
   * \p solc selects the part of the solution that is written as in
   * write_var_solution(): the dual values of the FRowConstraint and the
   * reduced costs of the ColVariable of the Block it lists, a row or column
-  * belonging to the Block its Constraint or Variable belongs to. */
+  * belonging to the Block its Constraint or Variable belongs to.
+  *
+  * If \p direction is true, \p pi and \p rc are an unbounded dual
+  * direction (a certificate of infeasibility), which is the same whatever
+  * the sense of the objective and which the derived classes give as for a
+  * minimization: in a maximization both are then taken with the opposite
+  * sign, so that the direction written in the Block is in the convention
+  * of a maximization, as a dual solution is [see RowConstraint], and each
+  * reduced cost goes to the same bound as in a minimization. */
 
  void write_dual_solution( const std::vector< double > & pi ,
 			   const std::vector< double > & rc ,
-			   Configuration * solc = nullptr );
+			   Configuration * solc = nullptr ,
+			   bool direction = false );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
  /// true if the solver handed over the value of the dual direction

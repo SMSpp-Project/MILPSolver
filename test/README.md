@@ -28,7 +28,8 @@ Three testers for the `MILPSolver` module, each registered as a separate
   `:MILPSolver` of `LPPar-farkas.txt` that the build has, with the
   parameters given there (HiGHS with the simplex method and with the
   interior point method, both of which have to give one), has on each row
-  the sign of the optimal dual of the same row, has a positive value on a
+  the sign of the optimal dual of the same row, in a minimization and in a
+  maximization (where both change sign), has a positive value on a
   program with two-sided rows and bounds, and, with the homogeneous
   multipliers, does not depend on the Objective; and that the ray of an
   unbounded convex QP is a ray, with the parameters of `QPPar-farkas.txt`.
@@ -97,8 +98,10 @@ Three testers for the `MILPSolver` module, each registered as a separate
 - `test_reduced_costs` verifies that the reduced costs become the duals of
   the bounds of the right Variable when the model has dynamic Variable in a
   Block that comes before the static ones, every registered `:MILPSolver`
-  solving a small LP whose duals are known, and that a new one of each has
-  `intThrowReducedCostException` at its default.
+  solving a small LP whose duals are known, that a new one of each has
+  `intThrowReducedCostException` at its default, and that of two one-sided
+  bounds the reduced cost goes to the one the optimum is at, both in a
+  minimization and in a maximization.
 
 - `test_safe_bound_rc` verifies that each `:MILPSolver` that gives a safe
   bound computes it with `intSafeBound` also when a reduced cost points to

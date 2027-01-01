@@ -24,6 +24,12 @@
  * two must have the same sign on the same row. The check thus needs to know
  * no solver's convention, only that a solver keeps one.
  *
+ * The same two instances are also solved as a maximization, max - x - y,
+ * whose optimal duals are in the convention of a maximization [see
+ * RowConstraint], opposite to those of the minimization: the certificate,
+ * which does not depend on the Objective, has to be written in the same
+ * convention, and so has to change sign with them.
+ *
  * The program is
  *
  *     min  x + y  s.t.  2x + y >= 3 ,  x + 2y >= 3 ,  x + y <= u ,  x , y >= 0
@@ -164,7 +170,8 @@ static constexpr double Eps = 1e-9;
  * the feasible instance is well posed. */
 
 static AbstractBlock * build( double u ,
-                              std::vector< FRowConstraint > * & rows )
+                              std::vector< FRowConstraint > * & rows ,
+                              bool max = false )
 {
  auto ab = new OwnBlock();
 
@@ -206,9 +213,9 @@ static AbstractBlock * build( double u ,
  owned( ab->get_static_constraint_groups() , rows );
 
  auto obj = new FRealObjective( ab , new LinearFunction(
-  { std::make_pair( &(*x)[ 0 ] , 1.0 ) ,
-    std::make_pair( &(*x)[ 1 ] , 1.0 ) } ) );
- obj->set_sense( Objective::eMin );
+  { std::make_pair( &(*x)[ 0 ] , max ? -1.0 : 1.0 ) ,
+    std::make_pair( &(*x)[ 1 ] , max ? -1.0 : 1.0 ) } ) );
+ obj->set_sense( max ? Objective::eMax : Objective::eMin );
  ab->set_objective( obj );
 
  ab->generate_abstract_variables();
@@ -638,6 +645,53 @@ int main( void )
 
   infeasible->unregister_Solver( solver );
   delete infeasible;
+
+  // the same as a maximization: max - x - y has the same optimum, whose
+  // duals are in the convention of a maximization, the opposite sign of
+  // those of the minimization, and so must the certificate be - - - - - - -
+
+  {
+   std::vector< FRowConstraint > * mrows;
+   int max_sign = 0;
+   auto mfeas = build( 3 , mrows , true );
+   mfeas->register_Solver( solver );
+   auto cda = dynamic_cast< CDASolver * >( solver );
+   try {
+    if( ( solver->compute() == Solver::kOK ) && cda &&
+	cda->has_dual_solution() ) {
+     cda->get_dual_solution();
+     max_sign = sgn( (*mrows)[ 0 ].get_dual() );
+     }
+    }
+   catch( const std::exception & ) {}
+   mfeas->unregister_Solver( solver );
+   delete mfeas;
+
+   auto minf = build( 1.4 , mrows , true );
+   minf->register_Solver( solver );
+   bool has = false;
+   try {
+    has = ( solver->compute() == Solver::kInfeasible ) && cda &&
+          cda->has_dual_direction();
+    }
+   catch( const std::exception & ) {}
+   if( max_sign && has ) {
+    cda->get_dual_direction();
+    const auto d0 = (*mrows)[ 0 ].get_dual();
+    std::cout << std::left << std::setw( 16 ) << name << " max: certificate "
+	      << std::showpos << d0 << std::noshowpos;
+    if( ( max_sign != - solution_sign ) || ( sgn( d0 ) != max_sign ) ) {
+     std::cout << " -> KO, the sign is not that of the optimal dual "
+	       << max_sign;
+     all_passed = false;
+     }
+    else
+     std::cout << " -> OK";
+    std::cout << std::endl;
+    }
+   minf->unregister_Solver( solver );
+   delete minf;
+   }
 
   // the two-sided program: is the certificate a certificate? - - - - - - - -
 

@@ -891,6 +891,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- In a maximization, `write_dual_solution()` gives the reduced cost of a
+  column to the bound the column is at: the side was chosen by the sign of
+  the reduced cost as in a minimization, while in a maximization it is
+  <= 0 at a lower bound, so that with two one-sided `OneVarConstraint` the
+  dual went to the other bound, and with only the bound the column is at
+  `get_dual_solution()` threw "invalid dual value"; the side is now chosen
+  by the sign of the reduced cost times the sense, the dual is still minus
+  the reduced cost, as the sign convention of `RowConstraint` for a
+  maximization wants. This is for every back-end, which all hand
+  `write_dual_solution()` the reduced costs of the problem with its sense;
+  `test_reduced_costs` checks it on max -x and max x.
+
+- In a maximization, the unbounded dual direction that `get_dual_direction()`
+  writes in the `Block` is in the convention of a maximization, as the dual
+  solution is (`RowConstraint`): the back-ends give the certificate as for a
+  minimization, whatever the sense, and it was written as it was, with the
+  opposite sign of the optimal duals on the same row, so that a
+  `BendersBFunction` of a maximization, which reads it as a dual solution,
+  got no coefficient from it. `write_dual_solution()` takes whether it is
+  given a direction, and in a maximization it changes the sign of the
+  multipliers of a direction, each reduced cost going to the same bound as
+  in a minimization; `test_farkas` checks that the certificate changes sign
+  with the optimal duals in a maximization.
+
 - On macOS, a program linked with MOSEK 12.0 no longer fails to start with
   "Library not loaded: libmosek64.12.0.dylib": the library of MOSEK 12.0
   has a bare install name, not under `@rpath/` as the one of 11.2, which

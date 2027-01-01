@@ -1501,7 +1501,7 @@ void SCIPMILPSolver::get_dual_direction( Configuration * dirc )
  // has_dual_direction_value() reports that this Solver does not have it
 
  // Call the method of the base class
- MILPSolver::write_dual_solution( y , dj , dirc );
+ MILPSolver::write_dual_solution( y , dj , dirc , true );
  }
 
 /*--------------------------------------------------------------------------*/

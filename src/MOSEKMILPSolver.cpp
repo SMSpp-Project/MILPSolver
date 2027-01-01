@@ -1334,7 +1334,7 @@ void MOSEKMILPSolver::get_dual_direction( Configuration * dirc )
 
  f_dual_direction_value = value;
 
- MILPSolver::write_dual_solution( y , dj , dirc );
+ MILPSolver::write_dual_solution( y , dj , dirc , true );
  }
 
 /*--------------------------------------------------------------------------*/

@@ -2304,7 +2304,7 @@ void HiGHSMILPSolver::get_dual_direction( Configuration * dirc )
  dj.resize( numcols , 0 );
 
  // Call the method of the base class
- MILPSolver::write_dual_solution( y , dj , dirc );
+ MILPSolver::write_dual_solution( y , dj , dirc , true );
 }
 
 /*--------------------------------------------------------------------------*/

@@ -30,7 +30,12 @@
  * x <= 1: with min x the optimum is x = 0, the reduced cost is 1 and it goes
  * to the lower bound, with min -x the optimum is x = 1, the reduced cost is
  * -1 and it goes to the upper one, the other bound getting 0 each time; the
- * dual is minus the reduced cost, so -1 and 1 respectively.
+ * dual is minus the reduced cost, so -1 and 1 respectively. The same program
+ * is also solved as a maximization, max -x and max x, whose optima x = 0 and
+ * x = 1 have the reduced costs -1 and 1: the reduced cost at a lower bound
+ * being <= 0 in a maximization, they go to the lower and to the upper bound
+ * respectively, again as the duals 1 and -1, which is the sign convention
+ * of RowConstraint for a maximization.
  *
  * Every registered :MILPSolver among CPXMILPSolver, GRBMILPSolver,
  * HiGHSMILPSolver, DAQPMILPSolver, QPOASESMILPSolver, ClarabelMILPSolver,
@@ -207,10 +212,11 @@ static bool solve( const std::string & solver_name )
  }
 
 /*--------------------------------------------------------------------------*/
-/// solves min c x s.t. x >= 0 , x <= 1, with two one-sided bounds
-/** Returns true if the reduced cost is on the bound its sign points to. */
+/// solves min (or max) c x s.t. x >= 0 , x <= 1, with two one-sided bounds
+/** Returns true if the reduced cost is on the bound the optimum is at. */
 
-static bool solve_one_sided( const std::string & solver_name , double c )
+static bool solve_one_sided( const std::string & solver_name , double c ,
+                             bool max )
 {
  auto ab = new OwnBlock();
 
@@ -232,7 +238,7 @@ static bool solve_one_sided( const std::string & solver_name , double c )
 
  auto obj = new FRealObjective( ab , new LinearFunction(
                                     { std::make_pair( & (*x)[ 0 ] , c ) } ) );
- obj->set_sense( Objective::eMin , eNoMod );
+ obj->set_sense( max ? Objective::eMax : Objective::eMin , eNoMod );
  ab->set_objective( obj , eNoMod );
 
  auto bsc = new BlockSolverConfig( 1 );
@@ -245,7 +251,7 @@ static bool solve_one_sided( const std::string & solver_name , double c )
  const auto status = solver->compute( false );
  bool ok = true;
 
- std::cout << solver_name << " min " << c << " x: ";
+ std::cout << solver_name << ( max ? " max " : " min " ) << c << " x: ";
  if( status != Solver::kOK ) {
   std::cout << "status " << status << " -> Error" << std::endl;
   ok = false;
@@ -254,10 +260,12 @@ static bool solve_one_sided( const std::string & solver_name , double c )
   solver->get_var_solution();
   solver->get_dual_solution();
 
-  // the reduced cost is c, the dual of its bound - c; DAQP gives it to
-  // about 1e-6, hence the looser tolerance
-  const double lb_dual = c > 0 ? - c : 0;
-  const double ub_dual = c > 0 ? 0 : - c;
+  // the reduced cost is c, the dual of the bound the optimum is at - c, the
+  // lower one if c > 0 in a minimization or c < 0 in a maximization; DAQP
+  // gives it to about 1e-6, hence the looser tolerance
+  const bool at_lb = max ? ( c < 0 ) : ( c > 0 );
+  const double lb_dual = at_lb ? - c : 0;
+  const double ub_dual = at_lb ? 0 : - c;
   const double tol = 1e-5;
   if( std::abs( (*lb)[ 0 ].get_dual() - lb_dual ) > tol ) {
    std::cout << "dual of the lower bound " << (*lb)[ 0 ].get_dual()
@@ -312,9 +320,10 @@ int main( void )
     }
    }
 
-  for( const double c : { 1.0 , -1.0 } )
-   if( ! solve_one_sided( name , c ) )
-    all_passed = false;
+  for( const bool max : { false , true } )
+   for( const double c : { 1.0 , -1.0 } )
+    if( ! solve_one_sided( name , c , max ) )
+     all_passed = false;
   }
 
  if( ! any_solver ) {

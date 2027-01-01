@@ -3216,7 +3216,7 @@ void GRBMILPSolver::get_dual_direction( Configuration * dirc )
  grb_to_cols( dj_grb , dj );
 
  // Call the method of the base class
- MILPSolver::write_dual_solution( y , dj , dirc );
+ MILPSolver::write_dual_solution( y , dj , dirc , true );
 }
 
 /*--------------------------------------------------------------------------*/
