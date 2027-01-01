@@ -20,6 +20,10 @@
 #                  release (-Version), built by cargo (Rust is installed      #
 #                  by Chocolatey if missing), into the prefix (C:\clarabel    #
 #                  by default)                                                #
+#        hpipm     HPIPM and BLASFEO at their latest releases (-Version for   #
+#                  HPIPM), built with the compiler of the toolchain, with     #
+#                  the generic target of BLASFEO and as static libraries,     #
+#                  into the prefix (C:\hpipm by default)                      #
 #        cplex     the installer of IBM ILOG CPLEX Optimization Studio of     #
 #                  -CplexInstaller, which is never downloaded and whose run   #
 #                  accepts its license, whose IBM directory is moved from     #
@@ -37,11 +41,12 @@
 #                                    [-CplexInstaller <file>]                 #
 #                                                                             #
 #    It accepts the parameters common to the installers of the modules of     #
-#    SMS++ (also -Jobs, which it does not use, and -Toolchain, whose          #
-#    Chocolatey installs Rust [see packages.tsv]), throws on failure and on a #
-#    wrong -Backend, exits with 3 for a backend that it does not install,     #
-#    writes the prefix (SCIP_ROOT, MOSEK_ROOT, GUROBI_ROOT, Clarabel_ROOT,    #
-#    CPLEX_ROOT, and cplex_DIR for the installer of Fast Downward)            #
+#    SMS++ (-Jobs, the parallel jobs of the build of HPIPM, and -Toolchain,   #
+#    whose compilers build HPIPM and whose Chocolatey installs Rust [see      #
+#    packages.tsv]), throws on failure and on a wrong -Backend, exits with 3  #
+#    for a backend that it does not install, writes the prefix (SCIP_ROOT,    #
+#    MOSEK_ROOT, GUROBI_ROOT, Clarabel_ROOT, HPIPM_ROOT, CPLEX_ROOT, and      #
+#    cplex_DIR for the installer of Fast Downward)                            #
 #    and the directory of the DLLs (BINDIR) into the -EnvFile, and adds       #
 #    nothing to the Path, which INSTALL.ps1 does from the -EnvFile; the       #
 #    license of MOSEK and Gurobi is left to the user. The versions are the    #
@@ -817,6 +822,49 @@ function Install-Clarabel
     Write-Env BINDIR "$root\lib"
 }
 
+# HPIPM, and BLASFEO, which it is built on, from their releases, both with
+# the generic target (the one of BLASFEO that MSVC builds, with no code in
+# assembly) and as static libraries, whose functions have no dllexport for
+# a DLL of Windows, into the prefix; HPIPM is built again also when
+# BLASFEO changed
+function Install-HPIPM
+{
+    $root = if ($Prefix) { $Prefix } else { "C:\hpipm" }
+    $ver = if ($Version) { $Version } else { Get-DepVersion hpipm }
+    $bver = Get-DepVersion blasfeo
+    $tc = @(Get-TcCmakeArgs $Toolchain)
+    $j = if ($Jobs -gt 0) { $Jobs } else { [Environment]::ProcessorCount }
+    Write-Host "Installing or updating HPIPM..."
+    New-Item -ItemType Directory -Force -Path $root | Out-Null
+    $build = $false
+    foreach ($p in @(
+            @("blasfeo", $bver, @()),
+            @("hpipm", $ver,
+              @("-DBLASFEO_PATH=$root", "-DHPIPM_TESTING=OFF"))))
+    {
+        $src = Join-Path $root "$($p[0])-src"
+        $repo = "https://github.com/giaf/$($p[0]).git"
+        if ((Update-GitAt -Url $repo -Dir $src -Ref $p[1]) -or $build) {
+            $build = $true
+            $a = @("-S", $src, "-B", "$src\build") + $tc + @(
+                "-DCMAKE_INSTALL_PREFIX=$root", "-DTARGET=GENERIC",
+                "-DBUILD_SHARED_LIBS=OFF", "-DBLASFEO_EXAMPLES=OFF") + $p[2]
+            cmake @a
+            if ($LASTEXITCODE -ne 0) { throw "cannot configure $($p[0])" }
+            cmake --build "$src\build" --config Release --parallel $j
+            if ($LASTEXITCODE -ne 0) { throw "cannot build $($p[0])" }
+            cmake --install "$src\build" --config Release
+            if ($LASTEXITCODE -ne 0) { throw "cannot install $($p[0])" }
+        }
+    }
+    if ($build) {
+        Write-Host "... HPIPM installed successfully."
+    } else {
+        Write-Host "... HPIPM already at $ver."
+    }
+    Write-Env HPIPM_ROOT $root
+}
+
 # CPLEX from the installer of -CplexInstaller, in the prefix, an
 # installation there being used as it is
 function Install-CPLEX
@@ -861,12 +909,13 @@ try {
         "mosek" { Install-MOSEK }
         "gurobi" { Install-Gurobi }
         "clarabel" { Install-Clarabel }
+        "hpipm" { Install-HPIPM }
         { $_ -in "highs", "daqp", "qpoases", "proxsuite", "piqp", "osqp",
                  "qpmad", "quadprog" } {
             Write-Host "On Windows, $Backend comes from vcpkg."
             exit 3
         }
-        { $_ -in "pips", "hpipm", "permon", "pdhcg" } {
+        { $_ -in "pips", "permon", "pdhcg" } {
             Write-Host "$Backend is not installed on Windows."
             exit 3
         }
