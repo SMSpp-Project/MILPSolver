@@ -276,7 +276,18 @@ SMS++ lists. What follows is about building it yourself.
   or later, in `MOSEK_ROOT` (the directory of a version, e.g.
   `/opt/mosek/12.0`, or the one above it), and a license of it in
   `~/mosek/mosek.lic` or wherever `MOSEKLM_LICENSE_FILE` says (MOSEK gives
-  [free academic licenses](https://www.mosek.com/products/academic-licenses/))
+  [free academic licenses](https://www.mosek.com/products/academic-licenses/));
+  on macOS, the library of MOSEK 12.0 has a bare install name
+  (`libmosek64.12.0.dylib`), with which programs link but do not start
+  ("Library not loaded"): `FindMOSEK` warns of it, and it is fixed once,
+  in `tools/platform/osxaarch64/bin` of MOSEK, by
+  `install_name_tool -id @rpath/libmosek64.12.0.dylib libmosek64.12.0.dylib`
+  and `codesign --force --sign - libmosek64.12.0.dylib`, then building
+  again (`tools/install_milp_backends.sh --backend=mosek` does it itself);
+  the libraries are not notarised, hence those of an archive downloaded by
+  a browser are also to be taken out of quarantine, after checking its
+  SHA-256, by
+  `xattr -d com.apple.quarantine libmosek64.12.0.dylib libtbb.12.8.dylib`
 
 - for `PIPSMILPSolver` you will need
   [PIPS-IPM++](https://gitlab.com/pips-ipmpp/pips-ipmpp), which is only

@@ -847,6 +847,26 @@ install_mosek() {
     version=$(cat "${prefix}/.smspp-version")
   fi
   home="${prefix}/${version%.*}/tools/platform/${platform}"
+  # on macOS a program looks for a library in its run path only if the
+  # install name of the library starts with @rpath/, while MOSEK 12.0 gives
+  # its own a bare one (libmosek64.12.0.dylib), with which programs link but
+  # do not start: it is put under @rpath/, and the library signed again
+  # (ad hoc), which the change invalidates; the archive, downloaded by curl,
+  # is not in quarantine
+  if [ "$os" = "Darwin" ] && [ -w "${home}/bin" ]; then
+    local lib id
+    for lib in "${home}"/bin/libmosek64.*.dylib; do
+      [ -f "$lib" ] && [ ! -L "$lib" ] || continue
+      id=$(otool -D "$lib" | tail -n 1)
+      case "$id" in
+        @rpath/* | /*) ;;
+        *)
+          install_name_tool -id "@rpath/${lib##*/}" "$lib"
+          codesign --force --sign - "$lib"
+          ;;
+      esac
+    done
+  fi
   echo "MOSEK needs a license (free for academic use, see"
   echo "https://www.mosek.com/products/academic-licenses/): put it in"
   echo "~/mosek/mosek.lic or point MOSEKLM_LICENSE_FILE to it."

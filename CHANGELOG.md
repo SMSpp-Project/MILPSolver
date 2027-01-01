@@ -873,6 +873,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- On macOS, a program linked with MOSEK 12.0 no longer fails to start with
+  "Library not loaded: libmosek64.12.0.dylib": the library of MOSEK 12.0
+  has a bare install name, not under `@rpath/` as the one of 11.2, which
+  makes macOS ignore the run path of the program. `FindMOSEK` does not
+  change the installation of MOSEK, but on macOS it reads the install name
+  of the library with `otool -D` and, when it is neither under `@rpath/`
+  nor absolute, warns with the commands that fix it once
+  (`install_name_tool -id @rpath/<library> <library>`, then `codesign
+  --force --sign - <library>`), and with the one that takes the libraries
+  out of the quarantine of an archive downloaded by a browser (`xattr -d
+  com.apple.quarantine`, after checking its SHA-256);
+  `tools/install_milp_backends.sh --backend=mosek` applies the first two
+  itself on macOS, also to a MOSEK it installed before
+
 - `PERMONMILPSolver` no longer fixes a variable whose two bounds coincide
   by an equality of PermonQP: the variable is left out of the problem of
   PermonQP, its value going to the sides of the rows and to the linear
