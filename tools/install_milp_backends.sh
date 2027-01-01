@@ -1320,7 +1320,7 @@ install_clarabel() {
 # OpenMP and an LP64 BLAS/LAPACK, on Linux OpenBLAS, which BLA_VENDOR makes
 # CMake take from the system, on macOS the Accelerate framework and the
 # OpenMP of LLVM (that of Homebrew), and the CUDA one the CUDA Toolkit 12.4
-# or later
+# or later; in MSYS2, with the rand_r of POSIX given by a header
 install_pdhcg() {
   local ver=${version:-$(dep_version pdhcg)} opts=()
   echo "Installing or updating PDHCG..."
@@ -1333,6 +1333,15 @@ install_pdhcg() {
   fi
   if follow https://github.com/pdhcg/PDHCG.git "$prefix" "v${ver}"; then
     cd "$prefix"
+    # the rand_r of POSIX, which the C library of MSYS2 does not have, by a
+    # header that every source includes first
+    if [ "$os" = "MSYS2" ]; then
+      printf '%s\n' '#include <stdlib.h>' \
+        'static inline int rand_r( unsigned * s ) {' \
+        '  *s = *s * 1103515245u + 12345u;' \
+        '  return (int)( ( *s >> 16 ) & 0x7fff ); }' > rand_r.h
+      opts+=( -DCMAKE_C_FLAGS="-include $(cygpath -m "${prefix}/rand_r.h")" )
+    fi
     cmake_install -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" \
                   -DPDHCG_DEVICES=AUTO -DPDHCG_BUILD_STATIC_LIB=OFF \
                   -DPDHCG_BUILD_SHARED_LIB=ON -DPDHCG_BUILD_PYTHON=OFF \
