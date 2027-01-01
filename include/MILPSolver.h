@@ -1274,6 +1274,15 @@ class MILPSolver : public CDASolver
   * get_var_solution() gives the incumbent. The cutoffs are not checked on
   * a continuous problem, nor with intRelaxIntVars == 2.
   *
+  * A continuous problem (no integer Variable, or intRelaxIntVars != 0) that
+  * guts_of_compute() solves with no proof of optimality (kLowPrecision)
+  * gives kOK if the gap that the back-end measures on its solution [see
+  * low_precision_gap()] is within dblRelAcc or dblAbsAcc [see
+  * within_accuracy()]; otherwise the back-end may solve it once more in
+  * some other way [see low_precision_retry()], after which the gap is
+  * looked at again, and kLowPrecision is returned only if it is still
+  * beyond the accuracy [see get_num_low_precision_retries()].
+  *
   * The estimate of the optimal value given by set_value_estimate() serves
   * this compute() only. For a MIP (not with intRelaxIntVars == 2), its end
   * that the optimum is not worse than (the upper one when minimizing, the
@@ -1495,6 +1504,17 @@ class MILPSolver : public CDASolver
 
  [[nodiscard]] long get_num_estimate_retries( void ) const {
   return( f_num_est_retries );
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// the compute() that solved a continuous problem once more
+ /** The number of compute(), since the Solver was constructed, whose
+  * continuous problem the back-end has solved once more after an answer
+  * with no proof of optimality and a gap beyond the accuracy [see
+  * compute() and low_precision_retry()]. */
+
+ [[nodiscard]] long get_num_low_precision_retries( void ) const {
+  return( f_num_low_precision_retries );
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
@@ -2164,6 +2184,41 @@ class MILPSolver : public CDASolver
  [[nodiscard]] double objective_slack( double v ) const;
 
 /*--------------------------------------------------------------------------*/
+ /// how far a solution with no proof of optimality is from optimal
+ /** Called by MILPSolver::compute() after guts_of_compute() has given
+  * kLowPrecision on a continuous problem: the gap between the value of the
+  * solution and the best bound on the optimal value that the back-end has
+  * for it, NaN if it has none. The default is get_ub() - get_lb() if both
+  * are finite; a back-end whose bounds of such a solution are infinite may
+  * measure it otherwise, say, out of the dual values of the solution. */
+
+ virtual double low_precision_gap( void );
+
+/*--------------------------------------------------------------------------*/
+ /// whether the gap of the solution is within the accuracy asked
+ /** True if g = low_precision_gap() is finite and
+  * \f$ g \leq \epsilon_r \max \{ 1 , | v | \} \f$, with
+  * \f$ \epsilon_r \f$ = dblRelAcc and v the value of the solution, or
+  * \f$ g \leq \epsilon_a \f$ = dblAbsAcc, each test only if its accuracy
+  * is finite and positive [see Solver.h]. */
+
+ [[nodiscard]] bool within_accuracy( void );
+
+/*--------------------------------------------------------------------------*/
+ /// how the back-end may solve once more a continuous problem
+ /** Called by MILPSolver::compute() when guts_of_compute() has given
+  * kLowPrecision on a continuous problem (no integer Variable, or
+  * intRelaxIntVars != 0) and the gap of the solution is beyond the accuracy
+  * asked [see within_accuracy()]. With \p set == true the back-end changes
+  * what it needs for one more solve, which compute() then makes by calling
+  * guts_of_compute() again, and returns true; false if it has nothing to
+  * change, in which case nothing is solved again. With \p set == false,
+  * called after that solve, it gives back what it has changed. The default
+  * returns false. */
+
+ virtual bool low_precision_retry( bool set ) { return( false ); }
+
+/*--------------------------------------------------------------------------*/
  /// answers compute() from the optimal basis of the last solve, if it can
  /** Called by MILPSolver::compute() in place of guts_of_compute() when
   * intCertifyBasis allows it and the Modification processed since the last
@@ -2808,6 +2863,9 @@ class MILPSolver : public CDASolver
 
  /// compute() solved again without it [see get_num_estimate_retries()]
  long f_num_est_retries = 0;
+
+ /// compute() solved once more [see get_num_low_precision_retries()]
+ long f_num_low_precision_retries = 0;
 
  /// the end of the estimate that the optimum is not worse than, for the
  /// next compute(), NaN if none [see set_value_estimate()]

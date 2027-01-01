@@ -3191,6 +3191,35 @@ double MILPSolver::objective_slack( double v ) const
 
 /*--------------------------------------------------------------------------*/
 
+double MILPSolver::low_precision_gap( void )
+{
+ const double ub = get_ub();
+ const double lb = get_lb();
+ if( ! ( std::isfinite( ub ) && std::isfinite( lb ) ) )
+  return( std::numeric_limits< double >::quiet_NaN() );
+ return( ub - lb );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+bool MILPSolver::within_accuracy( void )
+{
+ const double gap = low_precision_gap();
+ if( ! std::isfinite( gap ) )
+  return( false );
+
+ // the relative accuracy is measured on the value of the solution, which is
+ // within the gap of the bound that Solver.h measures it on
+ const double bound = get_var_value();
+ const double rel = get_dbl_par( dblRelAcc );
+ const double abs = get_dbl_par( dblAbsAcc );
+ return( ( std::isfinite( rel ) && ( rel > 0 ) &&
+           ( gap <= rel * std::max( 1.0 , std::abs( bound ) ) ) ) ||
+         ( std::isfinite( abs ) && ( abs > 0 ) && ( gap <= abs ) ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 int MILPSolver::compute( bool changedvars )
 {
  // lock the Solver mutex, which is given back however this method is left,
@@ -3354,6 +3383,22 @@ int MILPSolver::compute( bool changedvars )
    ++f_num_certified;
    ++f_cert_run;
    }
+  }
+
+ // a continuous problem solved with no proof of optimality (kLowPrecision)
+ // is solved as far as the caller is concerned if the gap between the
+ // bounds of its solution is within the accuracy asked; otherwise the
+ // back-end may solve it once more in some other way, after which the gap
+ // is looked at again [see low_precision_retry()]
+ if( ( sts == kLowPrecision ) && ( ! f_cutoff_stop ) &&
+     ( ( int_vars == 0 ) || relax_int_vars ) ) {
+  if( ( ! within_accuracy() ) && low_precision_retry( true ) ) {
+   sts = timed( ePhaseGuts , guts );
+   low_precision_retry( false );
+   ++f_num_low_precision_retries;
+   }
+  if( ( sts == kLowPrecision ) && within_accuracy() )
+   sts = sol_status = kOK;
   }
 
  // a run that the callback interrupted at a cutoff stopped where it was asked

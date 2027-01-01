@@ -683,6 +683,52 @@ void add_mip_starts(
  void reset_objective_limit( void ) override;
 
 /*--------------------------------------------------------------------------*/
+ /// solves once more without the presolve a model ended sub-optimal
+ /** The barrier may end a continuous model short of optimality
+  * (GRB_SUBOPTIMAL) on what the presolve has left of it, typically a badly
+  * scaled QP, which the same model without the presolve does not meet: with
+  * \p set == true the Presolve parameter is set to 0 for one more solve, if
+  * it is not 0 already, and with \p set == false it is given back [see
+  * MILPSolver::low_precision_retry()]. The basis, if any, is kept. */
+
+ bool low_precision_retry( bool set ) override;
+
+/*--------------------------------------------------------------------------*/
+ /// the gap of a sub-optimal solution of a continuous model
+ /** The difference between the value of the solution and the dual value
+  * that compute_low_precision_dual() has given it, NaN if none [see
+  * MILPSolver::low_precision_gap()]. */
+
+ double low_precision_gap( void ) override;
+
+/*--------------------------------------------------------------------------*/
+ /// the dual value of a sub-optimal solution of a continuous model
+ /** For a continuous model that GUROBI has ended GRB_SUBOPTIMAL, with no
+  * quadratic row, SOS or general constraint, the value
+  * \f[ f( x ) + \pi^\top ( b - A x ) + \sum_j \min_{l_j \leq y_j \leq
+  * u_j} \{ z_j ( y_j - x_j ) + \frac{h_j}{2} ( y_j - x_j )^2 \} \f]
+  * of the minimization (the objective with its sign otherwise), out of the
+  * solution x and the multipliers \f$ \pi \f$ GUROBI gives, each set to 0
+  * if its sign does not fit the sense of its row, with
+  * \f$ z = \nabla f( x ) - A^\top \pi \f$ and h the diagonal of the
+  * Hessian of f if this is diagonal, 0 otherwise: it is
+  * \f$ \min_{l \leq y \leq u} L( y , \pi ) \f$ for a diagonal f, a
+  * lower bound on it otherwise, hence a bound on the optimal value whatever
+  * x and \f$ \pi \f$ are. A column with no bound on the side z_j points
+  * to, where that minimum is - infinity, counts
+  * \f$ - | z_j | \max \{ 1 , | x_j | \} \f$ instead, the dual
+  * infeasibility at the scale of the solution, as the barrier leaves some
+  * on thousands of free columns of a solve that ends optimal too: the
+  * value is then a measure of how far the solution is from optimal, which
+  * is a bound only up to that infeasibility, as the value of an optimal
+  * solve is one only up to the tolerances. It is kept without
+  * constant_value in #f_lowprec_dual, the gap in #f_lowprec_gap, both NaN
+  * if the solve does not have them; computed once, after the solve [see
+  * guts_of_compute()]. */
+
+ void compute_low_precision_dual( void );
+
+/*--------------------------------------------------------------------------*/
 
  /** @name Get variable bounds for the problem
   *
@@ -1218,6 +1264,15 @@ void add_mip_starts(
 
  /// the seconds of the compute() that has set f_cert_status
  double f_cert_spent = 0;
+
+ /// the dual value of a sub-optimal solve [see compute_low_precision_dual()]
+ double f_lowprec_dual = std::numeric_limits< double >::quiet_NaN();
+
+ /// the gap of a sub-optimal solve [see compute_low_precision_dual()]
+ double f_lowprec_gap = std::numeric_limits< double >::quiet_NaN();
+
+ /// the Presolve parameter that low_precision_retry() has changed, if >= 0
+ int f_lowprec_presolve = -1;
 
  /// the basis of the last optimal solve, until the next one
  std::vector< int > f_vbasis;
