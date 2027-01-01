@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- in MSYS2 `tools/install_milp_backends.sh` builds HPIPM and PDHCG as on
+  Linux, and installs CPLEX from its installer of Windows, whose C library
+  the compilers of MSYS2 link by its import library (since SMS++ 0.9.0)
+
 - the backend `cplex` of `tools/install_milp_backends.sh` (`.ps1`), which
   installs IBM ILOG CPLEX Optimization Studio from the installer that
   `--cplex-installer` (`-CplexInstaller`) gives, never downloaded, into

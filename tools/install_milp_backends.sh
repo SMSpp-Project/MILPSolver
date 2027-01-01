@@ -59,17 +59,18 @@
 #    the libraries with ldconfig, and those of Homebrew and of MSYS2 always.  #
 #    In a shell of MSYS2 it builds as on Linux, but for SCIP, MOSEK and       #
 #    Gurobi, whose builds of Windows install_milp_backends.ps1 installs,      #
-#    which it runs in its place. It accepts the arguments common to the       #
-#    installers of the modules of SMS++, and exits with 0 when the backend is #
-#    there, 1 on failure, 2 on a wrong argument, and 3 where the backend is   #
-#    not installed (PIPS-IPM++ out of Linux, MOSEK on macOS x86_64, HPIPM,    #
-#    PERMON, PDHCG and CPLEX in MSYS2, CPLEX without its installer, any of    #
-#    them out of Linux, macOS and MSYS2). It writes into the --env-file the   #
-#    variable of the prefix, the directory of the libraries (LIBDIR, not for  #
-#    the headers-only ProxSuite and qpmad and for PIPS-IPM++, used from its   #
-#    build tree) and the one of the programs of HiGHS, SCIP, MOSEK, Gurobi    #
-#    and CPLEX (BINDIR), and for CPLEX also cplex_DIR, by which the installer #
-#    of Fast Downward of PlanningBlock finds it.                              #
+#    which it runs in its place, and for CPLEX, whose installer of Windows it #
+#    runs. It accepts the arguments common to the installers of the modules   #
+#    of SMS++, and exits with 0 when the backend is there, 1 on failure, 2 on #
+#    a wrong argument, and 3 where the backend is not installed (PIPS-IPM++   #
+#    out of Linux, MOSEK on macOS x86_64, PERMON in MSYS2, CPLEX without its  #
+#    installer, any of them out of Linux, macOS and MSYS2). It writes into    #
+#    the --env-file the variable of the prefix, the directory of the          #
+#    libraries (LIBDIR, not for the headers-only ProxSuite and qpmad and for  #
+#    PIPS-IPM++, used from its build tree) and the one of the programs of     #
+#    HiGHS, SCIP, MOSEK, Gurobi and CPLEX (BINDIR), and for CPLEX also        #
+#    cplex_DIR, by which the installer of Fast Downward of PlanningBlock      #
+#    finds it.                                                                #
 #                                                                             #
 #                                Donato Meoli                                 #
 #                         Dipartimento di Informatica                         #
@@ -715,12 +716,12 @@ fi
 prefix=${prefix:-$HOME/$dir}
 prefix=$(tc_path "${prefix%/}")
 # in MSYS2, SCIP, MOSEK and Gurobi are their builds of Windows, which the
-# installer in PowerShell installs, and PIPS-IPM++, HPIPM, PERMON and PDHCG
-# are not installed
+# installer in PowerShell installs, and PIPS-IPM++ and PERMON are not
+# installed
 if [ "$os" = "MSYS2" ]; then
   case "$backend" in
     scip | mosek | gurobi) run_ps1 install_milp_backends.ps1 MILPSolver ;;
-    pips | hpipm | permon | pdhcg | cplex)
+    pips | permon)
       echo "${backend} is not installed in MSYS2." >&2
       exit 3
       ;;
@@ -1345,17 +1346,20 @@ install_pdhcg() {
 }
 
 # CPLEX from the installer of IBM ILOG CPLEX Optimization Studio of
-# --cplex-installer, which is run unattended on Linux, with its license
-# accepted, into the prefix, and on macOS unpacked and run by sudo, its
-# installation in /Applications moved to the prefix; an installation in the
-# prefix is used as it is
+# --cplex-installer, which is run unattended on Linux and in MSYS2 (that of
+# Windows, whose C library the compilers of MSYS2 link by its import
+# library), with its license accepted, into the prefix, and on macOS
+# unpacked and run by sudo, its installation in /Applications moved to the
+# prefix; an installation in the prefix is used as it is
 install_cplex() {
-  local arch app name inst
+  local arch lib=static_pic bin="" app name inst dir props
   case "${os}/$(uname -m)" in
     Linux/*) arch=x86-64_linux ;;
     Darwin/x86_64) arch=x86-64_osx ;;
+    MSYS2/*) arch=x64_windows_msvc14 lib=stat_mda bin=x64_win64 ;;
     *) arch=arm64_osx ;;
   esac
+  bin=${bin:-$arch}
   echo "Installing CPLEX..."
   if [ -d "${prefix}/cplex" ]; then
     echo "CPLEX already installed."
@@ -1366,15 +1370,25 @@ install_cplex() {
     # the directories made for the prefix, which stay empty
     rmdir -p "$(dirname "$prefix")" 2> /dev/null || true
     exit 3
-  elif [ "$os" = "Linux" ]; then
+  elif [ "$os" = "Linux" ] || [ "$os" = "MSYS2" ]; then
     SMSPP_NEW=$prefix
     work=$(mktemp -d)
     chmod u+x "$cplex_installer"
+    dir=$prefix
+    props="${work}/installer.properties"
+    # in MSYS2 the installer of Windows, the same InstallAnywhere, which
+    # takes the paths of Windows
+    if [ "$os" = "MSYS2" ]; then
+      dir=$(cygpath -w "$prefix")
+    fi
     printf '%s\n' INSTALLER_UI=silent LICENSE_ACCEPTED=TRUE \
-           "USER_INSTALL_DIR=${prefix}" > "${work}/installer.properties"
+           "USER_INSTALL_DIR=${dir}" > "$props"
+    if [ "$os" = "MSYS2" ]; then
+      props=$(cygpath -w "$props")
+    fi
     # the installer leaves its javasharedresources in the directory it runs
     # in, the one removed at the exit
-    ( cd "$work" && "$cplex_installer" -f "${work}/installer.properties" )
+    ( cd "$work" && "$cplex_installer" -f "$props" )
     SMSPP_NEW=""
   else
     work=$(mktemp -d)
@@ -1391,11 +1405,11 @@ install_cplex() {
              head -n 1)
     sudo mv "$inst" "$prefix"
   fi
-  ld_register "${prefix}/cplex/lib/${arch}/static_pic" cplex
+  ld_register "${prefix}/cplex/lib/${arch}/${lib}" cplex
   env_out CPLEX_ROOT "$prefix"
   env_out cplex_DIR "${prefix}/cplex"
-  env_out LIBDIR "${prefix}/cplex/lib/${arch}/static_pic"
-  env_out BINDIR "${prefix}/cplex/bin/${arch}"
+  env_out LIBDIR "${prefix}/cplex/lib/${arch}/${lib}"
+  env_out BINDIR "${prefix}/cplex/bin/${bin}"
 }
 
 "install_${backend}"
