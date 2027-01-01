@@ -280,10 +280,14 @@ class MOSEKMILPSolver : public MILPRelaxationSolver {
   * which has \f$ y_i \geq 0 \f$ on a row whose lower side is used and
   * \f$ y_i \leq 0 \f$ on one whose upper side is, as the Farkas
   * certificates of the other :MILPSolver; those of the columns are
-  * \f$ - A^\top y \f$. The value of the
-  * certificate, \f$ (l^c)^\top s_l^c - (u^c)^\top s_u^c + (l^x)^\top s_l^x
-  * - (u^x)^\top s_u^x \f$ over the finite sides, is recorded as well [see
-  * MILPSolver::get_dual_direction_value()]. */
+  * \f$ - A^\top y \f$. MOSEK gives the certificate in the sign of the dual
+  * of the problem as it is posed, opposite in a maximization: there all its
+  * parts are taken with the opposite sign, so that the certificate is handed
+  * to MILPSolver::write_dual_solution() as for a minimization, as the other
+  * :MILPSolver do. The value of the certificate, \f$ (l^c)^\top s_l^c -
+  * (u^c)^\top s_u^c + (l^x)^\top s_l^x - (u^x)^\top s_u^x \f$ over the
+  * finite sides, which is positive whatever the sense, is recorded as well
+  * [see MILPSolver::get_dual_direction_value()]. */
  void get_dual_direction( Configuration * dirc = nullptr ) override;
 
  /// writes the problem on the specified file

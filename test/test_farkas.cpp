@@ -28,7 +28,8 @@
  * whose optimal duals are in the convention of a maximization [see
  * RowConstraint], opposite to those of the minimization: the certificate,
  * which does not depend on the Objective, has to be written in the same
- * convention, and so has to change sign with them.
+ * convention, and so has to change sign with them; the value a solver
+ * gives for it, where it gives one, has to stay positive.
  *
  * The program is
  *
@@ -687,6 +688,18 @@ int main( void )
      }
     else
      std::cout << " -> OK";
+    // the value the solver gives for its certificate is that of the
+    // constraint system alone, and so it is positive whatever the sense
+    if( cda->has_dual_direction_value() ) {
+     const auto v = cda->get_dual_direction_value();
+     std::cout << ", value " << v;
+     if( v <= Eps ) {
+      std::cout << " -> KO, a certificate has to be positive";
+      all_passed = false;
+      }
+     else
+      std::cout << " -> OK";
+     }
     std::cout << std::endl;
     }
    minf->unregister_Solver( solver );

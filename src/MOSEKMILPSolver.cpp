@@ -1254,13 +1254,27 @@ void MOSEKMILPSolver::get_dual_direction( Configuration * dirc )
  // the certificate of primal infeasibility is in the dual part of the
  // solution: y = slc - suc, with y_i >= 0 on a row whose lower side is used
  // and y_i <= 0 on one whose upper side is, which is the sign of the Farkas
- // certificates of the other :MILPSolver
+ // certificates of the other :MILPSolver. MOSEK gives it in the sign of the
+ // dual of the problem as it is posed, so in a maximization y, slc, suc,
+ // slx, sux and the doty of the cones have the opposite sign: they are
+ // taken times s, so that the certificate is given as for a minimization,
+ // whatever the sense, as write_dual_solution() wants it
+ const double s = ( objsense == -1 ) ? -1 : 1;
+ auto flip = [ s ]( std::vector< double > & v ) {
+  if( s < 0 )
+   for( auto & vi : v )
+    vi = - vi;
+  };
+
  std::vector< double > y( numrows , 0 );
  std::vector< double > slc( numrows , 0 ) , suc( numrows , 0 );
  if( numrows > 0 ) {
   check( MSK_gety( task , f_soltype , y.data() ) , "get_dual_direction" );
   check( MSK_getslc( task , f_soltype , slc.data() ) , "get_dual_direction" );
   check( MSK_getsuc( task , f_soltype , suc.data() ) , "get_dual_direction" );
+  flip( y );
+  flip( slc );
+  flip( suc );
   }
 
  std::vector< double > slx( numcols , 0 ) , sux( numcols , 0 );
@@ -1269,6 +1283,8 @@ void MOSEKMILPSolver::get_dual_direction( Configuration * dirc )
 	 "get_dual_direction" );
   check( MSK_getsuxslice( task , f_soltype , 0 , numcols , sux.data() ) ,
 	 "get_dual_direction" );
+  flip( slx );
+  flip( sux );
   }
 
  // the value of the certificate, over the finite sides
@@ -1323,8 +1339,14 @@ void MOSEKMILPSolver::get_dual_direction( Configuration * dirc )
   }
 
  // the ConeConstraint: - F' doty in the multipliers of the columns, and
- // - g' doty in the value
- value -= get_cone_duals( & dj );
+ // - g' doty in the value, doty taken times s as y is; the duals that
+ // get_cone_duals() writes in the ConeConstraint are those of MOSEK, which
+ // in a maximization are already in the convention of a maximization, as
+ // write_dual_solution() writes those of the rows
+ std::vector< double > djc( numcols , 0 );
+ value -= s * get_cone_duals( & djc );
+ for( int j = 0 ; j < numcols ; ++j )
+  dj[ j ] += s * djc[ j ];
 
  // the cone of tau [see f_tau] is left out: tau being free and its cone
  // holding at any x, a certificate has 0 on its column and on its support,

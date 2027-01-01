@@ -926,6 +926,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in a minimization; `test_farkas` checks that the certificate changes sign
   with the optimal duals in a maximization.
 
+- In a maximization, `MOSEKMILPSolver::get_dual_direction()` gives the
+  certificate of MOSEK as for a minimization, as the other back-ends do:
+  MOSEK gives it in the sign of the dual of the problem as it is posed,
+  opposite in a maximization, so that `write_dual_solution()` changed its
+  sign a second time and the direction written in the `Block` had the sign
+  of a minimization, and the value of the certificate
+  (`get_dual_direction_value()`) was negative. `y`, `slc`, `suc`, `slx`,
+  `sux` and the `doty` of the cones are now taken with the opposite sign
+  in a maximization; `test_farkas` also checks that the value of the
+  certificate is positive in a maximization, and `test_cone` that the
+  certificate of an infeasible program with a cone, duals of the cone
+  included, changes sign from a minimization to a maximization.
+
+- `ClarabelMILPSolver` gives the Farkas certificate and the unbounded ray,
+  which `has_dual_direction()` and `has_var_direction()` denied after any
+  solve, as they asked that the solver of Clarabel be not up to date with
+  the data instead of that it be; in a maximization, the duals of the
+  `ConeConstraint` in the certificate are in the convention of a
+  maximization, as those of the rows.
+
 - On macOS, a program linked with MOSEK 12.0 no longer fails to start with
   "Library not loaded: libmosek64.12.0.dylib": the library of MOSEK 12.0
   has a bare install name, not under `@rpath/` as the one of 11.2, which

@@ -736,7 +736,8 @@ void ClarabelMILPSolver::get_dual_solution( Configuration * solc )
 
 bool ClarabelMILPSolver::has_var_direction( void )
 {
- return( d_loaded && ( d_status == ClarabelDualInfeasible ) );
+ // d_loaded is true while d_solver is not up to date with the data
+ return( d_solver && ( ! d_loaded ) && ( d_status == ClarabelDualInfeasible ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -756,7 +757,8 @@ void ClarabelMILPSolver::get_var_direction( Configuration * dirc )
 
 bool ClarabelMILPSolver::has_dual_direction( void )
 {
- return( d_loaded && ( d_status == ClarabelPrimalInfeasible ) );
+ // d_loaded is true while d_solver is not up to date with the data
+ return( d_solver && ( ! d_loaded ) && ( d_status == ClarabelPrimalInfeasible ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -796,8 +798,10 @@ void ClarabelMILPSolver::get_dual_direction( Configuration * dirc )
   for( int k = matbeg[ j ] ; k < matbeg[ j ] + matcnt[ j ] ; ++k )
    dj[ j ] -= matval[ k ] * pi[ matind[ k ] ];
 
- // the ConeConstraint, whose b is already in the value
- write_cone_duals( 1 , & dj );
+ // the ConeConstraint, whose b is already in the value; their duals are
+ // written in the convention of the sense, as write_dual_solution() writes
+ // those of the rows of a direction
+ write_cone_duals( d_sign , & dj );
 
  f_dual_direction_value = value;
 

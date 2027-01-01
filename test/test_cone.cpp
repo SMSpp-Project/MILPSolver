@@ -27,7 +27,8 @@
  * [see solve_quadratic()], which MOSEK takes together with the cone only
  * as one more cone of its own. Then each other cone is given in a program
  * of its own [see solve_kind()], whose optimal value is known; last, an
- * infeasible program is given [see solve_infeasible()].
+ * infeasible program is given, as a minimization and as a maximization,
+ * whose certificates must have opposite signs [see solve_infeasible()].
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -412,7 +413,15 @@ static bool solve_quadratic( bool max , const std::string & solver_name )
 /** The program is that of the file comment with t <= 1 too, which makes it
  * infeasible, since || ( x0 , x1 ) || >= sqrt( 2 ) on x0 + x1 >= 2. A
  * :MILPSolver that takes the cone must say so and give a dual direction
- * with a dual of the cone, if it has one. */
+ * with a dual of the cone, if it has one.
+ *
+ * The program is solved as min t and as max - t. The certificate does not
+ * depend on the Objective, and it is written in the convention of the
+ * sense as a dual solution is [see MILPSolver::write_dual_solution()]:
+ * the duals of the rows and of the cone in the direction of the
+ * maximization must then have the sign opposite to those of the
+ * minimization, and the value the solver gives for it, where it gives
+ * one, must be positive in both. */
 
 static bool solve_infeasible( const std::string & solver_name )
 {
@@ -423,67 +432,104 @@ static bool solve_infeasible( const std::string & solver_name )
  if( ! takes )  // the refusal is checked by solve()
   return( true );
 
- auto ab = new OwnBlock();
- auto v = new std::vector< ColVariable >( 3 );
- ab->add_static_variable( *v , "x" );
- owned( ab->get_static_variable_groups() , v );
- ColVariable * x = v->data();
- ColVariable & t = ( *v )[ 2 ];
- t.set_type( ColVariable::kNonNegative , eNoMod );
+ auto sgn = []( double v ) {
+  return( v > 1e-9 ? 1 : ( v < -1e-9 ? -1 : 0 ) );
+  };
 
- auto r = new std::vector< FRowConstraint >( 2 );
- ( *r )[ 0 ].set_function( new LinearFunction(
-  { std::make_pair( & x[ 0 ] , 1.0 ) , std::make_pair( & x[ 1 ] , 1.0 ) } ) ,
-			   eNoMod );
- ( *r )[ 0 ].set_lhs( 2 , eNoMod );
- ( *r )[ 0 ].set_rhs( Inf< double >() , eNoMod );
- ( *r )[ 1 ].set_function( new LinearFunction(
-				 { std::make_pair( & t , 1.0 ) } ) , eNoMod );
- ( *r )[ 1 ].set_lhs( - Inf< double >() , eNoMod );
- ( *r )[ 1 ].set_rhs( 1 , eNoMod );
- ab->add_static_constraint( *r , "r" );
- owned( ab->get_static_constraint_groups() , r );
-
- auto sv = new std::vector< SOConeConstraint >( 1 );
- SOConeConstraint * cone = & sv->front();
- cone->set_affine_map( { & t , & x[ 0 ] , & x[ 1 ] } ,
-		       { { 0 , 0 , 1 } , { 1 , 1 , 1 } , { 2 , 2 , 1 } } , 3 ,
-		       {} , eNoMod );
- ab->add_static_constraint( *sv , "cone" );
- owned( ab->get_static_constraint_groups() , sv );
-
- auto obj = new FRealObjective( ab , new LinearFunction(
-					   { std::make_pair( & t , 1.0 ) } ) );
- obj->set_sense( Objective::eMin , eNoMod );
- ab->set_objective( obj , eNoMod );
-
- std::cout << solver_name << ", infeasible: ";
  bool ok = true;
- auto bsc = new BlockSolverConfig( 1 );
- bsc->add_ComputeConfig( std::string( solver_name ) , nullptr );
- bsc->apply( ab );
- auto solver = static_cast< CDASolver * >(
-				     ab->get_registered_solvers().front() );
- const auto sts = solver->compute( false );
- if( sts != Solver::kInfeasible ) {
-  std::cout << "status " << sts << " ";
-  ok = false;
-  }
- else
-  if( solver->has_dual_direction() ) {
-   solver->get_dual_direction();
-   if( cone->get_dual().size() != 3 ) {
-    std::cout << "no dual of the cone in the dual direction ";
-    ok = false;
-    }
+ // the signs of the duals of the two rows and of the cone in the direction
+ // of each sense, empty if it gives none
+ std::vector< int > signs[ 2 ];
+
+ for( int max = 0 ; max < 2 ; ++max ) {
+  auto ab = new OwnBlock();
+  auto v = new std::vector< ColVariable >( 3 );
+  ab->add_static_variable( *v , "x" );
+  owned( ab->get_static_variable_groups() , v );
+  ColVariable * x = v->data();
+  ColVariable & t = ( *v )[ 2 ];
+  t.set_type( ColVariable::kNonNegative , eNoMod );
+
+  auto r = new std::vector< FRowConstraint >( 2 );
+  ( *r )[ 0 ].set_function( new LinearFunction(
+   { std::make_pair( & x[ 0 ] , 1.0 ) , std::make_pair( & x[ 1 ] , 1.0 ) } ) ,
+			    eNoMod );
+  ( *r )[ 0 ].set_lhs( 2 , eNoMod );
+  ( *r )[ 0 ].set_rhs( Inf< double >() , eNoMod );
+  ( *r )[ 1 ].set_function( new LinearFunction(
+				  { std::make_pair( & t , 1.0 ) } ) , eNoMod );
+  ( *r )[ 1 ].set_lhs( - Inf< double >() , eNoMod );
+  ( *r )[ 1 ].set_rhs( 1 , eNoMod );
+  ab->add_static_constraint( *r , "r" );
+  owned( ab->get_static_constraint_groups() , r );
+
+  auto sv = new std::vector< SOConeConstraint >( 1 );
+  SOConeConstraint * cone = & sv->front();
+  cone->set_affine_map( { & t , & x[ 0 ] , & x[ 1 ] } ,
+			{ { 0 , 0 , 1 } , { 1 , 1 , 1 } , { 2 , 2 , 1 } } , 3 ,
+			{} , eNoMod );
+  ab->add_static_constraint( *sv , "cone" );
+  owned( ab->get_static_constraint_groups() , sv );
+
+  auto obj = new FRealObjective( ab , new LinearFunction(
+			{ std::make_pair( & t , max ? -1.0 : 1.0 ) } ) );
+  obj->set_sense( max ? Objective::eMax : Objective::eMin , eNoMod );
+  ab->set_objective( obj , eNoMod );
+
+  std::cout << solver_name << ", infeasible" << ( max ? ", max: " : ": " );
+  bool okk = true;
+  auto bsc = new BlockSolverConfig( 1 );
+  bsc->add_ComputeConfig( std::string( solver_name ) , nullptr );
+  bsc->apply( ab );
+  auto solver = static_cast< CDASolver * >(
+				      ab->get_registered_solvers().front() );
+  const auto sts = solver->compute( false );
+  if( sts != Solver::kInfeasible ) {
+   std::cout << "status " << sts << " ";
+   okk = false;
    }
+  else
+   if( solver->has_dual_direction() ) {
+    solver->get_dual_direction();
+    const auto & cd = cone->get_dual();
+    if( cd.size() != 3 ) {
+     std::cout << "no dual of the cone in the dual direction ";
+     okk = false;
+     }
+    else {
+     signs[ max ] = { sgn( ( *r )[ 0 ].get_dual() ) ,
+		      sgn( ( *r )[ 1 ].get_dual() ) ,
+		      sgn( cd[ 0 ] ) , sgn( cd[ 1 ] ) , sgn( cd[ 2 ] ) };
+     std::cout << "duals ( " << ( *r )[ 0 ].get_dual() << " , "
+	       << ( *r )[ 1 ].get_dual() << " ) , cone ( " << cd[ 0 ]
+	       << " , " << cd[ 1 ] << " , " << cd[ 2 ] << " ) ";
+     }
+    if( solver->has_dual_direction_value() ) {
+     const auto val = solver->get_dual_direction_value();
+     std::cout << "value " << val << " ";
+     if( val <= 1e-9 ) {
+      std::cout << "not positive ";
+      okk = false;
+      }
+     }
+    }
 
- std::cout << ( ok ? "-> OK" : "-> Error" ) << std::endl;
+  if( max && okk && ( ! signs[ 0 ].empty() ) && ( ! signs[ 1 ].empty() ) )
+   for( std::size_t i = 0 ; i < signs[ 0 ].size() ; ++i )
+    if( signs[ 1 ][ i ] != - signs[ 0 ][ i ] ) {
+     std::cout << "not the opposite sign of the minimization ";
+     okk = false;
+     break;
+     }
 
- bsc->clear();
- bsc->apply( ab );
- delete bsc;
- delete ab;
+  std::cout << ( okk ? "-> OK" : "-> Error" ) << std::endl;
+  ok &= okk;
+
+  bsc->clear();
+  bsc->apply( ab );
+  delete bsc;
+  delete ab;
+  }
 
  return( ok );
  }

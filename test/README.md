@@ -29,7 +29,8 @@ Three testers for the `MILPSolver` module, each registered as a separate
   parameters given there (HiGHS with the simplex method and with the
   interior point method, both of which have to give one), has on each row
   the sign of the optimal dual of the same row, in a minimization and in a
-  maximization (where both change sign), has a positive value on a
+  maximization (where both change sign, the value the solver gives for
+  the certificate staying positive), has a positive value on a
   program with two-sided rows and bounds, and, with the homogeneous
   multipliers, does not depend on the Objective; and that the ray of an
   unbounded convex QP is a ray, with the parameters of `QPPar-farkas.txt`.
