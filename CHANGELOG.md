@@ -879,13 +879,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   makes macOS ignore the run path of the program. `FindMOSEK` does not
   change the installation of MOSEK, but on macOS it reads the install name
   of the library with `otool -D` and, when it is neither under `@rpath/`
-  nor absolute, warns with the commands that fix it once
+  nor the path of the library itself, warns with the commands that fix it
+  once (by `smspp_check_install_name()` of the core, which `FindGUROBI`
+  uses too; with an older core there is no check)
   (`install_name_tool -id @rpath/<library> <library>`, then `codesign
   --force --sign - <library>`), and with the one that takes the libraries
   out of the quarantine of an archive downloaded by a browser (`xattr -d
   com.apple.quarantine`, after checking its SHA-256);
   `tools/install_milp_backends.sh --backend=mosek` applies the first two
   itself on macOS, also to a MOSEK it installed before
+
+- On macOS, `tools/install_milp_backends.sh` sets the install name of the
+  libraries of MOSEK, Gurobi and Clarabel in the same way
+  (`macos_set_install_name`): only when it is not the one wanted already,
+  and always followed by the ad hoc signature, which the change
+  invalidates and without which Apple silicon does not load the library.
+  The library of Clarabel, whose install name was set with no new
+  signature, is now signed again, and the one of Gurobi is fixed also in a
+  Gurobi installed before, not only in a new one
 
 - `PERMONMILPSolver` no longer fixes a variable whose two bounds coincide
   by an equality of PermonQP: the variable is left out of the problem of

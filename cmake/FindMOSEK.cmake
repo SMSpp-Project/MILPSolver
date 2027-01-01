@@ -295,44 +295,22 @@ if (MOSEK_FOUND)
 endif ()
 
 # ----- Check the install name on macOS ------------------------------------- #
-# A program looks for a library in its run path only if the install name of
-# the library starts with @rpath/, while MOSEK 12.0 gives its own a bare one
-# (libmosek64.12.0.dylib), with which a program links but does not start
-# ("Library not loaded"). The installation of MOSEK is not changed here: the
-# command that fixes it, once, is printed
-if (MOSEK_FOUND AND APPLE)
+# MOSEK 12.0 gives its library a bare install name (libmosek64.12.0.dylib),
+# with which a program does not start; it goes under @rpath/, as in MOSEK
+# 11.2 [see SMSppInstallName.cmake of the core, which an older core does
+# not have]
+include(SMSppInstallName OPTIONAL)
+if (MOSEK_FOUND AND COMMAND smspp_check_install_name)
     get_filename_component(_mosek_real "${MOSEK_LIBRARY}" REALPATH)
-    execute_process(COMMAND otool -D "${_mosek_real}"
-            RESULT_VARIABLE _mosek_result
-            OUTPUT_VARIABLE _mosek_id
-            ERROR_QUIET OUTPUT_STRIP_TRAILING_WHITESPACE)
-    # the install name is the last line, after the one with the file
-    string(REGEX REPLACE ".*\n" "" _mosek_id "${_mosek_id}")
-    if (_mosek_result EQUAL 0 AND NOT "${_mosek_id}" STREQUAL "" AND
-            NOT "${_mosek_id}" MATCHES "^(@rpath/|/)")
-        get_filename_component(_mosek_dir "${_mosek_real}" DIRECTORY)
-        get_filename_component(_mosek_name "${_mosek_real}" NAME)
-        message(WARNING "The MOSEK library ${_mosek_real} has the install "
-                "name ${_mosek_id}, not under @rpath/: programs link with "
-                "it but do not start (dyld: Library not loaded). Fix it "
-                "once, then build again, with\n"
-                "  cd ${_mosek_dir}\n"
-                "  install_name_tool -id @rpath/${_mosek_name} "
-                "${_mosek_name}\n"
-                "  codesign --force --sign - ${_mosek_name}\n"
-                "(the second command signs the library again, ad hoc, as "
-                "the first one invalidates its signature). If MOSEK was "
-                "downloaded with a browser, its libraries are also in "
-                "quarantine, since they are not notarised: after checking "
-                "the SHA-256 of the archive, remove it with\n"
-                "  xattr -d com.apple.quarantine libmosek64.*.dylib "
-                "libtbb.*.dylib")
-        unset(_mosek_dir)
-        unset(_mosek_name)
-    endif ()
+    get_filename_component(_mosek_name "${_mosek_real}" NAME)
+    smspp_check_install_name(MOSEK "${_mosek_real}" "@rpath/${_mosek_name}"
+            "If MOSEK was downloaded with a browser, its libraries are also "
+            "in quarantine, since they are not notarised: after checking "
+            "the SHA-256 of the archive, remove it with\n"
+            "  xattr -d com.apple.quarantine libmosek64.*.dylib "
+            "libtbb.*.dylib")
     unset(_mosek_real)
-    unset(_mosek_result)
-    unset(_mosek_id)
+    unset(_mosek_name)
 endif ()
 
 # Variables marked as advanced are not displayed in CMake GUIs, see:

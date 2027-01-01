@@ -716,6 +716,17 @@ ld_register() {
   fi
 }
 
+# On macOS, the install name of the library $1 made $2, and the library
+# signed again (ad hoc), since the change invalidates its signature and on
+# Apple silicon a library whose signature is not valid is not loaded
+macos_set_install_name() {
+  [ "$os" = "Darwin" ] || return 0
+  if [ "$(otool -D "$1" | tail -n 1)" != "$2" ]; then
+    install_name_tool -id "$2" "$1"
+    codesign --force --sign - "$1"
+  fi
+}
+
 # git_at, with a new clone left as what an error removes [see
 # smspp_restore] until this run ends, so that a build of it that fails is
 # made again by the next run
@@ -850,21 +861,12 @@ install_mosek() {
   # on macOS a program looks for a library in its run path only if the
   # install name of the library starts with @rpath/, while MOSEK 12.0 gives
   # its own a bare one (libmosek64.12.0.dylib), with which programs link but
-  # do not start: it is put under @rpath/, and the library signed again
-  # (ad hoc), which the change invalidates; the archive, downloaded by curl,
-  # is not in quarantine
+  # do not start; the archive, downloaded by curl, is not in quarantine
   if [ "$os" = "Darwin" ] && [ -w "${home}/bin" ]; then
-    local lib id
+    local lib
     for lib in "${home}"/bin/libmosek64.*.dylib; do
       [ -f "$lib" ] && [ ! -L "$lib" ] || continue
-      id=$(otool -D "$lib" | tail -n 1)
-      case "$id" in
-        @rpath/* | /*) ;;
-        *)
-          install_name_tool -id "@rpath/${lib##*/}" "$lib"
-          codesign --force --sign - "$lib"
-          ;;
-      esac
+      macos_set_install_name "$lib" "@rpath/${lib##*/}"
     done
   fi
   echo "MOSEK needs a license (free for academic use, see"
@@ -909,9 +911,6 @@ install_gurobi() {
         return 1
       fi
       mv "${payload%/"${platform}"/include/gurobi_c.h}" "$prefix"
-      lib=$(ls "${home}/lib" | grep -E '^libgurobi[0-9]+\.dylib$' | head -1)
-      install_name_tool -id "${home}/lib/${lib}" "${home}/lib/${lib}"
-      codesign -s - -f "${home}/lib/${lib}"
     else
       tar -xzf "${work}/${archive}" -C "$work"
       mv "${work}/gurobi${ver//./}" "$prefix"
@@ -920,6 +919,12 @@ install_gurobi() {
     mark_version "$prefix" "$archive"
   else
     echo "Gurobi already at its version."
+  fi
+  if [ "$os" = "Darwin" ] && [ -w "${home}/lib" ]; then
+    for lib in "${home}"/lib/libgurobi[0-9]*.dylib; do
+      [ -f "$lib" ] && [ ! -L "$lib" ] || continue
+      macos_set_install_name "$lib" "$lib"
+    done
   fi
   echo "Gurobi needs a license (free for academic use, see"
   echo "https://www.gurobi.com/academia/academic-program-and-licenses/):"
@@ -1262,8 +1267,8 @@ install_clarabel() {
     mkdir -p "${prefix}/lib"
     if [ "$os" = "Darwin" ]; then
       cp target/release/libclarabel_c.dylib "${prefix}/lib/"
-      install_name_tool -id "${prefix}/lib/libclarabel_c.dylib" \
-                        "${prefix}/lib/libclarabel_c.dylib"
+      macos_set_install_name "${prefix}/lib/libclarabel_c.dylib" \
+                             "${prefix}/lib/libclarabel_c.dylib"
     elif [ "$os" = "MSYS2" ]; then
       # the DLL, and the import library by which the linker takes it
       cp target/release/clarabel_c.dll target/release/libclarabel_c.dll.a \
