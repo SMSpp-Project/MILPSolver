@@ -50,6 +50,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   than that many times the entries of the problem loaded again whole
   instead, as the first one of a master problem whose cuts are columns
 
+- a continuous problem that the back-end solves with no proof of
+  optimality (`kLowPrecision`) gives `kOK` from `MILPSolver::compute()` if
+  the gap that the back-end measures on its solution
+  (`low_precision_gap()`, by default `get_ub() - get_lb()`) is within
+  `dblRelAcc` or `dblAbsAcc`; otherwise the back-end may solve it once more
+  in its own way (`low_precision_retry()`), after which the gap is looked
+  at again, and `kLowPrecision` is returned only if it is still beyond the
+  accuracy; `get_num_low_precision_retries()` counts those solves, and
+  `test_low_precision` checks the rules on a back-end that answers what it
+  is told. `GRBMILPSolver` measures the gap of a `GRB_SUBOPTIMAL` solution
+  of a continuous model out of its multipliers (the minimum over the box of
+  its Lagrangian, a column with no bound on the side of its reduced cost
+  counting its dual infeasibility at the scale of the solution), which is
+  the bound of `get_lb()` / `get_ub()` when the solution is accepted, and
+  solves it once more without the presolve: on the dual master problem of
+  a bundle method with easy components the barrier ends some solves
+  `GRB_SUBOPTIMAL` with a value 5e-4 away from the optimum, which the same
+  model without the presolve reaches, while others it ends so within 1e-9
+  of it, which are accepted as they are
+
 - `MILPSolver::index_of_variable( var , hint )`: `index_of_variable()`
   looking first at the run of static columns of the last one found and at
   the dynamic column after the last one, which the Variable of a row

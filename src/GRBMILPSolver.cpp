@@ -1389,6 +1389,7 @@ int GRBMILPSolver::guts_of_compute( void )
  f_cert.ready = false;
  f_cert_answer = 0;  // the results are those of GUROBI
  f_cert_status = 0;
+ f_lowprec_dual = f_lowprec_gap = std::numeric_limits< double >::quiet_NaN();
 
  // figure out which API function is to be called - - - - - - - - - - - - - -
  bool is_qp = false;
@@ -1718,6 +1719,12 @@ int GRBMILPSolver::guts_of_compute( void )
   }
 
  sol_status = decode_model_status( m_status );
+
+ // how far a sub-optimal solution is from optimal, which
+ // MILPSolver::compute() compares with the accuracy [see
+ // compute_low_precision_dual()]
+ if( ( m_status == GRB_SUBOPTIMAL ) && ( ! is_mip ) )
+  compute_low_precision_dual();
 
  // the status is decided by a solve that leaves INFUNBDINFO alone, since
  // on 13.0 the dual simplex answers that a model is optimal when it is
@@ -2293,6 +2300,162 @@ void GRBMILPSolver::reset_objective_limit( void )
 
 /*--------------------------------------------------------------------------*/
 
+bool GRBMILPSolver::low_precision_retry( bool set )
+{
+ auto menv = GRBgetenv( model );
+ if( ! set ) {
+  if( f_lowprec_presolve >= 0 )
+   GRBsetintparam( menv , GRB_INT_PAR_PRESOLVE , f_lowprec_presolve );
+  f_lowprec_presolve = -1;
+  return( false );
+  }
+
+ // only a model ended sub-optimal, and not one without presolve already
+ int m_status = 0;
+ int presolve = 0;
+ if( GRBgetintattr( model , GRB_INT_ATTR_STATUS , & m_status ) ||
+     ( m_status != GRB_SUBOPTIMAL ) ||
+     GRBgetintparam( menv , GRB_INT_PAR_PRESOLVE , & presolve ) ||
+     ( presolve == 0 ) )
+  return( false );
+
+ f_lowprec_presolve = presolve;
+ GRBsetintparam( menv , GRB_INT_PAR_PRESOLVE , 0 );
+ return( true );
+
+ }  // end( GRBMILPSolver::low_precision_retry )
+
+/*--------------------------------------------------------------------------*/
+
+double GRBMILPSolver::low_precision_gap( void )
+{
+ return( f_lowprec_gap );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void GRBMILPSolver::compute_low_precision_dual( void )
+{
+ f_lowprec_dual = f_lowprec_gap = std::numeric_limits< double >::quiet_NaN();
+
+ int n = 0 , m = 0 , nqc = 0 , nsos = 0 , ngen = 0 , sense = 1;
+ if( GRBgetintattr( model , GRB_INT_ATTR_NUMVARS , & n ) ||
+     GRBgetintattr( model , GRB_INT_ATTR_NUMCONSTRS , & m ) ||
+     GRBgetintattr( model , GRB_INT_ATTR_NUMQCONSTRS , & nqc ) ||
+     GRBgetintattr( model , GRB_INT_ATTR_NUMSOS , & nsos ) ||
+     GRBgetintattr( model , GRB_INT_ATTR_NUMGENCONSTRS , & ngen ) ||
+     GRBgetintattr( model , GRB_INT_ATTR_MODELSENSE , & sense ) ||
+     nqc || nsos || ngen || ( n <= 0 ) )
+  return;
+
+ // all of it as a minimization: s f, with multipliers s pi
+ const double s = ( sense == GRB_MAXIMIZE ) ? -1.0 : 1.0;
+ double fx = 0;
+ std::vector< double > x( n ) , c( n ) , lb( n ) , ub( n ) , pi( m ) ,
+                       rhs( m );
+ std::vector< char > rsense( m );
+ if( GRBgetdblattr( model , GRB_DBL_ATTR_OBJVAL , & fx ) ||
+     GRBgetdblattrarray( model , GRB_DBL_ATTR_X , 0 , n , x.data() ) ||
+     GRBgetdblattrarray( model , GRB_DBL_ATTR_OBJ , 0 , n , c.data() ) ||
+     GRBgetdblattrarray( model , GRB_DBL_ATTR_LB , 0 , n , lb.data() ) ||
+     GRBgetdblattrarray( model , GRB_DBL_ATTR_UB , 0 , n , ub.data() ) )
+  return;
+ if( m > 0 )
+  if( GRBgetdblattrarray( model , GRB_DBL_ATTR_PI , 0 , m , pi.data() ) ||
+      GRBgetdblattrarray( model , GRB_DBL_ATTR_RHS , 0 , m , rhs.data() ) ||
+      GRBgetcharattrarray( model , GRB_CHAR_ATTR_SENSE , 0 , m ,
+                           rsense.data() ) )
+   return;
+
+ // the gradient s ( c + ( Q + Q^T ) x ) and the diagonal of the Hessian,
+ // which is used only if the Hessian is diagonal
+ std::vector< double > g( n ) , h( n , 0.0 );
+ for( int j = 0 ; j < n ; ++j )
+  g[ j ] = s * c[ j ];
+ int nqz = 0;
+ GRBgetintattr( model , GRB_INT_ATTR_NUMQNZS , & nqz );
+ if( nqz > 0 ) {
+  std::vector< int > qr( nqz ) , qc( nqz );
+  std::vector< double > qv( nqz );
+  if( GRBgetq( model , & nqz , qr.data() , qc.data() , qv.data() ) )
+   return;
+  bool diagonal = true;
+  for( int k = 0 ; k < nqz ; ++k ) {
+   g[ qr[ k ] ] += s * qv[ k ] * x[ qc[ k ] ];
+   g[ qc[ k ] ] += s * qv[ k ] * x[ qr[ k ] ];
+   if( qr[ k ] == qc[ k ] )
+    h[ qr[ k ] ] += 2 * s * qv[ k ];
+   else
+    diagonal = false;
+   }
+  if( ! diagonal )
+   h.assign( n , 0.0 );
+  for( int j = 0 ; j < n ; ++j )
+   if( h[ j ] < 0 )  // not convex: the linearization bounds nothing
+    return;
+  }
+
+ // the multipliers of the minimization that fit the senses of the rows,
+ // pi' ( b - A x ) and z = g - A' pi
+ double bound = s * fx;
+ for( int i = 0 ; i < m ; ++i ) {
+  pi[ i ] *= s;
+  if( ( ( rsense[ i ] == GRB_LESS_EQUAL ) && ( pi[ i ] > 0 ) ) ||
+      ( ( rsense[ i ] == GRB_GREATER_EQUAL ) && ( pi[ i ] < 0 ) ) )
+   pi[ i ] = 0;
+  }
+ int nz = 0;
+ if( GRBgetvars( model , & nz , nullptr , nullptr , nullptr , 0 , n ) )
+  return;
+ std::vector< int > beg( n + 1 ) , ind( nz );
+ std::vector< double > val( nz );
+ if( nz && GRBgetvars( model , & nz , beg.data() , ind.data() , val.data() ,
+                       0 , n ) )
+  return;
+ beg[ n ] = nz;
+ std::vector< double > ax( m , 0.0 );
+ for( int j = 0 ; j < n ; ++j )
+  for( int k = beg[ j ] ; k < beg[ j + 1 ] ; ++k ) {
+   ax[ ind[ k ] ] += val[ k ] * x[ j ];
+   g[ j ] -= pi[ ind[ k ] ] * val[ k ];
+   }
+ for( int i = 0 ; i < m ; ++i )
+  bound += pi[ i ] * ( rhs[ i ] - ax[ i ] );
+
+ // the minimum over the box of each z_j ( y_j - x_j ) + h_j ( y_j - x_j )^2
+ // / 2, at the projection of x_j - z_j / h_j if h_j > 0; a column with no
+ // bound on the side z_j points to, where the minimum is - infinity, counts
+ // | z_j | max{ 1 , | x_j | } instead, the dual infeasibility at the scale
+ // of the solution
+ for( int j = 0 ; j < n ; ++j ) {
+  const double zj = g[ j ];
+  const double lj = ( lb[ j ] <= - GRB_INFINITY ) ? - Inf< double >() : lb[ j ];
+  const double uj = ( ub[ j ] >= GRB_INFINITY ) ? Inf< double >() : ub[ j ];
+  double y;
+  if( h[ j ] > 0 )
+   y = std::clamp( x[ j ] - zj / h[ j ] , lj , uj );
+  else
+   if( zj == 0 )
+    continue;
+   else
+    y = ( zj > 0 ) ? lj : uj;
+  if( ! std::isfinite( y ) ) {
+   bound -= std::abs( zj ) * std::max( 1.0 , std::abs( x[ j ] ) );
+   continue;
+   }
+  const double dy = y - x[ j ];
+  bound += zj * dy + ( h[ j ] > 0 ? h[ j ] * dy * dy / 2 : 0.0 );
+  }
+
+ // the dual value is no better than the primal one
+ bound = std::min( bound , s * fx );
+ f_lowprec_dual = s * bound;
+ f_lowprec_gap = s * fx - bound;
+
+ }  // end( GRBMILPSolver::compute_low_precision_dual )
+
+/*--------------------------------------------------------------------------*/
+
 void GRBMILPSolver::compute_certificate( int m_status )
 {
  auto menv = GRBgetenv( model );
@@ -2563,6 +2726,15 @@ Solver::OFValue GRBMILPSolver::get_lb( void )
        break;
        }
 
+      // a sub-optimal solution of a continuous model whose gap is within
+      // the accuracy, which MILPSolver::compute() calls kOK, has the dual
+      // value of its multipliers as the bound [see low_precision_gap()]
+      if( ( sol_status == kOK ) && ( m_status == GRB_SUBOPTIMAL ) ) {
+       lower_bound = std::isnan( f_lowprec_dual ) ? -Inf< OFValue >()
+                     : OFValue( f_lowprec_dual + constant_value );
+       break;
+       }
+
       if( ( int_vars == 0 || relax_int_vars ) && ( convexity == 0 ) ) {
         // a sub-optimal solution (GRB_SUBOPTIMAL) bounds the optimum only
         // from above: its value is no lower bound, while the OBJBOUND of a
@@ -2751,6 +2923,14 @@ Solver::OFValue GRBMILPSolver::get_ub( void )
      // as in get_lb(): no bound with a model stopped on numerical troubles
      if( ( sol_status == kLowPrecision ) && ( m_status == GRB_NUMERIC ) ) {
       upper_bound = Inf< OFValue >();
+      break;
+      }
+
+     // as in get_lb(): the dual value of a sub-optimal solution within the
+     // accuracy
+     if( ( sol_status == kOK ) && ( m_status == GRB_SUBOPTIMAL ) ) {
+      upper_bound = std::isnan( f_lowprec_dual ) ? Inf< OFValue >()
+                    : OFValue( f_lowprec_dual + constant_value );
       break;
       }
 

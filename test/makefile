@@ -16,7 +16,7 @@ NAMES = test_batch_fix test_certificate test_cone test_cutoff_status \
 	test_fail_feas test_farkas test_foreign_bounds test_foreign_branching \
 	test_free_rows test_free_workspace \
 	test_groups test_infeasible_lp test_ipm_fallback test_lazy_dynamic \
-	test_lock_params test_msk_license \
+	test_lock_params test_low_precision test_msk_license \
 	test_ipm_free_rows test_optimal_infeasible test_partial_solution \
 	test_objective_sum test_outside_vars test_qcp_dual test_qp \
 	test_quad_modify test_quad_row_modify \
@@ -184,6 +184,9 @@ $(DIR)/test_lazy_dynamic: $(MOBJ) $(DIR)/test_lazy_dynamic.o
 
 $(DIR)/test_lock_params: $(MOBJ) $(DIR)/test_lock_params.o
 	$(CC) -o $@ $(DIR)/test_lock_params.o $(MOBJ) $(MLIB) $(SW)
+
+$(DIR)/test_low_precision: $(MOBJ) $(DIR)/test_low_precision.o
+	$(CC) -o $@ $(DIR)/test_low_precision.o $(MOBJ) $(MLIB) $(SW)
 
 $(DIR)/test_infeasible_lp: $(MOBJ) $(DIR)/test_infeasible_lp.o
 	$(CC) -o $@ $(DIR)/test_infeasible_lp.o $(MOBJ) $(MLIB) $(SW)

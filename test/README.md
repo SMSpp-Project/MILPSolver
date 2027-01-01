@@ -118,6 +118,13 @@ Three testers for the `MILPSolver` module, each registered as a separate
   one in the solver only, as a branching writes it), the bound being
   computed out of the duals of the rows.
 
+- `test_low_precision` verifies, on a `MILPSolver` whose back-end answers
+  what it is told, that a continuous problem solved with no proof of
+  optimality (`kLowPrecision`) gives `kOK` if its gap is within
+  `dblRelAcc` or `dblAbsAcc`, is otherwise solved once more if the back-end
+  has a way to, and stays `kLowPrecision` only if the gap is still beyond
+  the accuracy.
+
 - `test_stopped_bounds` verifies that each `:MILPSolver` of the build,
   stopped by its time limit on a continuous problem, gives on the side of
   the optimum it has not proved an infinite or a valid bound, and not zero

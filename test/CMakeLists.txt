@@ -123,6 +123,13 @@ add_test(NAME test_safe_bound_rc
          COMMAND test_safe_bound_rc
          WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
+# ----- test_low_precision -------------------------------------------------- #
+
+add_milp_test(test_low_precision test_low_precision.cpp)
+add_test(NAME test_low_precision
+         COMMAND test_low_precision
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
 # ----- test_objective_sum -------------------------------------------------- #
 
 add_milp_test(test_objective_sum test_objective_sum.cpp)
