@@ -13,6 +13,14 @@ include:
 default:
   image: ghcr.io/smspp-project/smspp-project:latest
 
+# The docker executor of GitLab runs every job with umask 0000, whence the
+# checkout and all that the job makes are writable by anyone, and SMS++
+# reads no plugin table there [see section 18.2 of the manual of the
+# umbrella], so that no :MILPSolver was in the factory of the tests: the
+# job then makes its files as a user does, with the umask of the image
+variables:
+  FF_DISABLE_UMASK_FOR_DOCKER_EXECUTOR: "true"
+
 cache:
   key: ${CI_PROJECT_PATH_SLUG}-${CI_COMMIT_REF_SLUG}
   paths:
@@ -31,6 +39,8 @@ build:
     - eval $(ssh-agent -s)
     - ssh-add <(echo "$SMSPP_DEPLOY_KEY")
     - mkdir -p ~/.ssh && ssh-keyscan -H gitlab.com >> ~/.ssh/known_hosts
+    # the cache may come from a job run with umask 0000 [see variables]
+    - if [ -d smspp-project ]; then chmod -R go-w smspp-project; fi
     # the pull does not recurse into the submodules: CMake initializes
     # the ones the enabled modules need, and a revision the pull walks
     # through may pin a submodule commit no longer on its remote
@@ -101,6 +111,8 @@ build:
     when: script_failure
   timeout: 24h
   before_script:
+    # the cache may come from a job run with umask 0000 [see variables]
+    - chmod -R go-w smspp-project
     # write the Gurobi WLS license from the masked CI/CD variables, if set
     - |
       if [ -n "$GRB_WLSSECRET" ]; then
