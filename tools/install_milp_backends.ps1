@@ -833,14 +833,26 @@ function Install-HPIPM
     $ver = if ($Version) { $Version } else { Get-DepVersion hpipm }
     $bver = Get-DepVersion blasfeo
     # the generator of the latest Visual Studio, with the toolset of the
-    # toolchain, as CMake lists it (e.g., "Visual Studio 17 2022")
+    # toolchain, as CMake lists it (e.g., "Visual Studio 17 2022"): the
+    # CMake in the PATH, or else the one of that Visual Studio, as a CMake
+    # older than a Visual Studio does not know its generator
     $vswhere = Join-Path ${env:ProgramFiles(x86)} `
                          "Microsoft Visual Studio\Installer\vswhere.exe"
     $vs = & $vswhere -latest -products * -property installationVersion
+    $vsPath = & $vswhere -latest -products * -property installationPath
     $vsMajor = "$vs".Split('.')[0]
-    $gen = (cmake --help) -match "Visual Studio $vsMajor \d{4}" |
-           Select-Object -First 1
-    if (-not ($gen -match "(Visual Studio $vsMajor \d{4})")) {
+    $cmake = "cmake"
+    foreach ($c in @("cmake", (Join-Path $vsPath ("Common7\IDE\" +
+            "CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe"))))
+    {
+        $gen = (& $c --help) -match "Visual Studio $vsMajor \d{4}" |
+               Select-Object -First 1
+        if ($gen -match "(Visual Studio $vsMajor \d{4})") {
+            $cmake = $c
+            break
+        }
+    }
+    if (-not $gen) {
         throw "no generator of CMake for Visual Studio $vsMajor"
     }
     $tc = @("-G", $Matches[1], "-A", "x64") + @(Get-TcCmakeArgs $Toolchain)
@@ -860,11 +872,11 @@ function Install-HPIPM
             $a = @("-S", $src, "-B", "$src\build") + $tc + @(
                 "-DCMAKE_INSTALL_PREFIX=$root", "-DTARGET=GENERIC",
                 "-DBUILD_SHARED_LIBS=OFF", "-DBLASFEO_EXAMPLES=OFF") + $p[2]
-            cmake @a
+            & $cmake @a
             if ($LASTEXITCODE -ne 0) { throw "cannot configure $($p[0])" }
-            cmake --build "$src\build" --config Release --parallel $j
+            & $cmake --build "$src\build" --config Release --parallel $j
             if ($LASTEXITCODE -ne 0) { throw "cannot build $($p[0])" }
-            cmake --install "$src\build" --config Release
+            & $cmake --install "$src\build" --config Release
             if ($LASTEXITCODE -ne 0) { throw "cannot install $($p[0])" }
         }
     }
