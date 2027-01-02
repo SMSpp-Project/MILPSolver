@@ -538,6 +538,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `HiGHSMILPSolver` gives the names to HiGHS only with `strOutputFile`, as
+  they slow down each change of the model
+
 - the minimum version of MOSEK is 12.0 (was 11.0.1), the one that
   `deps.tsv` of the umbrella installs, since the configurations use its
   parameter names (e.g., `MSK_IPAR_SOLVE_FORM`), which the parameter maps

@@ -515,8 +515,9 @@ void HiGHSMILPSolver::load_problem( void )
              "HiGHSMILPSolver::load_problem: "
              "HiGHS cannot solve QCP models" ) );
 
- // names must be added manually
- if( use_custom_names ) {
+ // names must be added manually, and only serve the file of the model: HiGHS
+ // goes over the tables of its names at each change of the model
+ if( use_custom_names && ( ! output_file.empty() ) ) {
   for( int j = 0 ; j < numcols ; ++j )
     Highs_passColName( highs , j , colname[ j ] );
 
@@ -2068,13 +2069,9 @@ void HiGHSMILPSolver::get_col_solution( std::vector< double > & x )
  // sized as the model of HiGHS, which may have the slacks of the free rows
  // after the columns of the Block [see bind_free_rows()]
  x.resize( Highs_getNumCol( highs ) );
- std::vector< double > col_dual( x.size() );
- std::vector< double > row_value( Highs_getNumRow( highs ) );
- std::vector< double > row_dual( row_value.size() );
 
  int status;
- status = Highs_getSolution( highs , x.data() , col_dual.data() ,
-                            row_value.data() , row_dual.data() );
+ status = Highs_getSolution( highs , x.data() , nullptr , nullptr , nullptr );
 
  if( status == kHighsStatusError )
   throw( std::runtime_error(
@@ -2204,14 +2201,12 @@ void HiGHSMILPSolver::get_dual_solution( Configuration * solc )
                            "no dual solution available" ) );
 
  // sized as the model of HiGHS [see get_var_solution()]
- std::vector< double > col_value( Highs_getNumCol( highs ) );
- std::vector< double > col_dual( col_value.size() ); // == dj
- std::vector< double > row_value( Highs_getNumRow( highs ) );
- std::vector< double > row_dual( row_value.size() );  // == pi
+ std::vector< double > col_dual( Highs_getNumCol( highs ) );  // == dj
+ std::vector< double > row_dual( Highs_getNumRow( highs ) );  // == pi
 
  int status;
- status = Highs_getSolution( highs , col_value.data() , col_dual.data() ,
-                            row_value.data() , row_dual.data() );
+ status = Highs_getSolution( highs , nullptr , col_dual.data() , nullptr ,
+			     row_dual.data() );
 
  if( status == kHighsStatusError )
   throw( std::runtime_error(

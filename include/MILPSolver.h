@@ -329,6 +329,7 @@ class MILPSolver : public CDASolver
    * from, and of its position in it) and gives it to the back-end, so that
    * the file of strOutputFile and the log of the back-end can be read; this
    * costs some memory and time when the problem is loaded, which 0 saves.
+   * HiGHSMILPSolver gives them only if strOutputFile is set at the load.
    * CPXMILPSolver, GRBMILPSolver, SCIPMILPSolver, HiGHSMILPSolver and
    * MOSEKMILPSolver use it, the others ignore it. The default is 1. */
   intUseCustomNames ,
