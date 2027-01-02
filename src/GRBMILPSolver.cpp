@@ -1164,8 +1164,8 @@ void GRBMILPSolver::load_problem( void )
       }
       else{
         int error = GRBaddconstrs( model , n_constrs , tot_nnz ,
-                      & matbeg_t[ tmp ] , & matind_t[ tmp ] ,
-                      & matval_t[ tmp ] , & grb_sense[ tmp ] ,
+                      matbeg_group_con.data() , matind_group_con.data() ,
+                      matval_group_con.data() , & grb_sense[ tmp ] ,
                       & grb_rhs[ tmp ] , NULL );
 
         if( error ){

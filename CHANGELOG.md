@@ -891,6 +891,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `GRBMILPSolver::load_problem()` gave, with `intUseCustomNames` 0, wrong
+  indices of the rows after a two-sided one, and GUROBI crashed
+
 - `tools/install_milp_backends.sh` registers with the loader (and writes
   into the `--env-file`) the libraries of SoPlex that it builds for
   SCIP 10, which those of SCIP load, so that a program linked to SCIP

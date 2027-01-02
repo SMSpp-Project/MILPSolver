@@ -17,7 +17,7 @@
  *
  * The program is
  *
- *     min  x0 + 2 x1 + 3 x2  s.t.  x0 + x1 >= 1 ,  x1 + x2 >= 2 ,
+ *     min  x0 + 2 x1 + 3 x2  s.t.  1 <= x0 + x1 <= 4 ,  x1 + x2 >= 2 ,
  *                                  x0 + x2 >= 3 ,  x0 , x1 , x2 >= 0
  *
  * whose optimum is 7, at x = ( 2 , 0 , 1 ), with duals ( 0 , 2 , 1 ) (up to
@@ -34,7 +34,8 @@
  *
  * - multi_array of list: both in a boost::multi_array of std::list, dynamic.
  *
- * Every registered :MILPSolver solves each shape (SCIPMILPSolver with the
+ * Every registered :MILPSolver solves each shape, with intUseCustomNames 1
+ * and 0 (SCIPMILPSolver only with 1, and with the
  * ComputeConfig of LPCfg-all-SCIP.txt, without which it gives no duals),
  * and the optimal value, the duals and the feasibility of the primal
  * solution are checked. A
@@ -104,10 +105,11 @@ static constexpr double Eps = 1e-7;
 /*--------------------------------------------------------------------------*/
 
 /// solves the program of the file comment with the given shape and Solver
-/** Returns true if the optimal value, the duals and the primal solution are
- * right, printing what is wrong otherwise. */
+/** names is the intUseCustomNames of the Solver. Returns true if the optimal
+ * value, the duals and the primal solution are right, printing what is wrong
+ * otherwise. */
 
-static bool solve( Shape shape , const std::string & solver_name )
+static bool solve( Shape shape , const std::string & solver_name , int names )
 {
  auto ab = new OwnBlock();
 
@@ -202,7 +204,7 @@ static bool solve( Shape shape , const std::string & solver_name )
    { std::make_pair( x[ rows[ i ][ 0 ] ] , 1.0 ) ,
      std::make_pair( x[ rows[ i ][ 1 ] ] , 1.0 ) } ) , eNoMod );
   r[ i ]->set_lhs( lhs[ i ] , eNoMod );
-  r[ i ]->set_rhs( Inf< double >() , eNoMod );
+  r[ i ]->set_rhs( i ? Inf< double >() : 4 , eNoMod );
   }
 
  auto obj = new FRealObjective( ab , new LinearFunction(
@@ -214,11 +216,12 @@ static bool solve( Shape shape , const std::string & solver_name )
  // SCIPMILPSolver gives the duals only with intComputeDuals, which
  // LPCfg-all-SCIP.txt sets
  auto bsc = new BlockSolverConfig( 1 );
- bsc->add_ComputeConfig( std::string( solver_name ) ,
-                         solver_name == std::string( "SCIPMILPSolver" ) ?
-                         dynamic_cast< ComputeConfig * >(
-                          Configuration::deserialize( "LPCfg-all-SCIP.txt" ) )
-                         : nullptr );
+ auto cc = solver_name == std::string( "SCIPMILPSolver" )
+	     ? dynamic_cast< ComputeConfig * >(
+		 Configuration::deserialize( "LPCfg-all-SCIP.txt" ) )
+	     : new ComputeConfig();
+ cc->set_par( "intUseCustomNames" , names );
+ bsc->add_ComputeConfig( std::string( solver_name ) , cc );
  bsc->apply( ab );
  auto solver = static_cast< CDASolver * >(
                                     ab->get_registered_solvers().front() );
@@ -227,7 +230,8 @@ static bool solve( Shape shape , const std::string & solver_name )
  const auto status = solver->compute( false );
  bool ok = true;
 
- std::cout << solver_name << ", " << ShapeNames[ shape ] << ": ";
+ std::cout << solver_name << ", " << ShapeNames[ shape ]
+	   << ( names ? "" : ", no names" ) << ": ";
  if( status != Solver::kOK ) {
   std::cout << "status " << status << " -> Error" << std::endl;
   ok = false;
@@ -283,8 +287,10 @@ int main( void )
   any_solver = true;
 
   for( int shape = eFlat ; shape <= eMultiArrayOfList ; ++shape )
-   if( ! solve( Shape( shape ) , name ) )
-    all_passed = false;
+   for( int names : { 1 , 0 } )
+    if( ( names || ( name != "SCIPMILPSolver" ) ) &&
+	! solve( Shape( shape ) , name , names ) )
+     all_passed = false;
   }
 
  if( ! any_solver ) {
