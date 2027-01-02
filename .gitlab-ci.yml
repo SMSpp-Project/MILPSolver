@@ -45,38 +45,42 @@ build:
     # for, which CMake initializes again, the objects being kept all the same
     - git -C smspp-project submodule foreach --quiet 'echo $sm_path' | xargs -r git -C smspp-project submodule deinit --quiet --force --
     - rm -f smspp-project/build/CMakeCache.txt
-           smspp-project/build-runtime/CMakeCache.txt
     # the module is built at the commit of this pipeline, not at the one the
     # umbrella pins, which lags behind until the pin is moved: its submodule is
     # initialized and moved to that commit before CMake, which then leaves it
-    - git -C smspp-project submodule update --init --quiet "$CI_PROJECT_TITLE"
+    # (checked out also when the umbrella marks it update = none, as it does
+    # with a private module); a private module is read with the job token,
+    # since the deploy key cannot read it, and the repository of its submodule
+    # that the cache keeps, which fetches with the token of an earlier job, now
+    # expired, is given the one of this job
+    - |
+      if [ "$CI_PROJECT_VISIBILITY" = private ]; then
+        url="https://gitlab-ci-token:${CI_JOB_TOKEN}@gitlab.com/${CI_PROJECT_PATH}.git"
+        git -C smspp-project config submodule."$CI_PROJECT_TITLE".url "$url"
+        m="smspp-project/.git/modules/$CI_PROJECT_TITLE"
+        if [ -d "$m" ]; then git --git-dir="$m" config remote.origin.url "$url"; fi
+      fi
+    - git -C smspp-project submodule update --init --checkout --quiet "$CI_PROJECT_TITLE"
     - git -C "smspp-project/$CI_PROJECT_TITLE" fetch --quiet origin "$CI_COMMIT_SHA"
     - git -C "smspp-project/$CI_PROJECT_TITLE" checkout --quiet "$CI_COMMIT_SHA"
     # CMake initializes the nested submodules only of a submodule it
     # initializes itself, so those of this one are brought here to the
     # commit of this pipeline
     - git -C "smspp-project/$CI_PROJECT_TITLE" submodule update --init --recursive --quiet
-    - cmake -S smspp-project -B smspp-project/build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DBUILD_MILPSolver=ON -DBUILD_tests=ON
+    - cmake -S smspp-project -B smspp-project/build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DBUILD_MILPSolver=ON
     - cmake --build smspp-project/build --target install
     # the makefiles too, which have to keep building what CMake builds [see
     # ci/makefile of the umbrella]
     - make -C smspp-project -f ci/makefile -j$(nproc)
            MODULE="$CI_PROJECT_TITLE"
-    # GRBMILPSolver and CPXMILPSolver opening Gurobi and CPLEX when they are
-    # used instead of linking them [MILPSolver_GUROBI_RUNTIME and
-    # MILPSolver_CPLEX_RUNTIME], in a build of its own whose tests run with
-    # Gurobi and with no Gurobi [see test-runtime and test-no-gurobi], and
-    # always with no CPLEX, which the image has not
-    - cmake -S smspp-project -B smspp-project/build-runtime -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DBUILD_MILPSolver=ON -DBUILD_tests=ON -DMILPSolver_GUROBI_RUNTIME=ON -DMILPSolver_CPLEX_RUNTIME=ON
-    - cmake --build smspp-project/build-runtime -j$(nproc)
   artifacts:
     paths:
       - smspp-project/build
-      - smspp-project/build-runtime
   only:
     refs:
       - develop
       - tags
+    # the directories of the code, after src/* those a module has elsewhere
     changes:
       - cmake/*
       - include/*
@@ -89,19 +93,20 @@ build:
       - test/makefile*
       - .gitlab-ci.yml
 
-# the suite is 180 minutes against the 3h cap a job has on the GitLab.com
-# shared runners, and the three quadratic batteries over integer variables
-# (batchCL_I, batchLC_I, batchQL_I) are 100 of them, so it is split into two
-# SEQUENTIAL stages of comparable weight. It
-# also makes the retry affordable: a session cap hit by one of the two
-# second-long tests then costs the lighter half, not the whole suite.
-.test_template:
-  # the academic Gurobi WLS license caps concurrent sessions: a test job may
-  # abort at startup with "GRBstartenv returned with status 10030" when other
-  # Gurobi-heavy pipelines hold the sessions. Retry to ride out the contention.
+# The tests of the module, i.e., those labelled with its name; a module with
+# none of its own has the job all the same, which says so. A module whose
+# tests need more jobs than this one (a suite split for the time a job has, a
+# build of its own) adds jobs that extend .test, in stages of its own after
+# test if they must not run at the same time.
+.test:
+  stage: test
+  # the Gurobi WLS license of the CI caps the sessions at once: a test may
+  # abort at startup (GRBstartenv, status 10030) while other pipelines hold
+  # them, and then runs again
   retry:
     max: 2
     when: script_failure
+  # the batteries of some modules take more than the hour a job has
   timeout: 24h
   before_script:
     # write the Gurobi WLS license from the masked CI/CD variables, if set
@@ -121,6 +126,7 @@ build:
     refs:
       - develop
       - tags
+    # the directories of the code, after src/* those a module has elsewhere
     changes:
       - cmake/*
       - include/*
@@ -133,52 +139,83 @@ build:
       - test/makefile*
       - .gitlab-ci.yml
 
-# the larger battery of the feasibility pump, batch-pump-L of the convex
-# MIQPs, runs on a machine of its own rather than in a job
 test:
-  extends: .test_template
-  stage: test
+  extends: .test
   script:
-    - ctest -V -C Release -L "$CI_PROJECT_TITLE" -E "QuadFunction_test/batches/batch((CL|LC|QL)_I|(MPC|MM)_C)|ConvexMIQP_test/batches/batch-pump-L" --test-dir smspp-project/build --no-tests=error
+    - if [ -f test/CMakeLists.txt ];
+      then ctest -V -C Release -L "$CI_PROJECT_TITLE"
+                 --test-dir smspp-project/build --no-tests=error;
+      else echo "the module has no test of its own"; fi
+
+# The batteries of the tests of the umbrella that carry the name of the
+# module among their labels, for a module that runs them in its pipeline as
+# well as in the nightly one [see README.md of ModuleTemplate]: a job that
+# extends .batteries adds the tests to the build of the build job and runs
+# the batteries, whose names have a slash, unlike those of the tests of the
+# module, or those its script selects.
+.batteries:
+  extends: .test
+  before_script:
+    - !reference [.test, before_script]
+    - eval $(ssh-agent -s)
+    - ssh-add <(echo "$SMSPP_DEPLOY_KEY")
+    - mkdir -p ~/.ssh && ssh-keyscan -H gitlab.com >> ~/.ssh/known_hosts
+    - cmake -S smspp-project -B smspp-project/build -DBUILD_tests=ON
+    - cmake --build smspp-project/build -j$(nproc)
+  script:
+    - ctest -V -C Release -L "$CI_PROJECT_TITLE" -R / --test-dir smspp-project/build --no-tests=error
+
+# The batteries of the tests of the umbrella labelled with MILPSolver are 180
+# minutes against the 3h cap a job has on the shared runners of GitLab.com,
+# and the three quadratic ones over integer variables (batchCL_I, batchLC_I,
+# batchQL_I) are 100 of them, so they are split into SEQUENTIAL stages of
+# comparable weight, which also makes the retry affordable: a session cap hit
+# by one of the two second-long tests then costs the lighter part, not the
+# whole suite. The larger battery of the feasibility pump, batch-pump-L of
+# the convex MIQPs, runs on a machine of its own rather than in a job.
+test-batteries:
+  extends: .batteries
+  script:
+    - ctest -V -C Release -L "$CI_PROJECT_TITLE" -R / -E "QuadFunction_test/batches/batch((CL|LC|QL)_I|(MPC|MM)_C)|ConvexMIQP_test/batches/batch-pump-L" --test-dir smspp-project/build --no-tests=error
 
 # the QPs of qpbenchmark (MPC and Maros-Meszaros), in a stage of their own
 # for the same reason: their batteries run MOSEK, whose license may cap the
 # sessions as well
 test-qpb:
-  extends: .test_template
+  extends: .batteries
   stage: test-qpb
   script:
     - ctest -V -C Release -L "$CI_PROJECT_TITLE" -R "QuadFunction_test/batches/batch(MPC|MM)_C" --test-dir smspp-project/build --no-tests=error
 
 test-miqp:
-  extends: .test_template
+  extends: .batteries
   stage: test-miqp
   script:
     - ctest -V -C Release -L "$CI_PROJECT_TITLE" -R "QuadFunction_test/batches/batch(CL|LC|QL)_I" --test-dir smspp-project/build --no-tests=error
 
-# the tests of the module with GRBMILPSolver and CPXMILPSolver opening
-# Gurobi and CPLEX when they are used: with Gurobi they solve as with the
-# linked one, test_grb_api checks the declarations of Gurobi of the module
-# against its header and test_grb_runtime has nothing to do, while
-# test_cpx_runtime checks the error of the constructor of CPXMILPSolver
+# The tests of the module with GRBMILPSolver and CPXMILPSolver opening Gurobi
+# and CPLEX when they are used instead of linking them, by the options
+# MILPSolver_GUROBI_RUNTIME and MILPSolver_CPLEX_RUNTIME, in a build of their
+# own and always with no CPLEX, which the image has not: first with Gurobi,
+# where they solve as with the linked one, test_grb_api checks the
+# declarations of Gurobi of the module against its header and
+# test_grb_runtime has nothing to do, while test_cpx_runtime checks the error
+# of the constructor of CPXMILPSolver; then where Gurobi is not there, as in
+# a package that cannot depend on it, where the plugin of GRBMILPSolver loads
+# all the same, the tests pass over it [see Solver::has_Solver()] and solve
+# with the other back-ends, and test_grb_runtime checks the error of its
+# constructor.
 test-runtime:
-  extends: .test_template
-  stage: test
+  extends: .test
   script:
+    - rm -f smspp-project/build-runtime/CMakeCache.txt
+    - cmake -S smspp-project -B smspp-project/build-runtime -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DBUILD_MILPSolver=ON -DMILPSolver_GUROBI_RUNTIME=ON -DMILPSolver_CPLEX_RUNTIME=ON
+    - cmake --build smspp-project/build-runtime -j$(nproc)
     - ctest -V -C Release -L "$CI_PROJECT_TITLE" -R "^test_" --test-dir smspp-project/build-runtime --no-tests=error
-
-# the same tests where Gurobi is not there, as in a package that cannot
-# depend on it: the plugin of GRBMILPSolver loads all the same, the tests
-# pass over it [see Solver::has_Solver()] and solve with the other
-# back-ends, and test_grb_runtime checks the error of its constructor, as
-# test_cpx_runtime does for CPXMILPSolver
-test-no-gurobi:
-  extends: .test_template
-  stage: test
-  script:
     - rm -rf /opt/gurobi*
     - unset GRB_LICENSE_FILE GUROBI_HOME
     - ctest -V -C Release -L "$CI_PROJECT_TITLE" -R "^test_" -E "^test_grb_api$" --test-dir smspp-project/build-runtime --no-tests=error
+
 
 deploy:
   stage: deploy
