@@ -830,6 +830,8 @@ function Install-Clarabel
 function Install-HPIPM
 {
     $root = if ($Prefix) { $Prefix } else { "C:\hpipm" }
+    # the prefix for CMake, which reads a backslash as an escape
+    $cmroot = $root -replace '\\', '/'
     $ver = if ($Version) { $Version } else { Get-DepVersion hpipm }
     $bver = Get-DepVersion blasfeo
     # the generator of the latest Visual Studio, with the toolset of the
@@ -863,14 +865,14 @@ function Install-HPIPM
     foreach ($p in @(
             @("blasfeo", $bver, @()),
             @("hpipm", $ver,
-              @("-DBLASFEO_PATH=$root", "-DHPIPM_TESTING=OFF"))))
+              @("-DBLASFEO_PATH=$cmroot", "-DHPIPM_TESTING=OFF"))))
     {
         $src = Join-Path $root "$($p[0])-src"
         $repo = "https://github.com/giaf/$($p[0]).git"
         if ((Update-GitAt -Url $repo -Dir $src -Ref $p[1]) -or $build) {
             $build = $true
             $a = @("-S", $src, "-B", "$src\build") + $tc + @(
-                "-DCMAKE_INSTALL_PREFIX=$root", "-DTARGET=GENERIC",
+                "-DCMAKE_INSTALL_PREFIX=$cmroot", "-DTARGET=GENERIC",
                 "-DBUILD_SHARED_LIBS=OFF", "-DBLASFEO_EXAMPLES=OFF") + $p[2]
             & $cmake @a
             if ($LASTEXITCODE -ne 0) { throw "cannot configure $($p[0])" }
