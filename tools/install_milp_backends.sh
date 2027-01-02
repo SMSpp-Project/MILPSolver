@@ -811,7 +811,8 @@ install_highs() {
 # papilo, cloned into it), TBB and OpenMP; gfortran and TBB come from the
 # manager of the toolchain [see packages.tsv]. SCIP up to 9 fetches its LP
 # solver SoPlex by itself, SCIP 10 needs it installed: from version 10 on,
-# SoPlex (its release in soplex, cloned into it) is built first
+# SoPlex (its release in soplex, cloned into it) is built first, and its
+# libraries, which those of SCIP load, are registered as theirs
 install_scip() {
   local ver release papilo soplex=()
   ver=${version:-$(dep_version scip)}
@@ -843,12 +844,18 @@ install_scip() {
                   -DZIMPL=OFF -DPAPILO_DIR="${prefix}/papilo" -DTBB=ON \
                   -DOPENMP=ON "${soplex[@]+"${soplex[@]}"}" -Wno-dev
     ld_register "${prefix}/lib" scip
+    if [ -d "${prefix}/soplex/lib" ]; then
+      ld_register "${prefix}/soplex/lib" soplex
+    fi
     mark_version "$prefix" "$release"
   else
     echo "SCIP already at its version."
   fi
   env_out SCIP_ROOT "$prefix"
   env_out LIBDIR "${prefix}/lib"
+  if [ -d "${prefix}/soplex/lib" ]; then
+    env_out LIBDIR "${prefix}/soplex/lib"
+  fi
   env_out BINDIR "${prefix}/bin"
 }
 

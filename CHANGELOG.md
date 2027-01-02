@@ -891,6 +891,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `tools/install_milp_backends.sh` registers with the loader (and writes
+  into the `--env-file`) the libraries of SoPlex that it builds for
+  SCIP 10, which those of SCIP load, so that a program linked to SCIP
+  (e.g., `smspp_plugin_names`) no longer fails to find
+  `libsoplexshared.so`
+
 - the build job closes a cache saved by a job run with the umask 0000 of
   the docker executor of GitLab, whose directories were writable by anyone
   (the umask of the image, and the sticky bit on the directory of the
