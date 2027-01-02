@@ -832,7 +832,18 @@ function Install-HPIPM
     $root = if ($Prefix) { $Prefix } else { "C:\hpipm" }
     $ver = if ($Version) { $Version } else { Get-DepVersion hpipm }
     $bver = Get-DepVersion blasfeo
-    $tc = @(Get-TcCmakeArgs $Toolchain)
+    # the generator of the latest Visual Studio, with the toolset of the
+    # toolchain, as CMake lists it (e.g., "Visual Studio 17 2022")
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} `
+                         "Microsoft Visual Studio\Installer\vswhere.exe"
+    $vs = & $vswhere -latest -products * -property installationVersion
+    $vsMajor = "$vs".Split('.')[0]
+    $gen = (cmake --help) -match "Visual Studio $vsMajor \d{4}" |
+           Select-Object -First 1
+    if (-not ($gen -match "(Visual Studio $vsMajor \d{4})")) {
+        throw "no generator of CMake for Visual Studio $vsMajor"
+    }
+    $tc = @("-G", $Matches[1], "-A", "x64") + @(Get-TcCmakeArgs $Toolchain)
     $j = if ($Jobs -gt 0) { $Jobs } else { [Environment]::ProcessorCount }
     Write-Host "Installing or updating HPIPM..."
     New-Item -ItemType Directory -Force -Path $root | Out-Null
